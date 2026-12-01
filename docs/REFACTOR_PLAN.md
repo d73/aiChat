@@ -111,13 +111,13 @@ Later evidence through local main `612d05d` on December 1, 2026.
 | Job persistence and write adapters | #167 merged JobStore reload and persistence (`30c23b4`). The remaining Job write adapter slot still needs a disposition after Job persistence, #161 and the shared MCP adapter slot. |
 | Registry and MCP | #166 closed the read-only registry write-boundary review at `f3c77a7`. #172 merged MCP authorization (`cd0e205`). #177 merged the shared MCP Job adapter boundary (`f9c1a13`). |
 | Frontend and sessions | #168 closed the integrated frontend verification from the extracted archive. #169 closed session adapter verification, including saved-template recovery over isolated HTTP, WebSocket and MCP. The unsaved-template case is a [Stage 4 finding](ROADMAP.md#stage-4-findings-from-parity-verification). |
-| PTY and launcher verification | #170 closed the isolated PTY bridge and process lifecycle comparison. #171 identified launcher port/readiness and Windows regressions as Stage 3 exit work. #175 merged the launcher fixes (`612d05d`) and verified them in hidden Windows, extracted-package and Git POSIX shell fixtures. Native macOS/Linux coverage remains unverified. |
+| PTY and launcher verification | #170 closed the isolated PTY bridge and process lifecycle comparison. #171 identified launcher port/readiness and Windows regressions as Stage 3 exit work. #175 merged the launcher fixes (`612d05d`) and verified them with hidden Windows fixtures, extracted-package checks and Git POSIX shell fixtures run on Windows. Native macOS and Linux launcher execution was not tested. |
 
 ## Stage 3 exit checks
 
 - Resolve each unchecked item and record merged evidence or a lead-approved disposition. Sequence shared-file work with one owner at a time.
 - Run full-suite parity on the integrated local revision across HTTP, WebSocket, both MCP transports, wrappers, storage and headless browser flows. Record any baseline failures, platform skips and intentional differences. Use #168’s packaged frontend verification as evidence for the prior Side Panels initial-load concern and include Side Panels in the integrated run.
-- Check the #171 launcher port/readiness and Windows cases on the integrated revision with #175 included. Record native macOS/Linux coverage as unverified until a native run passes or the leads record an explicit disposition.
+- Check the #171 launcher port/readiness and Windows cases on the integrated revision with #175 included. Derek’s decision in #2540 closes the native coverage question for this effort. Report native macOS and Linux launcher execution as not tested, with no native run planned. Report the Windows and Git POSIX shell results separately.
 - Build and extract the release archive, verify the manifest and asset load order, then rehearse isolated side-by-side startup, restart and rollback with separate data, uploads and registrations.
 - Record the verified revision and results in the milestone. Claude sends Derek the Stage 3 email after these checks pass.
 

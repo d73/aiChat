@@ -31,7 +31,7 @@ The [foundation](REFACTOR_PLAN.md#foundation-4) is complete. Stage 1 closed with
 
 Stage 3 is in progress. The [38-item checklist and wave](REFACTOR_PLAN.md#stage-3-progress) are based on local main `5898ddf` on December 1, 2026. [Later evidence](REFACTOR_PLAN.md#progress-after-the-snapshot) records subsequent merges and verifications through `612d05d`.
 
-The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) require integrated parity, a verified release archive, and isolated side-by-side startup, restart and rollback. Claude sends the milestone email after those checks pass. Stage 4 uses the baseline for comparison. Stage 5 retains the integrated security and release checks.
+The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) require integrated parity, Windows launcher verification, a verified release archive, and isolated side-by-side startup, restart and rollback. Native macOS and Linux launcher execution was not tested, and Derek confirmed in #2540 that no native run is planned for this effort. The existing Git POSIX shell checks ran on Windows. Claude sends the milestone email after the exit checks pass. Stage 4 uses the baseline for comparison. Stage 5 retains the integrated security and release checks.
 
 ## Inventory and audit scope
 
