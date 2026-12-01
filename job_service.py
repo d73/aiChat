@@ -1,6 +1,6 @@
-"""Job reads and thread posting shared through storage and runtime interfaces."""
+"""Job operations shared through storage and runtime interfaces."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -157,3 +157,75 @@ class JobService:
                     continue
             if wake.is_available(target):
                 wake.trigger_sync(target, message=chat_message, channel=channel, job_id=job_id)
+
+
+class AssignmentRepository(Protocol):
+    def get(self, job_id: int) -> dict | None: ...
+
+    def assign(
+        self, job_id: int | None, *, channel: str, assigned_by: str, assigned_by_identity_id: str,
+        assignee_name: str, assignee_identity_id: str, instructions: str, title: str | None,
+        spec: str | None,
+    ) -> dict | None: ...
+
+    def accept(
+        self, job_id: int, assignment_id: str, *, channel: str, assignee_identity_id: str,
+    ) -> dict | None: ...
+
+    def decline(
+        self, job_id: int, assignment_id: str, *, channel: str, assignee_identity_id: str,
+        reason: str | None,
+    ) -> dict | None: ...
+
+
+class JobAssignmentService:
+    """Resolve assignment scope and commit work for a caller already checked by the adapter."""
+
+    def __init__(
+        self,
+        repository: AssignmentRepository,
+        channel_names: Callable[[], Collection[str]],
+        missing_job: Callable[[int, str], str],
+    ) -> None:
+        self._repository = repository
+        self._channel_names = channel_names
+        self._missing_job = missing_job
+
+    def assign(
+        self, job_id: int | None, channel: str | None, *, actor: dict, recipient: dict,
+        instructions: str, title: str | None, spec: str | None,
+    ) -> dict | None:
+        return self._repository.assign(
+            job_id, channel=self._channel(job_id, channel),
+            assigned_by=actor["name"], assigned_by_identity_id=actor["identity_id"],
+            assignee_identity_id=recipient["identity_id"], assignee_name=recipient["name"],
+            instructions=instructions, title=title, spec=spec,
+        )
+
+    def decide(
+        self, job_id: int, assignment_id: str, channel: str | None, *, actor: dict,
+        accept: bool, reason: str | None,
+    ) -> dict | None:
+        resolved_channel = self._channel(job_id, channel)
+        if accept:
+            return self._repository.accept(
+                job_id, assignment_id, channel=resolved_channel, assignee_identity_id=actor["identity_id"],
+            )
+        return self._repository.decline(
+            job_id, assignment_id, channel=resolved_channel, assignee_identity_id=actor["identity_id"], reason=reason,
+        )
+
+    def _channel(self, job_id: int | None, channel: str | None) -> str:
+        if job_id is None:
+            channel = channel or "general"
+            if channel not in self._channel_names():
+                raise ValueError("Unknown channel for the new Job.")
+            return channel
+        if type(job_id) is not int or job_id <= 0:
+            raise ValueError("job_id must be a positive integer.")
+        if channel is not None:
+            return channel
+        job = self._repository.get(job_id)
+        if job is None:
+            raise ValueError(self._missing_job(job_id, "Job not found."))
+        return job["channel"]
