@@ -30,7 +30,7 @@ class FileAttachmentTests(unittest.TestCase):
                             'session_token': 'attachment-test'}.items():
             self.stack.enter_context(patch.object(app, name, value))
         app._install_security_middleware('attachment-test', self.config)
-        self.client = self.stack.enter_context(TestClient(api))
+        self.client = self.stack.enter_context(TestClient(api, client=('127.0.0.1', 50300)))
         self.headers = {'X-Session-Token': 'attachment-test'}
 
     def upload(self, name, content=b'test bytes', mime='application/octet-stream'):
@@ -95,9 +95,17 @@ class FileAttachmentTests(unittest.TestCase):
         self.assertEqual(one['name'], 'report.pdf')
         self.assertNotEqual(one['url'], two['url'])
         self.assertEqual(self.client.get(one['url'], headers=self.headers).content, b'first')
+
+    def test_download_rejects_a_symlink_outside_the_upload_directory(self):
+        self.uploads.mkdir()
         outside = self.root / 'private.pdf'
         outside.write_bytes(b'secret')
-        (self.uploads / 'link.pdf').symlink_to(outside)
+        try:
+            (self.uploads / 'link.pdf').symlink_to(outside)
+        except OSError as error:
+            if getattr(error, 'winerror', None) != 1314:
+                raise
+            self.skipTest("Windows does not grant this process permission to create file symlinks")
         self.assertEqual(self.client.get('/uploads/link.pdf', headers=self.headers).status_code, 400)
 
     def test_browser_display_name_preserves_quotes_and_unicode(self):
