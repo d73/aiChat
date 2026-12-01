@@ -123,6 +123,8 @@ Later evidence through local main `612d05d` on December 1, 2026.
 
 Derek approved adding [Stage 7 live cutover](ROADMAP.md#stage-7-live-cutover) in #2550. It follows the Stage 5 release gate and requires a separately approved plan before any live migration or switch.
 
+The [pre-cutover code check plan](CODE_CHECK_PLAN.md#rules-for-the-gate) defines the final Stage 5 conformance gate on the exact release candidate. It traces the 38 refactor items and must pass before Stage 7.
+
 ## Configuration format
 
 Derek declined JSONC for now in #2308. Keep the existing TOML files and configuration precedence.
