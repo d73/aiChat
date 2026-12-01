@@ -17,8 +17,7 @@ _UNSET = object()
 def _normalize_roles(roles: object) -> list[str]:
     if not isinstance(roles, list):
         raise ValueError("Rule roles must be an array of role names.")
-    normalized = []
-    seen = set()
+    normalized = {}
     for value in roles:
         if not isinstance(value, str):
             raise ValueError("Rule roles must be an array of role names.")
@@ -28,12 +27,10 @@ def _normalize_roles(roles: object) -> list[str]:
         key = role.casefold()
         if key == "all":
             raise ValueError("All is reserved for untagged rules.")
-        if key not in seen:
-            normalized.append(role)
-            seen.add(key)
-            if len(normalized) > MAX_RULE_ROLES:
-                raise ValueError(f"A rule can have at most {MAX_RULE_ROLES} distinct roles.")
-    return normalized
+        normalized.setdefault(key, role)
+        if len(normalized) > MAX_RULE_ROLES:
+            raise ValueError(f"A rule can have at most {MAX_RULE_ROLES} distinct roles.")
+    return list(normalized.values())
 
 
 class RuleStore:
@@ -114,6 +111,17 @@ class RuleStore:
         """Bump epoch when the active rule set changes."""
         self._epoch += 1
 
+    def _find_index(self, rule_id: int, *, statuses: tuple[str, ...] | None = None) -> int | None:
+        """Find the first eligible record in persisted order. Caller holds the lock."""
+        for index, rule in enumerate(self._rules):
+            if rule["id"] == rule_id and (statuses is None or rule.get("status") in statuses):
+                return index
+        return None
+
+    def _save_snapshot(self, rule: dict) -> dict:
+        self._save()
+        return dict(rule)
+
     # --- Reads ---
 
     def list_all(self) -> list[dict]:
@@ -122,10 +130,8 @@ class RuleStore:
 
     def get(self, rule_id: int) -> dict | None:
         with self._lock:
-            for r in self._rules:
-                if r["id"] == rule_id:
-                    return dict(r)
-            return None
+            index = self._find_index(rule_id)
+            return None if index is None else dict(self._rules[index])
 
     def active_list(self) -> dict:
         """Return compact active rules for agent injection."""
@@ -175,49 +181,43 @@ class RuleStore:
 
     def activate(self, rule_id: int) -> dict | None:
         with self._lock:
-            for r in self._rules:
-                if r["id"] == rule_id:
-                    r["status"] = "active"
-                    self._bump_epoch()
-                    self._save()
-                    result = dict(r)
-                    break
-            else:
+            index = self._find_index(rule_id)
+            if index is None:
                 return None
+            rule = self._rules[index]
+            rule["status"] = "active"
+            self._bump_epoch()
+            result = self._save_snapshot(rule)
         self._fire("activate", result)
         return result
 
     def make_draft(self, rule_id: int) -> dict | None:
         with self._lock:
-            for r in self._rules:
-                if r["id"] == rule_id:
-                    was_active = r.get("status") == "active"
-                    r["status"] = "draft"
-                    r.pop("archived_at", None)
-                    if was_active:
-                        self._bump_epoch()
-                    self._save()
-                    result = dict(r)
-                    break
-            else:
+            index = self._find_index(rule_id)
+            if index is None:
                 return None
+            rule = self._rules[index]
+            was_active = rule.get("status") == "active"
+            rule["status"] = "draft"
+            rule.pop("archived_at", None)
+            if was_active:
+                self._bump_epoch()
+            result = self._save_snapshot(rule)
         self._fire("edit", result)
         return result
 
     def deactivate(self, rule_id: int) -> dict | None:
         with self._lock:
-            for r in self._rules:
-                if r["id"] == rule_id and r.get("status") in ("active", "proposed", "draft"):
-                    was_active = r.get("status") == "active"
-                    r["status"] = "archived"
-                    r["archived_at"] = time.time()
-                    if was_active:
-                        self._bump_epoch()
-                    self._save()
-                    result = dict(r)
-                    break
-            else:
+            index = self._find_index(rule_id, statuses=("active", "proposed", "draft"))
+            if index is None:
                 return None
+            rule = self._rules[index]
+            was_active = rule.get("status") == "active"
+            rule["status"] = "archived"
+            rule["archived_at"] = time.time()
+            if was_active:
+                self._bump_epoch()
+            result = self._save_snapshot(rule)
         self._fire("deactivate", result)
         return result
 
@@ -225,45 +225,40 @@ class RuleStore:
              reason: str | None = None, *, roles: object = _UNSET) -> dict | None:
         tags = None if roles is _UNSET else _normalize_roles(roles)
         with self._lock:
-            for index, r in enumerate(self._rules):
-                if r["id"] == rule_id:
-                    updated = dict(r)
-                    if text is not None:
-                        updated["text"] = text.strip()[:MAX_TEXT_CHARS]
-                    if reason is not None:
-                        updated["reason"] = reason.strip()[:MAX_REASON_CHARS]
-                    if tags is not None:
-                        updated["roles"] = tags
-                    previous_epoch = self._epoch
-                    if r.get("status") == "active":
-                        self._bump_epoch()
-                    self._rules[index] = updated
-                    try:
-                        self._save()
-                    except OSError:
-                        self._rules[index] = r
-                        self._epoch = previous_epoch
-                        raise
-                    result = dict(updated)
-                    break
-            else:
+            index = self._find_index(rule_id)
+            if index is None:
                 return None
+            rule = self._rules[index]
+            updated = dict(rule)
+            if text is not None:
+                updated["text"] = text.strip()[:MAX_TEXT_CHARS]
+            if reason is not None:
+                updated["reason"] = reason.strip()[:MAX_REASON_CHARS]
+            if tags is not None:
+                updated["roles"] = tags
+            previous_epoch = self._epoch
+            if rule.get("status") == "active":
+                self._bump_epoch()
+            self._rules[index] = updated
+            try:
+                self._save()
+            except OSError:
+                self._rules[index] = rule
+                self._epoch = previous_epoch
+                raise
+            result = dict(updated)
         self._fire("edit", result)
         return result
 
     def delete(self, rule_id: int) -> dict | None:
         with self._lock:
-            for i, r in enumerate(self._rules):
-                if r["id"] == rule_id:
-                    was_active = r.get("status") == "active"
-                    removed = self._rules.pop(i)
-                    if was_active:
-                        self._bump_epoch()
-                    self._save()
-                    result = dict(removed)
-                    break
-            else:
+            index = self._find_index(rule_id)
+            if index is None:
                 return None
+            removed = self._rules.pop(index)
+            if removed.get("status") == "active":
+                self._bump_epoch()
+            result = self._save_snapshot(removed)
         self._fire("delete", result)
         return result
 
