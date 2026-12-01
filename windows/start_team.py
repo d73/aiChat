@@ -19,7 +19,7 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from config_loader import load_config
+from config_loader import configured_port, load_config
 from rotation import TEAM_OUTPUT
 from subprocess_helpers import run_hidden
 
@@ -225,7 +225,7 @@ def main():
     host = config.get("server", {}).get("host", "127.0.0.1")
     if host not in ("127.0.0.1", "localhost"):
         raise RuntimeError("This launcher requires server.host = 127.0.0.1 or localhost.")
-    port = int(config.get("server", {}).get("port", 8300))
+    port = int(configured_port(config))
     url = f"http://127.0.0.1:{port}"
     check_updates(commands, env)
     if args.check:

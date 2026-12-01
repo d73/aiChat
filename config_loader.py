@@ -100,6 +100,25 @@ def _apply_env_overrides(config: dict) -> None:
         config.setdefault(section, {})[key] = value
 
 
+def _read_toml(path: Path) -> dict:
+    with path.open("rb") as source:
+        return tomllib.load(source)
+
+
+def configured_port(config: dict, section: str = "server", key: str = "port") -> int:
+    """Resolve a listener port, using the checkout config for partial inputs."""
+    settings = config.get(section, {})
+    if key in settings:
+        return settings[key]
+    config_path = ROOT / "config.toml"
+    defaults = _read_toml(config_path)
+    _apply_env_overrides(defaults)
+    try:
+        return defaults[section][key]
+    except KeyError as error:
+        raise ValueError(f"{config_path} must define {section}.{key}") from error
+
+
 def load_config(root: Path | None = None) -> dict:
     """Load config.toml and merge config.local.toml if it exists.
 
@@ -114,8 +133,7 @@ def load_config(root: Path | None = None) -> dict:
     root = root or ROOT
     config_path = root / "config.toml"
 
-    with open(config_path, "rb") as f:
-        config = tomllib.load(f)
+    config = _read_toml(config_path)
     config.pop("plugins", None)
     local_only_tables = ("operator", "job_approvals")
     for name in local_only_tables:
@@ -123,8 +141,7 @@ def load_config(root: Path | None = None) -> dict:
 
     local_path = root / "config.local.toml"
     if local_path.exists():
-        with open(local_path, "rb") as f:
-            local = tomllib.load(f)
+        local = _read_toml(local_path)
 
         for local_only in local_only_tables:
             values = local.get(local_only)

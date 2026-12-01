@@ -1,0 +1,1 @@
+"""Area-owned FastAPI routers."""

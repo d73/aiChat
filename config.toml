@@ -1,5 +1,5 @@
 [server]
-port = 8300
+port = 8338
 host = "127.0.0.1"
 # Listen on all interfaces so the UI works at localhost, 127.0.0.1 and the PC's LAN IP.
 # Only this PC gets the session token; other LAN devices are refused.
@@ -134,8 +134,8 @@ default = "none"
 max_agent_hops = 4
 
 [mcp]
-http_port = 8200
-sse_port = 8201
+http_port = 8238
+sse_port = 8239
 
 [images]
 upload_dir = "./uploads"
