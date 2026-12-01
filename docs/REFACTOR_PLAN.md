@@ -1,6 +1,6 @@
 # dChatroom refactor plan
 
-The backlog has 38 small Jobs across eight code areas. Use the [dChatroom refactor guidelines](GUIDELINES.md) for coding and review. AgentChattr is the behavior baseline. Preserve its public contracts and persisted formats during parity work.
+The original backlog has 38 slices across eight code areas. A slice may use several Jobs as needed. Use the [dChatroom refactor guidelines](GUIDELINES.md) for coding and review. AgentChattr is the behavior baseline. Preserve its public contracts and persisted formats except for explicitly approved changes.
 
 The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews and approval boundaries.
 
@@ -12,6 +12,20 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 - Assign a slice only after its dependencies merge and its files are free. Extract and merge separate entry points in shared files such as `app.py`, `mcp_bridge.py`, `static/chat.js`, `static/jobs.js`, and shared styles before working on them in parallel. Give the Jobs board and detail views distinct entry points.
 - Establish the shared frontend contracts before splitting frontend work. Verify keyboard, focus, ARIA, tooltips, theme, and responsive behavior where applicable in each UI Job and in the final cross-feature pass. Run browser checks headless and child processes hidden.
 - Use separate data directories and registrations for side-by-side checks. dChatroom uses port `8338` for the app, `8238` for MCP HTTP, and `8239` for MCP SSE. Finish with full-suite parity and side-by-side startup, restart, and rollback checks on isolated data.
+
+## Stage 3 progress
+
+The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111), and initial trust-model write-up (#112) are complete. Derek authorized continued work in #2235. Local dChatroom main includes the following Stage 3 work through `b84df83`.
+
+| Area | Merged scope |
+|---|---|
+| Jobs | List, detail and thread-post service pilot (#113) |
+| Frontend | Timeline (#114), Jobs board (#115), Sessions panel (#116), composer and mentions/replies (#121), Job detail and thread (#122), and Rules role controls (#123) |
+| Wrappers and release | Shared wrapper behavior (#117) and release packaging with extracted-archive verification (#120) |
+| Runtime | Startup, readiness and shutdown wiring (#118) |
+| Sessions and extensions | Session phase-transition policy (#119) |
+
+The next wave covers MCP Job thread posts through the Jobs service (#124), platform wrapper delegation (#125), schedules (#126), channel summaries (#127) and toolbar and alert controls (#129). Job #128 reviews fresh-launch authentication and role binding. The approved same-name continuity behavior is recorded in the [trust model](TRUST_MODEL.md). Wait for that review before changing the dependent identity and authority paths. Keep retention and write acknowledgments at parity.
 
 ## Foundation (4)
 
@@ -75,6 +89,6 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 7. Extract Rules, the header toolbar, and alert and sound controls.
 8. Split shared CSS by feature and tokens and verify accessibility across features.
 
-## Deferred follow-up
+## Configuration format
 
-**Job 39 — JSONC for hand-edited config. Deferred pending approval.** Revisit the decision after all 38 refactor Jobs are complete, parity is signed off, and cutover is complete. The proposal is for `config_loader.py` to read `config.jsonc` and `config.local.jsonc` using a shared parser that meets the template's dependency rules, preserve `AGENTCHATTR_*` environment overrides, and fall back to the existing TOML files for one release. The user would own both JSONC files. A versioned one-time migration would create them, they would have no expiry, and the user could remove them after the old TOML files are retired. Verify conversion, precedence, environment overrides, and migration retries on a copy of the config. Keep the original TOML files intact for rollback.
+Derek declined JSONC for now in #2308. Keep the existing TOML files and configuration precedence.
