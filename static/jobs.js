@@ -19,26 +19,12 @@
 // ---------------------------------------------------------------------------
 
 let jobsData = []; // all jobs from server
-let activeJobId = null; // currently viewing job in conversation view
+let activeJobId = null; // read by the classic attachment picker
 let jobUnread = {}; // { job_id: unread_message_count }
-let jobReplyTargets = {}; // { job_id: default agent recipient }
-const jobDrafts = new Map();
-const jobScrollPositions = new Map();
-let visibleJobScroll = null;
-let pendingJobMessages = null;
-const jobDraftMentions = new Map(); // range of the mention inserted by a Job pill
-const jobAttachmentDrafts = new Map();
-let jobOpenRequest = 0;
 let pendingDeleteJobId = null;
 let archiveDeleteBatchIds = null; // Set<number> while client-side archive delete animation is active
 let jobReorderMute = null; // { ids:Set<number>, channel, status, until:number, suppressed:boolean }
 let jobReorderMuteTimer = null;
-let _jobViewSwitching = false;
-let jobUploads = 0;
-let jobMentionVisible = false;
-let jobMentionIndex = 0;
-let jobMentionStart = -1;
-let jobRecipientOffset = null;
 const pendingWatchdogActions = new Set();
 const dismissedWatchdogAlerts = new Set();
 const jobLinkParam = new URLSearchParams(window.location.search).get('job');
@@ -79,6 +65,43 @@ function registerJobPresentation(id, stages) {
     return (rows, status) => {
         ready.then(update => update?.(rows, status));
     };
+}
+
+// Keep the classic entry points for inline handlers, attachments and chat.js.
+// Board rendering and WebSocket record updates can run while the detail loads.
+let jobDetail;
+const jobDetailReady = import('./jobs/detail.js').then(({ createJobDetail }) => {
+    jobDetail = createJobDetail({
+        getJob: id => jobsData.find(job => job.id === id),
+        onActiveJobChange: id => { activeJobId = id; },
+        markJobRead,
+        renderJobsList,
+        restoreBoardFocus: jobId => withJobsBoard(board => {
+            board.render();
+            board.focusJob(jobId);
+        }),
+        getJobRecipientOptions,
+        normalizeRecipient: _normalizeJobRecipient,
+        uploadAttachment,
+        createAttachmentPreview,
+        attachmentMarkup,
+        updateJobWatchdogHeader,
+        postJobAction,
+    });
+    return jobDetail;
+}).catch(error => console.error('Failed to load Job detail:', error));
+
+function withJobDetail(action) {
+    if (jobDetail) return action(jobDetail);
+    return jobDetailReady.then(detail => detail && action(detail));
+}
+
+function updateJobReplyTargetUI() {
+    jobDetail?.updateJobReplyTargetUI();
+}
+
+function openJobConversation(jobId, mentionTarget) {
+    return withJobDetail(detail => detail.openJobConversation(jobId, mentionTarget));
 }
 
 // ---------------------------------------------------------------------------
@@ -199,75 +222,6 @@ function _repairJobGroup(group) {
 // Jobs input setup
 // ---------------------------------------------------------------------------
 
-function setupJobsInput() {
-    const input = document.getElementById('jobs-conv-input-text');
-    if (!input) return;
-    input.addEventListener('keydown', (e) => {
-        if (e.isComposing) return;
-        if (e.key === 'Enter' && !e.shiftKey && !jobMentionVisible) {
-            e.preventDefault();
-            sendJobMessage();
-            return;
-        }
-        if (e.key === 'Tab' && !jobMentionVisible && activeJobId) {
-            e.preventDefault();
-            cycleJobReplyTarget(e.shiftKey ? -1 : 1);
-        }
-    });
-    let beforeEdit;
-    input.addEventListener('beforeinput', () => { beforeEdit = input.value; });
-    input.addEventListener('input', () => {
-        trackJobDraftMention(beforeEdit, input.value);
-        beforeEdit = undefined;
-        resizeJobInput(input);
-    });
-    const clearStarter = () => {
-        if (input.classList.contains('job-starter-prefill')) setJobInput(input, '');
-    };
-    input.addEventListener('focus', clearStarter);
-    input.addEventListener('click', clearStarter);
-}
-
-function trackJobDraftMention(before, after) {
-    const auto = jobDraftMentions.get(activeJobId);
-    if (!auto) return;
-    const end = auto.start + auto.text.length;
-    // Keep tracking the generated mention when a user edits on either side of it.
-    if (after.slice(auto.start, end) === auto.text && (!before || after.startsWith(before.slice(0, end)))) return;
-    if (before && after.endsWith(before.slice(auto.start))) {
-        auto.start += after.length - before.length;
-    } else {
-        jobDraftMentions.delete(activeJobId);
-    }
-}
-
-function resizeJobInput(input) {
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-}
-
-function setJobInput(input, text, starter = false) {
-    input.value = text;
-    input.placeholder = starter ? 'Send to assign · click to edit' : 'Message...';
-    input.classList.toggle('job-starter-prefill', starter);
-    resizeJobInput(input);
-}
-
-function saveJobDraft() {
-    if (activeJobId === null) return;
-    const input = document.getElementById('jobs-conv-input-text');
-    if (input.value && !input.classList.contains('job-starter-prefill')) {
-        jobDrafts.set(activeJobId, input.value);
-    } else {
-        jobDrafts.delete(activeJobId);
-        jobDraftMentions.delete(activeJobId);
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Job reply target helpers
-// ---------------------------------------------------------------------------
-
 function getJobRecipientOptions() {
     const opts = [];
     for (const [name, cfg] of Object.entries(window.agentConfig || {})) {
@@ -289,104 +243,8 @@ function _normalizeJobRecipient(name, options = null) {
     return hit ? hit.name : '';
 }
 
-function _extractJobMentionTargets(text) {
-    if (!text) return [];
-    const opts = getJobRecipientOptions();
-    if (opts.length === 0) return [];
-    const byLower = {};
-    for (const o of opts) byLower[o.name.toLowerCase()] = o.name;
-    const hits = [];
-    const re = /@([a-zA-Z][\w-]*)/g;
-    let m;
-    while ((m = re.exec(text)) !== null) {
-        const key = m[1].toLowerCase();
-        const canonical = byLower[key];
-        if (canonical && !hits.includes(canonical)) hits.push(canonical);
-    }
-    return hits;
-}
-
-function resolveJobDefaultRecipient(job, messages = []) {
-    const opts = getJobRecipientOptions();
-    if (opts.length === 0) return '';
-    const hasStored = job && Object.prototype.hasOwnProperty.call(jobReplyTargets, job.id);
-    if (hasStored) {
-        const stored = jobReplyTargets[job.id];
-        if (stored === null) return '';
-        const normalized = _normalizeJobRecipient(stored, opts);
-        if (normalized) return normalized;
-    }
-
-    // New/empty jobs should start un-targeted.
-    if (!messages || messages.length === 0) return '';
-
-    // For active threads with history, infer from last non-self agent sender.
-    for (let i = messages.length - 1; i >= 0; i--) {
-        const sender = String(messages[i]?.sender || '');
-        if (!sender || sender.toLowerCase() === window.username.toLowerCase()) continue;
-        const normalized = _normalizeJobRecipient(sender, opts);
-        if (normalized) return normalized;
-    }
-
-    // Fallback to assignee if present and valid.
-    const assignee = _normalizeJobRecipient(job?.assignee || '', opts);
-    if (assignee) return assignee;
-    return '';
-}
-
-function updateJobReplyTargetUI() {
-    const btn = document.getElementById('job-reply-target-btn');
-    const dot = document.getElementById('job-reply-target-dot');
-    const nameEl = document.getElementById('job-reply-target-name');
-    if (!btn || !dot || !nameEl) return;
-    const opts = activeJobId ? getJobRecipientOptions() : [];
-    if (opts.length === 0) {
-        btn.classList.add('hidden');
-        if (jobRecipientOffset !== null) closeJobMentionMenu();
-        return;
-    }
-    const hasStored = Object.prototype.hasOwnProperty.call(jobReplyTargets, activeJobId);
-    let selected = null;
-    if (hasStored) {
-        const stored = jobReplyTargets[activeJobId];
-        if (stored !== null) {
-            const normalized = _normalizeJobRecipient(stored, opts);
-            selected = opts.find(o => o.name === normalized) || null;
-        }
-    }
-    if (!selected && hasStored && jobReplyTargets[activeJobId] !== null) {
-        jobReplyTargets[activeJobId] = null;
-    }
-    if (selected) {
-        dot.style.background = selected.color || 'var(--accent)';
-        nameEl.textContent = selected.label || selected.name;
-        btn.title = `Choose reply target (currently ${selected.label || selected.name})`;
-    } else {
-        nameEl.textContent = 'none';
-        btn.title = 'Choose reply target';
-    }
-    btn.classList.toggle('no-target', !selected);
-    btn.classList.remove('hidden');
-}
-
-function cycleJobReplyTarget(step = 1) {
-    if (!activeJobId) return;
-    const opts = getJobRecipientOptions();
-    if (opts.length === 0) return;
-    const current = _normalizeJobRecipient(jobReplyTargets[activeJobId], opts);
-    let idx = opts.findIndex(o => o.name === current);
-    if (idx < 0) {
-        idx = step < 0 ? opts.length - 1 : 0;
-    } else {
-        idx = (idx + step + opts.length) % opts.length;
-    }
-    jobReplyTargets[activeJobId] = opts[idx].name;
-    updateJobReplyTargetUI();
-    document.getElementById('jobs-conv-input-text')?.focus();
-}
-
 // ---------------------------------------------------------------------------
-// Jobs panel toggle and view switching
+// Jobs panel toggle
 // ---------------------------------------------------------------------------
 
 function toggleJobsPanel() {
@@ -396,34 +254,9 @@ function toggleJobsPanel() {
     }
     window._preserveScroll(() => {
         window.setSidePanelOpen('jobs', true);
-        showJobsListView();
+        jobDetail?.showJobsListView();
         renderJobsList();
     });
-}
-
-function _animateJobViewSwitch(exitView, enterView, direction, onDone) {
-    // No animation — instant swap
-    if (exitView) exitView.classList.add('hidden');
-    if (enterView) enterView.classList.remove('hidden');
-    if (onDone) onDone();
-}
-
-function showJobsListView(onDone) {
-    const listView = document.getElementById('jobs-list-view');
-    const convView = document.getElementById('jobs-conversation-view');
-    saveJobDraft();
-    saveJobScroll();
-    activeJobId = null;
-    closeJobMentionMenu();
-    updateJobReplyTargetUI();
-    if (!convView.classList.contains('hidden')) {
-        _animateJobViewSwitch(convView, listView, 'back', onDone);
-    } else {
-        listView.classList.remove('hidden');
-        convView.classList.add('hidden');
-        _jobViewSwitching = false;
-        if (onDone) onDone();
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -552,624 +385,6 @@ async function changeJobStatusFromBoard(jobId, status) {
 }
 
 // ---------------------------------------------------------------------------
-// Job conversation view
-// ---------------------------------------------------------------------------
-
-const JOB_BOTTOM_THRESHOLD = 32;
-
-function readJobScroll(viewport) {
-    const top = viewport.getBoundingClientRect().top;
-    const bottom = top + viewport.clientHeight;
-    const anchor = Array.from(document.getElementById('jobs-conv-message-content').children).find(message => {
-        if (!message.dataset.msgId || message.dataset.removing === '1') return false;
-        const rect = message.getBoundingClientRect();
-        return rect.bottom > top && rect.top < bottom;
-    });
-    return {
-        top: viewport.scrollTop,
-        maxTop: viewport.scrollHeight - viewport.clientHeight,
-        pinned: isJobNearBottom(viewport),
-        anchorId: anchor?.dataset.msgId,
-        offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
-    };
-}
-
-function isJobNearBottom(viewport) {
-    return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= JOB_BOTTOM_THRESHOLD;
-}
-
-function readJobScrollInput(viewport) {
-    if (!visibleJobScroll || !viewport.clientHeight) return;
-    const maxTop = viewport.scrollHeight - viewport.clientHeight;
-    // Layout can clamp scrollTop before the resize observer runs.
-    if (viewport.scrollTop !== Math.min(visibleJobScroll.top, maxTop)) {
-        visibleJobScroll = readJobScroll(viewport);
-    }
-}
-
-function applyJobScroll(viewport, position) {
-    if (position.pinned) {
-        viewport.scrollTop = viewport.scrollHeight;
-    } else {
-        const anchor = position.anchorId && document.getElementById('jobs-conv-message-content')
-            .querySelector(`[data-msg-id="${CSS.escape(position.anchorId)}"]:not([data-removing="1"])`);
-        viewport.scrollTop = anchor
-            ? viewport.scrollTop + anchor.getBoundingClientRect().top
-                - viewport.getBoundingClientRect().top - position.offset
-            : position.top;
-    }
-    visibleJobScroll = { ...readJobScroll(viewport), pinned: position.pinned };
-}
-
-function saveJobScroll() {
-    if (!visibleJobScroll) return;
-    const viewport = document.getElementById('jobs-conv-messages');
-    if (viewport.clientHeight && !document.querySelector('#jobs-conv-message-content .job-thread-error')) {
-        readJobScrollInput(viewport);
-        const sameExtent = viewport.scrollHeight - viewport.clientHeight === visibleJobScroll.maxTop;
-        jobScrollPositions.set(activeJobId, {
-            ...visibleJobScroll,
-            pinned: visibleJobScroll.pinned || (sameExtent && isJobNearBottom(viewport)),
-        });
-    }
-    visibleJobScroll = null;
-}
-
-function setupJobScroll() {
-    const viewport = document.getElementById('jobs-conv-messages');
-    viewport.addEventListener('scroll', () => readJobScrollInput(viewport));
-    // Images can resize the content, while the composer and panel resize the viewport.
-    const observer = new ResizeObserver(() => {
-        if (visibleJobScroll && viewport.clientHeight) {
-            readJobScrollInput(viewport);
-            applyJobScroll(viewport, visibleJobScroll);
-        }
-    });
-    observer.observe(viewport);
-    observer.observe(document.getElementById('jobs-conv-message-content'));
-}
-
-async function openJobConversation(jobId, mentionTarget = '') {
-    const job = jobsData.find(a => a.id === jobId);
-    if (!job) return;
-    const request = ++jobOpenRequest;
-    saveJobDraft();
-    saveJobScroll();
-    closeJobMentionMenu();
-    activeJobId = jobId;
-    markJobRead(jobId);
-
-    const listView = document.getElementById('jobs-list-view');
-    const convView = document.getElementById('jobs-conversation-view');
-    const jobInput = document.getElementById('jobs-conv-input-text');
-    let draft = jobDrafts.get(jobId) ?? '';
-    if (mentionTarget) {
-        const previous = jobDraftMentions.get(jobId);
-        if (previous && draft.startsWith(previous.text, previous.start)) {
-            draft = draft.slice(0, previous.start) + draft.slice(previous.start + previous.text.length);
-        }
-        jobDraftMentions.delete(jobId);
-        if (!_extractJobMentionTargets(draft).includes(mentionTarget)) {
-            const prefix = `@${mentionTarget} `;
-            draft = prefix + draft;
-            jobDraftMentions.set(jobId, { start: 0, text: prefix });
-        }
-    }
-    setJobInput(jobInput, draft);
-    renderJobAttachments();
-    // Prepare content while conv view is still hidden
-    // Set header — click to edit title inline
-    const titleEl = document.getElementById('jobs-conv-title');
-    titleEl.textContent = job.title;
-    titleEl.onclick = () => startEditJobTitle(job, titleEl);
-    updateJobToggles(job.status);
-    document.getElementById('job-reopen-form').hidden = true;
-    updateJobReopenAction(job);
-    updateJobWatchdogHeader(job, true);
-
-    // Render unified brief card header
-    let briefEl = convView.querySelector('.job-brief-card');
-    if (briefEl) briefEl.remove();
-    let legacyBody = convView.querySelector('.job-body-brief');
-    if (legacyBody) legacyBody.remove();
-    let legacyPinned = convView.querySelector('.job-pinned-msg');
-    if (legacyPinned) legacyPinned.remove();
-
-    if (job.body) {
-        briefEl = document.createElement('div');
-        briefEl.className = 'job-brief-card';
-        briefEl.innerHTML = `<div class="job-brief-text">${window.renderMarkdown(job.body)}</div>`;
-        const messagesContainer = document.getElementById('jobs-conv-messages');
-        messagesContainer.parentNode.insertBefore(briefEl, messagesContainer);
-    }
-
-    document.getElementById('jobs-conv-message-content').replaceChildren();
-    const messages = await loadJobMessages(jobId);
-    if (activeJobId !== jobId || request !== jobOpenRequest
-        || document.getElementById('jobs-panel').classList.contains('hidden')) return;
-    const target = mentionTarget || resolveJobDefaultRecipient(job, messages ?? []);
-    if (target) jobReplyTargets[jobId] = target;
-    markJobRead(jobId);
-    updateJobReplyTargetUI();
-
-    // Switch views — instant swap (animation deferred to future Motion Guard impl)
-    listView.classList.add('hidden');
-    convView.classList.remove('hidden');
-
-    // Pre-fill starter text for empty jobs
-    const msgCount = (job.messages || []).filter(m => !m?.deleted).length;
-    if (!mentionTarget && msgCount === 0 && target && !jobInput.value) {
-        setJobInput(jobInput, `@${target} start this job`, true);
-    } else {
-        resizeJobInput(jobInput);
-        jobInput.focus({ preventScroll: true });
-        if (mentionTarget) jobInput.setSelectionRange(jobInput.value.length, jobInput.value.length);
-    }
-    const viewport = document.getElementById('jobs-conv-messages');
-    const position = messages && jobScrollPositions.get(jobId);
-    applyJobScroll(viewport, position ?? { top: 0, pinned: viewport.scrollHeight === viewport.clientHeight });
-}
-
-async function loadJobMessages(jobId) {
-    if (activeJobId !== jobId) return null;
-    const container = document.getElementById('jobs-conv-message-content');
-    const pending = { jobId, updates: new Map() };
-    pendingJobMessages = pending;
-    const isCurrent = () => activeJobId === jobId && pendingJobMessages === pending;
-
-    try {
-        const resp = await fetch(`/api/jobs/${jobId}/messages`, {
-            headers: { 'X-Session-Token': window.SESSION_TOKEN }
-        });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const msgs = await resp.json();
-        if (!isCurrent()) return null;
-        const messages = new Map(msgs.map(msg => [String(msg.id), msg]));
-        for (const [id, update] of pending.updates) {
-            if (update) messages.set(id, update);
-            else messages.delete(id);
-        }
-        const currentMessages = [...messages.values()];
-        const visibleMsgs = currentMessages.filter(msg => !msg?.deleted);
-        const viewport = document.getElementById('jobs-conv-messages');
-        readJobScrollInput(viewport);
-        const position = visibleJobScroll;
-        container.replaceChildren();
-
-        if (visibleMsgs.length === 0) {
-            // Only show empty state if there's no brief card either
-            const convView = document.getElementById('jobs-conversation-view');
-            const hasBrief = !!convView.querySelector('.job-brief-card');
-            if (!hasBrief) {
-                container.innerHTML = '<div class="jobs-empty job-thread-empty">No messages yet. Start the conversation!</div>';
-            }
-        }
-
-        // Render all messages in the scrollable area
-        for (const msg of visibleMsgs) {
-            appendJobMessage(msg, container);
-        }
-
-        if (position) applyJobScroll(viewport, position);
-        return currentMessages;
-    } catch (e) {
-        if (isCurrent() && !visibleJobScroll) {
-            container.innerHTML = '<div class="jobs-empty job-thread-error">Failed to load messages.</div>';
-        }
-        return null;
-    } finally {
-        if (pendingJobMessages === pending) pendingJobMessages = null;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Job message delete
-// ---------------------------------------------------------------------------
-
-const _jobMsgDeleteTimers = new Map();
-function _clearJobMsgDeleteTimer(jobId, msgId) {
-    const key = `${jobId}:${msgId}`;
-    const timer = _jobMsgDeleteTimers.get(key);
-    if (timer) clearTimeout(timer);
-    _jobMsgDeleteTimers.delete(key);
-}
-
-function _animateRemoveJobMessage(msgEl) {
-    if (!msgEl || msgEl.dataset.removing === '1') {
-        if (msgEl) msgEl?.remove?.();
-        return;
-    }
-    msgEl.dataset.removing = '1';
-    const h = msgEl.offsetHeight || 0;
-    msgEl.style.maxHeight = `${h}px`;
-    msgEl.style.overflow = 'hidden';
-    msgEl.style.willChange = 'max-height, opacity, transform, margin, padding';
-    requestAnimationFrame(() => {
-        msgEl.classList.add('job-msg-removing');
-        msgEl.style.maxHeight = '0px';
-    });
-    const cleanup = () => {
-        msgEl.removeEventListener('transitionend', cleanup);
-        msgEl.remove();
-    };
-    msgEl.addEventListener('transitionend', cleanup);
-    setTimeout(cleanup, 240);
-}
-
-function _renderJobMsgDeleteDefault(actions, jobId, msgId) {
-    if (!actions) return;
-    actions.classList.remove('confirming');
-    actions.innerHTML = `<button class="job-msg-del-btn" onclick="startDeleteJobMessage(${jobId}, ${msgId})">DEL</button>`;
-}
-
-function startDeleteJobMessage(jobId, msgId, event) {
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
-    const selector = `.job-msg[data-msg-id="${msgId}"]`;
-    const msgEl = document.querySelector(selector);
-    const actions = msgEl?.querySelector('.job-msg-actions');
-    if (!actions) return;
-
-    document.querySelectorAll('.job-msg-actions.confirming').forEach((el) => {
-        const parent = el.closest('.job-msg');
-        const priorId = Number(parent?.dataset.msgId || NaN);
-        if (Number.isFinite(priorId) && priorId !== Number(msgId)) {
-            _clearJobMsgDeleteTimer(jobId, priorId);
-            _renderJobMsgDeleteDefault(el, jobId, priorId);
-        }
-    });
-
-    actions.classList.add('confirming');
-    actions.innerHTML = `
-        <span class="job-msg-delete-label">Delete?</span>
-        <button class="job-msg-confirm-yes" onclick="confirmDeleteJobMessage(${jobId}, ${msgId})">Yes</button>
-        <button class="job-msg-confirm-no" onclick="cancelDeleteJobMessage(${jobId}, ${msgId})">No</button>
-    `;
-    _clearJobMsgDeleteTimer(jobId, msgId);
-    const key = `${jobId}:${msgId}`;
-    _jobMsgDeleteTimers.set(key, setTimeout(() => {
-        cancelDeleteJobMessage(jobId, msgId);
-    }, 4000));
-}
-
-async function confirmDeleteJobMessage(jobId, msgId, event) {
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
-    _clearJobMsgDeleteTimer(jobId, msgId);
-    try {
-        const resp = await fetch(`/api/jobs/${jobId}/messages/${msgId}`, {
-            method: 'DELETE',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
-        if (!resp.ok) {
-            cancelDeleteJobMessage(jobId, msgId);
-            return;
-        }
-        const msgEl = document.querySelector(`.job-msg[data-msg-id="${msgId}"]`);
-        _animateRemoveJobMessage(msgEl);
-    } catch (err) {
-        console.error('Failed to delete job message:', err);
-        cancelDeleteJobMessage(jobId, msgId);
-    }
-}
-
-function cancelDeleteJobMessage(jobId, msgId, event) {
-    event?.preventDefault?.();
-    event?.stopPropagation?.();
-    _clearJobMsgDeleteTimer(jobId, msgId);
-    const msgEl = document.querySelector(`.job-msg[data-msg-id="${msgId}"]`);
-    const actions = msgEl?.querySelector('.job-msg-actions');
-    _renderJobMsgDeleteDefault(actions, jobId, msgId);
-}
-
-// ---------------------------------------------------------------------------
-// Append job message to conversation
-// ---------------------------------------------------------------------------
-
-function renderJobMessageText(msg, assignment) {
-    let recipient = msg.recipient || msg.assignee;
-    if (!recipient && msg.recipient_identity) {
-        if (assignment?.assignee_identity_id === msg.recipient_identity) {
-            recipient = assignment.assignee_name;
-        } else {
-            recipient = Object.keys(window.agentConfig || {}).find(name =>
-                window.agentConfig[name].identity_id === msg.recipient_identity);
-        }
-    }
-
-    const text = msg.text || '';
-    const html = text ? window.renderMarkdown(text) : '';
-    if (!recipient || !/^\w[\w-]*$/.test(recipient)) return html;
-    const leadingMention = text.trimStart().match(/^@(\w[\w-]*)/)?.[1];
-    if (leadingMention?.toLowerCase() === recipient.toLowerCase()) return html;
-
-    // Render the prefix separately so it cannot change a list, code block or heading.
-    const prefix = window.renderMarkdown('@' + recipient);
-    if (!html) return prefix;
-    if (/^\s*<p>/.test(html)) return html.replace(/^(\s*<p>)/, '$1' + prefix + ' ');
-    return prefix + ' ' + html;
-}
-
-function appendJobMessage(msg, container = document.getElementById('jobs-conv-message-content')) {
-    if (!container || msg?.deleted) return;
-
-    const div = document.createElement('div');
-    div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : '');
-    div.dataset.msgId = String(msg.id ?? '');
-    const senderColor = window.getColor(msg);
-    const msgId = Number(msg.id);
-    const canDelete = Number.isFinite(msgId);
-    const job = jobsData.find(item => item.id === (msg.job_id ?? activeJobId));
-    const textHtml = renderJobMessageText(msg, job?.assignment);
-    const deleteActionHtml = canDelete
-        ? `<div class="job-msg-actions"><button class="job-msg-del-btn" onclick="startDeleteJobMessage(${activeJobId}, ${msgId})">DEL</button></div>`
-        : '';
-
-    if (msg.type === 'suggestion') {
-        const resolved = msg.resolved;
-        div.innerHTML = `
-            <div class="job-msg-header">
-                <span class="suggestion-pill">Suggestion</span>
-                <span class="job-msg-sender" style="color: ${senderColor}">${window.escapeHtml(msg.sender)}</span>
-                <span class="job-msg-time">${msg.time || ''}</span>
-                ${deleteActionHtml}
-            </div>
-            <div class="job-msg-text">${textHtml}</div>
-            <div class="suggestion-actions">${resolved
-                ? `<span class="suggestion-resolved">${window.escapeHtml(resolved)}</span>`
-                : `<button class="suggestion-accept" onclick="acceptSuggestion(${activeJobId}, ${msg.id})">Accept</button><button class="suggestion-dismiss" onclick="dismissSuggestion(${activeJobId}, ${msg.id})">Dismiss</button>`
-            }</div>
-        `;
-    } else {
-        let attHtml = '';
-        if (msg.attachments && msg.attachments.length > 0) {
-            attHtml = '<div class="job-msg-attachments">';
-            for (const att of msg.attachments) {
-                attHtml += attachmentMarkup(att);
-            }
-            attHtml += '</div>';
-        }
-        div.innerHTML = `
-            <div class="job-msg-header">
-                <span class="job-msg-sender" style="color: ${senderColor}">${window.escapeHtml(msg.sender)}</span>
-                <span class="job-msg-time">${msg.time || ''}</span>
-                ${deleteActionHtml}
-            </div>
-            ${textHtml ? `<div class="job-msg-text">${textHtml}</div>` : ''}
-            ${attHtml}
-        `;
-    }
-    window.MentionAlerts?.decorate(div, msg);
-    container.appendChild(div);
-}
-
-// ---------------------------------------------------------------------------
-// Job attachments
-// ---------------------------------------------------------------------------
-
-async function sendJobMessage() {
-    const jobId = activeJobId;
-    if (!jobId) return;
-    const input = document.getElementById('jobs-conv-input-text');
-    const draft = input.value;
-    const text = draft.trim();
-    const attachments = jobAttachmentDrafts.get(jobId) ?? [];
-    if (jobUploads > 0 || (!text && attachments.length === 0)) return;
-    closeJobMentionMenu();
-    const explicitTargets = _extractJobMentionTargets(text);
-    const hasBroadcastMention = /@(?:all|both)\b/i.test(text);
-    let outboundText = text;
-    if (explicitTargets.length > 0) {
-        jobReplyTargets[activeJobId] = explicitTargets[0];
-    } else if (!hasBroadcastMention) {
-        const target = _normalizeJobRecipient(jobReplyTargets[activeJobId]);
-        if (target) {
-            outboundText = text ? `@${target} ${text}` : `@${target}`;
-        }
-    }
-
-    try {
-        const resp = await fetch(`/api/jobs/${jobId}/messages`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                text: outboundText,
-                sender: window.username,
-                attachments,
-            }),
-        });
-        await window.requireOk(resp);
-        if (resp.ok) {
-            const currentDraft = activeJobId === jobId ? input.value : jobDrafts.get(jobId);
-            if (currentDraft === draft) {
-                jobDrafts.delete(jobId);
-                jobDraftMentions.delete(jobId);
-                if (activeJobId === jobId) setJobInput(input, '');
-            }
-            const remaining = jobAttachmentDrafts.get(jobId)?.filter(att => !attachments.includes(att));
-            if (remaining?.length) jobAttachmentDrafts.set(jobId, remaining);
-            else jobAttachmentDrafts.delete(jobId);
-            if (activeJobId === jobId) {
-                renderJobAttachments();
-                updateJobReplyTargetUI();
-            }
-        }
-    } catch (e) {
-        window.showActionError('Could not send job message. Your text and attachments are still available.', e);
-    }
-}
-
-async function uploadJobImage(file, jobId = activeJobId) {
-    if (!activeJobId) return;
-    if (jobId !== activeJobId) return `${file.name}: job changed. Please attach the file again.`;
-    const status = document.getElementById('job-attachment-status');
-    jobUploads++;
-    document.getElementById('job-send').disabled = true;
-    status.textContent = `Uploading ${file.name}…`;
-    try {
-        const data = await uploadAttachment(file);
-        if (jobId !== activeJobId) throw new Error('Job changed. Please attach the file again.');
-        const attachments = jobAttachmentDrafts.get(jobId) ?? [];
-        jobAttachmentDrafts.set(jobId, [...attachments, data]);
-        renderJobAttachments();
-        status.textContent = '';
-    } catch (error) {
-        status.textContent = `${file.name}: ${error.message}`;
-        return status.textContent;
-    } finally {
-        jobUploads--;
-        document.getElementById('job-send').disabled = jobUploads > 0;
-    }
-}
-
-function renderJobAttachments() {
-    const container = document.getElementById('job-attachments');
-    if (!container) return;
-    container.innerHTML = '';
-    (jobAttachmentDrafts.get(activeJobId) ?? []).forEach((att, i) => {
-        container.appendChild(createAttachmentPreview(att, () => removeJobAttachment(i)));
-    });
-}
-
-function removeJobAttachment(index) {
-    const attachments = jobAttachmentDrafts.get(activeJobId)?.filter((_, i) => i !== index);
-    if (attachments?.length) jobAttachmentDrafts.set(activeJobId, attachments);
-    else jobAttachmentDrafts.delete(activeJobId);
-    renderJobAttachments();
-}
-
-// ---------------------------------------------------------------------------
-// Job title editing and status toggles
-// ---------------------------------------------------------------------------
-
-function startEditJobTitle(job, titleEl) {
-    if (titleEl.querySelector('input')) return; // already editing
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.className = 'job-title-input';
-    input.value = job.title;
-    input.maxLength = 120;
-    titleEl.textContent = '';
-    titleEl.appendChild(input);
-    input.focus();
-    input.select();
-
-    const commit = async () => {
-        if (activeJobId !== job.id) return;
-        const newTitle = input.value.trim();
-        if (newTitle && newTitle !== job.title) {
-            try {
-                await fetch(`/api/jobs/${job.id}`, {
-                    method: 'PATCH',
-                    headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-                    body: JSON.stringify({ title: newTitle }),
-                });
-                job.title = newTitle;
-            } catch (e) { console.error('Failed to update title:', e); }
-        }
-        titleEl.textContent = job.title;
-        titleEl.onclick = () => startEditJobTitle(job, titleEl);
-    };
-
-    input.addEventListener('keydown', (e) => {
-        if (e.isComposing) return;
-        if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
-        if (e.key === 'Escape') {
-            e.preventDefault();
-            input.value = job.title;
-            titleEl.focus();
-        }
-    });
-    input.addEventListener('blur', commit, { once: true });
-}
-
-async function toggleJobStatus(status) {
-    if (!activeJobId) return;
-    const job = jobsData.find(a => a.id === activeJobId);
-    if (!job) return;
-
-    try {
-        await fetch(`/api/jobs/${activeJobId}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({ status }),
-        });
-        // Update local data
-        job.status = status;
-        if (status === 'archived') {
-            jobsBack();
-        } else {
-            updateJobToggles(status);
-            updateJobReopenAction(job);
-        }
-        renderJobsList();
-    } catch (e) {
-        console.error('Failed to update job status:', e);
-    }
-}
-
-function updateJobToggles(activeStatus) {
-    const toggles = document.querySelectorAll('#jobs-status-toggles .job-toggle');
-    toggles.forEach(t => {
-        t.classList.toggle('active', t.dataset.status === activeStatus);
-    });
-}
-
-function updateJobReopenAction(job) {
-    const eligible = job.lifecycle?.core_id === 'core.closed' && job.lifecycle.close_outcome === 'completed';
-    const lastRequest = job.reopen_requests?.at(-1);
-    const pending = eligible && lastRequest?.status === 'pending' && lastRequest.job_version === job.lifecycle.version;
-    const button = document.getElementById('job-reopen-button');
-    button.hidden = !eligible || pending;
-    document.getElementById('job-reopen-pending').hidden = !pending;
-    if (button.hidden) document.getElementById('job-reopen-form').hidden = true;
-}
-
-function setupJobReopen() {
-    const button = document.getElementById('job-reopen-button');
-    const form = document.getElementById('job-reopen-form');
-    const reason = form.querySelector('textarea');
-    const submit = form.querySelector('[type="submit"]');
-    const feedback = form.querySelector('[role="status"]');
-    button.addEventListener('click', () => {
-        form.reset();
-        feedback.textContent = '';
-        form.hidden = false;
-        reason.focus();
-    });
-    form.querySelector('[type="button"]').addEventListener('click', () => {
-        form.hidden = true;
-        button.focus();
-    });
-    form.addEventListener('submit', async event => {
-        event.preventDefault();
-        const job = jobsData.find(row => row.id === activeJobId);
-        if (!job || submit.disabled || !reason.value.trim()) return;
-        submit.disabled = true;
-        feedback.textContent = 'Sending reopen request…';
-        try {
-            const result = await postJobAction(`/api/jobs/${job.id}/reopen-requests`, {
-                job_uid: job.uid, expected_version: job.lifecycle.version, reason: reason.value.trim(),
-            });
-            const current = jobsData.find(row => row.id === job.id);
-            if (current?.lifecycle?.version === result.job.lifecycle.version && !current.reopen_requests?.some(row => row.id === result.request.id)) {
-                current.reopen_requests = result.job.reopen_requests;
-                if (activeJobId === job.id) updateJobReopenAction(current);
-            }
-            if (activeJobId === job.id) {
-                form.hidden = true;
-                document.getElementById('jobs-conv-title').focus();
-            }
-            window.showToast?.('Reopen request posted in the Job’s channel.');
-        } catch (error) {
-            if (activeJobId === job.id) feedback.textContent = error.message;
-        } finally {
-            submit.disabled = false;
-        }
-    });
-}
-
-// ---------------------------------------------------------------------------
 // Create job
 // ---------------------------------------------------------------------------
 
@@ -1241,42 +456,6 @@ async function submitCreateJob(btn) {
 }
 
 // ---------------------------------------------------------------------------
-// Navigation
-// ---------------------------------------------------------------------------
-
-function jobsBack() {
-    const jobId = activeJobId;
-    showJobsListView(() => withJobsBoard(board => {
-        board.render();
-        board.focusJob(jobId);
-    }));
-}
-
-function handleJobEscape() {
-    const view = document.getElementById('jobs-conversation-view');
-    if (activeJobId === null || view.closest('.hidden')) return false;
-    if (jobMentionVisible) {
-        const focusId = jobRecipientOffset === null ? 'jobs-conv-input-text' : 'job-reply-target-btn';
-        closeJobMentionMenu();
-        document.getElementById(focusId).focus();
-        return true;
-    }
-    const reopen = document.getElementById('job-reopen-form');
-    if (!reopen.hidden) {
-        reopen.querySelector('button[type="button"]').click();
-        return true;
-    }
-    const confirming = view.querySelector('.job-msg-actions.confirming');
-    if (confirming) {
-        cancelDeleteJobMessage(activeJobId, Number(confirming.closest('.job-msg').dataset.msgId));
-        confirming.querySelector('button')?.focus();
-        return true;
-    }
-    jobsBack();
-    return true;
-}
-
-// ---------------------------------------------------------------------------
 // Job WS event handler
 // ---------------------------------------------------------------------------
 
@@ -1290,11 +469,7 @@ function handleJobEvent(action, data) {
     } else if (action === 'update') {
         const idx = jobsData.findIndex(a => a.id === data.id);
         if (idx >= 0) jobsData[idx] = data;
-        if (activeJobId === data.id) {
-            updateJobToggles(data.status);
-            updateJobReopenAction(data);
-            updateJobWatchdogHeader(data);
-        }
+        jobDetail?.updateJobRecord(data);
         if (!Object.prototype.hasOwnProperty.call(jobUnread, data.id)) {
             jobUnread[data.id] = 0;
         }
@@ -1306,30 +481,10 @@ function handleJobEvent(action, data) {
             if (!job.messages) job.messages = [];
             job.messages.push(data.message);
         }
-        if (pendingJobMessages?.jobId === data.job_id) {
-            pendingJobMessages.updates.set(String(data.message.id), data.message);
-        }
-        const panel = document.getElementById('jobs-panel');
-        const convView = document.getElementById('jobs-conversation-view');
-        const isViewingThis = Boolean(
-            panel &&
-            !panel.classList.contains('hidden') &&
-            convView &&
-            !convView.classList.contains('hidden') &&
-            activeJobId === data.job_id &&
-            visibleJobScroll
-        );
         const sender = (data.message && data.message.sender) ? String(data.message.sender) : '';
         const isSelfMessage = sender.toLowerCase() === window.username.toLowerCase();
         const msgType = data.message.type || 'chat';
-        if (!isSelfMessage) {
-            const normalized = _normalizeJobRecipient(sender);
-            const hasStoredTarget = Object.prototype.hasOwnProperty.call(jobReplyTargets, data.job_id);
-            if (normalized && hasStoredTarget && jobReplyTargets[data.job_id] !== null) {
-                jobReplyTargets[data.job_id] = normalized;
-                if (isViewingThis) updateJobReplyTargetUI();
-            }
-        }
+        const isViewingThis = jobDetail?.receiveJobMessage(data, sender, isSelfMessage);
 
         // Play notification sound for new job messages from others (matching channel behavior)
         if (window.soundEnabled && !document.hasFocus() && msgType === 'chat' && !isSelfMessage && sender && window.mentionsUser && window.mentionsUser(data.message.text)) {
@@ -1338,11 +493,7 @@ function handleJobEvent(action, data) {
 
         // If we're viewing this job, append the message. Otherwise count unread.
         if (isViewingThis) {
-            const viewport = document.getElementById('jobs-conv-messages');
-            readJobScrollInput(viewport);
-            document.querySelector('#jobs-conv-message-content :is(.job-thread-empty, .job-thread-error)')?.remove();
-            appendJobMessage(data.message);
-            applyJobScroll(viewport, visibleJobScroll);
+            jobDetail.appendLiveMessage(data.message);
             markJobRead(data.job_id);
         } else if (!isSelfMessage) {
             jobUnread[data.job_id] = (jobUnread[data.job_id] || 0) + 1;
@@ -1353,9 +504,7 @@ function handleJobEvent(action, data) {
         }
     } else if (action === 'message_delete') {
         // data = { job_id, message_id }
-        if (pendingJobMessages?.jobId === data.job_id) {
-            pendingJobMessages.updates.set(String(data.message_id), null);
-        }
+        jobDetail?.queueThreadUpdate(data.job_id, data.message_id, null);
         const job = jobsData.find(a => a.id === data.job_id);
         if (job && Array.isArray(job.messages)) {
             const hit = job.messages.find(m => Number(m.id) === Number(data.message_id));
@@ -1365,20 +514,7 @@ function handleJobEvent(action, data) {
                 hit.attachments = [];
             }
         }
-        const panel = document.getElementById('jobs-panel');
-        const convView = document.getElementById('jobs-conversation-view');
-        const isViewingThis = Boolean(
-            panel &&
-            !panel.classList.contains('hidden') &&
-            convView &&
-            !convView.classList.contains('hidden') &&
-            activeJobId === data.job_id
-        );
-        if (isViewingThis) {
-            const msgEl = document.getElementById('jobs-conv-messages').querySelector(`.job-msg[data-msg-id="${data.message_id}"]`);
-            _animateRemoveJobMessage(msgEl);
-            markJobRead(data.job_id);
-        }
+        jobDetail?.removeLiveMessage(data.job_id, data.message_id);
     } else if (action === 'delete') {
         jobsData = jobsData.filter(a => a.id !== data.id);
         delete jobUnread[data.id];
@@ -1394,16 +530,12 @@ function handleJobEvent(action, data) {
                 }
             }
         });
-        forgetDeletedJobScroll(data.id);
-        jobDrafts.delete(data.id);
-        jobDraftMentions.delete(data.id);
-        jobAttachmentDrafts.delete(data.id);
+        jobDetail?.forgetDeletedJob(data.id);
     }
     updateJobsBadge();
     // Re-render list if visible
     const panel = document.getElementById('jobs-panel');
     if (panel && !panel.classList.contains('hidden') && !activeJobId) {
-        if (_jobViewSwitching) return;
         if (action === 'delete' && archiveDeleteBatchIds && archiveDeleteBatchIds.has(Number(data.id))) {
             return;
         }
@@ -1789,37 +921,6 @@ async function openJobFromBreadcrumb(jobId) {
 }
 
 // ---------------------------------------------------------------------------
-// Suggestion accept/dismiss in jobs
-// ---------------------------------------------------------------------------
-
-async function acceptSuggestion(jobId, msgIndex) {
-    try {
-        await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({ resolution: 'accepted' }),
-        });
-        // Reload conversation to reflect change
-        if (activeJobId === jobId && visibleJobScroll) await loadJobMessages(jobId);
-    } catch (e) {
-        console.error('Failed to accept suggestion:', e);
-    }
-}
-
-async function dismissSuggestion(jobId, msgIndex) {
-    try {
-        await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({ resolution: 'dismissed' }),
-        });
-        if (activeJobId === jobId && visibleJobScroll) await loadJobMessages(jobId);
-    } catch (e) {
-        console.error('Failed to dismiss suggestion:', e);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Permanent delete for archived jobs
 // ---------------------------------------------------------------------------
 
@@ -1837,17 +938,12 @@ async function confirmDeleteJobPermanent() {
             headers: { 'X-Session-Token': window.SESSION_TOKEN },
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        forgetDeletedJobScroll(jobId);
+        jobDetail?.forgetJobScroll(jobId);
         jobsData = jobsData.filter(a => a.id !== jobId);
         renderJobsList();
     } catch (e) {
         console.error('Failed to delete job:', e);
     }
-}
-
-function forgetDeletedJobScroll(jobId) {
-    if (activeJobId === jobId) showJobsListView();
-    jobScrollPositions.delete(jobId);
 }
 
 // ---------------------------------------------------------------------------
@@ -1885,7 +981,7 @@ async function deleteArchiveIds(ids, trashZone) {
         const deletedSet = new Set(deletedIds);
         jobsData = jobsData.filter(a => !deletedSet.has(Number(a.id)));
         for (const id of deletedIds) {
-            forgetDeletedJobScroll(id);
+            jobDetail?.forgetJobScroll(id);
             delete jobUnread[id];
         }
         renderJobsList();
@@ -1933,220 +1029,13 @@ function markJobRead(jobId) {
 }
 
 // ---------------------------------------------------------------------------
-// Job @mention autocomplete
-// ---------------------------------------------------------------------------
-
-function setupJobMentions() {
-    const input = document.getElementById('jobs-conv-input-text');
-    const menu = document.getElementById('job-mention-menu');
-    const button = document.getElementById('job-reply-target-btn');
-    if (!input || !menu || !button) return;
-
-    input.addEventListener('input', updateJobMentionMenu);
-    button.addEventListener('click', (e) => {
-        if (jobRecipientOffset !== null) {
-            closeJobMentionMenu();
-            button.focus();
-            return;
-        }
-        const offset = e.detail ? e.clientX - button.getBoundingClientRect().left : 0;
-        openJobRecipientMenu(offset);
-    });
-    button.addEventListener('keydown', (e) => {
-        if (e.key !== 'ArrowDown') return;
-        e.preventDefault();
-        openJobRecipientMenu(0);
-    });
-    const handlePickerKeys = (e) => {
-        if (!jobMentionVisible || e.isComposing) return;
-        const items = menu.children;
-        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-            e.preventDefault();
-            const step = e.key === 'ArrowUp' ? -1 : 1;
-            highlightJobMention(menu, (jobMentionIndex + step + items.length) % items.length);
-            items[jobMentionIndex]?.scrollIntoView({ block: 'nearest' });
-        } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-            e.preventDefault();
-            if (items[jobMentionIndex]) chooseJobMention(items[jobMentionIndex].dataset.name);
-        }
-    };
-    input.addEventListener('keydown', handlePickerKeys);
-    menu.addEventListener('keydown', handlePickerKeys);
-    document.addEventListener('pointerdown', (e) => {
-        if (!jobMentionVisible || menu.contains(e.target) || button.contains(e.target)) return;
-        if (jobRecipientOffset === null && input.contains(e.target)) return;
-        closeJobMentionMenu();
-    });
-    window.addEventListener('resize', positionJobRecipientMenu);
-}
-
-function closeJobMentionMenu() {
-    const menu = document.getElementById('job-mention-menu');
-    menu.classList.add('hidden');
-    menu.removeAttribute('aria-activedescendant');
-    document.getElementById('jobs-conv-input-text').removeAttribute('aria-activedescendant');
-    document.getElementById('job-reply-target-btn').setAttribute('aria-expanded', 'false');
-    jobMentionVisible = false;
-    jobRecipientOffset = null;
-}
-
-function positionJobRecipientMenu() {
-    if (jobRecipientOffset === null) return;
-    const menu = document.getElementById('job-mention-menu');
-    const composer = menu.parentElement.getBoundingClientRect();
-    const panel = document.getElementById('jobs-panel').getBoundingClientRect();
-    const button = document.getElementById('job-reply-target-btn').getBoundingClientRect();
-    const gap = 4;
-    const inset = 8;
-    const width = Math.min(224, composer.width - 2 * inset);
-    const anchor = button.left - composer.left + jobRecipientOffset;
-    menu.style.width = `${width}px`;
-    menu.style.left = `${Math.max(inset, Math.min(anchor, composer.width - width - inset))}px`;
-    menu.style.bottom = `${composer.bottom - button.top + gap}px`;
-    menu.style.maxHeight = `${Math.max(0, Math.min(200, button.top - panel.top - gap - inset))}px`;
-}
-
-function highlightJobMention(menu, index) {
-    jobMentionIndex = index;
-    Array.from(menu.children).forEach((row, i) => {
-        row.classList.toggle('active', i === index);
-    });
-    const control = jobRecipientOffset === null ? document.getElementById('jobs-conv-input-text') : menu;
-    control.setAttribute('aria-activedescendant', menu.children[index].id);
-}
-
-function openJobRecipientMenu(offset) {
-    const options = getJobRecipientOptions();
-    if (!activeJobId || options.length === 0) return;
-    const selected = _normalizeJobRecipient(jobReplyTargets[activeJobId], options);
-    options.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true })
-        || a.name.localeCompare(b.name));
-    closeJobMentionMenu();
-    jobRecipientOffset = offset;
-    showJobMentionMenu(options, 0, selected);
-    positionJobRecipientMenu();
-    document.getElementById('job-reply-target-btn').setAttribute('aria-expanded', 'true');
-    document.getElementById('job-mention-menu').focus({ preventScroll: true });
-}
-
-function updateJobMentionMenu() {
-    const input = document.getElementById('jobs-conv-input-text');
-    const text = input.value;
-    const cursor = input.selectionStart;
-
-    let atPos = -1;
-    for (let i = cursor - 1; i >= 0; i--) {
-        if (text[i] === '@') { atPos = i; break; }
-        if (!/[\w\-\s]/.test(text[i])) break;
-        if (cursor - i > 30) break;
-    }
-
-    if (atPos < 0 || (atPos > 0 && /\w/.test(text[atPos - 1]))) {
-        closeJobMentionMenu();
-        return;
-    }
-
-    const query = text.slice(atPos + 1, cursor).toLowerCase();
-    jobMentionStart = atPos;
-
-    const candidates = window.getMentionCandidates();
-    const matches = candidates.filter(c =>
-        c.name.toLowerCase().includes(query) || c.label.toLowerCase().includes(query)
-    );
-
-    if (matches.length === 0) {
-        closeJobMentionMenu();
-        return;
-    }
-
-    const index = jobRecipientOffset === null ? Math.min(jobMentionIndex, matches.length - 1) : 0;
-    if (jobRecipientOffset !== null) closeJobMentionMenu();
-    showJobMentionMenu(matches, index);
-}
-
-function showJobMentionMenu(matches, index, selectedRecipient) {
-    const menu = document.getElementById('job-mention-menu');
-    const isRecipient = jobRecipientOffset !== null;
-    menu.classList.toggle('job-recipient-menu', isRecipient);
-    menu.setAttribute('aria-label', isRecipient ? 'Reply target' : 'Agents');
-    if (!isRecipient) {
-        for (const property of ['width', 'left', 'bottom', 'max-height']) menu.style.removeProperty(property);
-    }
-    menu.replaceChildren();
-    matches.forEach((item, i) => {
-        const row = document.createElement('div');
-        row.id = `job-mention-option-${i}`;
-        row.className = 'mention-item';
-        row.setAttribute('role', 'option');
-        const selected = item.name === selectedRecipient;
-        row.setAttribute('aria-selected', String(selected));
-        row.dataset.name = item.name;
-        const dot = document.createElement('span');
-        dot.className = 'mention-dot';
-        dot.style.background = item.color || 'var(--accent)';
-        const label = document.createElement('span');
-        label.className = 'mention-name';
-        label.textContent = item.label;
-        row.append(dot, label);
-        if (selected) {
-            const check = document.createElement('span');
-            check.className = 'job-recipient-check';
-            check.setAttribute('aria-hidden', 'true');
-            check.textContent = '✓';
-            row.appendChild(check);
-        }
-        row.addEventListener('mousedown', (e) => e.preventDefault());
-        row.addEventListener('click', () => chooseJobMention(item.name));
-        row.addEventListener('mouseenter', () => highlightJobMention(menu, i));
-        menu.appendChild(row);
-    });
-
-    highlightJobMention(menu, index);
-    menu.classList.remove('hidden');
-    jobMentionVisible = true;
-}
-
-function chooseJobMention(name) {
-    if (jobRecipientOffset === null) {
-        selectJobMention(name);
-        return;
-    }
-    const recipient = _normalizeJobRecipient(name);
-    if (activeJobId && recipient) {
-        jobReplyTargets[activeJobId] = recipient;
-        updateJobReplyTargetUI();
-    }
-    closeJobMentionMenu();
-    document.getElementById('jobs-conv-input-text').focus();
-}
-
-function selectJobMention(name) {
-    const input = document.getElementById('jobs-conv-input-text');
-    window._lastMentionedAgent = name; // track for future job creation
-    const text = input.value;
-    const cursor = input.selectionStart;
-    const before = text.slice(0, jobMentionStart);
-    const after = text.slice(cursor);
-    const mention = `@${name} `;
-    input.value = before + mention + after;
-    trackJobDraftMention(text, input.value);
-    const newPos = jobMentionStart + mention.length;
-    input.setSelectionRange(newPos, newPos);
-    input.focus();
-    closeJobMentionMenu();
-}
-
-// ---------------------------------------------------------------------------
 // Hub subscriptions -- handle job WebSocket events
 // ---------------------------------------------------------------------------
 
 Hub.on('jobs', function (event) {
     jobsData = event.data || [];
     const extantIds = new Set(jobsData.map(job => job.id));
-    if (activeJobId !== null && !extantIds.has(activeJobId)) forgetDeletedJobScroll(activeJobId);
-    for (const id of jobScrollPositions.keys()) {
-        if (!extantIds.has(id)) jobScrollPositions.delete(id);
-    }
+    jobDetail?.reconcileJobs(extantIds);
     syncJobUnreadCache();
     updateJobsBadge();
     renderJobsList();
@@ -2170,10 +1059,7 @@ Hub.on('job', function (event) {
 // ---------------------------------------------------------------------------
 
 function _jobsInit() {
-    setupJobsInput();
-    setupJobMentions();
-    setupJobReopen();
-    setupJobScroll();
+    withJobDetail(detail => detail.init());
     bindWatchdogSnooze(document.getElementById('job-watchdog-snooze'),
         document.getElementById('job-watchdog-controls'),
         () => jobsData.find(job => job.id === activeJobId));
@@ -2185,28 +1071,29 @@ function _jobsInit() {
 
 window.toggleJobsPanel = toggleJobsPanel;
 window.showCreateJob = showCreateJob;
-window.jobsBack = jobsBack;
-window.toggleJobStatus = toggleJobStatus;
+window.jobsBack = (...args) => withJobDetail(detail => detail.jobsBack(...args));
+window.toggleJobStatus = (...args) => withJobDetail(detail => detail.toggleJobStatus(...args));
 window.openJobConversation = openJobConversation;
+window.appendJobMessage = (...args) => withJobDetail(detail => detail.appendJobMessage(...args));
 window.openJobFromBreadcrumb = openJobFromBreadcrumb;
 window.appendJobWatchdogAlert = appendJobWatchdogAlert;
-window.sendJobMessage = sendJobMessage;
-window.cycleJobReplyTarget = cycleJobReplyTarget;
-window.startDeleteJobMessage = startDeleteJobMessage;
-window.confirmDeleteJobMessage = confirmDeleteJobMessage;
-window.cancelDeleteJobMessage = cancelDeleteJobMessage;
+window.sendJobMessage = (...args) => withJobDetail(detail => detail.sendJobMessage(...args));
+window.cycleJobReplyTarget = (...args) => withJobDetail(detail => detail.cycleJobReplyTarget(...args));
+window.startDeleteJobMessage = (...args) => withJobDetail(detail => detail.startDeleteJobMessage(...args));
+window.confirmDeleteJobMessage = (...args) => withJobDetail(detail => detail.confirmDeleteJobMessage(...args));
+window.cancelDeleteJobMessage = (...args) => withJobDetail(detail => detail.cancelDeleteJobMessage(...args));
 window.startJobFromMessage = startJobFromMessage;
 window.acceptProposal = acceptProposal;
 window.dismissProposal = dismissProposal;
 window.requestChangesProposal = requestChangesProposal;
-window.acceptSuggestion = acceptSuggestion;
-window.dismissSuggestion = dismissSuggestion;
+window.acceptSuggestion = (...args) => withJobDetail(detail => detail.acceptSuggestion(...args));
+window.dismissSuggestion = (...args) => withJobDetail(detail => detail.dismissSuggestion(...args));
 window.deleteJobPermanent = deleteJobPermanent;
 window.showDeleteJobModal = showDeleteJobModal;
 window.closeDeleteJobModal = closeDeleteJobModal;
 window.submitCreateJob = submitCreateJob;
-window.uploadJobImage = uploadJobImage;
-window.removeJobAttachment = removeJobAttachment;
+window.uploadJobImage = (...args) => withJobDetail(detail => detail.uploadJobImage(...args));
+window.removeJobAttachment = (...args) => withJobDetail(detail => detail.removeJobAttachment(...args));
 window.reorderJobWithinGroup = reorderJobWithinGroup;
 window._collapseJobBreadcrumbs = _collapseJobBreadcrumbs;
 window.syncJobUnreadCache = syncJobUnreadCache;
@@ -2215,4 +1102,8 @@ window.renderJobsList = renderJobsList;
 window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
-window.Jobs = { init: _jobsInit, handleEscape: handleJobEscape, saveScroll: saveJobScroll };
+window.Jobs = {
+    init: _jobsInit,
+    handleEscape: () => jobDetail?.handleJobEscape() ?? false,
+    saveScroll: () => jobDetail?.saveJobScroll(),
+};
