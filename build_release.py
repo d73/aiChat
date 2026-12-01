@@ -149,6 +149,7 @@ DISTRIBUTION = (
     "static/mention-alerts.js",
     "static/presence-ui.js",
     "static/rules-panel.js",
+    "static/rules-schedules-pins.css",
     "static/sessions.css",
     "static/sessions.js",
     "static/sessions/active-panel.js",
