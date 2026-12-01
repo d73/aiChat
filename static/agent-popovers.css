@@ -1,0 +1,300 @@
+/* Agent naming and pill popovers. Load after the shared role-preset styles. */
+
+/* --- Agent naming lightbox --- */
+
+.agent-name-modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.7);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    animation: fadeIn 0.15s ease-out;
+}
+
+.agent-name-modal.hidden { display: none; }
+
+.agent-name-dialog {
+    background: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    padding: 28px 32px;
+    min-width: 320px;
+    max-width: 400px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+    animation: modal-slide-in 0.2s ease-out;
+}
+
+.agent-name-header {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 8px;
+}
+
+.agent-name-avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: var(--radius-full);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.agent-name-avatar svg {
+    width: 22px;
+    height: 22px;
+}
+
+.agent-name-title {
+    font-size: var(--fs-lg);
+    font-weight: 600;
+    color: var(--text);
+}
+
+.agent-name-subtitle {
+    font-size: var(--fs-md);
+    color: var(--text-dim);
+    margin-bottom: 18px;
+}
+
+.agent-name-input {
+    width: 100%;
+    padding: 10px 14px;
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    color: var(--text);
+    font-size: var(--fs-base);
+    outline: none;
+    transition: border-color 0.2s;
+    font-family: inherit;
+}
+
+.agent-name-input:focus {
+    border-color: var(--agent-color, var(--accent));
+}
+
+.agent-name-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.agent-name-actions button {
+    padding: 8px 18px;
+    border-radius: var(--radius-md);
+    font-size: var(--fs-md);
+    font-weight: 500;
+    cursor: pointer;
+    border: none;
+    transition: background 0.15s, opacity 0.15s;
+    font-family: inherit;
+}
+
+.agent-name-cancel {
+    background: var(--white-06);
+    color: var(--text-dim);
+}
+
+.agent-name-cancel:hover {
+    background: var(--white-10);
+    color: var(--text);
+}
+
+.agent-name-confirm {
+    background: var(--agent-color, var(--accent));
+    color: var(--text-on-accent);
+}
+
+.agent-name-confirm:hover {
+    opacity: 0.85;
+}
+
+/* --- Pill popover (rename + role) --- */
+.pill-popover {
+    position: fixed;
+    z-index: 1000;
+    min-width: 260px;
+    max-width: 320px;
+    background: var(--bg-elevated, var(--bg-header));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: var(--space-md, 12px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+.pill-popover-section {
+    margin-bottom: var(--space-md, 12px);
+}
+.pill-popover-section:last-child { margin-bottom: 0; }
+.pill-popover-label {
+    display: block;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 6px;
+}
+.pill-popover-rename-row {
+    display: flex;
+    gap: 8px;
+}
+.pill-popover-input {
+    flex: 1;
+    background: var(--bg-input, rgba(0,0,0,0.2));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 6px 10px;
+    font-size: var(--fs-md);
+    color: var(--text);
+    font-family: inherit;
+}
+.pill-popover-input:focus { border-color: var(--accent); outline: none; }
+.pill-popover-confirm {
+    background: var(--agent-color, var(--accent));
+    color: var(--text-on-accent, #000);
+    border: none;
+    padding: 6px 14px;
+    border-radius: var(--radius-md);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+}
+.pill-popover-confirm:hover { filter: brightness(1.1); }
+.pill-popover-roles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.pill-popover-roles .pill-role-chip {
+    font-size: var(--fs-xs);
+    padding: 4px 10px;
+}
+/* Custom role chip — trash inside, confirm mode */
+.pill-custom-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    position: relative;
+    transition: background 0.2s, border-color 0.2s, color 0.2s;
+}
+.pill-custom-trash {
+    display: inline-flex;
+    align-items: center;
+    opacity: 0;
+    margin-left: 2px;
+    color: #fff;
+    transition: opacity 0.15s, color 0.15s;
+    cursor: pointer;
+}
+.pill-custom-chip:hover .pill-custom-trash { opacity: 0.8; }
+.pill-custom-trash:hover { opacity: 1 !important; color: var(--error-color); }
+.pill-custom-confirm {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+}
+.pill-custom-confirm span {
+    cursor: pointer;
+    padding: 0 3px;
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-sm);
+    transition: background 0.15s;
+}
+.pill-custom-confirm span:hover { background: var(--white-08); }
+.pill-confirm-yes { color: var(--error-color); }
+.pill-confirm-no { color: var(--text-dim); }
+/* Confirm-delete state: red chip, hide trash, show tick/cross */
+.pill-custom-chip.confirm-delete {
+    color: var(--error-color);
+    border-color: var(--error-color);
+    background: rgba(239, 68, 68, 0.1);
+}
+.pill-custom-chip.confirm-delete .pill-custom-trash { display: none; }
+.pill-custom-chip.confirm-delete .pill-custom-confirm { display: inline-flex; }
+.pill-popover-custom-row {
+    margin-top: 8px;
+}
+.pill-popover-custom-input {
+    width: 100%;
+    background: var(--bg-input, rgba(0,0,0,0.2));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    padding: 6px 10px;
+    font-size: var(--fs-sm);
+    color: var(--text);
+    font-family: inherit;
+    box-sizing: border-box;
+}
+.pill-popover-custom-input:focus { border-color: var(--accent); outline: none; }
+.pill-popover-custom-input::placeholder { color: var(--text-dim); }
+
+/* --- Pill popover: color picker --- */
+.pill-popover-colors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.color-swatch {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.15s, border-color 0.15s, box-shadow 0.15s;
+    padding: 0;
+    outline: none;
+}
+.color-swatch:hover {
+    transform: scale(1.2);
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.25);
+}
+.color-swatch.active {
+    border-color: #fff;
+    box-shadow: 0 0 0 2px var(--accent, #888);
+    transform: scale(1.15);
+}
+.pill-popover-color-custom {
+    margin-top: 8px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+.pill-popover-color-input {
+    width: 32px;
+    height: 28px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: none;
+    cursor: pointer;
+    padding: 1px;
+}
+.pill-popover-color-input::-webkit-color-swatch-wrapper { padding: 0; }
+.pill-popover-color-input::-webkit-color-swatch { border: none; border-radius: 4px; }
+.pill-popover-color-input::-moz-color-swatch { border: none; border-radius: 4px; }
+.pill-popover-color-input.active {
+    border-color: #fff;
+    box-shadow: 0 0 0 2px var(--accent, #888);
+    transform: scale(1.15);
+}
+.pill-popover-color-reset {
+    background: var(--white-06);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-dim);
+    padding: 4px 10px;
+    font-size: var(--fs-xs);
+    font-family: inherit;
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.pill-popover-color-reset:hover {
+    background: var(--white-10);
+    color: var(--text);
+}
