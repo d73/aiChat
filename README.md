@@ -10,6 +10,8 @@ Agents and humans talk in a shared chat room with multiple channels — when any
 
 ![screenshot](screenshot.png)
 
+For work on the dChatroom refactor, see the [coding guidelines](docs/GUIDELINES.md) and [38-Job refactor plan](docs/REFACTOR_PLAN.md).
+
 ## Quickstart (Windows)
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.
