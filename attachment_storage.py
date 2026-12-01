@@ -1,5 +1,6 @@
 """Upload storage and attachment references shared by chat and Jobs."""
 
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
@@ -32,7 +33,18 @@ def image_upload_limit(config: dict) -> tuple[float, int]:
     return max_mb, int(max_mb * 1024 * 1024)
 
 
-def copy_image_attachment(image_path: str, config: dict) -> tuple[dict, Path]:
+@dataclass(frozen=True)
+class _PreparedImage:
+    source: Path
+    max_bytes: int
+    size_error: str
+
+    def check_size(self, size: int) -> None:
+        if size > self.max_bytes:
+            raise ValueError(self.size_error)
+
+
+def _prepare_image(image_path: str, config: dict) -> _PreparedImage:
     source = Path(image_path)
     if not source.is_file():
         raise ValueError(f"Image not found: {image_path}")
@@ -40,26 +52,32 @@ def copy_image_attachment(image_path: str, config: dict) -> tuple[dict, Path]:
         raise ValueError(f"Unsupported image type: {source.suffix}")
 
     max_mb, max_bytes = image_upload_limit(config)
-    too_large = f"file too large (max {max_mb} MB)"
-    if source.stat().st_size > max_bytes:
-        raise ValueError(too_large)
+    image = _PreparedImage(source, max_bytes, f"file too large (max {max_mb} MB)")
+    image.check_size(source.stat().st_size)
+    return image
 
-    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    destination = upload_dir / f"{uuid4().hex}{source.suffix}"
+
+def _write_image(image: _PreparedImage, destination: Path) -> None:
     created = False
     try:
-        with source.open("rb") as incoming, destination.open("xb") as outgoing:
+        with image.source.open("rb") as incoming, destination.open("xb") as outgoing:
             created = True
-            remaining = max_bytes
-            while chunk := incoming.read(min(COPY_CHUNK_BYTES, remaining + 1)):
-                if len(chunk) > remaining:
-                    raise ValueError(too_large)
+            size = 0
+            while chunk := incoming.read(min(COPY_CHUNK_BYTES, image.max_bytes - size + 1)):
+                size += len(chunk)
+                image.check_size(size)
                 outgoing.write(chunk)
-                remaining -= len(chunk)
     except BaseException:
         if created:
             destination.unlink(missing_ok=True)
         raise
 
-    return {"name": source.name, "url": f"/uploads/{destination.name}"}, destination
+
+def copy_image_attachment(image_path: str, config: dict) -> tuple[dict, Path]:
+    """Validate a local image, store a bounded copy, and return its reference."""
+    image = _prepare_image(image_path, config)
+    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    destination = upload_dir / f"{uuid4().hex}{image.source.suffix}"
+    _write_image(image, destination)
+    return {"name": image.source.name, "url": f"{UPLOAD_URL_PREFIX}{destination.name}"}, destination
