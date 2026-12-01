@@ -18,8 +18,8 @@ class LoopGuardStateTests(unittest.TestCase):
         self.job = GuardScope("job", "same-id")
         self.channel = GuardScope("channel", "same-id")
 
-    def reopen(self):
-        return LoopGuardStore(self.path, clock=lambda: self.now)
+    def reopen(self, *, hop_limit=20):
+        return LoopGuardStore(self.path, hop_limit=hop_limit, clock=lambda: self.now)
 
     def pause(self, scope, prefix="wake"):
         for index in range(20):
@@ -220,7 +220,7 @@ class LoopGuardStateTests(unittest.TestCase):
 
     def test_global_burst_spans_scopes_without_spending_local_hops(self):
         limit = BurstLimit(2, 5)
-        self.guard = LoopGuardStore(self.path, burst_limit=limit, clock=lambda: self.now)
+        self.guard = LoopGuardStore(self.path, hop_limit=20, burst_limit=limit, clock=lambda: self.now)
         self.assertIs(self.guard.record_wake(self.job, "first", 1).result, WakeResult.ALLOW)
         self.assertIs(self.guard.record_wake(self.job, "first", 1).result, WakeResult.DUPLICATE)
         self.assertIs(self.guard.record_wake(self.channel, "second", 2).result, WakeResult.ALLOW)
@@ -237,7 +237,7 @@ class LoopGuardStateTests(unittest.TestCase):
         self.assertEqual(self.guard.snapshot(self.channel).message_ids, (3,))
 
     def test_scope_trip_captures_combined_signals_and_stable_metadata(self):
-        self.guard = LoopGuardStore(self.path, burst_limit=BurstLimit(20, 5), clock=lambda: self.now)
+        self.guard = LoopGuardStore(self.path, hop_limit=20, burst_limit=BurstLimit(20, 5), clock=lambda: self.now)
         trip = self.pause(self.job)
         self.assertEqual(trip.signals, ("hop_limit", "global_burst"))
         self.assertEqual(trip.snapshot, self.reopen().snapshot(self.job))
@@ -322,3 +322,56 @@ class LoopGuardStateTests(unittest.TestCase):
         combined = self.guard.job_history_for_close(self.job, existing=existing)
         self.assertEqual(combined.reviews, (*existing.reviews, local.reviews[0]))
         self.assertTrue(self.guard.close_job(self.job, combined))
+
+    def test_lowering_limit_trips_on_next_new_wake_without_losing_counted_ids(self):
+        for index in range(5):
+            self.assertIs(self.guard.record_wake(self.job, f"wake:{index}", index).result, WakeResult.ALLOW)
+
+        self.guard.set_hop_limit(2)
+        self.assertFalse(self.guard.snapshot(self.job).paused)
+        self.assertIs(self.guard.record_wake(self.job, "wake:0", 0).result, WakeResult.DUPLICATE)
+        decision = self.guard.record_wake(self.job, "next", 5)
+        self.assertIs(decision.result, WakeResult.TRIPPED)
+        self.assertEqual(decision.snapshot.message_ids, tuple(range(5)))
+
+    def test_raising_limit_keeps_paused_scope_and_updates_future_wakes(self):
+        self.guard.set_hop_limit(1)
+        self.guard.record_wake(self.job, "first", 1)
+        trip = self.guard.record_wake(self.job, "next", 2)
+        self.assertIs(trip.result, WakeResult.TRIPPED)
+
+        self.guard.set_hop_limit(3)
+        blocked = self.guard.record_wake(self.job, "next", 2)
+        self.assertIs(blocked.result, WakeResult.PAUSED)
+        self.assertEqual(blocked.snapshot, trip.snapshot)
+
+        self.assertTrue(self.guard.reset_from_human(self.job, "resume", paused_only=True))
+        for index in range(3):
+            self.assertIs(self.guard.record_wake(self.job, f"new:{index}", index).result, WakeResult.ALLOW)
+        self.assertIs(self.guard.record_wake(self.job, "new:trip", 3).result, WakeResult.TRIPPED)
+
+    def test_paused_file_loads_under_reraised_or_lowered_configured_limit(self):
+        self.guard.set_hop_limit(50)
+        for index in range(50):
+            self.assertIs(self.guard.record_wake(self.job, f"wake:{index}", index).result, WakeResult.ALLOW)
+        high_trip = self.guard.record_wake(self.job, "high-trip", 50)
+        self.assertIs(high_trip.result, WakeResult.TRIPPED)
+
+        self.guard.set_hop_limit(1)
+        self.guard.record_wake(self.channel, "first", 1)
+        low_trip = self.guard.record_wake(self.channel, "low-trip", 2)
+        self.assertIs(low_trip.result, WakeResult.TRIPPED)
+
+        for limit in (1, 20, 50):
+            with self.subTest(limit=limit):
+                restarted = self.reopen(hop_limit=limit)
+                self.assertEqual(restarted.snapshot(self.job), high_trip.snapshot)
+                self.assertEqual(restarted.snapshot(self.channel), low_trip.snapshot)
+
+    def test_limit_must_be_a_normalized_settings_integer(self):
+        for limit in (0, 51, True, "20", 2.0):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError):
+                    self.reopen(hop_limit=limit)
+                with self.assertRaises(ValueError):
+                    self.guard.set_hop_limit(limit)

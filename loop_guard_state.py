@@ -19,7 +19,7 @@ import time
 from atomic_io import atomic_write_text
 
 
-_HOP_LIMIT = 20
+_MAX_HOP_LIMIT = 50  # Room Settings caps max_agent_hops at 50.
 _REVIEW_LIMIT = 3
 _RECEIPT_LIMIT = 256
 _SCOPE_LIMIT = 512
@@ -42,6 +42,12 @@ def _receipt(value, *, kind=None):
     if kind is not None:
         data = kind.encode("ascii") + b":" + data
     return sha256(data).hexdigest()
+
+
+def _checked_hop_limit(value):
+    if type(value) is not int or not 1 <= value <= _MAX_HOP_LIMIT:
+        raise ValueError(f"Hop limit must be an integer from 1 to {_MAX_HOP_LIMIT}")
+    return value
 
 
 def _message_id(value):
@@ -148,12 +154,13 @@ class _ScopeState:
 class LoopGuardStore:
     """Single server owner of a bounded atomically replaced JSON state file."""
 
-    def __init__(self, path, *, burst_limit: BurstLimit | None = None, clock=time.monotonic):
+    def __init__(self, path, *, hop_limit: int, burst_limit: BurstLimit | None = None, clock=time.monotonic):
         self._path = Path(path)
         self._clock = clock
         self._lock = Lock()
         self._flush_at = None
         self._quarantine_pending = False
+        self._hop_limit = _checked_hop_limit(hop_limit)
         self._burst_limit = burst_limit
         # The short burst window is process-local. Scope pauses are durable.
         self._burst_wakes: deque[float] = deque()
@@ -177,10 +184,8 @@ class LoopGuardStore:
                 if scope in states:
                     raise ValueError("Duplicate persisted guard scope")
                 ids, paused = row["message_ids"], row["paused"]
-                if not isinstance(ids, list) or len(ids) > _HOP_LIMIT or type(paused) is not bool:
+                if not isinstance(ids, list) or len(ids) > _MAX_HOP_LIMIT or type(paused) is not bool:
                     raise ValueError("Invalid guard counter")
-                if paused and len(ids) != _HOP_LIMIT:
-                    raise ValueError("Invalid paused guard counter")
                 trip_id, signals = row["trip_id"], row["signals"]
                 if paused:
                     _digests([trip_id], 1)
@@ -285,6 +290,12 @@ class LoopGuardStore:
         state = self._states.get(scope)
         return state if state is not None else self._create_locked(scope)
 
+    def set_hop_limit(self, hop_limit: int) -> None:
+        """Apply the saved Settings limit to future wakes, preserving existing pauses."""
+        limit = _checked_hop_limit(hop_limit)
+        with self._lock:
+            self._hop_limit = limit
+
     def snapshot(self, scope: GuardScope) -> GuardSnapshot:
         with self._lock:
             state = self._states.get(scope)
@@ -303,7 +314,7 @@ class LoopGuardStore:
         return len(self._burst_wakes) >= self._burst_limit.count
 
     def record_wake(self, scope: GuardScope, event_id: str, message_id: int) -> WakeDecision:
-        """Spend one hop for a new routed event. The first attempt beyond 20 trips."""
+        """Spend one hop for a new routed event, pausing once the budget is spent."""
         receipt = _receipt(event_id, kind="wake")
         message_id = _message_id(message_id)
         with self._lock:
@@ -316,7 +327,7 @@ class LoopGuardStore:
 
             now = self._clock()
             burst_full = self._burst_full_locked(now)
-            if state is not None and state.snapshot.hop_count == _HOP_LIMIT:
+            if state is not None and state.snapshot.hop_count >= self._hop_limit:
                 # The decision carries the immutable metadata even if a reset races with reporting.
                 signals = (_SCOPE_SIGNAL, _BURST_SIGNAL) if burst_full else (_SCOPE_SIGNAL,)
                 key = json.dumps([scope.kind, scope.id, _receipt(event_id)]).encode()
