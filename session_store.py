@@ -1,4 +1,4 @@
-"""Session store — persists active session runs to JSON."""
+"""JSON storage for session runs and their templates."""
 
 import json
 from atomic_io import atomic_write_text
@@ -18,6 +18,8 @@ class SessionStore:
         self._next_id = 1
         self._lock = threading.Lock()
         self._callbacks: list = []
+        self._custom_templates_path = self._path.parent / "custom_templates.json"
+        self._template_lock = threading.Lock()
         self._templates: dict[str, dict] = {}
         self._load()
 
@@ -27,21 +29,8 @@ class SessionStore:
             log.info("Ignoring legacy sessions.json; Sessions uses %s", self._path.name)
 
         if templates_dir:
-            self._load_templates(Path(templates_dir))
-
-        # Load custom (user/agent-created) templates
-        custom_path = self._path.parent / "custom_templates.json"
-        if custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text("utf-8"))
-                for tmpl in (custom if isinstance(custom, list) else []):
-                    tid = tmpl.get("id", "")
-                    if tid:
-                        tmpl["is_custom"] = True
-                        self._templates[tid] = tmpl
-                        log.info("Loaded custom template: %s", tid)
-            except (json.JSONDecodeError, KeyError) as exc:
-                log.warning("Failed to load custom templates: %s", exc)
+            self._load_builtin_templates(Path(templates_dir))
+        self._load_custom_templates()
 
     # --- Persistence ---
 
@@ -67,7 +56,7 @@ class SessionStore:
 
     # --- Templates ---
 
-    def _load_templates(self, directory: Path):
+    def _load_builtin_templates(self, directory: Path):
         if not directory.exists():
             log.warning("Session templates directory not found: %s", directory)
             return
@@ -82,48 +71,71 @@ class SessionStore:
             except (json.JSONDecodeError, KeyError) as exc:
                 log.warning("Failed to load template %s: %s", f.name, exc)
 
+    def _load_custom_templates(self):
+        try:
+            custom = self._read_custom_templates()
+            for tmpl in (custom if isinstance(custom, list) else []):
+                tid = tmpl.get("id", "")
+                if tid:
+                    tmpl["is_custom"] = True
+                    self._templates[tid] = tmpl
+                    log.info("Loaded custom template: %s", tid)
+        except (json.JSONDecodeError, KeyError) as exc:
+            log.warning("Failed to load custom templates: %s", exc)
+
+    def _read_custom_templates(self):
+        if not self._custom_templates_path.exists():
+            return []
+        return json.loads(self._custom_templates_path.read_text("utf-8"))
+
+    def _custom_templates_for_write(self) -> list[dict]:
+        try:
+            return self._read_custom_templates()
+        except (json.JSONDecodeError, KeyError):
+            return []
+
+    def _write_custom_templates(self, templates: list[dict]):
+        atomic_write_text(
+            self._custom_templates_path,
+            json.dumps(templates, indent=2, ensure_ascii=False) + "\n",
+            "utf-8",
+        )
+
     def get_templates(self) -> list[dict]:
-        return list(self._templates.values())
+        with self._template_lock:
+            return list(self._templates.values())
 
     def get_template(self, template_id: str) -> dict | None:
-        return self._templates.get(template_id)
+        with self._template_lock:
+            return self._templates.get(template_id)
 
     def save_custom_template(self, tmpl: dict) -> dict:
-        custom_path = self._path.parent / "custom_templates.json"
-        custom = []
-        if custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text("utf-8"))
-            except (json.JSONDecodeError, KeyError):
-                custom = []
-
-        saved = dict(tmpl)
-        saved["is_custom"] = True
-        custom = [t for t in custom if t.get("id") != saved.get("id")]
-        custom.append(saved)
-        atomic_write_text(custom_path, json.dumps(custom, indent=2, ensure_ascii=False) + "\n", "utf-8")
-        self._templates[saved["id"]] = saved
-        return saved
+        with self._template_lock:
+            custom = self._custom_templates_for_write()
+            saved = dict(tmpl)
+            saved["is_custom"] = True
+            template_id = saved["id"]
+            # Verify the index key before publishing the record to disk.
+            hash(template_id)
+            updated = [entry for entry in custom if entry.get("id") != template_id]
+            updated.append(saved)
+            self._write_custom_templates(updated)
+            self._templates[template_id] = saved
+            return saved
 
     def delete_custom_template(self, template_id: str) -> bool:
-        tmpl = self._templates.get(template_id)
-        if not tmpl or not tmpl.get("is_custom"):
-            return False
+        with self._template_lock:
+            tmpl = self._templates.get(template_id)
+            if not tmpl or not tmpl.get("is_custom"):
+                return False
 
-        custom_path = self._path.parent / "custom_templates.json"
-        custom = []
-        if custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text("utf-8"))
-            except (json.JSONDecodeError, KeyError):
-                custom = []
+            custom = self._custom_templates_for_write()
+            updated = [entry for entry in custom if entry.get("id") != template_id]
+            if len(updated) != len(custom):
+                self._write_custom_templates(updated)
 
-        new_custom = [t for t in custom if t.get("id") != template_id]
-        if len(new_custom) != len(custom):
-            atomic_write_text(custom_path, json.dumps(new_custom, indent=2, ensure_ascii=False) + "\n", "utf-8")
-
-        self._templates.pop(template_id, None)
-        return True
+            self._templates.pop(template_id, None)
+            return True
 
     # --- Callbacks ---
 
@@ -339,6 +351,27 @@ class SessionStore:
         return None
 
 
+def _validate_template_phase(phase: object, number: int, roles: set, errors: list[str]) -> bool:
+    prefix = f"Phase {number}:"
+    if not isinstance(phase, dict):
+        errors.append(f"{prefix} must be an object")
+        return False
+    if not phase.get("name"):
+        errors.append(f"{prefix} missing 'name'")
+    participants = phase.get("participants", [])
+    if not isinstance(participants, list) or len(participants) == 0:
+        errors.append(f"{prefix} 'participants' must be a non-empty array")
+    elif len(participants) > 4:
+        errors.append(f"{prefix} too many participants ({len(participants)}, max 4)")
+    for participant in (participants if isinstance(participants, list) else []):
+        if participant not in roles:
+            errors.append(f"{prefix} participant '{participant}' not in roles list")
+    prompt = phase.get("prompt", "")
+    if isinstance(prompt, str) and len(prompt) > 200:
+        errors.append(f"{prefix} prompt too long ({len(prompt)} chars, max 200)")
+    return bool(phase.get("is_output"))
+
+
 def validate_session_template(tmpl: dict) -> list[str]:
     """Validate a session template dict. Returns list of errors (empty = valid)."""
     errors = []
@@ -363,26 +396,10 @@ def validate_session_template(tmpl: dict) -> list[str]:
 
     roles_set = set(roles) if isinstance(roles, list) else set()
     output_count = 0
-
-    for i, phase in enumerate(phases if isinstance(phases, list) else []):
-        if not isinstance(phase, dict):
-            errors.append(f"Phase {i + 1}: must be an object")
-            continue
-        if not phase.get("name"):
-            errors.append(f"Phase {i + 1}: missing 'name'")
-        participants = phase.get("participants", [])
-        if not isinstance(participants, list) or len(participants) == 0:
-            errors.append(f"Phase {i + 1}: 'participants' must be a non-empty array")
-        elif len(participants) > 4:
-            errors.append(f"Phase {i + 1}: too many participants ({len(participants)}, max 4)")
-        for p in (participants if isinstance(participants, list) else []):
-            if p not in roles_set:
-                errors.append(f"Phase {i + 1}: participant '{p}' not in roles list")
-        prompt = phase.get("prompt", "")
-        if isinstance(prompt, str) and len(prompt) > 200:
-            errors.append(f"Phase {i + 1}: prompt too long ({len(prompt)} chars, max 200)")
-        if phase.get("is_output"):
-            output_count += 1
+    if isinstance(phases, list):
+        for number, phase in enumerate(phases, start=1):
+            if _validate_template_phase(phase, number, roles_set, errors):
+                output_count += 1
 
     if output_count == 0 and isinstance(phases, list) and len(phases) > 0:
         errors.append("No phase marked as 'is_output: true'")
