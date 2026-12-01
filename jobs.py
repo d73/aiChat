@@ -41,6 +41,14 @@ _PUBLIC_JOB_FIELDS = frozenset({
     "waiting_on_events",
 })
 
+_DETACHED_OPTIONAL_JOB_FIELDS = (
+    "lifecycle_events",
+    "waiting_on_events",
+    "reopen_requests",
+    "assignment",
+    "imported_lifecycle_events",
+)
+
 
 def normalize_waiting_on(value: str | None) -> str | None:
     if value is None:
@@ -341,16 +349,9 @@ class JobStore:
         public.setdefault("waiting_on", None)
         public["watchdog"] = public_state(job, time.time())
         public["lifecycle"] = deepcopy(job["lifecycle"])
-        if "lifecycle_events" in job:
-            public["lifecycle_events"] = deepcopy(job["lifecycle_events"])
-        if "waiting_on_events" in job:
-            public["waiting_on_events"] = deepcopy(job["waiting_on_events"])
-        if "reopen_requests" in job:
-            public["reopen_requests"] = deepcopy(job["reopen_requests"])
-        if "assignment" in job:
-            public["assignment"] = deepcopy(job["assignment"])
-        if "imported_lifecycle_events" in job:
-            public["imported_lifecycle_events"] = deepcopy(job["imported_lifecycle_events"])
+        for field in _DETACHED_OPTIONAL_JOB_FIELDS:
+            if field in public:
+                public[field] = deepcopy(public[field])
         return public
 
     def list_all(self, channel: str | None = None,
@@ -371,22 +372,19 @@ class JobStore:
                 and (not status or job["status"] == status)
             ]
 
-    def get(self, job_id: int) -> dict | None:
+    def _find_snapshot(self, matches: Callable[[dict], bool]) -> dict | None:
         with self._lock:
-            for a in self._jobs:
-                if a["id"] == job_id:
-                    return self._snapshot(a)
-            return None
+            job = next((item for item in self._jobs if matches(item)), None)
+            return self._snapshot(job) if job is not None else None
+
+    def get(self, job_id: int) -> dict | None:
+        return self._find_snapshot(lambda job: job["id"] == job_id)
 
     def get_for_proposal(self, anchor_msg_id: int) -> dict | None:
-        with self._lock:
-            job = next((item for item in self._jobs if item.get("anchor_msg_id") == anchor_msg_id), None)
-            return self._snapshot(job) if job is not None else None
+        return self._find_snapshot(lambda job: job.get("anchor_msg_id") == anchor_msg_id)
 
     def get_for_source(self, source_msg_id: int) -> dict | None:
-        with self._lock:
-            job = next((item for item in self._jobs if item.get("source_msg_id") == source_msg_id), None)
-            return self._snapshot(job) if job is not None else None
+        return self._find_snapshot(lambda job: job.get("source_msg_id") == source_msg_id)
 
     def bind_existing_source(self, job_id: int, job_uid: str, source_msg_id: int) -> dict | None:
         """Preserve a verified source reference on a legacy Job."""
