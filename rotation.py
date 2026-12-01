@@ -77,13 +77,17 @@ def _verified_zip(temp, member, write_payload, metadata):
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
     with temp.open("r+b") as stream:
         os.fsync(stream.fileno())
+    _verify_written_zip(temp, member, manifest)
+
+
+def _verify_written_zip(temp, member, manifest):
     with zipfile.ZipFile(temp) as archive:
         if archive.namelist() != [member, "manifest.json"] or json.loads(
             archive.read("manifest.json")
         ) != manifest:
             raise ValueError("Rotation archive entries failed verification")
         with archive.open(member) as stream:
-            if _digest(stream) != expected:
+            if _digest(stream) != manifest["sha256"]:
                 raise ValueError("Rotation archive payload failed verification")
 
 
@@ -154,9 +158,7 @@ def _publish(source, destination, member, write_payload, metadata, live_digest, 
     return destination
 
 
-def archive_records(source, kind, timestamps, record_ids, chunks, live_lines, commit, now):
-    directory = source.parent / "archive"
-    _check_archive_directory(directory)
+def _record_archive_destination(directory, kind, timestamps, now):
     first = _utc(min(timestamps, default=now), "%Y%m%d")
     last = _utc(max(timestamps, default=now), "%Y%m%d")
     stem = f"{kind}-{first}-{last}"
@@ -166,8 +168,14 @@ def archive_records(source, kind, timestamps, record_ids, chunks, live_lines, co
         if not os.path.lexists(destination) and (
             kind != "jobs" or not os.path.lexists(job_expiry_journal(destination))
         ):
-            break
+            return destination
         sequence += 1
+
+
+def archive_records(source, kind, timestamps, record_ids, chunks, live_lines, commit, now):
+    directory = source.parent / "archive"
+    _check_archive_directory(directory)
+    destination = _record_archive_destination(directory, kind, timestamps, now)
     member = "messages.jsonl" if kind == "messages" else "jobs.json"
     digest = hashlib.sha256()
     for line in live_lines():

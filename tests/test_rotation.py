@@ -91,6 +91,23 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(reloaded.archive_for_id(newer["id"]), path)
         self.assertGreater(reloaded.create("next", "job", "general", "tester")["id"], newer["id"])
 
+    def test_job_rotation_skips_existing_zip_and_reserved_expiry_name(self):
+        job = self.job("archived", 8)
+        directory = self.root / "archive"
+        directory.mkdir()
+        occupied = directory / "jobs-20270107-20270107-000001.zip"
+        occupied.write_bytes(b"existing archive fixture")
+        reserved = job_expiry_journal(directory / "jobs-20270107-20270107-000002.zip")
+        reserved.write_text("expiry journal fixture", encoding="utf-8")
+
+        published = self.jobs.rotate(RotationLimits(), NOW)
+
+        self.assertEqual(published.name, "jobs-20270107-20270107-000003.zip")
+        records = json.loads(self.read_archive(published, "jobs.json"))
+        self.assertEqual([record["id"] for record in records], [job["id"]])
+        self.assertEqual(occupied.read_bytes(), b"existing archive fixture")
+        self.assertEqual(reserved.read_text(encoding="utf-8"), "expiry journal fixture")
+
     def test_age_uses_last_job_update_and_never_expires_operational_archives(self):
         recent = self.job("archived", 10)
         with patch("jobs.time.time", return_value=NOW):
@@ -141,6 +158,45 @@ class RotationTests(unittest.TestCase):
         chat = MessageStore(str(self.chat_path))
         self.assertEqual(chat.get_recent()[0]["text"], "old")
         self.assertFalse(list((self.root / "archive").iterdir()))
+
+    def test_checksum_verification_failure_rolls_back_publication(self):
+        self.add_chat("old", age=8)
+        original = self.chat_path.read_bytes()
+        write_chunks = rotation._write_chunks
+
+        def write_with_wrong_digest(stream, chunks):
+            write_chunks(stream, chunks)
+            return "0" * 64
+
+        with patch("rotation._write_chunks", side_effect=write_with_wrong_digest):
+            with self.assertRaisesRegex(ValueError, "Rotation archive payload failed verification"):
+                self.chat.rotate(RotationLimits(), NOW)
+
+        self.assertEqual(self.chat_path.read_bytes(), original)
+        self.assertFalse(rotation.rotation_pending(self.chat_path))
+        self.assertEqual(list((self.root / "archive").iterdir()), [])
+
+    def test_committed_archive_survives_interruption_before_journal_cleanup(self):
+        archived = self.add_chat("old", age=8)
+        retained = self.add_chat("live")
+        pending = self.chat_path.with_name(f".{self.chat_path.name}.rotation")
+        unlink = Path.unlink
+
+        def interrupt_journal_cleanup(path, *args, **kwargs):
+            if path == pending:
+                raise KeyboardInterrupt
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", interrupt_journal_cleanup):
+            with self.assertRaises(KeyboardInterrupt):
+                self.chat.rotate(RotationLimits(), NOW)
+
+        self.assertTrue(rotation.rotation_pending(self.chat_path))
+        (published,) = (self.root / "archive").iterdir()
+        self.assertEqual(json.loads(self.read_archive(published, "messages.jsonl")), archived)
+        self.assertEqual(MessageStore(str(self.chat_path)).get_recent(), [retained])
+        self.assertFalse(rotation.rotation_pending(self.chat_path))
+        self.assertEqual(list(published.parent.iterdir()), [published])
 
     def test_lookup_endpoints_and_mcp_name_the_archives(self):
         msg = self.add_chat("old", age=8)
