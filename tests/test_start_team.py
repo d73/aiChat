@@ -243,6 +243,7 @@ class TeamLauncherTests(unittest.TestCase):
             with (
                 patch.object(team, "process_inventory", return_value=[]),
                 patch.object(team, "server_session_token", side_effect=[None, "test-token"]) as ready,
+                patch.object(team, "_server_listening", return_value=False),
                 patch.object(team, "find_conemu", return_value=None),
                 patch.object(team, "server_registrations", return_value=set(COMMANDS)),
                 patch.object(team.subprocess, "Popen", return_value=Mock(poll=lambda: None)) as popen,
@@ -260,6 +261,37 @@ class TeamLauncherTests(unittest.TestCase):
         self.assertEqual(ready.call_args_list, [call(url), call(url)])
         sleep.assert_called_once_with(0.5)
         browser.assert_called_once_with(url)
+
+    def test_team_refuses_existing_listener_without_app_readiness(self):
+        url = "http://127.0.0.1:18400"
+        with (
+            patch.object(team, "process_inventory", return_value=[]),
+            patch.object(team, "_server_ready", return_value=False),
+            patch.object(team, "_server_listening", return_value=True),
+            patch.object(team.urllib.request, "urlopen") as page,
+            patch.object(team.subprocess, "Popen") as popen,
+            self.assertRaisesRegex(RuntimeError, "not ready for team startup"),
+        ):
+            team.start_team(url, {}, COMMANDS)
+        page.assert_not_called()
+        popen.assert_not_called()
+
+    def test_wrapper_server_waits_for_ready_after_control_returns_success(self):
+        url = "http://127.0.0.1:18401"
+        with (
+            patch.dict(team.os.environ, {"AGENTCHATTR_PORT": "18400"}),
+            patch.object(team, "_server_ready", side_effect=[False, False, True]) as ready,
+            patch.object(team, "_server_listening", return_value=False) as listening,
+            patch.object(team, "run_hidden", return_value=Mock(returncode=0)) as control,
+            patch.object(team.time, "sleep") as sleep,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(team._ensure_wrapper_server(["--port", "18401", "--", "--port", "18402"]), 0)
+            self.assertEqual(team.os.environ["AGENTCHATTR_PORT"], "18401")
+        self.assertEqual(ready.call_args_list, [call(url), call(url), call(url)])
+        listening.assert_called_once_with(url)
+        self.assertEqual(control.call_args.args[0][-1], "start")
+        sleep.assert_called_once_with(0.5)
 
     def test_registration_probe_distinguishes_outages_from_permanent_errors(self):
         url = "http://127.0.0.1:8300"

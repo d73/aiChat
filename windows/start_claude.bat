@@ -20,7 +20,7 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-call "%~dp0launcher.bat" agent-server
+"%VENV_PY%" "%~dp0start_team.py" --ensure-wrapper-server %*
 if errorlevel 1 exit /b 1
 
 echo Launching Claude...

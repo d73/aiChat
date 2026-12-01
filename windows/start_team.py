@@ -1,6 +1,7 @@
 """Check CLI updates and start missing Codex, Claude, and Agy sessions."""
 
 import argparse
+import http.client
 import importlib.util
 import json
 import os
@@ -8,18 +9,20 @@ import platform
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
 import tempfile
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import urllib.error
+from urllib.parse import urlsplit
 import urllib.request
 import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from config_loader import configured_port, load_config
+from config_loader import apply_cli_overrides, configured_port, load_config
 from rotation import TEAM_OUTPUT
 from subprocess_helpers import run_hidden
 
@@ -161,7 +164,58 @@ def find_conemu(env):
     return shutil.which("ConEmu64.exe", path=env.get("PATH")) or shutil.which("ConEmu.exe", path=env.get("PATH"))
 
 
+def _server_ready(url):
+    endpoint = urlsplit(url)
+    with closing(http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=1)) as connection:
+        try:
+            connection.request("GET", "/api/ready")
+            response = connection.getresponse()
+            if response.status != 200:
+                return False
+            payload = json.loads(response.read(4096))
+            return (isinstance(payload, dict) and payload.get("service") == "agentchattr"
+                    and payload.get("ready") is True)
+        except (OSError, ValueError, http.client.HTTPException):
+            return False
+
+
+def _server_listening(url):
+    endpoint = urlsplit(url)
+    try:
+        with socket.create_connection((endpoint.hostname, endpoint.port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
+def _ensure_wrapper_server(argv):
+    apply_cli_overrides(argv)
+    port = configured_port(load_config(ROOT))
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("server.port must be an integer between 1 and 65535")
+    url = f"http://127.0.0.1:{port}"
+    if _server_ready(url):
+        print(f"dChatroom is already ready at {url}.")
+        return 0
+    if _server_listening(url):
+        raise RuntimeError(f"The listener at {url} is not ready. Check the selected server.")
+    result = run_hidden([
+        "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
+        "-File", str(ROOT / "windows" / "server_ctl.ps1"), "start",
+    ], cwd=ROOT)
+    if result.returncode:
+        raise RuntimeError("Server startup failed. See details above.")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        if _server_ready(url):
+            return 0
+        time.sleep(0.5)
+    raise RuntimeError(f"dChatroom did not become ready at {url}. Check the server output.")
+
+
 def server_session_token(url):
+    if not _server_ready(url):
+        return None
     try:
         # The local page supplies the session token. Keep it in memory and
         # send it only as an HTTP header to the selected loopback server.
@@ -195,6 +249,12 @@ def server_registrations(url, token):
 
 
 def main():
+    if sys.argv[1:2] == ["--ensure-wrapper-server"]:
+        try:
+            sys.exit(_ensure_wrapper_server(sys.argv[2:]))
+        except (OSError, RuntimeError, ValueError) as error:
+            sys.exit(str(error))
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Check setup without starting anything")
     args = parser.parse_args()
@@ -261,6 +321,8 @@ def start_team(url, env, commands, *, data_dir=None):
 
     token = server_session_token(url)
     if not token:
+        if _server_listening(url):
+            raise RuntimeError(f"The listener at {url} is not ready for team startup.")
         print(f"Starting agentchattr at {url}...", flush=True)
         log_path = (data_dir if data_dir is not None else ROOT / "data") / TEAM_OUTPUT
         server = subprocess.Popen(
