@@ -1,5 +1,7 @@
 """Job reads and thread posting shared through storage and runtime interfaces."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 
@@ -18,6 +20,10 @@ class JobRepository(Protocol):
         *,
         attachments: list | None,
         msg_type: str,
+        sender_identity: str | None = None,
+        recipient_identity: str | None = None,
+        expected_scope: dict | None = None,
+        recipient: str | None = None,
     ) -> dict | None: ...
 
 
@@ -34,16 +40,27 @@ class MentionRegistry(Protocol):
 class AgentWake(Protocol):
     def is_available(self, name: str) -> bool: ...
 
-    async def trigger(self, agent_name: str, *, message: str, channel: str, job_id: int) -> None: ...
+    def trigger_sync(self, agent_name: str, *, message: str, channel: str, job_id: int) -> None: ...
+
+
+@dataclass(frozen=True)
+class JobPostContext:
+    """Attribution and scope resolved by the caller before posting."""
+
+    sender_is_agent: bool
+    sender_identity: str | None
+    recipient: str | None
+    recipient_identity: str | None
+    expected_scope: dict | None
 
 
 class JobService:
     def __init__(
         self,
         repository: JobRepository,
-        router: MentionRouter,
+        router: MentionRouter | None,
         registry: MentionRegistry | None,
-        wake: AgentWake,
+        wake: AgentWake | None,
     ) -> None:
         self._repository = repository
         self._router = router
@@ -68,16 +85,52 @@ class JobService:
         attachments: list | None,
         msg_type: str,
     ) -> dict | None:
-        message = self._repository.add_message(job_id, sender, text, attachments=attachments, msg_type=msg_type)
+        return self.post_message_sync(job_id, sender, text, attachments=attachments, msg_type=msg_type)
+
+    def post_message_sync(
+        self,
+        job_id: int,
+        sender: str,
+        text: str,
+        *,
+        attachments: list | None,
+        msg_type: str,
+        context: JobPostContext | None = None,
+        on_saved: Callable[[], None] | None = None,
+    ) -> dict | None:
+        message = self._repository.add_message(
+            job_id,
+            sender,
+            text,
+            attachments=attachments,
+            msg_type=msg_type,
+            sender_identity=context.sender_identity if context else None,
+            recipient_identity=context.recipient_identity if context else None,
+            expected_scope=context.expected_scope if context else None,
+            recipient=context.recipient if context else None,
+        )
         if message is not None:
             # JobStore persists and fires its callback before any mention wake is queued.
-            job = self._repository.get(job_id)
-            if job:
-                await self._deliver_mentions(job_id, job.get("channel", "general"), sender, text)
+            if on_saved is not None:
+                on_saved()
+            self._deliver_mentions(job_id, sender, text, context)
         return message
 
-    async def _deliver_mentions(self, job_id: int, channel: str, sender: str, text: str) -> None:
-        raw_targets = self._router.get_targets(text, channel, sender_is_agent=False)
+    def _deliver_mentions(
+        self,
+        job_id: int,
+        sender: str,
+        text: str,
+        context: JobPostContext | None,
+    ) -> None:
+        router, wake = self._router, self._wake
+        if not router or not wake:
+            return
+        job = self._repository.get(job_id)
+        if not job:
+            return
+        channel = job.get("channel", "general")
+        raw_targets = router.get_targets(text, channel, sender_is_agent=context.sender_is_agent if context else False)
         registry = self._registry
         targets = []
         for target in raw_targets:
@@ -88,9 +141,19 @@ class JobService:
 
         chat_message = f"{sender}: {text}" if text else ""
         for target in dict.fromkeys(targets):
+            if context and context.recipient_identity and target != context.recipient:
+                continue
             if registry:
                 instance = registry.get_instance(target)
                 if instance and instance.get("state") == "pending":
                     continue
-            if self._wake.is_available(target):
-                await self._wake.trigger(target, message=chat_message, channel=channel, job_id=job_id)
+                if context and instance and instance["identity_id"] == context.sender_identity:
+                    continue
+                if (
+                    context
+                    and context.recipient_identity
+                    and (not instance or instance["identity_id"] != context.recipient_identity)
+                ):
+                    continue
+            if wake.is_available(target):
+                wake.trigger_sync(target, message=chat_message, channel=channel, job_id=job_id)

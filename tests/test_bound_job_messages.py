@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from agents import AgentTrigger, take_identity_trigger
 import app
+from job_service import JobService
 from jobs import JobStore
 import mcp_bridge as bridge
 from registry import RuntimeRegistry
@@ -40,6 +41,7 @@ class BoundJobMessageTests(unittest.TestCase):
             }
             live = {item["name"]: time.time() for item in (first, other, reviewer)}
             with (patch.object(bridge, "registry", registry), patch.object(bridge, "jobs", jobs),
+                  patch.object(bridge, "job_service", JobService(jobs, None, registry, triggers)),
                   patch.object(bridge, "agents", triggers), patch.object(bridge, "router", None),
                   patch.object(bridge, "_presence", live)):
                 self.assertTrue(bridge.chat_send("fixture", "Assignment", job_id=job,

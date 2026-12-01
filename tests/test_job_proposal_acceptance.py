@@ -156,18 +156,19 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         job = self.jobs.create("Review", "job", "tools", "Derek", assignee=self.writer["name"], status="open")
         router = Router([reviewer["name"]])
         agents = Mock()
-        agents.trigger = AsyncMock()
+        service = JobService(self.jobs, router, self.registry, agents)
         with (
-            patch.object(app.app.state, "job_service", JobService(self.jobs, router, self.registry, agents), create=True),
-            patch.multiple(mcp_bridge, jobs=self.jobs, router=router, agents=agents),
+            patch.object(app.app.state, "job_service", service, create=True),
+            patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service, router=router, agents=agents),
         ):
             response = asyncio.run(app.post_job_message(job["id"], BrowserRequest({
                 "sender": "Derek", "text": "@reviewer HTTP check",
             })))
             self.assertEqual(response["text"], "@reviewer HTTP check")
-            agents.trigger.assert_awaited_once_with(
+            agents.trigger_sync.assert_called_once_with(
                 "reviewer", message="Derek: @reviewer HTTP check", channel="tools", job_id=job["id"],
             )
+            agents.trigger_sync.reset_mock()
 
             ctx = Mock()
             ctx.request_context.request.headers = {"authorization": f"Bearer {self.writer['token']}"}

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 import app
 import mcp_bridge
+from job_service import JobService
 from jobs import JobStore
 from store import MessageStore
 
@@ -28,7 +29,8 @@ class MCPImageLimitTests(unittest.TestCase):
             large.write_bytes(b"abc")
 
             for name, value in {
-                "store": store, "jobs": jobs, "config": config, "registry": None,
+                "store": store, "jobs": jobs, "job_service": JobService(jobs, None, None, None),
+                "config": config, "registry": None,
                 "router": None, "agents": None, "_presence": {}, "_update_cursor": lambda *args: None,
             }.items():
                 stack.enter_context(patch.object(mcp_bridge, name, value))

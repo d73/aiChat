@@ -7,6 +7,7 @@ Run explicitly with AGENTCHATTR_RUN_PARITY=1:
 import asyncio
 import json
 import os
+import re
 import shutil
 import time
 import unittest
@@ -18,6 +19,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
 import wrapper
+from agents import take_identity_trigger
 from tests.test_readiness import ROOT, LocalServerTestCase, base_url, reserve_ports
 
 _LOOPBACK_CONFIG = """
@@ -161,6 +163,56 @@ class McpWakeParityTests(LocalServerTestCase):
             "text": text, "time": message["time"], "job_id": job_id,
         })
         self.assertEqual(sent, f"Sent to job #{job_id} (msg_id={message['id']})")
+
+    def test_http_and_mcp_posts_share_a_thread_with_bound_mention_delivery(self):
+        writer = wrapper._register_instance(self.web, "claude", name="parity-writer")
+        recipient = wrapper._register_instance(self.web, "codex", name="parity-recipient")
+        observer = wrapper._register_instance(self.web, "codex", name="parity-observer")
+        web = base_url(self.web)
+        page = self.client.get(web)
+        page.raise_for_status()
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)
+        self.assertIsNotNone(token)
+        headers = {"X-Session-Token": token[1]}
+        response = self.client.post(f"{web}/api/jobs", headers=headers, json={"title": "Shared thread"})
+        response.raise_for_status()
+        job_id = response.json()["id"]
+        endpoint = f"{web}/api/jobs/{job_id}/messages"
+        browser_text = f"@{observer['name']} from the browser"
+        response = self.client.post(endpoint, headers=headers, json={"sender": "user", "text": browser_text})
+        response.raise_for_status()
+        browser_row = response.json()
+        self.assertEqual(browser_row["job_id"], job_id)
+        browser_wake = json.loads(take_identity_trigger(self.data, observer["identity_id"]))
+        self.assertEqual((browser_wake["job_id"], browser_wake["text"]), (job_id, f"user: {browser_text}"))
+
+        agent_text = f"@{recipient['name']} @{observer['name']} @{writer['name']} from MCP"
+        sent = self.tool(
+            "chat_send", writer, sender="claude", job_id=job_id, message=f"[suggestion] {agent_text}",
+            recipient=recipient["name"], recipient_identity=recipient["identity_id"],
+        )
+        response = self.client.get(endpoint, headers=headers)
+        response.raise_for_status()
+        browser_post, mcp_post = response.json()
+        self.assertEqual(browser_post, {key: value for key, value in browser_row.items() if key != "job_id"})
+        self.assertEqual(sent, f"Sent to job #{job_id} (msg_id={mcp_post['id']}) [suggestion]")
+        self.assertEqual(mcp_post["id"], browser_post["id"] + 1)
+        self.assertEqual(mcp_post["text"], agent_text)
+        self.assertEqual(mcp_post["type"], "suggestion")
+        self.assertEqual(mcp_post["sender"], writer["name"])
+        self.assertEqual(mcp_post["sender_identity"], writer["identity_id"])
+        self.assertEqual(mcp_post["recipient"], recipient["name"])
+        self.assertEqual(mcp_post["recipient_identity"], recipient["identity_id"])
+        bound_wake = json.loads(take_identity_trigger(self.data, recipient["identity_id"]))
+        self.assertEqual((bound_wake["job_id"], bound_wake["text"]), (job_id, f"{writer['name']}: {agent_text}"))
+        self.assertIsNone(take_identity_trigger(self.data, recipient["identity_id"]))
+        self.assertIsNone(take_identity_trigger(self.data, observer["identity_id"]))
+        self.assertIsNone(take_identity_trigger(self.data, writer["identity_id"]))
+
+        _, *recipient_thread = json.loads(self.tool("chat_read", recipient, sender="codex", job_id=job_id))
+        _, *observer_thread = json.loads(self.tool("chat_read", observer, sender="codex", job_id=job_id))
+        self.assertEqual([row["id"] for row in recipient_thread], [browser_post["id"], mcp_post["id"]])
+        self.assertEqual([row["id"] for row in observer_thread], [browser_post["id"]])
 
     def assert_wake(self, worker, job_id, *, sender, text):
         queue = self.data / f"{worker['name']}_queue.jsonl"
