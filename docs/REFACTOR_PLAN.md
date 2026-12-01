@@ -2,6 +2,8 @@
 
 The backlog has 38 small Jobs across eight code areas. Use the [dChatroom refactor guidelines](GUIDELINES.md) for coding and review. AgentChattr is the behavior baseline. Preserve its public contracts and persisted formats during parity work.
 
+The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews and approval boundaries.
+
 ## Queue and dependencies
 
 - The coordinating lead assigns the next ready Job to the longest-idle eligible worker. Use one shared queue and up to eight implementation workers alongside the three leads. A worker can move to another area as soon as a Job frees them.
