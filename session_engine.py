@@ -2,7 +2,8 @@
 
 import logging
 import threading
-import time
+
+from session_transitions import TurnAction, matches_scheduled_turn, next_turn_action
 
 log = logging.getLogger(__name__)
 
@@ -67,16 +68,18 @@ class SessionEngine:
         if phase_idx >= len(phases):
             return
 
-        phase = phases[phase_idx]
+        self._post_phase_banner(session, phase_idx, phases[phase_idx]["name"])
+
+    def _post_phase_banner(self, session: dict, phase_idx: int, phase_name: str) -> None:
         self._messages.add(
             sender="system",
-            text=f"Phase: {phase['name']}",
+            text=f"Phase: {phase_name}",
             msg_type="session_phase",
             channel=session.get("channel", "general"),
             metadata={
                 "session_id": session["id"],
                 "phase": phase_idx,
-                "phase_name": phase["name"],
+                "phase_name": phase_name,
             },
         )
 
@@ -234,11 +237,7 @@ class SessionEngine:
         """Advance once, only if this response still belongs to the current turn."""
         with self._lock:
             current = self._store.get(session["id"])
-            if (not current or current["state"] not in ("active", "waiting")
-                    or current.get("choice_message_id") is not None
-                    or message_id <= current.get("last_choice_message_id", -1)
-                    or (current["current_phase"], current["current_turn"])
-                    != (session["current_phase"], session["current_turn"])):
+            if not current or not matches_scheduled_turn(current, session, message_id):
                 return
             self._advance_current(current, message_id)
 
@@ -256,38 +255,21 @@ class SessionEngine:
             self._store.complete(session["id"], message_id)
             return
 
-        phase = phases[phase_idx]
-        participants = phase.get("participants", [])
-
-        next_turn = turn_idx + 1
-        if next_turn < len(participants):
-            # More turns in this phase
+        action = next_turn_action(phases, phase_idx, turn_idx)
+        if action is TurnAction.NEXT_TURN:
             session = self._store.advance_turn(session["id"], message_id)
             if session:
                 self._trigger_current(session)
+        elif action is TurnAction.NEXT_PHASE:
+            session = self._store.advance_phase(session["id"], message_id)
+            if session:
+                next_phase = phase_idx + 1
+                self._post_phase_banner(session, next_phase, phases[next_phase]["name"])
+                self._trigger_current(session)
         else:
-            # Phase complete
-            next_phase = phase_idx + 1
-            if next_phase < len(phases):
-                # More phases
-                session = self._store.advance_phase(session["id"], message_id)
-                if session:
-                    next_phase_obj = phases[next_phase]
-                    self._messages.add(
-                        sender="system",
-                        text=f"Phase: {next_phase_obj['name']}",
-                        msg_type="session_phase",
-                        channel=session.get("channel", "general"),
-                        metadata={"session_id": session["id"],
-                                  "phase": next_phase, "phase_name": next_phase_obj["name"]},
-                    )
-                    self._trigger_current(session)
-            else:
-                # Session complete - check if this was the output phase
-                is_output = phase.get("is_output", False)
-                self._store.complete(session["id"],
-                                     message_id if is_output else None)
-                log.info("Session %d complete", session["id"])
+            output_id = message_id if action is TurnAction.COMPLETE_WITH_OUTPUT else None
+            self._store.complete(session["id"], output_id)
+            log.info("Session %d complete", session["id"])
 
     def _trigger_current(self, session: dict):
         """Trigger the agent whose turn it is."""
