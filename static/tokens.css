@@ -1,0 +1,59 @@
+/* Visual primitives from the web-app-template UI kit. */
+:root {
+    --font-display: "DIN 2014", "Segoe UI", system-ui, sans-serif;
+    --font-body: "Maven Pro", "Segoe UI", system-ui, sans-serif;
+    --font-mono: Consolas, ui-monospace, monospace;
+    --font-size-body: 15px;
+
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 12px;
+    --space-4: 16px;
+    --space-5: 20px;
+    --space-6: 24px;
+
+    --radius-control: 7px;
+    --radius-panel: 12px;
+    --radius-pill: 999px;
+
+    --z-raised: 1;
+    --z-menu: 10;
+    --z-panel: 20;
+    --z-overlay: 100;
+    --z-dialog: 200;
+    --z-tooltip: 1000;
+
+    --brand: #b90e31;
+    --accent: #5264c8;
+    --bg: #f4f6fa;
+    --surface: #ffffff;
+    --dialog-bg: #ffffff;
+    --input-bg: #ffffff;
+    --control-bg: #ffffff;
+    --border: #d8dfeb;
+    --text: #231f20;
+    --muted: #5f6670;
+    --ok: #16a34a;
+    --warn: #b7791f;
+    --danger: #dc2626;
+    --scrim: rgba(15, 23, 42, 0.56);
+    color-scheme: light;
+}
+
+/* Accept both the template's and the current app's theme values. */
+:root:is([data-theme="night"], [data-theme="dark"]) {
+    --accent: #aab8ff;
+    --bg: #111827;
+    --surface: #1d293b;
+    --dialog-bg: #243247;
+    --input-bg: #1b2638;
+    --control-bg: #27364c;
+    --border: #34435a;
+    --text: #f3f5f8;
+    --muted: #9fb0c8;
+    --ok: #4ade80;
+    --warn: #e9a840;
+    --danger: #f87171;
+    --scrim: rgba(7, 11, 20, 0.72);
+    color-scheme: dark;
+}
