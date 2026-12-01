@@ -40,6 +40,30 @@ def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
     return headers
 
 
+def _format_transcript(chat_msgs, *, my_name, online, my_role, system_prompt):
+    """Build model messages from an ordered snapshot of chat and agent status."""
+    others = [n for n in online if n != my_name]
+    parts = [system_prompt]
+    if my_role:
+        parts.append(f"role: {my_role}")
+    if others:
+        parts.append(f"Currently online: {', '.join(others)}.")
+        parts.append("To mention another agent and trigger them to respond, "
+                     "use @name (e.g. " + ", ".join(f"@{n}" for n in others[:3]) + ").")
+    parts.append(f"Your name in this chat is {my_name}. Do not prefix your "
+                 "messages with your own name.")
+
+    messages = [{"role": "system", "content": " ".join(parts)}]
+    for msg in chat_msgs:
+        sender = msg.get("sender", "")
+        text = msg.get("text", "")
+        if sender == "system":
+            continue
+        role = "assistant" if sender == my_name else "user"
+        messages.append({"role": role, "content": f"{sender}: {text}"})
+    return messages
+
+
 def main():
     from config_loader import apply_cli_overrides, configured_port, load_config
     from wrapper import _register_instance
@@ -254,35 +278,6 @@ def main():
             data = json.loads(resp.read())
         return data["choices"][0]["message"]["content"]
 
-    # Format chat messages into OpenAI format
-    def format_messages(chat_msgs):
-        my_name = get_name()
-
-        # Build dynamic system prompt with online status, role, and mention instructions
-        online = get_online_agents()
-        others = [n for n in online if n != my_name]
-        parts = [system_prompt]
-        # Inject role if set
-        my_role = get_my_role()
-        if my_role:
-            parts.append(f"role: {my_role}")
-        if others:
-            parts.append(f"Currently online: {', '.join(others)}.")
-            parts.append("To mention another agent and trigger them to respond, "
-                         "use @name (e.g. " + ", ".join(f"@{n}" for n in others[:3]) + ").")
-        parts.append(f"Your name in this chat is {my_name}. Do not prefix your "
-                     "messages with your own name.")
-
-        messages = [{"role": "system", "content": " ".join(parts)}]
-        for msg in chat_msgs:
-            sender = msg.get("sender", "")
-            text = msg.get("text", "")
-            if sender == "system":
-                continue
-            role = "assistant" if sender == my_name else "user"
-            messages.append({"role": role, "content": f"{sender}: {text}"})
-        return messages
-
     # Handle a trigger — read context, call model, respond
     def handle_trigger(channel="general"):
         my_name = get_name()
@@ -292,7 +287,13 @@ def main():
             if not chat_msgs:
                 return
 
-            messages = format_messages(chat_msgs)
+            messages = _format_transcript(
+                chat_msgs,
+                my_name=get_name(),
+                online=get_online_agents(),
+                my_role=get_my_role(),
+                system_prompt=system_prompt,
+            )
             print(f"  [{channel}] Calling model with {len(messages)} messages...")
 
             response = call_model(messages)
