@@ -354,6 +354,27 @@ class MessageStore:
             ).fetchone()
             return json.loads(row[0]) if row else None
 
+    @staticmethod
+    def _decode_history_rows(rows) -> list[dict]:
+        return [json.loads(payload) for (payload,) in rows]
+
+    def _history_rows(
+        self, channel: str | None, window: str, *window_params: int,
+        boundary: tuple[str, int] | None = None,
+    ) -> sqlite3.Cursor:
+        """Select a position-ordered history page while the caller holds the lock."""
+        where, params = "", ()
+        if boundary is not None:
+            predicate, msg_id = boundary
+            where, params = " WHERE " + predicate, (msg_id,)
+        if channel:
+            where += (" AND " if where else " WHERE ") + "channel = ?"
+            params += (json.dumps(channel),)
+        return self._db.execute(
+            "SELECT payload FROM messages" + where + window,
+            (*params, *window_params),
+        )
+
     def get_message_context(self, message: dict, count: int = 15) -> list[dict]:
         with self._lock:
             channel = json.dumps(message["channel"])
@@ -365,36 +386,32 @@ class MessageStore:
                 "SELECT payload FROM messages WHERE channel = ? AND msg_id > ? "
                 "ORDER BY msg_id LIMIT ?", (channel, message["id"], count),
             ).fetchall()
-            return [json.loads(row[0]) for row in reversed(earlier)] + [message] + [
-                json.loads(row[0]) for row in later
+            return [
+                *self._decode_history_rows(reversed(earlier)),
+                message,
+                *self._decode_history_rows(later),
             ]
 
     def get_recent(self, count: int = 50, channel: str | None = None) -> list[dict]:
-        where, parameters = (" WHERE channel = ?", (json.dumps(channel),)) if channel else ("", ())
         with self._lock:
             if count <= 0:
-                rows = self._db.execute(
-                    "SELECT payload FROM messages" + where + " ORDER BY position LIMIT -1 OFFSET ?",
-                    (*parameters, -count),
+                return self._decode_history_rows(
+                    self._history_rows(channel, " ORDER BY position LIMIT -1 OFFSET ?", -count)
                 )
-                return [json.loads(payload) for (payload,) in rows]
-            rows = self._db.execute(
-                "SELECT payload FROM messages" + where + " ORDER BY position DESC LIMIT ?", (*parameters, count)
+            messages = self._decode_history_rows(
+                self._history_rows(channel, " ORDER BY position DESC LIMIT ?", count)
             )
-            messages = [json.loads(payload) for (payload,) in rows]
             messages.reverse()
             return messages
 
     def get_before(self, before_id: int, count: int = 50, channel: str | None = None) -> tuple[list[dict], bool]:
         """Up to `count` messages older than `before_id` (oldest first) and whether more exist."""
         count = max(1, count)
-        where, parameters = (" AND channel = ?", (json.dumps(channel),)) if channel else ("", ())
         with self._lock:
-            rows = self._db.execute(
-                "SELECT payload FROM messages WHERE msg_id < ?" + where + " ORDER BY position DESC LIMIT ?",
-                (before_id, *parameters, count + 1),
+            rows = self._history_rows(
+                channel, " ORDER BY position DESC LIMIT ?", count + 1, boundary=("msg_id < ?", before_id),
             ).fetchall()
-            return [json.loads(payload) for (payload,) in reversed(rows[:count])], len(rows) > count
+            return self._decode_history_rows(reversed(rows[:count])), len(rows) > count
 
     def count_channel(self, channel: str) -> int:
         with self._lock:
@@ -411,13 +428,12 @@ class MessageStore:
             }
 
     def get_since(self, since_id: int = 0, channel: str | None = None, *, limit: int | None = None) -> list[dict]:
-        where, parameters = (" AND channel = ?", (json.dumps(channel),)) if channel else ("", ())
         with self._lock:
-            rows = self._db.execute(
-                "SELECT payload FROM messages WHERE msg_id > ?" + where + " ORDER BY position LIMIT ?",
-                (since_id, *parameters, limit if limit is not None else -1),
+            rows = self._history_rows(
+                channel, " ORDER BY position LIMIT ?", limit if limit is not None else -1,
+                boundary=("msg_id > ?", since_id),
             )
-            return [json.loads(payload) for (payload,) in rows]
+            return self._decode_history_rows(rows)
 
     @contextmanager
     def locked_attachment_messages(self):
