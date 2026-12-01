@@ -158,6 +158,7 @@ DISTRIBUTION = (
     "static/sessions/message-renderers.js",
     "static/sessions/messages.css",
     "static/sessions/panel.css",
+    "static/settings-panels.css",
     "static/sounds/alert-tone.mp3",
     "static/sounds/bright-ping.mp3",
     "static/sounds/click.mp3",
