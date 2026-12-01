@@ -91,6 +91,54 @@ class JobAssignmentStoreTests(unittest.TestCase):
         self.assertEqual(changes, [])
         self.assertEqual(self.decide(self.jobs.accept, job)["lifecycle"]["core_id"], ACTIVE)
 
+    def test_spec_and_invitation_callbacks_follow_committed_create_and_reassignment(self):
+        events = []
+
+        def capture(action, data):
+            job_id = data["job_id"] if action == "message" else data["id"]
+            durable = JobStore(self.path).get(job_id)
+            events.append((action, data, durable["assignment"], durable["messages"]))
+
+        self.jobs.on_change(capture)
+        job_id = None
+        for spec, action in (("  Original spec\n", "create"), ("Revised spec", "update")):
+            with self.subTest(action=action):
+                events.clear()
+                result = self.assign(job_id, spec=spec)
+                job_id = result["id"]
+                self.assertEqual([event[0] for event in events], [action, "message", "message"])
+                for _, _, assignment, messages in events:
+                    self.assertEqual(assignment, result["assignment"])
+                    self.assertEqual(messages, result["messages"])
+                self.assertEqual(events[0][1], result)
+                spec_message, invitation = result["messages"][-2:]
+                self.assertEqual(spec_message["text"], spec)
+                self.assertEqual(result["assignment"]["spec_message_id"], spec_message["id"])
+                self.assertEqual([event[1] for event in events[1:]], [
+                    {"job_id": job_id, "message": dict(message, job_id=job_id)}
+                    for message in (spec_message, invitation)
+                ])
+
+    def test_decline_write_failure_is_silent_and_retry_commits_once(self):
+        assigned = self.assign()
+        original = self.path.read_bytes()
+        events = []
+        self.jobs.on_change(lambda action, data: events.append(action))
+
+        with patch.object(self.jobs, "_save", side_effect=OSError("disk unavailable")), self.assertRaises(OSError):
+            self.decide(self.jobs.decline, assigned, reason="Busy")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(self.jobs.get(assigned["id"]), assigned)
+        self.assertEqual(events, [])
+
+        with patch.object(self.jobs, "_save", wraps=self.jobs._save) as save:
+            declined = self.decide(self.jobs.decline, assigned, reason="Busy")
+            self.assertEqual(self.decide(self.jobs.decline, assigned, reason="New reason"), declined)
+        save.assert_called_once_with()
+        self.assertEqual(events, ["update"])
+        self.assertEqual(declined["messages"], assigned["messages"])
+        self.assertEqual(JobStore(self.path).get(assigned["id"]), declined)
+
     def test_only_current_bound_identity_can_decline_then_reassign(self):
         job = self.assign()
         self.assertIsNone(self.decide(self.jobs.accept, job, channel="elsewhere"))
