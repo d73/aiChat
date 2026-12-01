@@ -20,6 +20,54 @@ class StopWatcher(BaseException):
     pass
 
 
+class MentionRecoveryStateTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.recovery = MentionRecovery(self.root)
+
+    def test_claim_prunes_stale_rows_and_preserves_channel_order_across_restart(self):
+        identity = "worker"
+        stale_first = {"id": 9, "channel": "moved"}
+        first = {"id": 11, "channel": "first"}
+        second = {"id": 10, "channel": "second"}
+        messages = {row["id"]: row for row in (stale_first, first, second)}
+        for message_id, channel in ((9, "stale"), (11, "first"), (10, "second")):
+            self.recovery.track(identity, channel, message_id)
+            self.recovery.terminal_attempt(identity, message_id, False)
+        self.recovery.terminal_attempt(identity, 11, True)
+        self.recovery.track("other", "stale", 9)
+        self.assertEqual({"channel": "first", "message_id": 11}, self.recovery.claim(identity, messages.get))
+
+        reopened = MentionRecovery(self.root)
+        self.assertTrue(reopened.has_pending_followup(identity))
+        self.assertEqual({"channel": "first", "message_id": 11}, reopened.claim(identity, messages.get, reserved_id=11))
+        self.assertEqual({"channel": "second", "message_id": 10}, reopened.claim(identity, messages.get))
+        self.assertFalse(reopened.has_pending_followup(identity))
+        rows = json.loads((self.root / "mention_recovery.json").read_text(encoding="utf-8"))
+        self.assertEqual([(identity, "first"), (identity, "second"), ("other", "stale")],
+                         [(row["identity"], row["channel"]) for row in rows])
+        self.assertIs(rows[0]["mention"]["terminal_accepted"], False)
+
+    def test_failed_claim_can_retry_but_failed_delivery_honors_receipt_in_memory(self):
+        identity = "worker"
+        message = {"id": 5, "channel": "general", "sender_kind": "human"}
+        get_message = {5: message}.get
+        self.recovery.track(identity, "general", 5)
+        self.recovery.terminal_attempt(identity, 5, True)
+        with patch("mention_recovery.atomic_write_text", side_effect=OSError("storage unavailable")):
+            with self.assertRaises(OSError):
+                self.recovery.claim(identity, get_message)
+            self.assertTrue(self.recovery.has_pending_followup(identity))
+            with self.assertRaises(OSError):
+                self.recovery.delivered(identity, [message])
+            self.recovery.track(identity, "general", 5)
+            self.assertFalse(self.recovery.has_pending_followup(identity))
+
+        # A restart can only restore the last durable state.
+        reopened = MentionRecovery(self.root)
+        self.assertEqual({"channel": "general", "message_id": 5}, reopened.claim(identity, get_message))
+
+
 class MentionRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
