@@ -240,6 +240,21 @@ def main():
         start_team(url, env, commands, data_dir=data_dir)
 
 
+def _plan_agent_console(name, *, root, python, comspec, conemu):
+    """Build the command line and process options for an agent terminal."""
+    wrapper_args = [python, str(root / "wrapper.py"), name]
+    if name == "codex":
+        # Avoid the shared background server and use automatic approval review.
+        wrapper_args += ["--", "--no-daemon", "--approve-for-me"]
+    command = subprocess.list2cmdline(wrapper_args)
+    shell = subprocess.list2cmdline([comspec])
+    # cmd /k keeps errors visible in the interactive console.
+    inner = f'{shell} /d /s /k "{command}"'
+    if conemu:
+        return f'"{conemu}" -Single -run {inner} -new_console:d:"{root.as_posix()}":t:"{LABELS[name]}"', {}
+    return inner, {"creationflags": subprocess.CREATE_NEW_CONSOLE}
+
+
 def start_team(url, env, commands, *, data_dir=None):
     # Fail closed before starting the server if process inspection is unavailable.
     inspect_agents(commands)
@@ -270,23 +285,12 @@ def start_team(url, env, commands, *, data_dir=None):
             print(f"{LABELS[name]}: already registered with this server; skipped.")
             continue
         print(f"Launching {LABELS[name]}...", flush=True)
-        # cmd /k keeps errors visible; each interactive CLI needs its own console.
-        wrapper_args = [sys.executable, str(ROOT / "wrapper.py"), name]
-        if name == "codex":
-            wrapper_args += ["--", "--no-daemon", "--approve-for-me"]  # no shared background server; auto-review approvals
-        command = subprocess.list2cmdline(wrapper_args)
-        shell = subprocess.list2cmdline([env.get("COMSPEC", "cmd.exe")])
-        inner = f'{shell} /d /s /k "{command}"'
-        if conemu:
-            # -Single hands the tab to the running ConEmu window, so this launcher exits
-            # immediately; startup is confirmed by the server registration below.
-            console = subprocess.Popen(
-                f'"{conemu}" -Single -run {inner} -new_console:d:"{ROOT.as_posix()}":t:"{LABELS[name]}"',
-                cwd=ROOT, env=env,
-            )
-        else:
-            console = subprocess.Popen(inner, cwd=ROOT, env=env,
-                                       creationflags=subprocess.CREATE_NEW_CONSOLE)
+        command, process_options = _plan_agent_console(
+            name, root=ROOT, python=sys.executable, comspec=env.get("COMSPEC", "cmd.exe"), conemu=conemu,
+        )
+        console = subprocess.Popen(command, cwd=ROOT, env=env, **process_options)
+        # ConEmu hands the tab to the running window and its launcher can exit
+        # immediately. Registration is the confirmation in either window mode.
         deadline = time.monotonic() + 15
         while True:
             try:
