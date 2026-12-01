@@ -185,7 +185,8 @@ def check(page, url):
     open_job(44, 301)
     set_anchor(320, -8)
     page.get_by_role("button", name="Back to Jobs").click()
-    assert page.evaluate("() => [jobScrollPositions.has(41), jobScrollPositions.has(44)]") == [True, True]
+    open_job(44, 301)
+    expect_anchor(320, -8)
     open_job(41, 1)
     expect_bottom()
     emit("update", {"id": 41, "title": "Long", "status": "done"})
@@ -194,9 +195,11 @@ def check(page, url):
     expect_bottom()
     emit("delete", {"id": 41})
     expect(viewport).to_be_hidden()
-    assert page.evaluate("() => !jobScrollPositions.has(41)")
     page.evaluate("""() => deleteArchiveIds([44], document.createElement('div'))""")
-    assert page.evaluate("() => !jobScrollPositions.has(44)")
+    for job_id, first_message_id in [(41, 1), (44, 301)]:
+        emit("create", {"id": job_id, "title": "Fresh Job", "status": "open"})
+        open_job(job_id, first_message_id)
+        assert viewport.evaluate("(el) => el.scrollTop") == 0
     assert not errors, errors
 
 

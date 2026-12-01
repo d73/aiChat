@@ -11,6 +11,11 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+class JobBrowserServer(ThreadingHTTPServer):
+    # Chromium fetches the page's classic scripts and modules concurrently.
+    request_queue_size = 32
+
+
 def check_reply_target(page, url, screenshot):
     sent = []
     errors = []
@@ -20,6 +25,8 @@ def check_reply_target(page, url, screenshot):
         lambda route: route.fulfill(body="window.marked = {setOptions() {}, parse: text => text};"),
     )
     page.route_web_socket(re.compile(r"/ws\?"), lambda _: None)
+    detail_imports = []
+    page.route("**/static/jobs/detail.js", lambda route: detail_imports.append(route))
 
     messages = [
         {"id": 1, "sender": "user", "text": "You have been assigned this Job.", "recipient_identity": "c1-id"},
@@ -36,7 +43,9 @@ def check_reply_target(page, url, screenshot):
         route.fulfill(json=[] if route.request.url.endswith(("/messages", "/roles")) else {})
 
     page.route("**/api/**", api)
-    page.goto(url)
+    with page.expect_request("**/static/jobs/detail.js"):
+        page.goto(url, wait_until="domcontentloaded")
+    assert detail_imports
     page.evaluate("""() => {
         agentConfig = {
             claude: {label: 'Claude', color: '#da7756'},
@@ -49,6 +58,8 @@ def check_reply_target(page, url, screenshot):
     }""")
     page.locator("#jobs-toggle").click()
     page.locator('#jobs-list .job-title[title="Review"]').click()
+    expect(page.locator("#jobs-conversation-view")).to_be_hidden()
+    detail_imports[0].continue_()
 
     thread = page.locator("#jobs-conv-messages")
     expect(thread.locator(".job-msg-text")).to_have_text([
@@ -211,7 +222,6 @@ def check_escape_shortcut(page):
     other_row.click()
     expect(draft).to_have_value("Draft for Job #43")
     page.evaluate("window.finishJobTestSend()")
-    page.wait_for_function("!jobDrafts.has(42)")
     expect(draft).to_have_value("Draft for Job #43")
     back.click()
     job_row.click()
@@ -368,12 +378,78 @@ def check_assignment_pills(page, url):
     assert not errors, errors
 
 
+def check_thread_actions(page, url):
+    errors = []
+    requests = []
+    held_history = []
+    job = {
+        "id": 42, "uid": "job-42", "title": "Action Job", "status": "done",
+        "assignee": "c1", "watchdog": {"stalled": True},
+    }
+    history = [{"id": 1, "sender": "user", "text": "Deleted during load"}]
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("window.__SESSION_TOKEN__ = 'test-session'")
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+        body="window.marked = {setOptions() {}, parse: text => text};",
+    ))
+    page.route_web_socket(re.compile(r"/ws\?"), lambda _: None)
+
+    def api(route):
+        request = route.request
+        if request.method == "GET" and request.url.endswith("/api/jobs/42/messages"):
+            held_history.append(route)
+            return
+        if request.method == "POST" and request.url.endswith("/api/jobs/42/watchdog/actions"):
+            requests.append(request.post_data_json)
+            return route.fulfill(json={**job, "watchdog": {"stalled": False, "snoozed_until": 4_102_444_800}})
+        if request.method == "PATCH" and request.url.endswith("/api/jobs/42"):
+            requests.append(request.post_data_json)
+        route.fulfill(json=[] if request.url.endswith(("/messages", "/roles")) else {})
+
+    page.route("**/api/**", api)
+    page.goto(url)
+    page.evaluate("""job => {
+        agentConfig = {c1: {label: 'Worker One'}};
+        Hub.emit('jobs', {data: [job]});
+    }""", job)
+    page.locator("#jobs-toggle").click()
+    title = page.locator(".job-open").filter(has_text="Action Job")
+    with page.expect_request("**/api/jobs/42/messages"):
+        title.press("Enter")
+    page.evaluate("""() => {
+        Hub.emit('job', {action: 'message_delete', data: {job_id: 42, message_id: 1}});
+        Hub.emit('job', {action: 'message', data: {job_id: 42,
+            message: {id: 2, sender: 'c1', text: 'Live during load'}}});
+    }""")
+    held_history[0].fulfill(json=history)
+    expect(page.locator(".job-msg-text")).to_have_text(["Live during load"])
+    expect(page.locator("#job-reply-target-name")).to_have_text("Worker One")
+
+    snooze = page.get_by_role("button", name="Snooze watchdog")
+    snooze.press("Enter")
+    duration = page.get_by_role("button", name="15 minutes")
+    expect(duration).to_be_focused()
+    duration.press("Enter")
+    expect(page.locator("#job-watchdog-controls [role=status]")).to_have_text("Watchdog snoozed.")
+    expect(page.locator("#job-stalled-indicator")).to_be_hidden()
+    expect(page.locator("#job-watchdog-snooze")).to_be_focused()
+
+    page.locator('#jobs-status-toggles [data-status="open"]').click()
+    expect(page.locator('#jobs-status-toggles [data-status="open"]')).to_have_class(re.compile(r"\bactive\b"))
+    assert requests == [{"action": "snooze", "minutes": 15}, {"status": "open"}]
+    page.evaluate("() => Hub.emit('jobs', {data: []})")
+    expect(page.locator("#jobs-conversation-view")).to_be_hidden()
+    expect(page.locator("#jobs-list-view")).to_be_visible()
+    expect(title).to_have_count(0)
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshot")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
+    server = JobBrowserServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
@@ -384,9 +460,11 @@ def main():
             url = f"http://127.0.0.1:{server.server_port}/static/index.html"
             check_reply_target(page, url, args.screenshot)
             check_assignment_pills(browser.new_page(viewport={"width": 1280, "height": 760}), url)
+            check_thread_actions(browser.new_page(viewport={"width": 1280, "height": 760}), url)
             browser.close()
         print("PASS: Job recipient picker, reply routing, Escape navigation, drafts and focus")
         print("PASS: Job assignment pills, keyboard and pointer activation, attachments and outgoing mentions")
+        print("PASS: Job history/live reconciliation, watchdog and status actions, and reconnect snapshot")
     finally:
         server.shutdown()
         server.server_close()

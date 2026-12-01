@@ -252,7 +252,8 @@ test('a stale Reopen click shows feedback inline and does not retry', async () =
     assert.match(card.children[0].textContent, /stale/);
 });
 
-test('Job message prefixes use recipient metadata without changing Markdown', () => {
+test('Job message prefixes use recipient metadata without changing Markdown', async t => {
+    const { renderJobMessageText: render } = await import('../../static/jobs/thread.js');
     const mention = '<span class="mention">@c1</span>';
     const htmlByText = {
         '@c1': mention,
@@ -262,12 +263,11 @@ test('Job message prefixes use recipient metadata without changing Markdown', ()
         'Paragraphs': '<p>First</p><p>Second</p>',
         '- A list': '<ul><li>A list</li></ul>',
     };
-    const ctx = vm.createContext({ window: {
+    global.window = {
         agentConfig: { c1: { identity_id: 'worker-id' } },
         renderMarkdown: text => htmlByText[text],
-    } });
-    vm.runInContext(between(jobs, 'function renderJobMessageText', 'function appendJobMessage'), ctx);
-    const render = ctx.renderJobMessageText;
+    };
+    t.after(() => { delete global.window; });
     assert.equal(render({ text: 'Plain' }), 'Plain');
     assert.equal(render({ text: 'Plain', recipient: '<bad>' }), 'Plain');
     assert.equal(render({ text: 'Plain', recipient_identity: 'unknown' }), 'Plain');
