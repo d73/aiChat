@@ -11,7 +11,7 @@ import re
 import shutil
 import time
 import unittest
-from contextlib import ExitStack
+from contextlib import AsyncExitStack, ExitStack
 from unittest.mock import Mock, patch
 
 import httpx
@@ -64,14 +64,17 @@ class McpWakeParityTests(LocalServerTestCase):
         )
         self.wait_for_readiness(self.web, server, 200)
 
-    def tool(self, name, agent=None, **arguments):
+    def tool(self, name, agent=None, *, use_sse=False, **arguments):
         async def call():
             headers = {"Authorization": f"Bearer {agent['token']}"} if agent else {}
-            async with asyncio.timeout(8), httpx.AsyncClient(
-                headers=headers, trust_env=False,
-            ) as client, streamable_http_client(
-                f"{base_url(self.mcp)}/mcp", http_client=client,
-            ) as (reader, writer, _), ClientSession(reader, writer) as session:
+            async with asyncio.timeout(8), AsyncExitStack() as stack:
+                if use_sse:
+                    transport = sse_client(f"{base_url(self.sse)}/sse", headers=headers)
+                else:
+                    client = await stack.enter_async_context(httpx.AsyncClient(headers=headers, trust_env=False))
+                    transport = streamable_http_client(f"{base_url(self.mcp)}/mcp", http_client=client)
+                reader, writer, *_ = await stack.enter_async_context(transport)
+                session = await stack.enter_async_context(ClientSession(reader, writer))
                 await session.initialize()
                 result = await session.call_tool(name, arguments)
                 self.assertFalse(result.isError, result.content)
@@ -82,6 +85,39 @@ class McpWakeParityTests(LocalServerTestCase):
                 return text
 
         return asyncio.run(call())
+
+    def test_job_adapters_preserve_exact_results_across_both_transports(self):
+        leader = wrapper._register_instance(self.web, "claude", name="parity-leader", role="Leader")
+        worker = wrapper._register_instance(self.web, "codex", name="parity-worker", role="Worker")
+        assigned = self.tool("job_assign", leader, use_sse=True, assignee=worker["name"],
+                             title="Vérification", instructions="Check the response.")
+        job = json.loads(assigned)
+        reference = {"job_id": job["job_id"], "job_uid": job["job_uid"]}
+        self.assertEqual(assigned, json.dumps({
+            **reference, "channel": "general", "title": "Vérification", "status": "core.todo",
+            "assignment_id": job["assignment_id"], "state": "pending", "assignee": worker["name"],
+        }, ensure_ascii=False))
+        self.tool("job_accept", worker, job_id=job["job_id"], assignment_id=job["assignment_id"])
+
+        for use_sse in (False, True):
+            self.assertEqual(self.tool("job_set_waiting_on", worker, use_sse=use_sse,
+                                       job_id=job["job_id"], waiting_on=leader["name"]),
+                             json.dumps({**reference, "waiting_on": leader["name"]}))
+            self.assertEqual(self.tool("chat_read", leader, use_sse=use_sse, sender=leader["name"], job_id=99999),
+                             "Error: job #99999 not found.")
+            self.assertEqual(self.tool("job_close", leader, use_sse=use_sse, job_id=99999, expected_version=0),
+                             "Error: Job not found.")
+            self.assertEqual(self.tool("job_close", leader, use_sse=use_sse, job_id=99999,
+                                       expected_version=0, channel="general"),
+                             "Error: Job not found in this channel.")
+
+        header = json.loads(self.tool("chat_read", leader, sender=leader["name"], job_id=job["job_id"]))[0]
+        for use_sse in (False, True):
+            self.assertEqual(self.tool("job_close", leader, use_sse=use_sse, job_id=job["job_id"],
+                                       expected_version=header["lifecycle"]["version"]), json.dumps({
+                **reference, "status": "core.closed", "close_outcome": "completed",
+                "closed_by": leader["name"], "waiting_on": None,
+            }))
 
     def test_authenticated_chat_send_preserves_attribution_on_both_transports(self):
         writer = wrapper._register_instance(self.web, "claude", name="parity-writer")
