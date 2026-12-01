@@ -231,11 +231,14 @@ def check_escape_shortcut(page):
     expect(reopen).to_be_focused()
     expect(conversation).to_be_visible()
 
+    page.keyboard.press("Escape")
+    expect(conversation).to_be_hidden()
+    page.evaluate("() => { registerJobPresentation('test', {}); }")
+    scoping = jobs_list.get_by_role("button", name="Scoping", exact=True)
+    scoping.press("Space")
+    expect(scoping).to_have_attribute("aria-pressed", "false")
+    expect(scoping).to_be_focused()
     page.evaluate("openJobFromBreadcrumb(42)")
-    page.evaluate("""() => {
-        registerJobPresentation('test', {});
-        selectedJobStatuses.delete('scoping');
-    }""")
     page.keyboard.press("Escape")
     expect(conversation).to_be_hidden()
     expect(job_row).to_have_count(0)

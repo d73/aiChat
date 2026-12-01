@@ -7,44 +7,41 @@ const root = path.join(__dirname, '../../static');
 const jobs = fs.readFileSync(path.join(root, 'jobs.js'), 'utf8');
 const chat = fs.readFileSync(path.join(root, 'chat.js'), 'utf8');
 const between = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const boardModule = import('../../static/jobs/board.js');
+const presentationModule = import('../../static/jobs/presentation.js');
+const escapeHtml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
 test('the picker contains only the approved manual proposal writers', () => {
     const ctx = vm.createContext({});
-    vm.runInContext(between(jobs, 'const proposalWriterOptions', 'const jobAssignmentRoles'), ctx);
+    vm.runInContext(between(jobs, 'const proposalWriterOptions', '// The page loads'), ctx);
     const options = vm.runInContext('proposalWriterOptions.map(row => [...row])', ctx);
     assert.deepEqual(JSON.parse(JSON.stringify(options)),
         [['antigravity', 'Agy (Default)'], ['claude', 'Claude'], ['codex', 'Codex']]);
 });
 
-test('plugin presentation binds to the Job UID and falls back to manual status without a row', () => {
-    const ctx = vm.createContext({ jobPresentations: new Map(), renderJobsList() {} });
-    vm.runInContext(between(jobs, 'const jobPipelineLabels', '// Message Renderers'), ctx);
-    const update = ctx.registerJobPresentation('presentation-plugin', { awaiting_approval: 'Awaiting approval' });
+test('plugin presentation binds to the Job UID and falls back to manual status without a row', async () => {
+    const { createJobPresentation } = await presentationModule;
+    const presentation = createJobPresentation(() => {});
+    const update = presentation.register('presentation-plugin', { awaiting_approval: 'Awaiting approval' });
     const job = { id: 7, uid: 'job-abc', status: 'done', lifecycle: { flags: [] } };
     const manual = { filter: 'active_coding', workflow: false, attention: false };
     update([{ id: 7, uid: 'different-job', stage: 'awaiting_approval', attention: true }]);
-    assert.deepEqual({ ...ctx.jobPresentation(job) }, manual);
+    assert.deepEqual(presentation.forJob(job), manual);
     update([{ id: 7, uid: 'job-abc', stage: 'awaiting_approval', attention: true }]);
-    assert.deepEqual({ ...ctx.jobPresentation(job) }, {
+    assert.deepEqual(presentation.forJob(job), {
         filter: 'awaiting_approval', workflow: true, attention: true, assignments: null,
     });
     update([]);
-    assert.deepEqual({ ...ctx.jobPresentation(job) }, manual);
+    assert.deepEqual(presentation.forJob(job), manual);
 });
 
-test('Job cards distinguish current assignments, known-empty rows, and unavailable snapshots', () => {
+test('Job cards distinguish current assignments, known-empty rows, and unavailable snapshots', async t => {
+    const { createJobPresentation, jobAssignmentChips } = await presentationModule;
     let renders = 0;
-    const ctx = vm.createContext({
-        jobPresentations: new Map(), renderJobsList() { renders++; },
-        document: { querySelector: () => null },
-        window: {
-            agentConfig: { codex: { label: 'Codex' } },
-            escapeHtml: value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
-        },
-    });
-    vm.runInContext(between(jobs, 'const jobPipelineLabels', '// Message Renderers')
-        + between(jobs, 'function getJobRecipientOptions', 'function _extractJobMentionTargets'), ctx);
-    const update = ctx.registerJobPresentation('presentation-plugin', { 'active_coding': 'Coding', 'done': 'Done' });
+    global.window = { agentConfig: { codex: { label: 'Codex' } }, escapeHtml };
+    t.after(() => { delete global.window; });
+    const presentation = createJobPresentation(() => { renders++; });
+    const update = presentation.register('presentation-plugin', { 'active_coding': 'Coding', 'done': 'Done' });
     const job = { uid: 'current', id: 7, status: 'done' };
     const row = { id: 7, uid: 'current', stage: 'active_coding' };
     const workers = [
@@ -52,7 +49,7 @@ test('Job cards distinguish current assignments, known-empty rows, and unavailab
         { name: 'Claude', role: 'review', task: 'review "recovery"', state: 'reserved' },
         { name: '<C4>', role: 'spec-review', task: 'recovery-spec', state: 'busy' },
     ];
-    const chips = (card = job) => ctx.jobAssignmentChips(card, ctx.jobPresentation(card));
+    const chips = (card = job) => jobAssignmentChips(card, presentation.forJob(card), name => name);
     const online = { kind: 'workflow-coordinator', pluginId: 'presentation-plugin', online: true };
     assert.match(chips({ status: 'open', assignee: 'codex' }),
         /<button[^>]*data-mention-target="codex"[^>]*>Assigned: Codex<\/button>/);
@@ -85,7 +82,8 @@ test('Job cards distinguish current assignments, known-empty rows, and unavailab
     assert.equal(chips(), '');
 });
 
-test('status pills select across manual and plugin-presented Jobs while preserving reorder restrictions', () => {
+test('status pills select sorted manual and plugin-presented Jobs while preserving reorder restrictions', async t => {
+    const { createJobsBoard } = await boardModule;
     const document = { getElementById: () => list, createElement: node };
     function node() {
         const children = [];
@@ -106,21 +104,23 @@ test('status pills select across manual and plugin-presented Jobs while preservi
         };
     }
     const list = node();
-    const ctx = vm.createContext({
-        jobsData: [
-            { id: 1, title: 'Manual work "priority" <120', status: 'done', assignee: 'C1', channel: 'project', created_at: 1795856000 },
-            { id: 2, title: 'Plan', status: 'open', channel: 'coordination&ops' },
-            { id: 3, title: 'Ready', status: 'open' },
-            { id: 4, title: 'Cancelled', status: 'archived' },
-        ],
-        jobPresentations: new Map(), _expandedGroups: new Set(), jobUnread: {},
-        _compareJobsForList: (a, b) => a.id - b.id,
-        document,
-        window: { escapeHtml: value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') },
+    const jobsData = [
+        { id: 1, title: 'Manual work "priority" <120', status: 'done', sort_order: 5, assignee: 'C1', channel: 'project', created_at: 1795856000 },
+        { id: 2, title: 'Plan', status: 'open', sort_order: 3, updated_at: 30, channel: 'coordination&ops' },
+        { id: 3, title: 'Ready', status: 'open', sort_order: 3, updated_at: 20 },
+        { id: 4, title: 'Cancelled', status: 'archived' },
+    ];
+    global.document = document;
+    global.window = { escapeHtml };
+    t.after(() => {
+        delete global.document;
+        delete global.window;
     });
-    vm.runInContext(between(jobs, 'const jobPipelineLabels', '// Message Renderers')
-        + between(jobs, 'function getJobRecipientOptions', 'function _extractJobMentionTargets')
-        + between(jobs, 'function renderJobsList', '// Job conversation view'), ctx);
+    const board = createJobsBoard({
+        getJobs: () => jobsData,
+        getUnread: () => 0,
+        normalizeRecipient: () => null,
+    });
     const jobCards = () => list.children.filter(group => group.className?.startsWith('jobs-group-items'))
         .flatMap(group => group.children[0].children);
     const titleMarkup = cards => cards.map(card => card.innerHTML.match(/<button[^>]*class="job-title job-open"[^>]*>(.*?)<\/button>/)?.[1]);
@@ -130,13 +130,13 @@ test('status pills select across manual and plugin-presented Jobs while preservi
         '<span class="job-id">3</span>: Ready',
         '<span class="job-id">4</span>: Cancelled',
     ];
-    ctx.renderJobsList();
+    board.render();
     assert.deepEqual(titleMarkup(jobCards()), [expectedTitles[1], expectedTitles[2], expectedTitles[0], expectedTitles[3]]);
 
-    const update = ctx.registerJobPresentation('presentation-plugin', { active_coding: 'Active coding', done: 'Done' });
-    ctx.jobsData[1].uid = 'plan';
-    ctx.jobsData[2].uid = 'ready';
-    ctx.jobsData[3].uid = 'cancelled';
+    const update = board.registerPresentation('presentation-plugin', { active_coding: 'Active coding', done: 'Done' });
+    jobsData[1].uid = 'plan';
+    jobsData[2].uid = 'ready';
+    jobsData[3].uid = 'cancelled';
     update([
         { uid: 'plan', stage: 'active_coding' },
         { uid: 'ready', stage: 'active_coding' },
