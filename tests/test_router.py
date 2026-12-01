@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from router import Router
 import app
+from router import Router
 
 
 class RoutingRefreshTests(unittest.TestCase):
@@ -56,6 +56,76 @@ class RoutingRefreshTests(unittest.TestCase):
 
 
 class RouterMentionTests(unittest.TestCase):
+    def test_empty_role_expansion_and_unavailable_broadcast_have_distinct_fallbacks(
+        self,
+    ):
+        router = Router(
+            ["codex"],
+            default_mention="all",
+            online_checker=lambda: set(),
+            roles_checker=lambda: {"codex": "Worker", "unregistered": "Leader"},
+        )
+        self.assertEqual(router.get_targets("@workers", sender_is_agent=False), [])
+        self.assertEqual(router.get_targets("@leaders", sender_is_agent=False), [])
+        self.assertEqual(router.get_targets("@both", sender_is_agent=False), ["codex"])
+        self.assertEqual(
+            router.get_targets("@all", sender_is_agent=False, allow_default=False), []
+        )
+        self.assertEqual(router.get_targets(" /PING @all", sender_is_agent=False), [])
+        self.assertEqual(router.get_targets("No mention", sender_is_agent=True), [])
+
+    def test_online_scope_is_read_once_and_explicit_handles_can_be_offline(self):
+        online = Mock(return_value={"codex", "unregistered"})
+        router = Router(
+            ["codex", "offline"],
+            online_checker=online,
+            roles_checker=lambda: {
+                "CODEX": "Red Team",
+                "unregistered": "Red Team",
+                "offline": "Worker",
+            },
+        )
+        self.assertEqual(router.parse_mentions("@offline"), ["offline"])
+        online.assert_not_called()
+        self.assertEqual(
+            set(router.parse_mentions("@red team @all @offline @workers @both")),
+            {"codex", "offline"},
+        )
+        online.assert_called_once_with()
+
+    def test_guard_pause_and_notice_reset_are_local_to_each_channel(self):
+        router = Router(["codex"], default_mention="all", max_hops=1)
+        self.assertEqual(
+            router.get_targets("No mention", "ops", sender_is_agent=True), []
+        )
+        self.assertEqual(
+            router.get_targets("@codex", "ops", sender_is_agent=True), ["codex"]
+        )
+        self.assertEqual(router.get_targets("@codex", "ops", sender_is_agent=True), [])
+        self.assertTrue(router.is_paused("ops"))
+        router.set_guard_emitted("ops")
+        self.assertEqual(
+            router.get_targets("@codex", "other", sender_is_agent=True), ["codex"]
+        )
+        self.assertFalse(router.is_paused("other"))
+        self.assertTrue(router.is_guard_emitted("ops"))
+
+        self.assertEqual(
+            router.get_targets(" /summary", "ops", sender_is_agent=False), []
+        )
+        self.assertFalse(router.is_paused("ops"))
+        self.assertFalse(router.is_guard_emitted("ops"))
+        self.assertEqual(
+            router.get_targets("@codex", "ops", sender_is_agent=True), ["codex"]
+        )
+        self.assertEqual(
+            router.get_targets("@codex", "other", sender_is_agent=True), []
+        )
+        router.set_guard_emitted("other")
+        router.continue_routing("other")
+        self.assertFalse(router.is_paused("other"))
+        self.assertFalse(router.is_guard_emitted("other"))
+
     def test_role_aliases_expand_to_active_members_and_deduplicate(self):
         roles = {"a": "Leader", "b": "LEADERS", "c": "Worker",
                  "d": "Red Team", "e": "RED TEAM", "offline": "Red Team", "retired": "Worker"}
