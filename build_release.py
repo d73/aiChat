@@ -1,85 +1,217 @@
 #!/usr/bin/env python3
-"""Build a clean release zip for agentchattr.
-
-Packages only user-facing files — no .git, no dev files, no logs, no caches.
-Output: agentchattr-{version}.zip in the repo root.
-"""
+"""Build the user-facing agentchattr-{version}.zip in the checkout root."""
 
 import shutil
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).parent
-VERSION = (ROOT / "VERSION").read_text().strip()
-OUT_NAME = f"agentchattr-{VERSION}"
+ROOT = Path(__file__).resolve().parent
 
-# Files and dirs to include (relative to repo root)
-INCLUDE_FILES = [
-    "app.py",
+# Use exact paths so local files in runtime directories never become release
+# inputs. Add new runtime modules, launchers, and assets here when they ship.
+DISTRIBUTION = (
+    "LICENSE",
+    "README.md",
+    "VERSION",
     "agents.py",
-    "mention_recovery.py",
+    "app.py",
+    "archive.py",
+    "atomic_io.py",
+    "attachment_storage.py",
+    "config.local.toml.example",
+    "config.toml",
     "config_loader.py",
-    "jobs.py",
+    "gang.gif",
+    "idle_shutdown.py",
     "job_lifecycle.py",
     "job_reopen.py",
-    "operator_auth.py",
+    "job_service.py",
+    "job_watchdog.py",
+    "jobs.py",
+    "macos-linux/start.sh",
+    "macos-linux/start_antigravity.sh",
+    "macos-linux/start_api_agent.sh",
+    "macos-linux/start_claude.sh",
+    "macos-linux/start_claude_skip-permissions.sh",
+    "macos-linux/start_codebuddy.sh",
+    "macos-linux/start_codex.sh",
+    "macos-linux/start_codex_bypass.sh",
+    "macos-linux/start_copilot.sh",
+    "macos-linux/start_gemini.sh",
+    "macos-linux/start_gemini_yolo.sh",
+    "macos-linux/start_kilo.sh",
+    "macos-linux/start_kimi.sh",
+    "macos-linux/start_minimax.sh",
+    "macos-linux/start_qwen.sh",
+    "macos-linux/start_qwen_yolo.sh",
     "mcp_bridge.py",
-    "attachment_storage.py",
     "mcp_proxy.py",
+    "mention_recovery.py",
+    "open_chat.html",
+    "operator_auth.py",
+    "pattern_loader.py",
+    "patterns/_shared/idle.txt",
+    "patterns/_shared/needs_input.txt",
+    "patterns/_shared/working.txt",
+    "patterns/antigravity/idle.txt",
+    "patterns/antigravity/needs_input.txt",
+    "patterns/antigravity/working.txt",
+    "patterns/claude/idle.txt",
+    "patterns/claude/needs_input.txt",
+    "patterns/claude/working.txt",
+    "patterns/codebuddy/idle.txt",
+    "patterns/codebuddy/needs_input.txt",
+    "patterns/codebuddy/working.txt",
+    "patterns/codex/idle.txt",
+    "patterns/codex/needs_input.txt",
+    "patterns/codex/working.txt",
+    "patterns/copilot/idle.txt",
+    "patterns/copilot/needs_input.txt",
+    "patterns/copilot/working.txt",
+    "patterns/gemini/idle.txt",
+    "patterns/gemini/needs_input.txt",
+    "patterns/gemini/working.txt",
+    "patterns/kilo/idle.txt",
+    "patterns/kilo/needs_input.txt",
+    "patterns/kilo/working.txt",
+    "patterns/kimi/idle.txt",
+    "patterns/kimi/needs_input.txt",
+    "patterns/kimi/working.txt",
+    "patterns/minimax/idle.txt",
+    "patterns/minimax/needs_input.txt",
+    "patterns/minimax/working.txt",
+    "patterns/qwen/idle.txt",
+    "patterns/qwen/needs_input.txt",
+    "patterns/qwen/working.txt",
+    "plugin_host.py",
+    "pty_activity.py",
+    "pty_bridge.py",
     "readiness.py",
     "registry.py",
-    "router.py",
+    "requirements.txt",
+    "restart_policy.py",
+    "role_labels.py",
     "rotation.py",
+    "router.py",
     "rules.py",
     "run.py",
+    "schedules.py",
+    "screen_state.py",
+    "screenshot.png",
+    "server_runtime.py",
     "session_engine.py",
     "session_store.py",
+    "session_templates/code-review.json",
+    "session_templates/debate.json",
+    "session_templates/design-critique.json",
+    "session_templates/planning.json",
+    "static/action-errors.js",
+    "static/attachments.js",
+    "static/channel-attention.js",
+    "static/channels.js",
+    "static/chat.js",
+    "static/core.js",
+    "static/core/component.js",
+    "static/core/safe-render.js",
+    "static/core/store.js",
+    "static/core/ws-client.js",
+    "static/favicon.ico",
+    "static/fonts/montserrat-OFL.txt",
+    "static/fonts/montserrat-italic.woff2",
+    "static/fonts/montserrat-regular.woff2",
+    "static/fonts/open-sans-OFL.txt",
+    "static/fonts/open-sans-italic.woff2",
+    "static/fonts/open-sans-regular.woff2",
+    "static/fonts/roboto-OFL.txt",
+    "static/fonts/roboto-italic.woff2",
+    "static/fonts/roboto-regular.woff2",
+    "static/header-toolbar.js",
+    "static/horizontal-reorder.js",
+    "static/index.html",
+    "static/jobs.css",
+    "static/jobs.js",
+    "static/logo.png",
+    "static/mention-alerts.js",
+    "static/rules-panel.js",
+    "static/sessions.css",
+    "static/sessions.js",
+    "static/sounds/alert-tone.mp3",
+    "static/sounds/bright-ping.mp3",
+    "static/sounds/click.mp3",
+    "static/sounds/gentle-pop.mp3",
+    "static/sounds/pluck.mp3",
+    "static/sounds/soft-chime.mp3",
+    "static/sounds/warm-bell.mp3",
+    "static/store.js",
+    "static/style.css",
+    "static/tokens.css",
     "store.py",
-    "schedules.py",
+    "subprocess_helpers.py",
     "summaries.py",
+    "web_routes/__init__.py",
+    "web_routes/identity.py",
+    "web_routes/jobs.py",
+    "web_routes/messaging.py",
+    "web_routes/runtime.py",
+    "web_routes/sessions.py",
+    "windows/ensure_venv.bat",
+    "windows/launcher.bat",
+    "windows/pause_if_interactive.bat",
+    "windows/restart.bat",
+    "windows/server_ctl.ps1",
+    "windows/server_ctl_lib.ps1",
+    "windows/start.bat",
+    "windows/start_antigravity.bat",
+    "windows/start_api_agent.bat",
+    "windows/start_claude.bat",
+    "windows/start_claude_skip-permissions.bat",
+    "windows/start_codebuddy.bat",
+    "windows/start_codex.bat",
+    "windows/start_codex_bypass.bat",
+    "windows/start_copilot.bat",
+    "windows/start_gemini.bat",
+    "windows/start_gemini_yolo.bat",
+    "windows/start_kilo.bat",
+    "windows/start_kimi.bat",
+    "windows/start_minimax.bat",
+    "windows/start_qwen.bat",
+    "windows/start_qwen_yolo.bat",
+    "windows/start_team.bat",
+    "windows/start_team.py",
+    "windows/stop.bat",
+    "windows/test_server_ctl.ps1",
     "wrapper.py",
     "wrapper_api.py",
+    "wrapper_mcp.py",
+    "wrapper_pty.py",
     "wrapper_unix.py",
     "wrapper_windows.py",
-    "open_chat.html",
-    "config.toml",
-    "config.local.toml.example",
-    "requirements.txt",
-    "README.md",
-    "LICENSE",
-    "VERSION",
-    "screenshot.png",
-    "gang.gif",
-]
-
-INCLUDE_DIRS = [
-    "static",
-    "windows",
-    "macos-linux",
-    "session_templates",
-]
+)
 
 
 def build():
-    with tempfile.TemporaryDirectory() as tmp:
-        dest = Path(tmp) / OUT_NAME
-        dest.mkdir()
+    missing = [name for name in DISTRIBUTION if not (ROOT / name).is_file()]
+    if missing:
+        raise FileNotFoundError("Missing release files:\n  " + "\n  ".join(missing))
 
-        for f in INCLUDE_FILES:
-            src = ROOT / f
-            if src.exists():
-                shutil.copy2(src, dest / f)
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    archive_name = f"agentchattr-{version}"
+    output = ROOT / f"{archive_name}.zip"
 
-        for d in INCLUDE_DIRS:
-            src = ROOT / d
-            if src.exists():
-                shutil.copytree(src, dest / d)
+    # Stage on the same volume so a failed build leaves the previous ZIP intact.
+    with tempfile.TemporaryDirectory(prefix=".release-", dir=ROOT) as tmp:
+        staging = Path(tmp)
+        package = staging / archive_name
+        for name in DISTRIBUTION:
+            target = package / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, target)
 
-        out_path = ROOT / OUT_NAME
-        shutil.make_archive(str(out_path), "zip", tmp, OUT_NAME)
+        archive = shutil.make_archive(str(staging / archive_name), "zip", staging, archive_name)
+        Path(archive).replace(output)
 
-    print(f"Built {out_path}.zip")
-    return f"{out_path}.zip"
+    print(f"Built {output}")
+    return str(output)
 
 
 if __name__ == "__main__":
