@@ -121,6 +121,8 @@ Later evidence through local main `612d05d` on December 1, 2026.
 - Build and extract the release archive, verify the manifest and asset load order, then rehearse isolated side-by-side startup, restart and rollback with separate data, uploads and registrations.
 - Record the verified revision and results in the milestone. Claude sends Derek the Stage 3 email after these checks pass.
 
+Derek approved adding [Stage 7 live cutover](ROADMAP.md#stage-7-live-cutover) in #2550. It follows the Stage 5 release gate and requires a separately approved plan before any live migration or switch.
+
 ## Configuration format
 
 Derek declined JSONC for now in #2308. Keep the existing TOML files and configuration precedence.
