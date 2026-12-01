@@ -77,7 +77,6 @@ def parse_file(file):
         yield line_number, line
 
 
-
 def normalize_row(row):
     """Remove terminal decoration, but preserve prose and quoted content."""
     row = str(row)[:MAX_SCREEN_ROW].strip()
@@ -127,6 +126,13 @@ def compile_rule(expression):
     return regex.compile(source, regex.IGNORECASE), False
 
 
+def _compile_located_rule(file, number, expression):
+    try:
+        return compile_rule(expression)
+    except (ValueError, re.error, regex.error) as error:
+        raise ValueError(f'{file}:{number}: {error}') from error
+
+
 def validate_files(root=ROOT):
     """Syntax-only CI/startup validation; adding any valid expression is allowed."""
     errors = []
@@ -134,9 +140,9 @@ def validate_files(root=ROOT):
         try:
             for number, expression in parse_file(file):
                 try:
-                    compile_rule(expression)
-                except (ValueError, re.error, regex.error) as error:
-                    errors.append(f'{file}:{number}: {error}')
+                    _compile_located_rule(file, number, expression)
+                except ValueError as error:
+                    errors.append(str(error))
         except (OSError, UnicodeError) as error:
             errors.append(f'{file}: {error}')
     return errors
@@ -163,6 +169,23 @@ def _signature(files):
         except FileNotFoundError:
             result.append((str(file), None, None))
     return tuple(result)
+
+
+def _load_catalog(files):
+    candidate = {state: [] for state in STATES}
+    pattern_count = 0
+    for file in files:
+        if file.stat().st_size > MAX_FILE_BYTES:
+            raise ValueError(f'{file}: file exceeds {MAX_FILE_BYTES} bytes')
+        for number, expression in parse_file(file):
+            if len(expression) > MAX_LINE_LENGTH:
+                raise ValueError(f'{file}:{number}: expression exceeds {MAX_LINE_LENGTH} characters')
+            if pattern_count >= MAX_PATTERNS:
+                raise ValueError(f'{file}:{number}: too many patterns')
+            compiled, raw = _compile_located_rule(file, number, expression)
+            candidate[file.stem].append((compiled, str(file), number, raw))
+            pattern_count += 1
+    return candidate
 
 
 class PatternStore:
@@ -200,28 +223,17 @@ class PatternStore:
             return
         if not force and signature == self._signature:
             return
+        # Remember a rejected signature so an unchanged bad catalog is skipped.
         self._signature = signature
-        candidate = {state: [] for state in STATES}
         try:
-            for file in files:
-                if file.stat().st_size > MAX_FILE_BYTES:
-                    raise ValueError(f'{file}: file exceeds {MAX_FILE_BYTES} bytes')
-                for number, expression in parse_file(file):
-                    if len(expression) > MAX_LINE_LENGTH:
-                        raise ValueError(f'{file}:{number}: expression exceeds {MAX_LINE_LENGTH} characters')
-                    if sum(map(len, candidate.values())) >= MAX_PATTERNS:
-                        raise ValueError(f'{file}:{number}: too many patterns')
-                    try:
-                        compiled, raw = compile_rule(expression)
-                    except (ValueError, re.error, regex.error) as error:
-                        raise ValueError(f'{file}:{number}: {error}') from error
-                    candidate[file.stem].append((compiled, str(file), number, raw))
+            candidate = _load_catalog(files)
             if _signature(files) != signature:
                 self._signature = None
                 raise ValueError('files changed during reload; retrying')
-            self.patterns = candidate
         except (OSError, UnicodeError, ValueError) as error:
             LOG.warning('Screen patterns not reloaded; retaining last known good: %s', error)
+            return
+        self.patterns = candidate
 
     def classify(self, screen):
         self.refresh()
