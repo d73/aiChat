@@ -4,6 +4,7 @@ import json
 import logging
 import threading
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -19,6 +20,10 @@ class PendingMention:
     terminal_accepted: bool | None = None
     followup_sent: bool = False
 
+    @property
+    def needs_followup(self) -> bool:
+        return self.terminal_accepted is not None and not self.followup_sent
+
 
 class MentionRecovery:
     def __init__(self, directory: Path):
@@ -29,16 +34,13 @@ class MentionRecovery:
         self._receipts: OrderedDict[tuple[str, int], None] = OrderedDict()
         try:
             rows = json.loads(self._path.read_text(encoding="utf-8"))
-            self._pending = {
-                (row["identity"], row["channel"]): PendingMention(**row["mention"])
-                for row in rows
-            }
+            self._pending = {(row["identity"], row["channel"]): PendingMention(**row["mention"]) for row in rows}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, TypeError, KeyError):
             log.exception("Could not load pending mention recovery state")
 
-    def _save_locked(self, pending):
+    def _save_locked(self, pending: dict[tuple[str, str], PendingMention]) -> None:
         rows = [
             {"identity": identity, "channel": channel, "mention": asdict(mention)}
             for (identity, channel), mention in pending.items()
@@ -46,6 +48,15 @@ class MentionRecovery:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self._path, json.dumps(rows))
         self._pending = pending
+
+    def _save_if_changed_locked(self, pending: dict[tuple[str, str], PendingMention]) -> None:
+        if pending != self._pending:
+            self._save_locked(pending)
+
+    def _mentions_for_locked(self, identity: str) -> Iterator[tuple[str, PendingMention]]:
+        for (owner, channel), mention in self._pending.items():
+            if owner == identity:
+                yield channel, mention
 
     def track(self, identity: str, channel: str, message_id: int):
         with self._lock:
@@ -79,46 +90,52 @@ class MentionRecovery:
                 self._save_locked(pending)
 
     def terminal_attempt(self, identity: str, message_id: int, accepted: bool):
-        log.info("Terminal attempt for human mention #%s registration %s: %s",
-                 message_id, identity, "accepted" if accepted else "unconfirmed")
+        log.info(
+            "Terminal attempt for human mention #%s registration %s: %s",
+            message_id,
+            identity,
+            "accepted" if accepted else "unconfirmed",
+        )
         with self._lock:
-            for key, current in self._pending.items():
-                if key[0] == identity and current.message_id == message_id:
+            for channel, current in self._mentions_for_locked(identity):
+                if current.message_id == message_id:
                     if current.terminal_accepted is None:
+                        key = (identity, channel)
                         self._save_locked({**self._pending, key: replace(current, terminal_accepted=accepted)})
                     return
 
     def has_pending_followup(self, identity: str) -> bool:
         with self._lock:
-            return any(
-                key[0] == identity and mention.terminal_accepted is not None and not mention.followup_sent
-                for key, mention in self._pending.items()
-            )
+            return any(mention.needs_followup for _, mention in self._mentions_for_locked(identity))
 
-    def claim(self, identity: str, get_message, *, reserved_id: int | None = None) -> dict | None:
+    def claim(
+        self,
+        identity: str,
+        get_message: Callable[[int], dict | None],
+        *,
+        reserved_id: int | None = None,
+    ) -> dict | None:
         """Reserve at most one ordinary follow-up for an attempted, unread watermark."""
         with self._lock:
             pending = self._pending.copy()
-            for key, current in self._pending.items():
-                if key[0] != identity:
-                    continue
+            wake = None
+            for channel, current in self._mentions_for_locked(identity):
+                key = (identity, channel)
                 message = get_message(current.message_id)
-                if not message or message.get("channel", "general") != key[1]:
+                if not message or message.get("channel", "general") != channel:
                     del pending[key]
                     continue
                 if reserved_id is not None:
                     needs_followup = reserved_id == current.message_id and current.followup_sent
                 else:
-                    needs_followup = current.terminal_accepted is not None and not current.followup_sent
+                    needs_followup = current.needs_followup
                     if needs_followup:
                         pending[key] = replace(current, followup_sent=True)
                 if needs_followup:
-                    if pending != self._pending:
-                        self._save_locked(pending)
-                    return {"channel": key[1], "message_id": current.message_id}
-            if pending != self._pending:
-                self._save_locked(pending)
-            return None
+                    wake = {"channel": channel, "message_id": current.message_id}
+                    break
+            self._save_if_changed_locked(pending)
+            return wake
 
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
@@ -126,21 +143,18 @@ class MentionRecovery:
                 (identity, new_name if channel == old_name else channel): mention
                 for (identity, channel), mention in self._pending.items()
             }
-            if pending != self._pending:
-                self._save_locked(pending)
+            self._save_if_changed_locked(pending)
 
     def delete_channel(self, name: str):
         with self._lock:
             pending = {key: mention for key, mention in self._pending.items() if key[1] != name}
-            if pending != self._pending:
-                self._save_locked(pending)
+            self._save_if_changed_locked(pending)
 
     def prune(self, get_identity_ids):
         with self._lock:
             retained = get_identity_ids()
             pending = {key: mention for key, mention in self._pending.items() if key[0] in retained}
-            if pending != self._pending:
-                self._save_locked(pending)
+            self._save_if_changed_locked(pending)
             for key in tuple(self._receipts):
                 if key[0] not in retained:
                     del self._receipts[key]
