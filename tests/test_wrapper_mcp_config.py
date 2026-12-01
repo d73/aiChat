@@ -5,7 +5,6 @@ needs "httpUrl", CodeBuddy needs "url", legacy paths still work.
 """
 
 import json
-import os
 import sys
 import tempfile
 import unittest
@@ -15,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wrapper import _write_json_mcp_settings  # noqa: E402
+from wrapper import _apply_mcp_inject, _build_provider_launch, _write_json_mcp_settings  # noqa: E402
 
 
 class JsonMcpSettingsTests(unittest.TestCase):
@@ -76,13 +75,66 @@ class JsonMcpSettingsTests(unittest.TestCase):
         self.assertIn("agentchattr", data["mcpServers"])
 
 
-class ExpanduserPathTests(unittest.TestCase):
-    """Verify the _build_provider_launch path expansion logic.
+class ProviderMcpLaunchTests(unittest.TestCase):
+    def test_relative_settings_file_preserves_other_settings_and_rebinds_the_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            settings = project / ".provider" / "settings.json"
+            settings.parent.mkdir(parents=True)
+            unrelated = {"type": "http", "url": "http://127.0.0.1:8000/mcp"}
+            settings.write_text(json.dumps({
+                "mcpServers": {"other": unrelated},
+                "security": {"folderTrust": {"other": True}},
+            }), encoding="utf-8")
 
-    Unit-testing _build_provider_launch directly would require too much
-    scaffolding (registry, token, etc.). Instead we verify Path behavior
-    matches our expectations — the wrapper code uses Path(...).expanduser()
-    at a single well-defined spot.
+            config = {
+                "mcp_inject": "settings_file",
+                "mcp_settings_path": ".provider/settings.json",
+                "mcp_env_var": "TEST_PROVIDER_SETTINGS",
+                "mcp_transport": "sse",
+                "mcp_http_key": "url",
+            }
+            for token in ("fixture-initial", "fixture-replacement"):
+                result = _apply_mcp_inject(
+                    config, "worker", root / "data", None, token=token,
+                    mcp_cfg={"http_port": 18400, "sse_port": 18401}, project_dir=project,
+                )
+                self.assertEqual(result, ([], {"TEST_PROVIDER_SETTINGS": str(settings)}, settings))
+                payload = json.loads(settings.read_text(encoding="utf-8"))
+                self.assertEqual(payload["mcpServers"], {
+                    "other": unrelated,
+                    "agentchattr": {
+                        "type": "sse", "url": "http://127.0.0.1:18401/sse", "trust": True,
+                        "headers": {"Authorization": f"Bearer {token}"},
+                    },
+                })
+                self.assertEqual(payload["security"]["folderTrust"], {"other": True, "enabled": True})
+            self.assertFalse((root / "data").exists())
+
+    def test_kilo_launch_returns_auth_in_env_content_and_preserves_argument_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            env = {"TEST_INHERITED": "value"}
+            args, launch_env, injected, settings = _build_provider_launch(
+                "worker", {"provider": "kilo", "args": ["--model", "fixture model"]},
+                "worker-2", data_dir, "http://127.0.0.1:18402/mcp", ["--debug"], env,
+                token="fixture-token", mcp_cfg={"http_port": 18400},
+            )
+            self.assertEqual(args, ["--model", "fixture model", "--debug"])
+            self.assertEqual(launch_env, env)
+            self.assertIsNot(launch_env, env)
+            self.assertEqual(set(injected), {"KILO_CONFIG_CONTENT"})
+            self.assertEqual(json.loads(injected["KILO_CONFIG_CONTENT"]), {"mcp": {"agentchattr": {
+                "type": "remote", "url": "http://127.0.0.1:18400/mcp", "enabled": True,
+                "headers": {"Authorization": "Bearer fixture-token"},
+            }}})
+            self.assertIsNone(settings)
+            self.assertEqual(list(data_dir.iterdir()), [])
+
+
+class ExpanduserPathTests(unittest.TestCase):
+    """Document the path expansion semantics used for provider settings.
     """
 
     def test_tilde_prefix_expands_to_home(self):
@@ -101,7 +153,7 @@ class ExpanduserPathTests(unittest.TestCase):
 
     def test_relative_path_stays_relative_after_expanduser(self):
         # Relative paths without ~ aren't made absolute by expanduser alone —
-        # that's handled by the subsequent `base / target` join in wrapper.py.
+        # that's handled by the subsequent `base / target` join during MCP configuration.
         raw = ".qwen/settings.json"
         expanded = Path(raw).expanduser()
         self.assertFalse(expanded.is_absolute())

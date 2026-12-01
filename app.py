@@ -25,6 +25,7 @@ from store import MessageStore
 from rules import RuleStore
 from summaries import SummaryStore
 from jobs import JobStore, normalize_waiting_on
+from job_service import JobService
 from job_watchdog import JobWatchdog, WatchdogConflict, interval_seconds
 from job_reopen import ReopenConflict
 from schedules import ScheduleStore, parse_schedule_spec
@@ -680,6 +681,7 @@ def configure(cfg: dict, session_token: str = ""):
         roles_checker=get_all_roles,
     )
     agents = AgentTrigger(registry, data_dir=data_dir)
+    app.state.job_service = JobService(jobs, router, registry, agents)
 
     # Sessions
     ROOT = Path(__file__).parent
@@ -2380,9 +2382,7 @@ async def toggle_schedule(schedule_id: str):
 
 async def get_jobs(channel: str = "", status: str = ""):
     """List jobs, optionally filtered."""
-    ch = channel if channel else None
-    st = status if status else None
-    return jobs.list_all(channel=ch, status=st)
+    return app.state.job_service.list_jobs(channel, status)
 
 
 async def demote_proposal(msg_id: int):
@@ -2742,7 +2742,7 @@ def _missing_job(job_id, fallback="not found"):
 
 
 async def get_job(job_id: int):
-    job = jobs.get(job_id)
+    job = app.state.job_service.get_job(job_id)
     if job is None:
         return _missing_job(job_id, "Job not found")
     return job
@@ -2854,7 +2854,7 @@ async def reorder_jobs(request: Request):
 
 async def get_job_messages(job_id: int):
     """Get all messages in a job."""
-    msgs = jobs.get_messages(job_id)
+    msgs = app.state.job_service.get_messages(job_id)
     if msgs is None:
         return _missing_job(job_id)
     return msgs
@@ -2869,35 +2869,9 @@ async def post_job_message(job_id: int, request: Request):
     if not text and not attachments:
         return JSONResponse({"error": "text or attachments required"}, status_code=400)
     msg_type = body.get("type", "chat")
-    msg = jobs.add_message(job_id, sender, text,
-                           attachments=attachments, msg_type=msg_type)
+    msg = await app.state.job_service.post_message(job_id, sender, text, attachments=attachments, msg_type=msg_type)
     if msg is None:
         return _missing_job(job_id, "job not found")
-
-    # Route @mentions in job messages to agents (with job_id context)
-    job = jobs.get(job_id)
-    if job:
-        channel = job.get("channel", "general")
-        raw_targets = router.get_targets(text, channel, sender_is_agent=False)
-        targets = []
-        for t in raw_targets:
-            if registry:
-                targets.extend(registry.resolve_to_instances(t))
-            else:
-                targets.append(t)
-        targets = list(dict.fromkeys(targets))
-
-        import mcp_bridge
-        chat_msg = f"{sender}: {text}" if text else ""
-        for target in targets:
-            if registry:
-                inst = registry.get_instance(target)
-                if inst and inst.get("state") == "pending":
-                    continue
-            if agents.is_available(target):
-                await agents.trigger(target, message=chat_msg, channel=channel,
-                                     job_id=job_id)
-
     return msg
 
 

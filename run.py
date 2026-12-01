@@ -27,10 +27,8 @@ if __name__ == "__main__":
     sys.excepthook = _log_early_failure
 
 import argparse
-import asyncio
 import re
 import secrets
-import threading
 import time
 import logging
 from pathlib import Path
@@ -156,7 +154,7 @@ def main():
     configure(config, session_token=session_token)
 
     # Share stores with the MCP bridge
-    from app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine, session_store
+    from app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine
     import mcp_bridge
     mcp_bridge.store = store
     mcp_bridge.rules = rules
@@ -191,20 +189,9 @@ def main():
         plugins.install_http(app)
         app.state.plugins = plugins
 
-    # Start MCP servers in background threads
-    from readiness import McpReadiness
+    from server_runtime import install_web_startup, run_web_server, start_mcp_listeners
 
-    http_port = configured_port(config, "mcp", "http_port")
-    sse_port = configured_port(config, "mcp", "sse_port")
-    mcp_bridge.mcp_http.settings.port = http_port
-    mcp_bridge.mcp_sse.settings.port = sse_port
-
-    readiness = McpReadiness(http_port, sse_port)
-    app.state.mcp_readiness = readiness
-    plugin_tools = plugins.tools if plugins is not None else ()
-    threading.Thread(target=mcp_bridge.run_http_server, args=(plugin_tools, readiness), daemon=True).start()
-    threading.Thread(target=mcp_bridge.run_sse_server, args=(plugin_tools, readiness), daemon=True).start()
-    time.sleep(0.5)
+    http_port, sse_port = start_mcp_listeners(app, config, plugins)
     logging.getLogger(__name__).info("MCP streamable-http on port %d, SSE on port %d", http_port, sse_port)
 
     # Mount static files
@@ -236,13 +223,7 @@ def main():
 
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
-    # Capture the event loop for the store→WebSocket bridge
-    @app.on_event("startup")
-    async def on_startup():
-        set_event_loop(asyncio.get_running_loop())
-        # Resume any sessions that were active before restart
-        if session_engine:
-            session_engine.resume_active_sessions()
+    install_web_startup(app, set_event_loop, session_engine)
 
     # Run web server
     import uvicorn
@@ -291,15 +272,7 @@ def main():
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(), access_log=_log_level() <= logging.INFO))
 
-    def _request_shutdown():
-        server.should_exit = True
-
-    set_shutdown_hook(_request_shutdown)
-    try:
-        server.run()
-    finally:
-        if plugins is not None:
-            plugins.close()
+    run_web_server(server, set_shutdown_hook, plugins)
 
 
 if __name__ == "__main__":
