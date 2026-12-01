@@ -4,7 +4,9 @@ from contextlib import redirect_stdout
 from io import StringIO
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import pattern_loader
 from pattern_loader import ROOT, PatternStore, compile_rule, parse_file, preview, validate_files
 
 
@@ -75,6 +77,37 @@ A literal \* star
         state, matched = self.store.classify('NEW PROMPT')
         self.assertEqual(state, 'needs_input')
         self.assertEqual(matched[1], 2)
+
+    def test_refresh_is_throttled_and_shared_rule_keeps_precedence(self):
+        self.write('_shared', 'working', '# shared\nMATCH BOTH\n')
+        self.write('codex', 'working', 'MATCH BOTH\n')
+        self.assertEqual(self.store.classify('MATCH BOTH'), (None, None))
+        self.advance()
+        self.assertEqual(self.store.classify('MATCH BOTH'),
+                         ('working', (str(self.root / '_shared' / 'working.txt'), 2)))
+
+    def test_refresh_retries_catalog_that_changed_while_loading(self):
+        self.write('_shared', 'working', 'NEW WORKING\n')
+        stable = pattern_loader._signature(self.store._files())
+        self.advance()
+        with patch('pattern_loader._signature', side_effect=[stable, stable[:-1]]):
+            with self.assertLogs('pattern_loader', level='WARNING') as log:
+                self.store.refresh()
+        self.assertIn('files changed during reload', log.output[0])
+        self.assertEqual(self.store.classify('WORKING')[0], 'working')
+        self.assertEqual(self.store.classify('NEW WORKING'), (None, None))
+        self.advance()
+        self.assertEqual(self.store.classify('NEW WORKING')[0], 'working')
+
+    def test_runtime_pattern_limit_counts_across_files(self):
+        self.write('codex', 'needs_input', 'APPROVE\nEXTRA PROMPT\n')
+        self.advance()
+        with patch('pattern_loader.MAX_PATTERNS', 3):
+            with self.assertLogs('pattern_loader', level='WARNING') as log:
+                self.store.refresh()
+        self.assertIn('needs_input.txt:2: too many patterns', log.output[0])
+        self.assertEqual(self.store.classify('APPROVE')[0], 'needs_input')
+        self.assertEqual(self.store.classify('EXTRA PROMPT'), (None, None))
 
     def test_invalid_or_missing_file_keeps_whole_last_known_good_set(self):
         self.write('codex', 'needs_input', 're: [broken\n')
