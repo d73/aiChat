@@ -10,6 +10,7 @@ CORE_STATUS = {alias: state for state, alias in LEGACY_STATUS.items()} | {
 
 FLAGS = {"paused", "attention", "error"}
 AGENT_CLOSE_KINDS = ("assigning_agent", "job_leader")
+_CLOSE_OUTCOMES = {"complete": "completed", "cancel": "cancelled"}
 MANUAL_CHANGES = {
     "start": (TODO, ACTIVE),
     "return_to_backlog": (ACTIVE, TODO),
@@ -44,7 +45,7 @@ def validate_lifecycle(state):
     if state.get("managed_by") != "manual" or state.get("stage_id") is not None:
         raise ValueError("invalid manual Job lifecycle")
     outcome = state.get("close_outcome")
-    if outcome not in (None, "completed", "cancelled") or (outcome is not None and core != CLOSED):
+    if outcome is not None and (core != CLOSED or outcome not in _CLOSE_OUTCOMES.values()):
         raise ValueError("invalid Job close outcome")
     flags, version = state.get("flags"), state.get("version")
     if (not isinstance(flags, list) or not all(isinstance(flag, str) and flag in FLAGS for flag in flags)
@@ -64,20 +65,20 @@ def next_lifecycle(current, event, actor_kind, *, reason=None, flags=None, appro
                 or current["close_outcome"] != "completed" or approved_reopen is not True or not reason):
             return None
         updated.update(core_id=ACTIVE, close_outcome=None, flags=[])
+    elif core == CLOSED:
+        return None
+    elif event == "set_flags":
+        updated["flags"] = flags
+    elif event == "cancel":
+        updated["core_id"] = CLOSED
     else:
-        if core == CLOSED:
+        change = MANUAL_CHANGES.get(event)
+        if not change or core != change[0]:
             return None
-        if event == "set_flags":
-            updated["flags"] = flags
-        elif event == "cancel":
-            updated.update(core_id=CLOSED, close_outcome="cancelled", flags=[])
-        else:
-            change = MANUAL_CHANGES.get(event)
-            if not change or core != change[0]:
-                return None
-            updated.update(core_id=change[1])
-        if event == "complete":
-            updated.update(close_outcome="completed", flags=[])
+        updated["core_id"] = change[1]
+
+    if event in _CLOSE_OUTCOMES:
+        updated.update(close_outcome=_CLOSE_OUTCOMES[event], flags=[])
 
     updated["version"] += 1
     validate_lifecycle(updated)
