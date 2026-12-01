@@ -8,7 +8,7 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 1. **Baseline.** Capture parity and representative performance for HTTP, WebSocket, MCP and wrappers. Set release checks for side-by-side operation, backup, restore and rollback.
 2. **Security and data decisions.**
-   - Which current checks establish identity and authority when an agent reattaches to a thread, and how do those checks behave after restart or revocation? Verify the current behavior and agree on the trust model before the Identity refactor.
+   - Which current checks establish identity and authority when an agent reattaches to a thread, and how do those checks behave after restart or revocation? Verify the current behavior and agree on the [draft trust model](TRUST_MODEL.md) before the Identity refactor.
    - Decide what is authoritative, what may be cached or expire, and what must survive restart before changing Jobs and Messaging storage. For new stored data, specify its owner, expiry, updater and remover.
 3. **Object-oriented refactor.** Apply the polymorphism, inheritance and reuse rules in small slices. Use the shared frontend state, lifecycle, design tokens and icon and tooltip patterns consistently. Preserve behavior and stored formats.
 4. **Performance, logic and UX review.** Repeat the baseline workloads, rank measured bottlenecks, and evaluate algorithms against the stage 2 data decisions. Review keyboard-only flows, focus, live announcements, contrast and reduced motion. Check reconnect, failed-send and stalled-worker states, and how clearly users can distinguish the two apps when both tabs are open. Leads bring proposed behavior changes and visual mockups to Derek for approval.
