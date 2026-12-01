@@ -1,9 +1,9 @@
 """Synthetic policy oracle and burst calibration. Never imports or wakes the app."""
 
+from argparse import ArgumentParser
 from collections import deque
 from dataclasses import dataclass, field
 
-HOP_LIMIT = 20
 RECEIPT_LIMIT = 256
 EXCLUDED = frozenset({"watchdog", "schedule", "system", "session-turn", "assignment"})
 
@@ -67,7 +67,12 @@ class UpstreamAuthority:
 class Replay:
     """Reference policy, with injected synthetic times and no I/O or live delivery."""
 
-    def __init__(self, *, burst=None, upstream=None, count_recipients=True):
+    def __init__(
+        self, *, hop_limit: int, burst=None, upstream=None, count_recipients=True
+    ):
+        if hop_limit < 1:
+            raise ValueError("The replay hop limit must be positive")
+        self.hop_limit = hop_limit
         self.upstream = upstream
         self.live = {}
         self.burst = burst
@@ -90,7 +95,7 @@ class Replay:
         budget.receipts.append(wake.event_id)
         if budget.paused:
             return "paused"
-        if budget.hops == HOP_LIMIT:
+        if budget.hops >= self.hop_limit:
             budget.paused = True
             return "scope-trip"
         if self.burst:
@@ -195,8 +200,9 @@ def workloads():
     }
 
 
-def measure(events, burst, *, count_recipients=True):
+def measure(events, burst, *, hop_limit: int, count_recipients=True):
     replay = Replay(
+        hop_limit=hop_limit,
         burst=burst,
         upstream=UpstreamAuthority(),
         count_recipients=count_recipients,
@@ -211,21 +217,26 @@ def measure(events, burst, *, count_recipients=True):
     return blocked, first
 
 
-def print_matrix():
+def print_matrix(hop_limit: int):
     cases = workloads()
+    print(f"Per-scope fixture hop limit: {hop_limit}")
     print("ceiling/window | " + " | ".join(cases))
-    print("Cells are refused recipient wakes @ second of first refusal.")
+    print("Cells count only burst refusals: recipient wakes @ second of first refusal.")
     for burst in ((40, 60), (60, 30), (60, 60), (60, 120), (80, 60)):
         cells = []
         for events in cases.values():
-            blocked, first = measure(events, burst)
+            blocked, first = measure(events, burst, hop_limit=hop_limit)
             cells.append(f"{blocked} @ {first:g}" if first is not None else "0")
         print(f"{burst[0]}/{burst[1]}s | " + " | ".join(cells))
     print(
         "60/60s per-event fallback, fan-out blocked:",
-        measure(cases["loop-fanout"], (60, 60), count_recipients=False)[0],
+        measure(
+            cases["loop-fanout"], (60, 60), hop_limit=hop_limit, count_recipients=False
+        )[0],
     )
 
 
 if __name__ == "__main__":
-    print_matrix()
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--hop-limit", type=int, required=True)
+    print_matrix(parser.parse_args().hop_limit)
