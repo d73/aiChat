@@ -94,19 +94,24 @@ class JobStore:
         self._next_id = 1
         self._lock = threading.Lock()
         self._callbacks: list = []  # (action, job) on any change
-        has_marker = self._id_path.exists()
-        if has_marker:
-            try:
-                marker = int(self._id_path.read_text(encoding="utf-8"))
-                if marker < 1:
-                    raise ValueError("next ID must be positive")
-                self._next_id = max(self._next_id, marker)
-            except (OSError, ValueError) as exc:
-                raise ValueError(f"Cannot read Job ID marker {self._id_path.resolve()}: {exc}") from exc
+        marker = self._read_next_id_marker()
+        if marker is not None:
+            self._next_id = max(self._next_id, marker)
         self._load()
-        if not has_marker and history_next_id is not None:
+        if marker is None and history_next_id is not None:
             self._next_id = max(self._next_id, history_next_id())
             atomic_write_text(self._id_path, str(self._next_id))
+
+    def _read_next_id_marker(self) -> int | None:
+        if not self._id_path.exists():
+            return None
+        try:
+            marker = int(self._id_path.read_text(encoding="utf-8"))
+            if marker < 1:
+                raise ValueError("next ID must be positive")
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Cannot read Job ID marker {self._id_path.resolve()}: {exc}") from exc
+        return marker
 
     def _load(self):
         if not self._path.exists():
@@ -119,27 +124,9 @@ class JobStore:
             migrated = False
             legacy_format = False
             for job in raw:
-                if not isinstance(job, dict):
-                    raise ValueError("expected a Job record")
-                legacy = job.get("status")
-                if "lifecycle" not in job:
-                    core = core_status(job.get("status", "open"))
-                    if core is None:
-                        raise ValueError(f"unknown Job status: {legacy!r}")
-                    job["lifecycle"] = new_lifecycle(core)
-                    migrated = True
-                    legacy_format = True
-                job["lifecycle"] = read_lifecycle(job["lifecycle"])
-                canonical = job["lifecycle"]["core_id"]
-                if "status" in job:
-                    if core_status(legacy) != canonical:
-                        raise ValueError("conflicting Job status and lifecycle state")
-                    migrated = True
-                    legacy_format = True
-                if not isinstance(job.get("uid"), str) or not job["uid"]:
-                    job["uid"] = str(uuid.uuid4())
-                    migrated = True
-                job["status"] = LEGACY_STATUS[canonical]
+                needs_save, was_legacy = self._normalize_loaded_job(job)
+                migrated |= needs_save
+                legacy_format |= was_legacy
             self._jobs = raw
             self._next_id = max(self._next_id, max((job["id"] for job in raw), default=0) + 1)
             reordered = self._ensure_sort_orders_locked()
@@ -151,6 +138,32 @@ class JobStore:
                 self._save()
         except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"Cannot load jobs from {self._path.resolve()}: {exc}. The file was not changed.") from exc
+
+    @staticmethod
+    def _normalize_loaded_job(job: dict) -> tuple[bool, bool]:
+        """Normalize a record and report whether to rewrite it and preserve a legacy backup."""
+        if not isinstance(job, dict):
+            raise ValueError("expected a Job record")
+        legacy_status = job.get("status")
+        missing_lifecycle = "lifecycle" not in job
+        if missing_lifecycle:
+            core = core_status(job.get("status", "open"))
+            if core is None:
+                raise ValueError(f"unknown Job status: {legacy_status!r}")
+            job["lifecycle"] = new_lifecycle(core)
+
+        job["lifecycle"] = read_lifecycle(job["lifecycle"])
+        canonical = job["lifecycle"]["core_id"]
+        has_legacy_status = "status" in job
+        if has_legacy_status and core_status(legacy_status) != canonical:
+            raise ValueError("conflicting Job status and lifecycle state")
+
+        missing_uid = not isinstance(job.get("uid"), str) or not job["uid"]
+        if missing_uid:
+            job["uid"] = str(uuid.uuid4())
+        job["status"] = LEGACY_STATUS[canonical]
+        legacy_format = missing_lifecycle or has_legacy_status
+        return legacy_format or missing_uid, legacy_format
 
     def _save(self):
         try:
