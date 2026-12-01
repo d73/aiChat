@@ -97,7 +97,8 @@ class HistoryDeliveryTests(unittest.TestCase):
 
     def test_channel_rename_sends_settings_with_the_transition(self):
         self.settings['archived_channels'] = ['work']
-        self.messages.add('Ben', 'Keep this message', channel='work')
+        original = self.messages.add('Ben', 'Keep this message', channel='work')
+        reply = self.messages.add('Jo', 'Keep this reply', channel='work', reply_to=original['id'])
         self.stack.enter_context(patch.object(app, '_save_settings'))
         self.stack.enter_context(patch('mcp_bridge.migrate_cursors_rename'))
 
@@ -109,7 +110,61 @@ class HistoryDeliveryTests(unittest.TestCase):
         self.assertEqual((rename['old_name'], rename['new_name']), ('work', 'renamed'))
         self.assertEqual(rename['data']['channels'], ['general', 'renamed'])
         self.assertEqual(rename['data']['archived_channels'], ['renamed'])
-        self.assertEqual(len(self.messages.get_recent(10, channel='renamed')), 1)
+        self.assertEqual(self.messages.get_recent(10, channel='renamed'), [
+            dict(original, channel='renamed'), dict(reply, channel='renamed'),
+        ])
+
+    def test_channel_create_archive_restore_and_delete_broadcast_settings(self):
+        keep = self.messages.add('Ben', 'Keep general history', channel='general')
+        self.messages.add('Ben', 'Remove only this channel', channel='work')
+        save = self.stack.enter_context(patch.object(app, '_save_settings'))
+        cursor = self.stack.enter_context(patch('mcp_bridge.migrate_cursors_delete'))
+        archive = {'type': 'channel_archive', 'name': ' Work '}
+
+        frames = self.read_connection(events=[
+            {'type': 'channel_create', 'name': ' General '},
+            {'type': 'channel_create', 'name': 'bad name'},
+            {'type': 'channel_create', 'name': ' Release '},
+            {'type': 'channel_rename', 'old_name': 'general', 'new_name': 'reserved'},
+            {'type': 'channel_delete', 'name': 'general'},
+            {'type': 'channel_archive', 'name': 'general'},
+            archive,
+            {**archive, 'archived': False},
+            archive,
+            {'type': 'channel_delete', 'name': ' WORK '},
+            {'type': 'channel_delete', 'name': 'work'},
+        ])
+
+        updates = [f['data'] for f in frames if f['type'] == 'settings'][1:]
+        self.assertEqual([(u['channels'], u.get('archived_channels', [])) for u in updates], [
+            (['general', 'work', 'release'], []),
+            (['general', 'work', 'release'], ['work']),
+            (['general', 'work', 'release'], []),
+            (['general', 'work', 'release'], ['work']),
+            (['general', 'release'], []),
+        ])
+        self.assertEqual(save.call_count, 5)
+        self.assertEqual(self.messages.get_recent(channel='general'), [keep])
+        self.assertEqual(self.messages.get_recent(channel='work'), [])
+        app.agents.mentions.delete_channel.assert_called_once_with('work')
+        cursor.assert_called_once_with('work')
+
+    def test_channel_delete_attempts_cursor_and_save_after_mention_write_failure(self):
+        self.settings['archived_channels'] = ['work']
+        steps = Mock()
+        steps.mentions.side_effect = OSError('mention state write failed')
+        self.messages.add('Ben', 'To delete', channel='work')
+        self.stack.enter_context(patch.object(app.agents.mentions, 'delete_channel', steps.mentions))
+        self.stack.enter_context(patch('mcp_bridge.migrate_cursors_delete', steps.cursor))
+        self.stack.enter_context(patch.object(app, '_save_settings', steps.save))
+        with self.assertLogs(app.log, level='ERROR'):
+            frames = self.read_connection(events=[{'type': 'channel_delete', 'name': 'work'}])
+
+        self.assertEqual([call[0] for call in steps.mock_calls], ['mentions', 'cursor', 'save'])
+        updates = [f['data'] for f in frames if f['type'] == 'settings']
+        self.assertEqual(updates[-1]['channels'], ['general'])
+        self.assertEqual(updates[-1]['archived_channels'], [])
+        self.assertEqual(self.messages.get_recent(channel='work'), [])
 
     def test_cancelled_initialization_clears_browser_client(self):
         async def run_connection():

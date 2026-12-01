@@ -1669,6 +1669,76 @@ async def _initialize_websocket(websocket: WebSocket):
     await broadcast_status()
 
 
+async def _handle_channel_event(event: dict):
+    event_type = event["type"]
+    channels = room_settings["channels"]
+    rename = None
+
+    if event_type == "channel_rename":
+        old_name = (event.get("old_name") or "").strip().lower()
+        new_name = (event.get("new_name") or "").strip().lower()
+        if old_name == "general" or not new_name or not _CHANNEL_NAME_RE.match(new_name):
+            return
+        if old_name not in channels or new_name in channels:
+            return
+
+        _rename_channel_references(old_name, new_name)
+        channels[channels.index(old_name)] = new_name
+        room_settings["archived_channels"] = [
+            new_name if c == old_name else c
+            for c in room_settings.get("archived_channels", [])
+        ]
+        store.rename_channel(old_name, new_name)
+        if agents:
+            try:
+                agents.mentions.rename_channel(old_name, new_name)
+            except OSError:
+                log.exception("Could not migrate mention recovery state for #%s", old_name)
+        import mcp_bridge
+        mcp_bridge.migrate_cursors_rename(old_name, new_name)
+        rename = {
+            "type": "channel_renamed",
+            "old_name": old_name,
+            "new_name": new_name,
+        }
+
+    else:
+        name = (event.get("name") or "").strip().lower()
+        if event_type == "channel_create":
+            if not name or not _CHANNEL_NAME_RE.match(name) or name in channels:
+                return
+            channels.append(name)
+        elif event_type in ("channel_delete", "channel_archive"):
+            if name == "general" or name not in channels:
+                return
+            deleting = event_type == "channel_delete"
+            if deleting:
+                channels.remove(name)
+            archived = [c for c in room_settings.get("archived_channels", []) if c != name]
+            if not deleting and event.get("archived", True):
+                archived.append(name)
+            room_settings["archived_channels"] = archived
+
+            if deleting:
+                store.delete_channel(name)
+                if agents:
+                    try:
+                        agents.mentions.delete_channel(name)
+                    except OSError:
+                        log.exception("Could not remove mention recovery state for #%s", name)
+                import mcp_bridge
+                mcp_bridge.migrate_cursors_delete(name)
+        else:
+            return
+
+    _save_settings()
+    if rename is not None:
+        # Keep the rename and its channel list in one event, including during history replay.
+        await _broadcast(json.dumps({**rename, "data": _settings_payload()}))
+    else:
+        await broadcast_settings()
+
+
 async def websocket_endpoint(websocket: WebSocket):
     # --- Security: validate session token on WebSocket connect ---
     token = websocket.query_params.get("token", "")
@@ -2023,84 +2093,10 @@ async def websocket_endpoint(websocket: WebSocket):
                                 await _broadcast(rename_event)
                 continue
 
-            elif event.get("type") == "channel_create":
-                name = (event.get("name") or "").strip().lower()
-                if not name or not _CHANNEL_NAME_RE.match(name):
-                    continue
-                if name in room_settings["channels"]:
-                    continue
-                room_settings["channels"].append(name)
-                _save_settings()
-                await broadcast_settings()
-
-            elif event.get("type") == "channel_rename":
-                old_name = (event.get("old_name") or "").strip().lower()
-                new_name = (event.get("new_name") or "").strip().lower()
-                if old_name == "general":
-                    continue
-                if not new_name or not _CHANNEL_NAME_RE.match(new_name):
-                    continue
-                if old_name not in room_settings["channels"]:
-                    continue
-                if new_name in room_settings["channels"]:
-                    continue
-                _rename_channel_references(old_name, new_name)
-                idx = room_settings["channels"].index(old_name)
-                room_settings["channels"][idx] = new_name
-                room_settings["archived_channels"] = [
-                    new_name if c == old_name else c
-                    for c in room_settings.get("archived_channels", [])
-                ]
-                store.rename_channel(old_name, new_name)
-                if agents:
-                    try:
-                        agents.mentions.rename_channel(old_name, new_name)
-                    except OSError:
-                        log.exception("Could not migrate mention recovery state for #%s", old_name)
-                import mcp_bridge
-                mcp_bridge.migrate_cursors_rename(old_name, new_name)
-                _save_settings()
-                # Keep the rename and its channel list in one event, including during history replay.
-                await _broadcast(json.dumps({
-                    "type": "channel_renamed",
-                    "old_name": old_name,
-                    "new_name": new_name,
-                    "data": _settings_payload(),
-                }))
-
-            elif event.get("type") == "channel_delete":
-                name = (event.get("name") or "").strip().lower()
-                if name == "general":
-                    continue
-                if name not in room_settings["channels"]:
-                    continue
-                room_settings["channels"].remove(name)
-                room_settings["archived_channels"] = [
-                    c for c in room_settings.get("archived_channels", []) if c != name
-                ]
-                store.delete_channel(name)
-                if agents:
-                    try:
-                        agents.mentions.delete_channel(name)
-                    except OSError:
-                        log.exception("Could not remove mention recovery state for #%s", name)
-                import mcp_bridge
-                mcp_bridge.migrate_cursors_delete(name)
-                _save_settings()
-                await broadcast_settings()
-
-            elif event.get("type") == "channel_archive":
-                # Archive (or restore) a channel: it moves to the collapsed "Archived"
-                # group. Messages, agents and cursors are untouched, unlike delete.
-                name = (event.get("name") or "").strip().lower()
-                if name == "general" or name not in room_settings["channels"]:
-                    continue
-                archived = [c for c in room_settings.get("archived_channels", []) if c != name]
-                if event.get("archived", True):
-                    archived.append(name)
-                room_settings["archived_channels"] = archived
-                _save_settings()
-                await broadcast_settings()
+            elif event.get("type") in (
+                "channel_create", "channel_rename", "channel_delete", "channel_archive",
+            ):
+                await _handle_channel_event(event)
 
     except WebSocketSendTimeout:
         ws_clients.discard(websocket)
