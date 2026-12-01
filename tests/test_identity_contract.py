@@ -609,7 +609,11 @@ class WrapperWindowsCompatibilityTests(unittest.TestCase):
         fake_proc.returncode = 0
         fake_proc.wait.return_value = 0
 
-        with mock.patch.object(wrapper_windows.subprocess, "Popen", return_value=fake_proc):
+        with (
+            mock.patch.object(wrapper_windows, "enable_vt_mode"),
+            mock.patch.object(wrapper_windows, "_vt_keepalive_thread"),
+            mock.patch.object(wrapper_windows.subprocess, "Popen", return_value=fake_proc),
+        ):
             wrapper_windows.run_agent(
                 command="codex",
                 extra_args=[],
