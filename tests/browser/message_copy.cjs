@@ -5,8 +5,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8');
-const sectionStart = source.indexOf('// --- Reply ---');
-const sectionEnd = source.indexOf('function startReply(', sectionStart);
+const sectionStart = source.indexOf('function copySelectedText(');
+const sectionEnd = source.indexOf('// --- Todos ---', sectionStart);
 const code = source.slice(sectionStart, sectionEnd);
 
 function fixture({ clipboard, legacy = true } = {}) {
