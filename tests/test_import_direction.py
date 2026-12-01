@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ROUTES = sorted((ROOT / "web_routes").glob("*.py"))
-SERVICES = ("job_watchdog", "router", "session_engine")
+SERVICES = ("job_service", "job_watchdog", "router", "session_engine")
 STORAGE = ("attachment_storage", "jobs", "rules", "schedules", "session_store", "store", "summaries")
 TRANSPORT = {"app", "fastapi", "mcp", "mcp_bridge", "mcp_proxy", "readiness", "run", "starlette", "web_routes"}
 

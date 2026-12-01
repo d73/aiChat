@@ -6,10 +6,11 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 import app
+from job_service import JobService
 from jobs import JobStore
 import mcp_bridge
 import rotation
@@ -146,8 +147,12 @@ class RotationTests(unittest.TestCase):
         job = self.job("archived", 8)
         chat_zip = self.chat.rotate(RotationLimits(), NOW)
         job_zip = self.jobs.rotate(RotationLimits(), NOW)
-        with patch.object(app, "store", self.chat), patch.object(app, "jobs", self.jobs), \
-             patch.object(mcp_bridge, "store", self.chat), patch.object(mcp_bridge, "jobs", self.jobs):
+        reading_service = JobService(self.jobs, Mock(), None, Mock())
+        with (
+            patch.multiple(app, store=self.chat, jobs=self.jobs),
+            patch.object(app.app.state, "job_service", reading_service, create=True),
+            patch.multiple(mcp_bridge, store=self.chat, jobs=self.jobs),
+        ):
             for response, path in ((asyncio.run(app.get_message(msg["id"])), chat_zip),
                                    (asyncio.run(app.get_job(job["id"])), job_zip)):
                 self.assertEqual(response.status_code, 404)
