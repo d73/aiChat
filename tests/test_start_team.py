@@ -2,11 +2,12 @@
 import asyncio
 import contextlib
 import io
+from pathlib import Path, PureWindowsPath
 import subprocess
 import tempfile
 import unittest
 from urllib.error import HTTPError
-from unittest.mock import patch, Mock
+from unittest.mock import call, patch, Mock
 
 import app
 from windows import start_team as team
@@ -186,6 +187,79 @@ class TeamLauncherTests(unittest.TestCase):
         self.assertEqual(status.call_count, 5)
         sleep.assert_called_once_with(1)
         browser.assert_called_once_with("http://127.0.0.1:8300")
+
+    def test_agent_launch_commands_keep_quoted_paths_flags_and_window_modes(self):
+        url = "http://127.0.0.1:8300"
+        root = PureWindowsPath(r"C:\Team Room")
+        python = r"C:\Python Env\python.exe"
+        conemu = r"C:\Program Files\ConEmu\ConEmu64.exe"
+        for terminal, env, shell in (
+            (None, {}, "cmd.exe"),
+            (conemu, {"COMSPEC": r"C:\Shell Tools\cmd.exe"}, r'"C:\Shell Tools\cmd.exe"'),
+        ):
+            with self.subTest(terminal=terminal):
+                console = Mock()
+                console.poll.return_value = None if terminal is None else 0
+                registered = [set(), set(), {"codex"}, {"codex"},
+                              {"codex", "claude"}, {"codex", "claude"}, set(COMMANDS)]
+                with (
+                    patch.object(team, "ROOT", root),
+                    patch.object(team.sys, "executable", python),
+                    patch.object(team, "process_inventory", return_value=[]),
+                    patch.object(team, "find_conemu", return_value=terminal),
+                    patch.object(team, "server_session_token", return_value="test-token"),
+                    patch.object(team, "server_registrations", side_effect=registered),
+                    patch.object(team.subprocess, "Popen", return_value=console) as popen,
+                    patch.object(team.time, "sleep") as sleep,
+                    patch.object(team.webbrowser, "open") as browser,
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    team.start_team(url, env, COMMANDS)
+
+                expected = []
+                for args, title in (
+                    ("codex -- --no-daemon --approve-for-me", "Codex"),
+                    ("claude", "Claude"),
+                    ("antigravity", "Agy"),
+                ):
+                    command = f'{shell} /d /s /k ""{python}" "C:\\Team Room\\wrapper.py" {args}"'
+                    if terminal:
+                        command = f'"{terminal}" -Single -run {command} -new_console:d:"C:/Team Room":t:"{title}"'
+                    options = {} if terminal else {"creationflags": subprocess.CREATE_NEW_CONSOLE}
+                    expected.append(call(command, cwd=root, env=env, **options))
+                self.assertEqual(popen.call_args_list, expected)
+                sleep.assert_called_once_with(1)
+                browser.assert_called_once_with(url)
+                if terminal:
+                    console.poll.assert_not_called()
+                else:
+                    console.poll.assert_called_once_with()
+
+    def test_starting_server_keeps_hidden_process_arguments_and_waits_for_readiness(self):
+        url = "http://127.0.0.1:8300"
+        env = {"PATH": "fixture"}
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory) / "separate data"
+            with (
+                patch.object(team, "process_inventory", return_value=[]),
+                patch.object(team, "server_session_token", side_effect=[None, "test-token"]) as ready,
+                patch.object(team, "find_conemu", return_value=None),
+                patch.object(team, "server_registrations", return_value=set(COMMANDS)),
+                patch.object(team.subprocess, "Popen", return_value=Mock(poll=lambda: None)) as popen,
+                patch.object(team.time, "sleep") as sleep,
+                patch.object(team.webbrowser, "open") as browser,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                team.start_team(url, env, COMMANDS, data_dir=data_dir)
+
+            popen.assert_called_once_with(
+                [team.sys.executable, "-u", str(team.ROOT / "run.py"), "--capture-server-output", "team",
+                 "--startup-error-log", str(data_dir / team.TEAM_OUTPUT)],
+                cwd=team.ROOT, env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        self.assertEqual(ready.call_args_list, [call(url), call(url)])
+        sleep.assert_called_once_with(0.5)
+        browser.assert_called_once_with(url)
 
     def test_registration_probe_distinguishes_outages_from_permanent_errors(self):
         url = "http://127.0.0.1:8300"
