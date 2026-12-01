@@ -222,6 +222,31 @@ class RuleProposalTests(unittest.TestCase):
         self.assertEqual(2, rules.epoch)
         on_change.assert_called_once_with("edit", updated)
 
+    def test_store_uses_first_eligible_record_and_saves_before_notifying(self):
+        rules_path = self.tmp_path / "rules.json"
+        rules_path.write_text(json.dumps({"epoch": 4, "rules": [
+            {"id": 1, "text": "Archived copy", "status": "archived", "archived_at": 5},
+            {"id": 1, "text": "Active copy", "status": "active", "roles": ["Leader"]},
+        ]}), encoding="utf-8")
+        rules = RuleStore(str(rules_path))
+        notifications = []
+
+        def record_change(action, rule):
+            notifications.append((action, rule, json.loads(rules_path.read_text("utf-8"))))
+
+        rules.on_change(record_change)
+        self.assertEqual("Archived copy", rules.get(1)["text"])
+        archived = rules.deactivate(1)
+        self.assertEqual(("Active copy", "archived", ["Leader"]),
+                         (archived["text"], archived["status"], archived["roles"]))
+        self.assertIsNone(rules.deactivate(1))
+        removed = rules.delete(1)
+        self.assertEqual("Archived copy", removed["text"])
+        self.assertEqual([
+            ("deactivate", archived, {"epoch": 5, "rules": [removed, archived]}),
+            ("delete", removed, {"epoch": 5, "rules": [archived]}),
+        ], notifications)
+
     def test_remote_client_cannot_reach_rule_creation_with_browser_token(self):
         rules, _ = self.stores
         with self.assertRaises(WebSocketDisconnect) as rejected:
