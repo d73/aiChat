@@ -8,7 +8,7 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 1. **Baseline.** Capture parity and representative performance for HTTP, WebSocket, MCP and wrappers. Set release checks for side-by-side operation, backup, restore and rollback.
 2. **Security and data decisions.**
-   - Derek approved same-name continuity in #2324. A fresh wrapper launch using a previously registered name inherits that identity and its bound data. The requested name and startup role come from `--name` and `--role`. The [trust model](TRUST_MODEL.md) records the launch authentication and role-binding details still in design review.
+   - Job #128, message 13, supersedes #2324 and preserves current registration behavior. A fresh launch under a reused name gets a new identity. An existing wrapper reconnects with its current credential, and a live name still conflicts. Keep the current `--name` and `--role` semantics and credential handling described in the [trust model](TRUST_MODEL.md).
    - Use the Stage 2 data/cache work to identify authoritative data, transient state and restart requirements. Preserve existing retention and write acknowledgments through parity. For new stored data, specify its owner, expiry, updater and remover before implementation.
 3. **Object-oriented refactor.** Apply the polymorphism, inheritance and reuse rules in small slices. Use the shared frontend state, lifecycle, design tokens and icon and tooltip patterns consistently. Preserve behavior and stored formats except where an explicitly approved behavior change applies.
 4. **Performance, logic and UX review.** Repeat the baseline workloads, rank measured bottlenecks, and evaluate algorithms against the stage 2 data decisions. Review keyboard-only flows, focus, live announcements, contrast and reduced motion. Check reconnect, failed-send and stalled-worker states, and how clearly users can distinguish the two apps when both tabs are open. Leads bring proposed behavior changes and visual mockups to Derek for approval.
@@ -68,4 +68,4 @@ Cross-platform wrapper checks, logging and diagnostics, dependency and license r
 
 ## Implementation gates
 
-Proceed with independent parity slices. Identity changes that depend on fresh-launch authentication or role binding wait for the design review. Local merges and isolated package verification are part of the refactor. Release and cutover remain subject to the Stage 5 gate.
+Proceed with the parity slices, including the registry refactor, in dependency order. Local merges and isolated package verification are part of the refactor. Release and cutover remain subject to the Stage 5 gate.

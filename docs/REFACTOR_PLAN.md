@@ -25,7 +25,7 @@ The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111
 | Runtime | Startup, readiness and shutdown wiring (#118) |
 | Sessions and extensions | Session phase-transition policy (#119) |
 
-The next wave covers MCP Job thread posts through the Jobs service (#124), platform wrapper delegation (#125), schedules (#126), channel summaries (#127) and toolbar and alert controls (#129). Job #128 reviews fresh-launch authentication and role binding. The approved same-name continuity behavior is recorded in the [trust model](TRUST_MODEL.md). Wait for that review before changing the dependent identity and authority paths. Keep retention and write acknowledgments at parity.
+The next wave covers MCP Job thread posts through the Jobs service (#124), platform wrapper delegation (#125), schedules (#126), channel summaries (#127) and toolbar and alert controls (#129). Job #128 closed after Derek chose to preserve current registration behavior. Keep retention and write acknowledgments at parity.
 
 ## Foundation (4)
 
@@ -53,6 +53,8 @@ The next wave covers MCP Job thread posts through the Jobs service (#124), platf
 6. Extract archiving and rotation.
 
 ## Identity and MCP (4)
+
+Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-decisions-and-parity-scope) for these slices. Preserve fresh registration identity, credential-based reconnect, live-name conflicts and the current `--name` and `--role` semantics.
 
 1. Extract the registry.
 2. Extract presence.

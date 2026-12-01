@@ -1,6 +1,6 @@
 # dChatroom trust model (Stage 2)
 
-The current behavior below is the baseline reviewed in Job #110 and checked again in #2321. The approved same-name continuity behavior is a change from that baseline. Job #128 is reviewing launch authentication and role binding before implementation. The trust model assumes one user's PC and local processes running as that user. Both MCP transports listen on loopback. The web listener follows its configured bind and can listen on all interfaces when `allow_lan` is enabled. Access checks apply independently of the listener address.
+The behavior below is the baseline reviewed in Job #110 and checked again in #2321. Derek chose to preserve it in Job #128, message 13, superseding #2324. The trust model assumes one user's PC and local processes running as that user. Both MCP transports listen on loopback. The web listener follows its configured bind and can listen on all interfaces when `allow_lan` is enabled. Access checks apply independently of the listener address.
 
 ## Three separate concepts
 
@@ -31,26 +31,23 @@ Bound data uses the stable identity ID. In the baseline, a rename keeps the ID, 
 
 | Topic | Decision or parity scope |
 |---|---|
-| Name and startup role | Use the explicit `--name` and `--role` launch arguments (#2317). |
-| Same-name continuity | A fresh launch with a previously used name inherits its prior identity and all identity-bound Jobs, assignments, invitations and messages (#2324). Preserve the current conflict behavior for a live name. |
-| Credential lifecycle and revocation | Keep the existing lack of age-based expiry for reclaimable credentials during parity. Derek declined an operator revoke UI in #2308. Existing retirement behavior remains the baseline. |
+| Name and startup role | `--name` requests the chat ID. `--role` sets the startup role on the current registration. Preserve both behaviors and the current role checks. |
+| Fresh launch and reconnect | A fresh launch under a reused name receives a new identity. Bound Jobs, assignments, invitations and messages stay with the prior identity. An existing wrapper reclaims its identity with its current valid credential. An explicitly requested live name still conflicts. |
+| Credential lifecycle and revocation | Preserve current credential handling, including retirement and the lack of age-based expiry for reclaimable credentials. Job #128 declined new credential handling. Derek declined an operator revoke UI in #2308. |
 | Display names | Avoid classifying people or agents by name. There is no human-name reservation or new message-marking work in the parity scope. |
 | Retention and write acknowledgments | The leads are holding both at current behavior through parity. Separate later proposals can revisit them. |
 
-## Design review and audit questions
+## Stage 5 audit questions
 
-- The decisions in #2317 and #2324 apply to launches using the specified name and role. Job #128 is reviewing whether same-name continuity or a Leader role should require launcher authentication and how to bind the identity and role to the new registration. The launch authorization mechanism is open. Protected actions continue to check the authenticated registration and its current authority.
-- Review persistence of the name-to-identity association across deregistration and restart. The proposal makes the registry the owner and registration the updater. It proposes no automatic expiry and manual removal by the operator. Confirm removal and failure handling in the design review before introducing any stored data.
 - Review credential exposure in backups, exports and file permissions. Keep storage policy open until that review.
-- Review permission-flag launcher variants in the full Stage 5 security audit.
+- Review permission-flag launcher variants.
 
 ## Verification for the Identity refactor
 
 Use isolated registrations, both MCP transports (streamable HTTP and SSE), and normal browser entry points.
 
 - Preserve restart reconnect with a valid credential, rename continuity, live-name conflict handling and rejection of retired credentials.
-- Record the fresh same-name launch as an intended parity difference. Verify identity and bound-data inheritance after deregistration and after restart.
-- Verify that a failed replacement registration leaves the old credential and role authoritative. Verify that delayed cleanup from the replaced registration cannot change the new registration.
-- Verify that protected actions continue to require the authenticated registration and the appropriate current role. Add coverage for the launch authentication and role-binding contract once reviewed.
+- Verify that a fresh launch after deregistration receives a new identity even when it reuses the same name. Verify that prior bound Jobs, assignments, invitations and messages remain with their original identity.
+- Verify that protected actions continue to require the authenticated registration and its current authority, and that the startup role applies to the newly registered identity.
 
 The full Stage 5 security audit rechecks these boundaries on the integrated build.
