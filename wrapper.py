@@ -494,6 +494,44 @@ def _parse_wrapper_args(agent_names, argv=None):
     return parser.parse_known_args(argv)
 
 
+def _prepare_platform_launch(
+    *, assigned_name, provider, activity_profile, trigger_flag, set_activity_checker, agent_cfg,
+):
+    """Select the runner and prepare the arguments unique to its platform."""
+    is_windows = sys.platform == "win32"
+    bridge_port = os.environ.get("TERMGRID_BRIDGE_PORT")
+    bridge_token = os.environ.get("TERMGRID_BRIDGE_TOKEN")
+    pid_holder = [None]
+    options = {"pid_holder": pid_holder}
+
+    if bridge_port or bridge_token:
+        if not is_windows or not bridge_port or not bridge_token:
+            raise RuntimeError("Incomplete or unsupported termgrid PTY bridge configuration")
+        from wrapper_pty import run_agent
+
+        # The PTY runner publishes its own screen activity checker.
+        options.update(set_activity_checker=set_activity_checker, activity_agent=activity_profile,
+                       trigger_flag=trigger_flag)
+    elif is_windows:
+        from wrapper_windows import get_activity_checker, run_agent
+
+        set_activity_checker(get_activity_checker(
+            pid_holder, agent_name=activity_profile, trigger_flag=trigger_flag,
+        ))
+    else:
+        from wrapper_unix import get_activity_checker, run_agent
+
+        session_name = f"agentchattr-{assigned_name}"
+        set_activity_checker(get_activity_checker(
+            session_name, trigger_flag=trigger_flag, provider=provider, agent_name=activity_profile,
+        ))
+        options["session_name"] = session_name
+
+    if is_windows:
+        options["enter_backend"] = agent_cfg.get("enter_backend", "console_input")
+    return run_agent, options
+
+
 def main():
     import urllib.error
     import urllib.request
@@ -825,28 +863,14 @@ def main():
 
     threading.Thread(target=_activity_monitor, daemon=True).start()
 
-    _agent_pid = [None]
-
-    pty_bridge_mode = bool(os.environ.get("TERMGRID_BRIDGE_PORT") or os.environ.get("TERMGRID_BRIDGE_TOKEN"))
-    if pty_bridge_mode:
-        if sys.platform != "win32" or not os.environ.get("TERMGRID_BRIDGE_PORT") or not os.environ.get("TERMGRID_BRIDGE_TOKEN"):
-            raise RuntimeError("Incomplete or unsupported termgrid PTY bridge configuration")
-        from wrapper_pty import run_agent
-        # Screen activity is intentionally not reported until the PTY screen
-        # adapter is available; the Win32 console checker is not reliable here.
-    elif sys.platform == "win32":
-        from wrapper_windows import get_activity_checker, run_agent
-
-        _set_activity_checker(get_activity_checker(_agent_pid, agent_name=activity_profile, trigger_flag=_trigger_flag))
-    else:
-        from wrapper_unix import get_activity_checker, run_agent
-
-        unix_session_name = f"agentchattr-{assigned_name}"
-        _set_activity_checker(get_activity_checker(
-            unix_session_name, trigger_flag=_trigger_flag,
-            provider=provider,
-            agent_name=activity_profile,
-        ))
+    run_agent, platform_kwargs = _prepare_platform_launch(
+        assigned_name=assigned_name,
+        provider=provider,
+        activity_profile=activity_profile,
+        trigger_flag=_trigger_flag,
+        set_activity_checker=_set_activity_checker,
+        agent_cfg=agent_cfg,
+    )
 
     run_kwargs = dict(
         command=command,
@@ -858,18 +882,10 @@ def main():
         no_restart=args.no_restart,
         start_watcher=start_watcher,
         strip_env=list(strip_vars),
-        pid_holder=_agent_pid,
         inject_env=inject_env,
         inject_delay=agent_cfg.get("inject_delay", 0.3),
+        **platform_kwargs,
     )
-    # Windows-only injection tuning (no-op on other platforms).
-    if sys.platform == "win32":
-        run_kwargs["enter_backend"] = agent_cfg.get("enter_backend", "console_input")
-    if pty_bridge_mode:
-        run_kwargs.update(set_activity_checker=_set_activity_checker, activity_agent=activity_profile,
-                          trigger_flag=_trigger_flag)
-    if sys.platform != "win32":
-        run_kwargs["session_name"] = unix_session_name
 
     try:
         run_agent(**run_kwargs)
