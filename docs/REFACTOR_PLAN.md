@@ -72,3 +72,7 @@ The backlog has 38 small Jobs across eight code areas. Use the [dChatroom refact
 6. Extract the Sessions panel and its styles.
 7. Extract Rules, the header toolbar, and alert and sound controls.
 8. Split shared CSS by feature and tokens and verify accessibility across features.
+
+## Deferred follow-up
+
+**Job 39 — JSONC for hand-edited config. Deferred pending approval.** Revisit the decision after all 38 refactor Jobs are complete, parity is signed off, and cutover is complete. The proposal is for `config_loader.py` to read `config.jsonc` and `config.local.jsonc` using a shared parser that meets the template's dependency rules, preserve `AGENTCHATTR_*` environment overrides, and fall back to the existing TOML files for one release. The user would own both JSONC files. A versioned one-time migration would create them, they would have no expiry, and the user could remove them after the old TOML files are retired. Verify conversion, precedence, environment overrides, and migration retries on a copy of the config. Keep the original TOML files intact for rollback.
