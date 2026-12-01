@@ -15,11 +15,11 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 
 ## Stage 3 progress
 
-Stage 3 is in progress. This checklist uses local dChatroom main’s first-parent history through `5898ddf` and the corresponding Job closures. A checked item has merged evidence for its planned scope. An unchecked item names the merged portion and remaining work where applicable. Named queue slots describe follow-ups for the leads to schedule.
+Stage 3 is in progress. The original checklist and wave below are a December 1, 2026 snapshot at local dChatroom main `5898ddf`, checked against first-parent history and Job closures. A checked item has merged evidence for its planned scope at that revision. An unchecked item names the merged portion and remaining work at that snapshot. Later Job closures and remaining verification appear separately under [Progress after the snapshot](#progress-after-the-snapshot).
 
 The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111), and initial trust-model write-up (#112) are complete. Derek authorized continued work in #2235.
 
-### Current wave
+### Wave at the snapshot
 
 | Job | Scope |
 |---|---|
@@ -51,7 +51,7 @@ The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111
 - [x] **3. Lifecycle transitions and reopen.** #140 (`3b32c4f`).
 - [ ] **4. Job assignments.** #159 owns assignment creation, acceptance and decline.
 - [x] **5. Job watchdog.** #153 extracted the watchdog state helpers (`c9edf1c`).
-- [ ] **6. Remaining Job HTTP and MCP adapters.** #113 and #124 cover the pilot. **Queue slot: remaining Job write adapters** after #159 and #160, coordinated with the shared MCP adapter slot. Verify remaining mutation contracts across HTTP and MCP.
+- [ ] **6. Remaining Job HTTP and MCP adapters.** #113 and #124 cover the pilot. **Queue slot: remaining Job write adapters** after Job persistence, #161 and the shared MCP adapter slot. Verify remaining mutation contracts across HTTP and MCP.
 
 ## Messaging (6)
 
@@ -68,12 +68,12 @@ Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-de
 
 - [ ] **1. Registry.** Read lookups merged in #132 (`577281d`). **Queue slot: registry write-boundary review** after #160. Check registration, reconnect, role and persistence parity.
 - [ ] **2. Presence.** #160 owns the MCP presence helpers. #138 covers the separate browser UI.
-- [ ] **3. Authorization.** **Queue slot: authorization boundary** after #160. Preserve current operator and authenticated registration checks.
-- [ ] **4. Shared MCP adapter boundaries.** **Queue slot: shared MCP adapters** after #160. Coordinate with authorization and remaining Job write adapters. Verify both MCP transports and their existing response shapes.
+- [ ] **3. Authorization.** **Queue slot: authorization boundary** after the registry write-boundary review. Preserve current operator and authenticated registration checks.
+- [ ] **4. Shared MCP adapter boundaries.** **Queue slot: shared MCP adapters** after authorization. Verify both MCP transports and their existing response shapes.
 
 ## Sessions and extensions (4)
 
-- [ ] **1. Session engine and store.** Transition policy #119 (`6a8c965`) and template storage #152 (`e8d40fa`) merged. **Queue slot: session adapter coverage.** Trace start, turn transition, end and restart recovery through the existing adapters and verify persisted session state.
+- [ ] **1. Session engine and store.** Transition policy #119 (`6a8c965`) and template storage #152 (`e8d40fa`) merged. **Queue slot: session adapter coverage** after #161. Trace start, turn transition, end and restart recovery through the existing adapters and verify persisted session state.
 - [x] **2. Rules.** #139 (`210f2ba`).
 - [x] **3. Schedules.** #126 (verified at `21bd6c4`).
 - [x] **4. Plugin host and pattern loading.** Registration validation #137 (`c093be8`) and pattern catalog #157 (`3e895f7`).
@@ -82,7 +82,7 @@ Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-de
 
 - [x] **1. Shared wrapper behavior.** #117 (`c71b695`).
 - [x] **2. Platform wrappers and API variants.** #125 (`8575686`) and #158 (`55462de`).
-- [ ] **3. PTY and process lifecycle.** PTY activity merged in #154 (`2844477`). **Queue slot: PTY bridge and process lifecycle.** Verify child startup, shutdown, exit and cleanup through wrapper entry points.
+- [ ] **3. PTY and process lifecycle.** PTY activity merged in #154 (`2844477`). **Queue slot: PTY bridge and process lifecycle** after #163. Verify child startup, shutdown, exit and cleanup through wrapper entry points.
 - [ ] **4. Launchers, packaging and release scripts.** Release packaging merged in #120 (`c71b695`). #163 covers Windows planning. **Queue slot: remaining launcher coverage** after #163. Check Windows execution and macOS/Linux launcher parity, and record any remaining extraction.
 
 ## Runtime (2)
@@ -99,12 +99,25 @@ Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-de
 - [x] **5. Job detail, thread and assignment, status and watchdog actions.** #122 (`89a3c24`).
 - [x] **6. Sessions panel and styles.** #116 (`29e3e8a`, packaged at `c71b695`).
 - [x] **7. Rules, header toolbar, alerts and sound.** #123 (`cd2a359`) and #129 (`721a8ef`).
-- [ ] **8. Shared CSS and accessibility.** Feature styles merged in #141–#147 (`755e8d9` through `6700049`). Tokens came from #104. **Queue slot: integrated frontend parity.** Run cross-feature keyboard, focus, accessibility, responsive layout and asset-load checks headlessly against the extracted package.
+- [ ] **8. Shared CSS and accessibility.** Feature styles merged in #141–#147 (`755e8d9` through `6700049`). Tokens came from #104. **Queue slot: integrated frontend parity** after #161. Run cross-feature keyboard, focus, accessibility, responsive layout and asset-load checks headlessly against the extracted package.
+
+## Progress after the snapshot
+
+Later evidence through local main `612d05d` on December 1, 2026.
+
+| Follow-up | Evidence |
+|---|---|
+| Assigned implementation wave | #159–#164 merged and were verified together at `f3c77a7`. |
+| Job persistence and write adapters | #167 merged JobStore reload and persistence (`30c23b4`). The remaining Job write adapter slot still needs a disposition after Job persistence, #161 and the shared MCP adapter slot. |
+| Registry and MCP | #166 closed the read-only registry write-boundary review at `f3c77a7`. #172 merged MCP authorization (`cd0e205`). #177 merged the shared MCP Job adapter boundary (`f9c1a13`). |
+| Frontend and sessions | #168 closed the integrated frontend verification from the extracted archive. #169 closed session adapter verification, including saved-template recovery over isolated HTTP, WebSocket and MCP. The unsaved-template case is a [Stage 4 finding](ROADMAP.md#stage-4-findings-from-parity-verification). |
+| PTY and launcher verification | #170 closed the isolated PTY bridge and process lifecycle comparison. #171 identified launcher port/readiness and Windows regressions as Stage 3 exit work. #175 merged the launcher fixes (`612d05d`) and verified them in hidden Windows, extracted-package and Git POSIX shell fixtures. Native macOS/Linux coverage remains unverified. |
 
 ## Stage 3 exit checks
 
 - Resolve each unchecked item and record merged evidence or a lead-approved disposition. Sequence shared-file work with one owner at a time.
-- Run full-suite parity on the integrated local revision across HTTP, WebSocket, both MCP transports, wrappers, storage and headless browser flows. Record any baseline failures, platform skips and intentional differences. Include the packaged Side Panels initial-load check that timed out during #147’s supplementary run.
+- Run full-suite parity on the integrated local revision across HTTP, WebSocket, both MCP transports, wrappers, storage and headless browser flows. Record any baseline failures, platform skips and intentional differences. Use #168’s packaged frontend verification as evidence for the prior Side Panels initial-load concern and include Side Panels in the integrated run.
+- Check the #171 launcher port/readiness and Windows cases on the integrated revision with #175 included. Record native macOS/Linux coverage as unverified until a native run passes or the leads record an explicit disposition.
 - Build and extract the release archive, verify the manifest and asset load order, then rehearse isolated side-by-side startup, restart and rollback with separate data, uploads and registrations.
 - Record the verified revision and results in the milestone. Claude sends Derek the Stage 3 email after these checks pass.
 
