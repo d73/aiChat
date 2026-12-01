@@ -204,6 +204,37 @@ class JobWatchdogTests(unittest.TestCase):
         self.tick(120)
         self.assertEqual(1, self.messages.count_channel("ops"))
 
+    def test_activity_preserves_snooze_until_exact_deadline(self):
+        self.watchdog.action(self.job_id, "snooze", 30)
+        deadline = self.start + 30 * 60
+
+        with patch("jobs.time.time", return_value=self.start + 10 * 60):
+            self.jobs.add_message(self.job_id, "worker", "Still working")
+            self.assertEqual({"stalled": False, "snoozed_until": deadline},
+                             self.jobs.get(self.job_id)["watchdog"])
+
+        self.open_stores()
+        self.tick(29.99)
+        self.assertEqual([], self.job_alerts())
+        with patch("jobs.time.time", return_value=deadline):
+            self.assertEqual({"stalled": False, "snoozed_until": None},
+                             self.jobs.get(self.job_id)["watchdog"])
+        self.tick(30)
+        self.assertEqual("worker", self.job_alerts()[0]["metadata"]["job_watchdog"]["stage"])
+        self.agents.trigger_sync.assert_called_once()
+
+    def test_bound_worker_selection_follows_rename_and_ignores_name_reuse(self):
+        self.people["renamed"] = dict(self.people["worker"], name="renamed")
+        self.people["worker"] = dict(self.people["worker"], identity_id="replacement-id")
+        self.presence["renamed"] = True
+
+        self.tick(15)
+        reminder, = self.job_alerts()
+        self.assertEqual("worker-id", reminder["recipient_identity"])
+        self.assertTrue(reminder["text"].startswith("@renamed "))
+        self.agents.trigger_sync.assert_called_once()
+        self.assertEqual(("renamed",), self.agents.trigger_sync.call_args.args)
+
     def test_operator_endpoint_rejects_untrusted_actions(self):
         async def request(body, headers, host):
             async def read_body():

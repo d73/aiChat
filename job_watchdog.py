@@ -7,7 +7,6 @@ import uuid
 
 from job_lifecycle import ACTIVE
 
-
 log = logging.getLogger(__name__)
 DEFAULT_INTERVAL_MINUTES = 15
 
@@ -21,21 +20,32 @@ def eligible(job, operator):
     return job["lifecycle"]["core_id"] == ACTIVE and waiting_on not in ("derek", operator.casefold())
 
 
+def _snooze_deadline(state: dict, now: float) -> float | None:
+    deadline = state.get("snoozed_until")
+    return deadline if deadline is not None and now < deadline else None
+
+
 def reset_state(job, now):
     state = {"activity_at": now, "cycle": uuid.uuid4().hex}
-    snooze = (job.get("_watchdog") or {}).get("snoozed_until")
-    if snooze is not None and snooze > now:
+    snooze = _snooze_deadline(job.get("_watchdog") or {}, now)
+    if snooze is not None:
         state["snoozed_until"] = snooze
     return state
 
 
 def public_state(job, now):
     state = job.get("_watchdog") or {}
-    deadline = state.get("snoozed_until")
     return {
         "stalled": bool(state.get("stage")),
-        "snoozed_until": deadline if deadline is not None and now < deadline else None,
+        "snoozed_until": _snooze_deadline(state, now),
     }
+
+
+def _next_stage(previous: str | None, online: bool | None) -> str:
+    """Choose the stage for an alert that has passed the timing checks."""
+    if previous is None and online is not False:
+        return "worker"
+    return "operator" if previous == "leader" else "leader"
 
 
 def interval_seconds(config):
@@ -126,19 +136,20 @@ class JobWatchdog:
         if previous == "operator" or now < state.get("sent_at", state["activity_at"]) + self.interval:
             return None
         worker, worker_id, online = self._worker(job, confirmed_offline)
-        if previous is None and online is not False:
-            return self._status_check(job, worker, worker_id, state["cycle"], "worker")
+        stage = _next_stage(previous, online)
+        if stage == "worker":
+            return self._status_check(job, worker, worker_id, state["cycle"], stage)
         worker_label = " ".join(worker.split()).replace("@", "＠")
         context = f"Waiting on {worker_label}" if worker_label else "No assignee or Waiting-on recipient"
         if online is False:
             context += " (Offline)"
-        if previous == "leader":
+        if stage == "operator":
             title = " ".join(job["title"].split()).replace("@", "＠")
-            return self._alert(job, state["cycle"], "operator", operator, None,
+            return self._alert(job, state["cycle"], stage, operator, None,
                                f"watchdog escalation. {title}. {context}.")
         leader, leader_id = self._leader(job)
         leader_context = "" if leader else "No leader is currently online. "
-        return self._alert(job, state["cycle"], "leader", leader, leader_id,
+        return self._alert(job, state["cycle"], stage, leader, leader_id,
                            f"{context}. {leader_context}Check for a branch, PR, or unfinished edits before reassigning.")
 
     def _reping(self, job):
