@@ -101,6 +101,7 @@ DISTRIBUTION = (
     "server_runtime.py",
     "session_engine.py",
     "session_store.py",
+    "session_transitions.py",
     "session_templates/code-review.json",
     "session_templates/debate.json",
     "session_templates/design-critique.json",
