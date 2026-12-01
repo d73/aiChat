@@ -113,6 +113,7 @@ DISTRIBUTION = (
     "static/channel-presence.css",
     "static/channels.js",
     "static/chat.js",
+    "static/composer.css",
     "static/composer/index.js",
     "static/composer/mentions.js",
     "static/composer/menus.js",
