@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import app
 import archive
 import mcp_bridge
+from job_service import JobService
 from jobs import JobStore
 from registry import RuntimeRegistry
 from router import Router
@@ -157,7 +158,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         agents = Mock()
         agents.trigger = AsyncMock()
         with (
-            patch.multiple(app, router=router, agents=agents),
+            patch.object(app.app.state, "job_service", JobService(self.jobs, router, self.registry, agents), create=True),
             patch.multiple(mcp_bridge, jobs=self.jobs, router=router, agents=agents),
         ):
             response = asyncio.run(app.post_job_message(job["id"], BrowserRequest({
