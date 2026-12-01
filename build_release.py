@@ -28,6 +28,8 @@ DISTRIBUTION = (
     "job_service.py",
     "job_watchdog.py",
     "jobs.py",
+    "loop_guard_state.py",
+    "loop_trip_journal.py",
     "macos-linux/start.sh",
     "macos-linux/start_antigravity.sh",
     "macos-linux/start_api_agent.sh",

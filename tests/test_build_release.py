@@ -45,6 +45,10 @@ class BuildReleaseTests(unittest.TestCase):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_standalone_loop_guard_modules_are_release_entries(self):
+        modules = {"loop_guard_state.py", "loop_trip_journal.py", "atomic_io.py"}
+        self.assertFalse(modules.difference(build_release.DISTRIBUTION))
+
     def test_packaged_python_modules_include_local_absolute_imports(self):
         distribution = set(build_release.DISTRIBUTION)
         root = build_release.ROOT
