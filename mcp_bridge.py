@@ -16,7 +16,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from atomic_io import atomic_write_text
 from job_lifecycle import TODO
 from job_reopen import ReopenConflict, delegate_role
-from job_service import JobPostContext, JobService
+from job_service import JobAssignmentService, JobPostContext, JobService
 from role_labels import is_leader_role
 from rotation import missing_record
 
@@ -1200,20 +1200,10 @@ def _active_job_leader(actor):
                 and registry.has_active_leader_authority(name, actor["identity_id"]))
 
 
-def _assignment_channel(job_id, channel):
-    if job_id is None:
-        channel = channel or "general"
-        if channel not in (room_settings or {}).get("channels", ["general"]):
-            raise ValueError("Unknown channel for the new Job.")
-        return channel
-    if type(job_id) is not int or job_id <= 0:
-        raise ValueError("job_id must be a positive integer.")
-    if channel is not None:
-        return channel
-    job = jobs.get(job_id)
-    if job is None:
-        raise ValueError(_missing_job_message(job_id, "Job not found."))
-    return job["channel"]
+def _assignment_service() -> JobAssignmentService:
+    return JobAssignmentService(
+        jobs, lambda: (room_settings or {}).get("channels", ["general"]), _missing_job_message,
+    )
 
 
 def _job_reference(job: dict) -> dict:
@@ -1257,10 +1247,10 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     if not recipient or recipient["state"] != "active":
         return "Error: assignee must be an exact registered agent chat ID."
     try:
-        job = jobs.assign(job_id, channel=_assignment_channel(job_id, channel),
-                          assigned_by=actor["name"], assigned_by_identity_id=actor["identity_id"],
-                          assignee_identity_id=recipient["identity_id"], assignee_name=recipient["name"],
-                          instructions=instructions, title=title, spec=spec)
+        job = _assignment_service().assign(
+            job_id, channel, actor=actor, recipient=recipient,
+            instructions=instructions, title=title, spec=spec,
+        )
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1278,12 +1268,9 @@ def _decide_assignment(job_id, assignment_id, channel, ctx, *, accept, reason=No
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
-        channel = _assignment_channel(job_id, channel)
-        if accept:
-            job = jobs.accept(job_id, assignment_id, channel=channel, assignee_identity_id=actor["identity_id"])
-        else:
-            job = jobs.decline(job_id, assignment_id, channel=channel, assignee_identity_id=actor["identity_id"],
-                               reason=reason)
+        job = _assignment_service().decide(
+            job_id, assignment_id, channel, actor=actor, accept=accept, reason=reason,
+        )
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:

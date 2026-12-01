@@ -119,6 +119,47 @@ class McpWakeParityTests(LocalServerTestCase):
                 "closed_by": leader["name"], "waiting_on": None,
             }))
 
+    def test_assignment_decline_reassign_and_accept_preserve_http_job_state(self):
+        leader = wrapper._register_instance(self.web, "claude", name="parity-leader", role="Leader")
+        worker = wrapper._register_instance(self.web, "codex", name="parity-worker", role="Worker")
+        assigned = json.loads(self.tool("job_assign", leader, assignee=worker["name"],
+                                        title="Révision", instructions="Check"))
+        job_id = assigned["job_id"]
+        original = {"job_id": job_id, "assignment_id": assigned["assignment_id"]}
+        self.assertEqual(self.tool("job_decline", worker, use_sse=True, channel="other", **original),
+                         "Error: Job not found in this channel.")
+        declined = self.tool("job_decline", worker, use_sse=True, reason="Later", **original)
+        self.assertEqual(declined, json.dumps({**assigned, "state": "declined"}, ensure_ascii=False))
+
+        revised = json.loads(self.tool("job_assign", leader, use_sse=True, assignee=worker["name"],
+                                       job_id=job_id, instructions="Check again"))
+        self.assertEqual(revised["channel"], assigned["channel"])
+        self.assertNotEqual(revised["assignment_id"], assigned["assignment_id"])
+        replacement = {"job_id": job_id, "assignment_id": revised["assignment_id"]}
+        accepted = self.tool("job_accept", worker, **replacement)
+        self.assertEqual(accepted, json.dumps({
+            **revised, "status": "core.active", "state": "accepted",
+            "dispatch_id": json.loads(accepted)["dispatch_id"], "instructions": "Check again",
+        }, ensure_ascii=False))
+        self.assertEqual(self.tool("job_accept", worker, use_sse=True, **replacement), accepted)
+
+        web = base_url(self.web)
+        page = self.client.get(web)
+        page.raise_for_status()
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)
+        self.assertIsNotNone(token)
+        headers = {"X-Session-Token": token[1]}
+        response = self.client.patch(f"{web}/api/jobs/{job_id}", headers=headers, json={"waiting_on": "Derek"})
+        response.raise_for_status()
+        self.assertEqual(response.json()["waiting_on"], "Derek")
+        saved = self.client.get(f"{web}/api/jobs/{job_id}", headers=headers)
+        saved.raise_for_status()
+        job = saved.json()
+        self.assertEqual(job["lifecycle"]["version"], 1)
+        self.assertEqual(job["assignment"]["dispatch_id"], json.loads(accepted)["dispatch_id"])
+        self.assertEqual([message["recipient_identity"] for message in job["messages"]],
+                         [worker["identity_id"]] * 3)
+
     def test_authenticated_chat_send_preserves_attribution_on_both_transports(self):
         writer = wrapper._register_instance(self.web, "claude", name="parity-writer")
         reader = wrapper._register_instance(self.web, "codex", name="parity-reader")
