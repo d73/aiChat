@@ -172,6 +172,92 @@ class PluginHostTests(unittest.TestCase):
         host.load({"ready": ready, "broken": broken}, self.services, prepare=prepare)
         self.assertEqual(results, [["register", "startup", "activate"], ["register", "startup"]])
 
+    def test_registration_rejects_duplicates_in_route_tool_asset_order(self):
+        source = '''
+        from fastapi import APIRouter
+
+        HOST_API_VERSION = 1
+
+        def register(host):
+            router = APIRouter()
+            if host.settings.get("duplicate_route"):
+                router.add_api_route("/items/{item_id}", lambda item_id: item_id)
+                router.add_api_route("/items/{other_id}", lambda other_id: other_id)
+            host.add_routes(router)
+            if host.settings.get("duplicate_tool"):
+                host.add_mcp_tools({"read": lambda: "first"})
+                host.add_mcp_tools({"read": lambda: "second"})
+            host.add_static(js=["ui.js", "ui.js"])
+
+        def startup(host):
+            host.services.list_jobs()
+        '''
+        entries = {
+            "route": self.plugin("route", source),
+            "tool": self.plugin("tool", source),
+            "asset": self.plugin("asset", source),
+        }
+        entries["route"]["settings"].update(duplicate_route=True, duplicate_tool=True)
+        entries["tool"]["settings"]["duplicate_tool"] = True
+        startup = Mock()
+        host = self.host()
+        host.load(entries, replace(self.services, list_jobs=startup))
+
+        startup.assert_not_called()
+        self.assertEqual(host.tools, ())
+        self.assertNotIn('/plugin-assets/', host.render_assets(PAGE))
+        log = host.log_path.read_text(encoding="utf-8")
+        self.assertIn("route plugin failed during registration: duplicate HTTP route", log)
+        self.assertIn("tool plugin failed during registration: duplicate MCP tool name", log)
+        self.assertIn("asset plugin failed during registration: duplicate static asset", log)
+
+    def test_tool_names_are_reserved_only_after_successful_activation(self):
+        source = '''
+        HOST_API_VERSION = 1
+
+        def register(host):
+            host.add_mcp_tools({host.settings["suffix"]: lambda: host.settings["mode"]})
+        '''
+        failed = self.plugin("alpha", source)
+        failed["settings"].update(suffix="beta_read", mode="fail")
+        ready = self.plugin("alpha_beta", source)
+        ready["settings"]["suffix"] = "read"
+        activate = Mock(side_effect=RuntimeError("private activation failure"))
+
+        def prepare(settings, services):
+            return services, activate if settings["mode"] == "fail" else None
+
+        host = self.host()
+        host.load({"alpha": failed, "alpha_beta": ready}, self.services, prepare=prepare)
+
+        activate.assert_called_once()
+        self.assertEqual([name for name, _ in host.tools], ["alpha_beta_read"])
+        self.assertEqual(host.tools[0][1](), "fixture")
+        log = host.log_path.read_text(encoding="utf-8")
+        self.assertIn("alpha plugin failed during startup: RuntimeError", log)
+        self.assertNotIn("private activation failure", log)
+        self.assertNotIn("alpha_beta plugin failed", log)
+
+    def test_service_validator_uses_first_matching_route(self):
+        source = '''
+        from fastapi import APIRouter
+
+        HOST_API_VERSION = 1
+
+        def register(host):
+            router = APIRouter()
+            router.add_api_route("/items/{name}", lambda name: {"name": name})
+            router.add_api_route("/items/status", lambda: {"service": True})
+            host.add_routes(router, service_auth={("GET", "/items/status"): lambda request: True})
+        '''
+        host = self.host()
+        host.load({"fixture": self.plugin("fixture", source)}, self.services)
+        local = TestClient(self.web(host), client=("127.0.0.1", 50300))
+        url = "/api/plugins/fixture/items/status"
+
+        self.assertEqual(local.get(url).status_code, 403)
+        self.assertEqual(local.get(url, headers={"x-session-token": "browser-token"}).json(), {"name": "status"})
+
     def test_no_plugins_leaves_html_and_transports_unchanged(self):
         empty = self.host()
         empty.load({}, self.services)

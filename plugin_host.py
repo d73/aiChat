@@ -53,6 +53,25 @@ def _route_keys(route):
     return {(method, pattern) for method in route.methods}
 
 
+def _validate_api_version(module):
+    if type(getattr(module, "HOST_API_VERSION", None)) is not int or module.HOST_API_VERSION != API_VERSION:
+        raise RegistrationError(f"the plugin must declare HOST_API_VERSION = {API_VERSION}")
+
+
+def _validate_registration(registration: Registration, known_routes, known_tools, known_assets):
+    """Check staged declarations against already published capabilities."""
+    route_keys = [key for route in registration.routes for key in _route_keys(route)]
+    tool_names = [name for name, _ in registration.tools]
+    asset_names = [name for name, _, _ in registration.assets]
+    if len(set(route_keys)) != len(route_keys) or known_routes.intersection(route_keys):
+        raise RegistrationError("duplicate HTTP route")
+    if len(set(tool_names)) != len(tool_names) or known_tools.intersection(tool_names):
+        raise RegistrationError("duplicate MCP tool name")
+    if len(set(asset_names)) != len(asset_names) or known_assets & set(asset_names):
+        raise RegistrationError("duplicate static asset")
+    return route_keys, tool_names
+
+
 class PluginRegistration:
     """Collect declarations without changing the active HTTP or MCP server."""
 
@@ -172,23 +191,16 @@ class PluginHost:
                 sys.modules[module_name] = module
                 spec.loader.exec_module(module)
                 phase = "registration"
-                if type(getattr(module, "HOST_API_VERSION", None)) is not int or module.HOST_API_VERSION != API_VERSION:
-                    raise RegistrationError(f"the plugin must declare HOST_API_VERSION = {API_VERSION}")
+                _validate_api_version(module)
                 settings = entry.get("settings", {})
                 plugin_services, activate = (services, None) if prepare is None else prepare(settings, services)
                 staged = PluginRegistration(plugin_id, root, settings, self.log_path.parent,
                                             plugin_services, self._log.getChild(plugin_id))
                 module.register(staged)
                 registration = staged.finalize()
-                route_keys = [key for route in registration.routes for key in _route_keys(route)]
-                tool_names = [name for name, _ in registration.tools]
-                asset_names = [name for name, _, _ in registration.assets]
-                if len(set(route_keys)) != len(route_keys) or known_routes.intersection(route_keys):
-                    raise RegistrationError("duplicate HTTP route")
-                if len(set(tool_names)) != len(tool_names) or known_tools.intersection(tool_names):
-                    raise RegistrationError("duplicate MCP tool name")
-                if len(set(asset_names)) != len(asset_names) or self._assets.keys() & set(asset_names):
-                    raise RegistrationError("duplicate static asset")
+                route_keys, tool_names = _validate_registration(
+                    registration, known_routes, known_tools, self._assets.keys(),
+                )
                 phase = "startup"
                 startup = getattr(module, "startup", None)
                 if startup is not None:
