@@ -160,7 +160,7 @@ def check_highlights(page, url, screenshots):
     send("job", {"job_id": job["id"], "message": job_history[-1]}, action="message")
     expect_direct_mention(page.locator("#jobs-conv-messages .job-msg[data-msg-id='13']"))
     assert len(page.evaluate("sounds")) == 4
-    page.evaluate("soundPrefs.default = 'none'")
+    send("settings", {"ui_prefs": {"sounds": {"default": "none"}}})
     send("message", message(7, "Main chat with sound set to Silent: @Derek"))
     expect_direct_mention(page.locator("#message-7 .chat-bubble"))
     assert len(page.evaluate("sounds")) == 4

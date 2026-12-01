@@ -44,10 +44,16 @@ def check_panels(page, url, screenshots):
 
     page.on("pageerror", lambda error: errors.append(str(error)))
     mock_chat_routes(page, route_socket)
+    page.add_init_script("""(() => {
+        window.soundPreviews = [];
+        window.Audio = class {
+            constructor(url) { this.url = url; }
+            play() { window.soundPreviews.push(this.url); return Promise.resolve(); }
+        };
+    })();""")
     page.goto(url)
     page.evaluate("""() => {
-        agentConfig = {codex: {label: 'Codex', color: '#60a5fa'}};
-        buildSoundSettings();
+        applyAgentConfig({codex: {label: 'Codex', color: '#60a5fa'}});
         Hub.emit('jobs', {data: [{id: 42, title: 'Review', status: 'open', messages: []}]});
     }""")
 
@@ -124,23 +130,43 @@ def check_panels(page, url, screenshots):
     attention_sound = alerts.get_by_role("combobox", name="Needs attention sound")
     assert attention_sound.locator("option").all_text_contents()[:2] == ["Use Default", "Use agent's sound"]
     expect(attention_sound).to_have_value("")
-    page.evaluate("""() => {
-        soundPrefs = {default: 'gentle-pop', codex: 'warm-bell'};
-        window.soundPreviews = [];
-        playSoundFile = name => window.soundPreviews.push(name);
-    }""")
+    def send(kind, data):
+        sockets[-1].send(json.dumps({"type": kind, "data": data}))
+
+    default_sound = alerts.get_by_label("Default sound", exact=True)
+    default_sound.focus()
+    send("settings", {"ui_prefs": {"sounds": {"default": "gentle-pop", "codex": "warm-bell"}}})
+    expect(default_sound).to_have_value("gentle-pop")
+    expect(default_sound).to_be_focused()
+    expect(alerts.get_by_label("Codex sound")).to_have_value("warm-bell")
+
+    sockets[-1].send(json.dumps({"type": "history_complete", "has_more": {}}))
+    page.wait_for_function("soundEnabled")
     attention_sound.select_option("default")
-    assert page.evaluate("""() => {
-        playAttentionSound('Codex');
-        soundPrefs.default = 'none';
-        playAttentionSound('Codex');
-        return window.soundPreviews;
-    }""") == ["gentle-pop", "gentle-pop"]
+    expect(attention_sound).to_have_value("default")
+    page.wait_for_function("!_dirtyUiPrefs.size")
+    assert any(frame.get("data", {}).get("ui_prefs", {}).get("attention_sound") == "default"
+               for frame in socket_frames)
+    send("status", {"codex": {"available": True, "needs_input": True}})
+    page.wait_for_function("soundPreviews.length === 2")
+    assert page.evaluate("soundPreviews") == ["/static/sounds/gentle-pop.mp3"] * 2
+
+    send("settings", {"ui_prefs": {"sounds": {"default": "none", "codex": "warm-bell"},
+                                     "attention_sound": "default"}})
+    expect(default_sound).to_have_value("none")
+    pill = page.locator("#status-codex")
+    send("status", {"codex": {"available": True, "needs_input": False}})
+    expect(pill).not_to_have_class(re.compile(r"\bneeds-input\b"))
+    send("status", {"codex": {"available": True, "needs_input": True}})
+    expect(pill).to_have_class(re.compile(r"\bneeds-input\b"))
+    assert page.evaluate("soundPreviews.length") == 2
+
     attention_sound.select_option("")
-    assert page.evaluate("""() => {
-        playAttentionSound('Codex');
-        return window.soundPreviews.at(-1);
-    }""") == "warm-bell"
+    send("status", {"codex": {"available": True, "needs_input": False}})
+    expect(pill).not_to_have_class(re.compile(r"\bneeds-input\b"))
+    send("status", {"codex": {"available": True, "needs_input": True}})
+    page.wait_for_function("soundPreviews.length === 3")
+    assert page.evaluate("soundPreviews.at(-1)") == "/static/sounds/warm-bell.mp3"
     profile.locator("summary").click()
     expect(settings.get_by_role("button", name="Reset color")).to_be_visible()
     appearance.locator("summary").click()

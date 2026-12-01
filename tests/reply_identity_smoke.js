@@ -30,7 +30,7 @@ const context = vm.createContext({
     baseColors: { codex: { color: 'offline-codex' } },
     BRAND_AVATARS: { codex: 'codex-avatar', claude: 'claude-avatar' },
     USER_AVATAR: 'user-avatar',
-    buildStatusPills() {}, buildSoundSettings() {}, refreshRuleRoster() {},
+    buildStatusPills() {}, alertControls: { renderSoundSettings() {} }, refreshRuleRoster() {},
     recolorMessages() { if (replies.replyingTo) replies.renderReplyPreview(); }, updateJobReplyTargetUI() {},
     escapeHtml: String,
 });

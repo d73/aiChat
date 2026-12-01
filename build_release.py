@@ -107,6 +107,7 @@ DISTRIBUTION = (
     "session_templates/design-critique.json",
     "session_templates/planning.json",
     "static/action-errors.js",
+    "static/alert-controls.js",
     "static/attachments.js",
     "static/channel-attention.js",
     "static/channels.js",

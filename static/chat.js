@@ -160,19 +160,6 @@ function enableDragScroll(el, ignoreSelector) {
     });
 }
 
-// --- Notification sounds ---
-const SOUND_OPTIONS = [
-    { value: 'soft-chime', label: 'Soft Chime' },
-    { value: 'bright-ping', label: 'Bright Ping' },
-    { value: 'gentle-pop', label: 'Gentle Pop' },
-    { value: 'alert-tone', label: 'Alert Tone' },
-    { value: 'pluck', label: 'Pluck' },
-    { value: 'click', label: 'Click' },
-    { value: 'warm-bell', label: 'Warm Bell' },
-    { value: 'none', label: 'None' },
-];
-const DEFAULT_SOUND = 'soft-chime';
-
 // --- Synced UI prefs: server-owned (room settings "ui_prefs"), localStorage is a cache. ---
 // Absent on the server = never initialized, so a client seeds it once; present = authoritative.
 const UI_PREF_STORAGE = {
@@ -221,16 +208,9 @@ function applyUiPrefs(p) {
             else localStorage.setItem(sk, k === 'sounds' ? JSON.stringify(p[k]) : String(p[k]));
         } catch (e) {}
     }
-    try { soundPrefs = JSON.parse(localStorage.getItem('agentchattr-sounds') || '{}') || {}; } catch (e) { soundPrefs = {}; }
-    document.querySelectorAll('.sound-select').forEach(sel => {
-        const n = sel.dataset.agent;
-        sel.value = soundPrefs[n] || (n === 'default' ? DEFAULT_SOUND : '');
-    });
+    alertControls.refresh();
     applyUserColor();
-    applyAttentionStyle();
     if (window.ChannelAttention) window.ChannelAttention.apply();
-    const as = document.getElementById('setting-attention-sound');
-    if (as) as.value = attentionSoundChoice();
     // Edits made while disconnected stay local (see the dirty-key check above); send them now.
     if (_dirtyUiPrefs.size) saveUiPrefs();
     if (typeof setChannelSidebarMode === 'function') {
@@ -239,11 +219,9 @@ function applyUiPrefs(p) {
         setChannelSidebarMode(m, false);
     }
 }
-let soundPrefs = {};
-try { soundPrefs = JSON.parse(localStorage.getItem('agentchattr-sounds') || '{}') || {}; } catch (e) {}
-const soundCache = {};
+const alertControls = window.createAlertControls(UI_PREF_STORAGE, saveUiPrefs);
 
-// --- Human (you) visual + sound prefs (synced via ui_prefs) ---
+// --- User color (synced via ui_prefs) ---
 function applyUserColor() {
     let c = '';
     try { c = localStorage.getItem('agentchattr-user-color') || ''; } catch (e) {}
@@ -269,63 +247,6 @@ function setupUserColorSetting() {
     applyUserColor();
 }
 
-// Keep the stored 'highlight' value for the original Glow mode.
-function applyAttentionStyle() {
-    let v = '';
-    try { v = localStorage.getItem('agentchattr-attention-style') || ''; } catch (e) {}
-    if (v !== 'full-highlight' && v !== 'flash') v = 'highlight';
-    document.documentElement.dataset.attention = v;
-    const select = document.getElementById('setting-attention-style');
-    if (select) select.value = v;
-}
-function setupAttentionStyleSetting() {
-    const select = document.getElementById('setting-attention-style');
-    if (select) select.addEventListener('change', () => {
-        try { localStorage.setItem('agentchattr-attention-style', select.value); } catch (e) {}
-        applyAttentionStyle();
-        saveUiPrefs();
-    });
-    applyAttentionStyle();
-    // Audio half of "needs attention": same sound list as the per-agent pickers, synced via ui_prefs.
-    const sound = document.getElementById('setting-attention-sound');
-    if (sound) {
-        sound.innerHTML = '';
-        for (const opt of [
-            { value: 'default', label: 'Use Default' },
-            { value: '', label: "Use agent's sound" },
-            ...SOUND_OPTIONS,
-        ]) {
-            const o = document.createElement('option');
-            o.value = opt.value;
-            o.textContent = opt.label;
-            sound.appendChild(o);
-        }
-        sound.value = attentionSoundChoice();
-        sound.addEventListener('change', () => {
-            try {
-                if (sound.value) localStorage.setItem('agentchattr-attention-sound', sound.value);
-                else localStorage.removeItem('agentchattr-attention-sound');
-            } catch (e) {}
-            saveUiPrefs();
-            if (sound.value) playAttentionSound('default', sound.value);  // preview
-        });
-    }
-}
-// '' follows the agent; 'default' follows Default sound; 'none' is silent.
-function attentionSoundChoice() {
-    let v = '';
-    try { v = localStorage.getItem('agentchattr-attention-sound') || ''; } catch (e) {}
-    if (v === 'on') return '';
-    if (v === 'off') return 'none';
-    return /^[a-z0-9-]{1,40}$/.test(v) ? v : '';
-}
-function playAttentionSound(agentName, choice = attentionSoundChoice()) {
-    if (choice === 'none') return;
-    if (choice === 'default') playNotificationSound('default');
-    else if (choice) playSoundFile(choice);
-    else playNotificationSound(agentName);
-}
-
 // Audio is only for messages that @mention you directly (never your own messages, never @all).
 function mentionsUser(text) {
     if (!username || typeof text !== 'string') return false;
@@ -335,74 +256,7 @@ function mentionsUser(text) {
 window.mentionsUser = mentionsUser;
 
 function playNotificationSound(sender) {
-    const key = sender.toLowerCase();
-    const soundName = soundPrefs[key] || soundPrefs['default'] || DEFAULT_SOUND;
-    if (soundName === 'none') return;
-    playSoundFile(soundName);
-}
-function playSoundFile(soundName) {
-    if (!soundCache[soundName]) {
-        soundCache[soundName] = new Audio(`/static/sounds/${soundName}.mp3`);
-    }
-    const audio = soundCache[soundName];
-    audio.currentTime = 0;
-    audio.play().catch(() => {});  // ignore autoplay policy errors
-}
-
-function buildSoundSettings() {
-    const container = document.getElementById('sound-settings');
-    if (!container) return;
-    container.innerHTML = '';
-
-    // Default sound + per-agent rows
-    const agents = ['default', ...Object.keys(agentConfig)];
-    for (const name of agents) {
-        const row = document.createElement('div');
-        row.className = 'sound-row';
-        row.title = name === 'default'
-            ? 'Notification sound for agents without their own choice. Synced across browsers.'
-            : 'Notification sound for messages from this agent; "Use default" follows the Default sound. Synced across browsers.';
-        const label = document.createElement('span');
-        label.className = 'sound-label';
-        label.textContent = name === 'default' ? 'Default sound'
-            : (agentConfig[name]?.label || name);
-        const select = document.createElement('select');
-        select.className = 'sound-select';
-        select.setAttribute('aria-label', name === 'default' ? label.textContent : label.textContent + ' sound');
-        select.dataset.agent = name;
-        const currentVal = soundPrefs[name]
-            || (name === 'default' ? DEFAULT_SOUND : '');
-        for (const opt of SOUND_OPTIONS) {
-            const o = document.createElement('option');
-            o.value = opt.value;
-            o.textContent = opt.label;
-            if (currentVal === opt.value) o.selected = true;
-            select.appendChild(o);
-        }
-        // Add "Use default" option for per-agent rows (not the default row)
-        if (name !== 'default') {
-            const o = document.createElement('option');
-            o.value = '';
-            o.textContent = 'Use default';
-            if (!soundPrefs[name]) o.selected = true;
-            select.insertBefore(o, select.firstChild);
-        }
-        // Preview on change
-        select.addEventListener('change', () => {
-            const val = select.value;
-            soundPrefs[name] = val;
-            localStorage.setItem('agentchattr-sounds', JSON.stringify(soundPrefs));
-            saveUiPrefs();
-            if (val && val !== 'none') {
-                if (!soundCache[val]) soundCache[val] = new Audio(`/static/sounds/${val}.mp3`);
-                soundCache[val].currentTime = 0;
-                soundCache[val].play().catch(() => {});
-            }
-        });
-        row.appendChild(label);
-        row.appendChild(select);
-        container.appendChild(row);
-    }
+    alertControls.playNotificationSound(sender);
 }
 
 // Real brand logo SVGs from Bootstrap Icons (MIT licensed)
@@ -488,7 +342,7 @@ function init() {
     });
     window.HeaderToolbar.setup(saveAppearanceSettings);
     setupUserColorSetting();
-    setupAttentionStyleSetting();
+    alertControls.setup();
     if (window.ChannelAttention) window.ChannelAttention.setup();
     setupKeyboardShortcuts();
     RulesPanel.init();
@@ -1243,7 +1097,7 @@ function applyAgentConfig(data) {
     refreshRuleRoster(agentConfig);
     buildStatusPills();
     composer.mentions.buildMentionToggles();
-    buildSoundSettings();
+    alertControls.renderSoundSettings(agentConfig);
     // Re-color any messages already rendered (e.g. from a reconnect)
     recolorMessages();
     updateJobReplyTargetUI();
@@ -2130,7 +1984,7 @@ function updateStatus(data) {
         if (unknownIcon) unknownIcon.hidden = !unknown;
         pill.classList.toggle('needs-input', needsInput);
         // Sound once when a pill starts needing you (not on every status refresh, not during history replay).
-        if (needsInput && !wasNeedsInput && soundEnabled) playAttentionSound(name);
+        if (needsInput && !wasNeedsInput && soundEnabled) alertControls.playAttentionSound(name);
         // Pending pills keep their pending animation (set in buildStatusPills)
         if (!pill.classList.contains('pending')) {
             if (info.busy && info.available && !unknown) {
