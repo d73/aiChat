@@ -18,6 +18,10 @@ from rotation import DAY, archive_records, archived_attachment_messages, archive
 log = logging.getLogger(__name__)
 
 
+def _message_payload(message: dict) -> str:
+    return json.dumps(message, ensure_ascii=False)
+
+
 class MessageStore:
     def __init__(self, path: str):
         self._path = Path(path)
@@ -155,15 +159,7 @@ class MessageStore:
             self._next_id += 1
             if not _bulk:
                 try:
-                    if self._log_repair_required:
-                        raise OSError(self._log_error)
-                    if once or self._log_dirty:
-                        self._rewrite()
-                    else:
-                        with open(self._path, "a", encoding="utf-8") as f:
-                            f.write(json.dumps(msg, ensure_ascii=False) + "\n")
-                            f.flush()
-                            os.fsync(f.fileno())
+                    self._persist_added_message(msg, require_rewrite=once)
                     self._log_dirty = False
                     self._log_error = None
                 except OSError as exc:
@@ -200,13 +196,24 @@ class MessageStore:
         with self._lock:
             self._rewrite()
 
+    def _persist_added_message(self, msg: dict, *, require_rewrite: bool) -> None:
+        """Persist the indexed record while the caller holds the store lock."""
+        self._require_writable_log()
+        if require_rewrite or self._log_dirty:
+            self._rewrite()
+            return
+        with open(self._path, "a", encoding="utf-8") as stream:
+            stream.write(_message_payload(msg) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+
     @staticmethod
     def _message_fields(msg):
         timestamp = msg.get("timestamp")
         activity = timestamp if isinstance(timestamp, (int, float)) and timestamp > 0 else None
         return (
             msg["id"], json.dumps(msg.get("uid")), json.dumps(msg.get("channel", "general")), "channel" in msg,
-            json.dumps(msg.get("sender")), activity, json.dumps(msg, ensure_ascii=False),
+            json.dumps(msg.get("sender")), activity, _message_payload(msg),
         )
 
     def _insert_message(self, msg):
@@ -238,10 +245,13 @@ class MessageStore:
                 self._save_message(position, msg)
                 self._rewrite()
 
-    def _rewrite(self):
-        """Stream the runtime index to the JSONL log before atomically replacing it."""
+    def _require_writable_log(self) -> None:
         if self._log_repair_required:
             raise OSError(self._log_error)
+
+    def _rewrite(self):
+        """Stream the runtime index to the JSONL log before atomically replacing it."""
+        self._require_writable_log()
         rows = self._db.execute("SELECT payload FROM messages ORDER BY position")
         atomic_write_text(self._path, (payload + "\n" for (payload,) in rows))
 
@@ -504,8 +514,7 @@ class MessageStore:
 
     def _rewrite_jsonl(self):
         """Save the ID high-water mark before rewriting messages."""
-        if self._log_repair_required:
-            raise OSError(self._log_error)
+        self._require_writable_log()
         atomic_write_text(self._id_path, str(self._next_id))
         self._rewrite()
 
