@@ -26,7 +26,6 @@ let _agentConfigReady = false;  // true once the server's agent list has arrived
 let activeMentions = new Set();  // agent names with pre-@ toggled on (for the active channel)
 let _channelMentions = {};  // channel -> array of toggled agent names (per-channel memory of activeMentions)
 let replyingTo = null;  // { id, sender, text } or null
-let unreadCount = 0;    // messages received while scrolled up
 let lastMessageDate = null;  // track date for dividers (general channel)
 let lastMessageDates = {};  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
@@ -1184,345 +1183,6 @@ function connectWebSocket() {
 
 // --- Date dividers ---
 
-function getMessageDate(msg) {
-    // msg.time is "HH:MM:SS" — we also need the date
-    // Use msg.timestamp (epoch) if available, otherwise try to infer from today
-    if (msg.timestamp) {
-        return new Date(msg.timestamp * 1000).toDateString();
-    }
-    // Fallback: assume today (messages from history might not have timestamps)
-    return new Date().toDateString();
-}
-
-function formatDateDivider(dateStr) {
-    const date = new Date(dateStr);
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-
-    if (date.toDateString() === today.toDateString()) return 'Today';
-    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-
-    return date.toLocaleDateString('en-GB', {
-        weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
-    });
-}
-
-function maybeInsertDateDivider(container, msg) {
-    const msgDate = getMessageDate(msg);
-    const channel = msg.channel || 'general';
-    const lastDate = lastMessageDates[channel];
-    
-    if (msgDate !== lastDate) {
-        lastMessageDates[channel] = msgDate;
-        const divider = document.createElement('div');
-        divider.className = 'date-divider';
-        divider.dataset.channel = channel;
-        divider.dataset.date = msgDate;
-        divider.innerHTML = `<span>${formatDateDivider(msgDate)}</span>`;
-        if (channel !== activeChannel) {
-            divider.style.display = 'none';
-        }
-        container.appendChild(divider);
-    }
-}
-
-// --- Floating day indicator ---
-
-let dayFloatDividers = null;   // live HTMLCollection — follows divider add/remove
-let dayFloatFadeTimer = null;
-let dayFloatRafPending = false;
-
-function dayFloatLabel() {
-    if (!dayFloatDividers) {
-        const container = document.getElementById('messages');
-        if (!container) return null;
-        dayFloatDividers = container.getElementsByClassName('date-divider');
-    }
-    const scroll = document.getElementById('timeline');
-    if (!scroll) return null;
-    const top = scroll.getBoundingClientRect().top;
-    let label = null;
-    for (const d of dayFloatDividers) {
-        if (d.style.display === 'none') continue;
-        if (d.getBoundingClientRect().top <= top) {
-            label = d.textContent;
-        } else {
-            break;
-        }
-    }
-    return label;
-}
-
-function dayFloatHide() {
-    const float = document.getElementById('day-float');
-    if (!float) return;
-    if (dayFloatFadeTimer) { clearTimeout(dayFloatFadeTimer); dayFloatFadeTimer = null; }
-    float.classList.remove('visible');
-}
-
-function dayFloatOnScroll() {
-    if (dayFloatRafPending) return;
-    dayFloatRafPending = true;
-    requestAnimationFrame(() => {
-        dayFloatRafPending = false;
-        const float = document.getElementById('day-float');
-        if (!float) return;
-        const label = dayFloatLabel();
-        if (!label) { dayFloatHide(); return; }
-        float.querySelector('span').textContent = label;
-        float.classList.add('visible');
-        if (dayFloatFadeTimer) clearTimeout(dayFloatFadeTimer);
-        dayFloatFadeTimer = setTimeout(() => {
-            dayFloatFadeTimer = null;
-            float.classList.remove('visible');
-        }, 1200);
-    });
-}
-
-function dayFloatRefresh() {
-    // Recompute without starting the show/fade cycle: swap the label if the
-    // pill is relevant, hide (cancelling any fade) if no day is above the top.
-    const float = document.getElementById('day-float');
-    if (!float) return;
-    const label = dayFloatLabel();
-    if (!label) { dayFloatHide(); return; }
-    float.querySelector('span').textContent = label;
-}
-
-// --- Messages ---
-
-function appendMessage(msg, options = {}) {
-    // History replay and a live delivery can contain the same saved message.
-    if (document.getElementById(`message-${msg.id}`)) return;
-    // History is noted too, so channel attention survives a reload (see channel-attention.js).
-    if (window.ChannelAttention) window.ChannelAttention.noteMessage(msg, { history: !!options.history });
-    const container = options.container || document.getElementById('messages');
-
-    // Insert date divider if needed
-    if (!options.skipDateDivider) maybeInsertDateDivider(container, msg);
-
-    const el = document.createElement('div');
-    el.className = options.history ? 'message history-message' : 'message';
-    el.id = `message-${msg.id}`;
-    el.dataset.id = msg.id;
-    el.dataset.sender = msg.sender;
-    el.dataset.senderKind = msg.sender_kind || '';
-    el.dataset.senderIdentity = msg.sender_identity || '';
-    el.dataset.senderBase = msg.sender_base || '';
-    const appearance = senderAppearance(msg);
-    const msgChannel = msg.channel || 'general';
-    el.dataset.channel = msgChannel;
-    if (msg.metadata?.job_reopen) el.dataset.boundReply = 'true';
-    if (window.noteChannelActivity) window.noteChannelActivity(msgChannel, msg.timestamp);
-
-    if (msg.type === 'join' || msg.type === 'leave') {
-        el.classList.add('join-msg');
-        const color = appearance.color;
-        el.innerHTML = `<span class="join-dot" style="background: ${color}"></span><span class="join-text"><strong style="color: ${color}">${escapeHtml(appearance.name)}</strong> ${msg.type === 'join' ? 'joined' : 'left'}</span>`;
-    } else if (msg.type === 'summary') {
-        el.classList.add('summary-msg');
-        const color = appearance.color;
-        el.innerHTML = `<div class="summary-card"><span class="summary-pill">Summary</span><span class="summary-author" style="color: ${color}">${escapeHtml(appearance.name)}</span><div class="summary-text">${escapeHtml(msg.text)}</div></div>`;
-    } else if (msg.type === 'job_proposal') {
-        el.classList.add('proposal-msg');
-        const meta = msg.metadata || {};
-        const title = escapeHtml(meta.title || '');
-        const body = meta.body ? renderMarkdown(meta.body) : '';
-        const color = appearance.color;
-        const status = meta.status || 'pending';
-        const isPending = status === 'pending';
-        el.dataset.proposalTitle = meta.title || '';
-        el.dataset.proposalBody = meta.body || '';
-        el.dataset.proposalSender = msg.sender || '';
-        el.innerHTML = `
-            <div class="proposal-card ${isPending ? '' : 'proposal-resolved'}">
-                <div class="proposal-header">
-                    <span class="proposal-pill">Job Proposal</span>
-                    <span class="proposal-author" style="color: ${color}">${escapeHtml(appearance.name)}</span>
-                </div>
-                <div class="proposal-title">${title}</div>
-                ${body ? `<div class="proposal-body">${body}</div>` : ''}
-                ${isPending ? `
-                    <div class="proposal-actions">
-                        <button class="proposal-accept" onclick="acceptProposal(${msg.id})">Accept</button>
-                        <button class="proposal-request-changes" onclick="requestChangesProposal(${msg.id})">Request Changes</button>
-                        <button class="proposal-dismiss" onclick="dismissProposal(${msg.id})">Dismiss</button>
-                    </div>
-                ` : `
-                    <div class="proposal-status-resolved">${status === 'accepted' ? 'Accepted' : 'Dismissed'}</div>
-                `}
-            </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>` : ''}`;
-    } else if (msg.type === 'rule_proposal') {
-        el.classList.add('proposal-msg');
-        const meta = msg.metadata || {};
-        const ruleText = escapeHtml(meta.text || msg.text || '');
-        const color = appearance.color;
-        const status = meta.status || 'pending';
-        const isPending = status === 'pending';
-        el.innerHTML = `
-            <div class="proposal-card rule-proposal-card ${isPending ? '' : 'proposal-resolved'}">
-                <div class="proposal-header">
-                    <span class="proposal-pill rule-proposal-pill">Rule Proposal</span>
-                    <span class="proposal-author" style="color: ${color}">${escapeHtml(msg.sender)}</span>
-                </div>
-                <div class="rule-proposal-text">${ruleText}</div>
-                ${isPending ? `
-                    <div class="proposal-actions">
-                        <button class="proposal-accept" onclick="resolveRuleProposal(${msg.id}, 'activate')">Activate</button>
-                        <button class="proposal-request-changes" onclick="resolveRuleProposal(${msg.id}, 'draft')">Add to drafts</button>
-                        <button class="proposal-dismiss" onclick="dismissRuleProposal(${msg.id})">Dismiss</button>
-                    </div>
-                ` : `
-                    <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
-                `}
-            </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>` : ''}`;
-    } else if (window._messageRenderers && window._messageRenderers[msg.type]) {
-        window._messageRenderers[msg.type](el, msg);
-    } else if (msg.type === 'system' || (msg.sender === 'system' && msg.type !== 'decision')) {
-        el.classList.add('system-msg');
-        el.innerHTML = `<span class="msg-text">${escapeHtml(msg.text)}</span>`;
-    } else {
-        const isError = msg.text.startsWith('[') && msg.text.includes('error');
-        if (isError) el.classList.add('error-msg');
-
-        const isSelf = msg.sender_kind !== 'agent' && !msg.sender_identity
-            && msg.sender.toLowerCase() === username.toLowerCase();
-        if (isSelf) {
-            const mentions = msg.text.match(/@(\w[\w-]*)/g);
-            if (mentions) {
-                const lastMention = mentions[mentions.length - 1].slice(1).toLowerCase();
-                // Check against registered agents (agentConfig keys are name labels)
-                if (agentConfig[lastMention]) {
-                    _lastMentionedAgent = lastMention;
-                }
-            }
-        }
-
-        let textHtml = styleHashtags(renderMarkdown(msg.text));
-
-        const senderColor = appearance.color;
-        el.classList.add(isSelf ? 'self' : 'other');
-
-        let attachmentsHtml = '';
-        if (msg.attachments && msg.attachments.length > 0) {
-            attachmentsHtml = '<div class="msg-attachments">';
-            for (const att of msg.attachments) {
-                attachmentsHtml += attachmentMarkup(att);
-            }
-            attachmentsHtml += '</div>';
-        }
-
-        const todoStatus = todos[msg.id] || null;
-
-        // Reply quote (if this message is a reply)
-        let replyHtml = '';
-        if (msg.reply_to !== undefined && msg.reply_to !== null) {
-            const parentEl = document.querySelector(`.message[data-id="${msg.reply_to}"]`);
-            if (parentEl) {
-                const parentSender = parentEl.querySelector('.msg-sender')?.textContent || '?';
-                const parentText = parentEl.dataset.rawText || parentEl.querySelector('.msg-text')?.textContent || '';
-                const truncated = parentText.length > 80 ? parentText.slice(0, 80) + '...' : parentText;
-                const parentColor = parentEl.querySelector('.msg-sender')?.style.color || 'var(--text-dim)';
-                replyHtml = `<div class="reply-quote" onclick="scrollToMessage(${msg.reply_to})"><span class="reply-sender" style="color: ${parentColor}">${escapeHtml(parentSender)}</span> ${escapeHtml(truncated)}</div>`;
-            }
-        }
-
-        const agentKey = appearance.agent || '';
-        const hatSvg = agentKey && agentHats[agentKey];
-        const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
-        const avatarHtml = `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${appearance.avatar}</div>${hatHtml}</div>`;
-
-        const pinAction = todoAction(todoStatus);
-        el.dataset.rawText = msg.text;
-        const senderRole = _agentRoles[appearance.name] || '';
-        const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const roleLabel = escapeHtml(senderRole || 'choose a role');
-        const roleTitle = escapeHtml(senderRole || 'Set role').replaceAll('"', '&quot;');
-        const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this)" title="${roleTitle}">${roleLabel}</button>` : '';
-        // Inline decision choices (if present)
-        let choicesHtml = '';
-        const meta = msg.metadata || {};
-        const ordinaryDecision = Object.keys(meta).every(key => ['choices', 'resolved', 'chosen'].includes(key));
-        const choicesList = meta.job_reopen || ordinaryDecision ? meta.choices || [] : [];
-        if (msg.type === 'decision' && choicesList.length > 0) {
-            if (meta.resolved) {
-                choicesHtml = `<div class="decision-choices"><div class="decision-resolved">You chose: <strong>${escapeHtml(meta.chosen || '')}</strong></div></div>`;
-            } else {
-                choicesHtml = '<div class="decision-choices">' + choicesList.map((choice, index) =>
-                    `<button type="button" class="decision-choice" data-choice-index="${index}">${escapeHtml(choice)}</button>`
-                ).join('') + '</div>';
-            }
-        }
-        el.innerHTML = `
-            <div class="todo-strip"></div>${isSelf ? '' : avatarHtml}
-            <div class="chat-bubble" style="--bubble-color: ${senderColor}" tabindex="-1">
-                ${replyHtml}
-                <div class="bubble-header"><span class="msg-sender" style="color: ${senderColor}">${escapeHtml(appearance.name)}</span>${rolePillHtml}<span class="msg-time">${escapeHtml(msg.time || '')}</span><span class="msg-num">#${msg.id}</span></div>
-                <div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}
-                <div class="msg-actions bubble-actions" role="group" aria-label="Message actions">
-                    <button type="button" class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message" aria-label="Copy message">${messageActionIcon('copy')}</button>
-                    <button type="button" class="todo-hint" onclick="event.stopPropagation(); todoCycle(${msg.id});" title="${pinAction.label}" aria-label="${pinAction.label}">${messageActionIcon(pinAction.icon)}</button>
-                    <button type="button" class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button>
-                    <button type="button" class="convert-job-btn" onclick="event.stopPropagation(); startJobFromMessage(${msg.id});" title="Convert to Job" aria-label="Convert to Job">${messageActionIcon('job')}</button>
-                    <button type="button" class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete message" aria-label="Delete message">${messageActionIcon('delete')}</button>
-                </div>
-            </div>`;
-        window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
-        if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
-        if (msg.metadata?.session_output) el.classList.add('session-output');
-
-        if (choicesHtml && !meta.resolved) {
-            el.querySelectorAll('[data-choice-index]').forEach(button => {
-                const choice = choicesList[Number(button.dataset.choiceIndex)];
-                button.addEventListener('click', () => {
-                    if (meta.job_reopen) {
-                        resolveBoundJobDecision(msg, choice, button);
-                    } else {
-                        resolveDecision(msg.id, choice);
-                    }
-                });
-            });
-        }
-        // Add copy buttons to code blocks
-        addCodeCopyButtons(el);
-    }
-
-    window.appendJobWatchdogAlert?.(el, msg);
-
-    // Hide messages from other channels
-    if (msgChannel !== activeChannel) {
-        el.style.display = 'none';
-        // Track unread for background channels (skip joins/leaves and initial history load)
-        if (!options.history && soundEnabled && msg.type !== 'join' && msg.type !== 'leave') {
-            channelUnread[msgChannel] = (channelUnread[msgChannel] || 0) + 1;
-            renderChannelTabs();
-            // A mention of you in another channel plays the normal mention sound, even while this page is focused
-            if (document.hasFocus() && msg.type === 'chat' && msg.sender && msg.sender.toLowerCase() !== username.toLowerCase() && mentionsUser(msg.text)) {
-                playNotificationSound(msg.sender);
-            }
-        }
-    }
-
-    container.appendChild(el);
-
-    // Collapse consecutive job_created messages into a group
-    if (!options.history && msg.type === 'job_created' && window._collapseJobBreadcrumbs) {
-        window._collapseJobBreadcrumbs(container, el);
-    }
-
-    if (options.history || msgChannel !== activeChannel) return;  // history scrolls once per batch
-
-    if (autoScroll) {
-        scrollToBottom();
-    } else {
-        unreadCount++;
-        updateScrollAnchor();
-    }
-}
-
 function resolveAgent(name) {
     const key = name.toLowerCase();
     return Object.hasOwn(agentConfig, key) ? key : null;
@@ -1578,46 +1238,34 @@ function colorMentions(textHtml) {
     }));
 }
 
-function scrollToBottom(instant = false) {
-    const timeline = document.getElementById('timeline');
-    timeline.scrollTo({ top: timeline.scrollHeight, behavior: instant ? 'instant' : 'auto' });
-    unreadCount = 0;
-    updateScrollAnchor();
-}
+// Timeline owns rendering and viewport effects. Legacy chat code still owns transport and session state.
+const {
+    appendMessage, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
+    repositionScrollAnchor, scrollToMessage, preserveScroll: _preserveScroll,
+} = window.createChatTimeline({
+    state: {
+        get autoScroll() { return autoScroll; },
+        set autoScroll(value) { autoScroll = value; },
+        get historyLoading() { return historyLoading; },
+        get lastMessageDates() { return lastMessageDates; },
+        get activeChannel() { return activeChannel; },
+        get username() { return username; },
+        get agentConfig() { return agentConfig; },
+        set lastMentionedAgent(value) { _lastMentionedAgent = value; },
+        get todos() { return todos; },
+        get agentRoles() { return _agentRoles; },
+        get agentHats() { return agentHats; },
+        get soundEnabled() { return soundEnabled; },
+        get channelUnread() { return channelUnread; },
+    },
+    senderAppearance, escapeHtml, renderMarkdown, styleHashtags, attachmentMarkup,
+    messageActionIcon, todoAction, resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
+    renderChannelTabs, mentionsUser, playNotificationSound, showToast, getTopVisibleMsgId: _getTopVisibleMsgId,
+});
 window.scrollToBottom = scrollToBottom;
+window.scrollToMessage = scrollToMessage;
 window.appendMessage = appendMessage;
-
-function updateScrollAnchor() {
-    const anchor = document.getElementById('scroll-anchor');
-    // Only offer the down arrow when more than one screenful of content is below the viewport.
-    const tl = document.getElementById('timeline');
-    const moreThanScreenBelow = tl && (tl.scrollHeight - tl.scrollTop - tl.clientHeight) > tl.clientHeight;
-    if (autoScroll || !moreThanScreenBelow) {
-        anchor.classList.add('hidden');
-    } else {
-        anchor.classList.remove('hidden');
-        const badge = anchor.querySelector('.unread-badge');
-        if (badge) {
-            badge.textContent = unreadCount;
-            badge.style.display = unreadCount > 0 ? 'flex' : 'none';
-        }
-    }
-    repositionScrollAnchor();
-}
-
-function repositionScrollAnchor() {
-    const anchor = document.getElementById('scroll-anchor');
-    if (!anchor) return;
-    const footer = document.querySelector('footer');
-    if (footer) {
-        anchor.style.bottom = (footer.offsetHeight + 12) + 'px';
-    }
-    const timeline = document.getElementById('timeline');
-    if (timeline) {
-        const rect = timeline.getBoundingClientRect();
-        anchor.style.left = (rect.left + rect.width / 2) + 'px';
-    }
-}
+window._preserveScroll = _preserveScroll;
 
 // --- Agents ---
 
@@ -3586,47 +3234,6 @@ function clearAttachments() {
 
 // --- Scroll tracking ---
 
-function setupScroll() {
-    const timeline = document.getElementById('timeline');
-    const messages = document.getElementById('messages');
-
-    timeline.addEventListener('wheel', (event) => {
-        if (event.deltaY < 0) autoScroll = false;
-    }, { passive: true });
-
-    timeline.addEventListener('scroll', () => {
-        const distFromBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight;
-        autoScroll = distFromBottom < 60;
-
-        if (autoScroll) {
-            unreadCount = 0;
-        }
-        updateScrollAnchor();
-        dayFloatOnScroll();
-    });
-
-    // Keep pinned to bottom when content changes (e.g. images load)
-    const resizeObserver = new ResizeObserver(() => {
-        if (autoScroll && !historyLoading) {
-            scrollToBottom();
-        } else {
-            updateScrollAnchor();  // content grew/shrank while scrolled up: re-check the one-screen threshold
-        }
-    });
-    resizeObserver.observe(messages);
-    resizeObserver.observe(timeline);  // viewport height changes also move the one-screen threshold
-
-    // Reposition scroll-anchor when window resizes or sidebars toggle
-    window.addEventListener('resize', repositionScrollAnchor);
-    const contentArea = document.querySelector('.content-area');
-    if (contentArea) {
-        new ResizeObserver(repositionScrollAnchor).observe(contentArea);
-    }
-
-    // Support button label collapses via CSS overflow (grid column shrinks naturally).
-    // No JS measurement needed.
-}
-
 // --- Reply ---
 
 function copySelectedText(text) {
@@ -3748,19 +3355,6 @@ function cancelReply() {
     replyingTo = null;
     const el = document.getElementById('reply-preview');
     if (el) el.remove();
-}
-
-function scrollToMessage(msgId, { instant = false } = {}) {
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
-    if (!el) {
-        if (typeof showToast === 'function') {
-            showToast('Message is outside loaded history', 'info');
-        }
-        return;
-    }
-    el.scrollIntoView({ behavior: instant ? 'instant' : 'smooth', block: 'center' });
-    el.classList.add('highlight');
-    setTimeout(() => el.classList.remove('highlight'), 1500);
 }
 
 // --- Todos ---
@@ -4463,58 +4057,6 @@ function closeImageModal() {
     const modal = document.getElementById('image-modal');
     if (modal) modal.classList.add('hidden');
 }
-
-async function _preserveScroll(fn) {
-    const timeline = document.getElementById('timeline');
-    if (!timeline) { await fn(); return; }
-
-    // Check if we are at the bottom (with a small buffer)
-    const wasAtBottom = autoScroll || (timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 60);
-    const topId = _getTopVisibleMsgId();
-
-    // Save the exact pixel offset of the top visible message
-    let savedOffset = 0;
-    if (topId) {
-        const el = document.querySelector(`.message[data-id="${topId}"]`);
-        if (el) {
-            savedOffset = el.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
-        }
-    }
-
-    // Disable smooth scrolling for instant correction
-    const oldSmooth = timeline.style.scrollBehavior;
-    timeline.style.scrollBehavior = 'auto';
-
-    await fn();
-
-    // Continuously correct scroll during sidebar CSS transition
-    function correctScroll() {
-        if (wasAtBottom) {
-            timeline.scrollTop = timeline.scrollHeight;
-        } else if (topId) {
-            const el = document.querySelector(`.message[data-id="${topId}"]`);
-            if (el) {
-                const newRect = el.getBoundingClientRect();
-                const timelineRect = timeline.getBoundingClientRect();
-                timeline.scrollTop += (newRect.top - timelineRect.top) - savedOffset;
-            }
-        }
-    }
-
-    // Correct immediately
-    void timeline.scrollHeight;
-    correctScroll();
-
-    // Keep correcting each frame during the transition (~300ms)
-    let frames = 0;
-    function tick() {
-        correctScroll();
-        if (++frames < 20) requestAnimationFrame(tick); // ~333ms at 60fps
-        else timeline.style.scrollBehavior = oldSmooth;
-    }
-    requestAnimationFrame(tick);
-}
-window._preserveScroll = _preserveScroll;
 
 // Style #hashtags in rendered message text
 function styleHashtags(html) {
