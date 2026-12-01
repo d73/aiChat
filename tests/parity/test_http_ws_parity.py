@@ -4,11 +4,13 @@ Set DCHATROOM_PARITY_TEMP to an existing scratch directory and run
 python -m unittest discover -s tests/parity -p test_http_ws_parity.py -v.
 """
 
+import io
 import json
 import os
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 from http_ws_fixtures import web_server, web_socket
@@ -237,6 +239,59 @@ class HttpWebSocketParityTests(unittest.TestCase):
             },
         )
         return schedule
+
+    def test_history_export_and_import_round_trip(self) -> None:
+        source = self.folder / "source"
+        target = self.folder / "target"
+        source.mkdir()
+        target.mkdir()
+
+        with web_server(source) as http, web_socket(http) as ws:
+            self.snapshot(ws)
+            ws.send(json.dumps({"type": "message", "sender": "user", "text": "Parent café"}))
+            parent = self.event(ws, "message", ("status", "log_status"))["data"]
+            ws.send(json.dumps({
+                "type": "message", "sender": "user", "text": "Reply", "reply_to": parent["id"],
+            }))
+            reply = self.event(ws, "message", ("status", "log_status"))["data"]
+            job = self.create_job(http, ws)
+            attachment = self.payload(http.post("/api/upload", files={"file": ("note.txt", b"file fixture")}))
+            thread = self.payload(http.post(
+                f"/api/jobs/{job['id']}/messages", json={"text": "Attachment", "attachments": [attachment]},
+            ))
+            response = http.get("/api/export")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["content-type"], "application/zip")
+            blob = response.content
+
+        with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+            self.assertEqual(archive.namelist(), [
+                "manifest.json", "messages.jsonl", "jobs.json", "rules.json", "summaries.json",
+            ])
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual(manifest["schema_version"], 1)
+            self.assertEqual(manifest["counts"], {"messages": 3, "jobs": 1, "rules": 0, "summaries": 0})
+            self.assertFalse(manifest["attachments_included"])
+            messages = archive.read("messages.jsonl").splitlines()
+            self.assertEqual([json.loads(line)["id"] for line in messages][:2], [parent["id"], reply["id"]])
+            self.assertEqual(json.loads(messages[1])["reply_to_uid"], json.loads(messages[0])["uid"])
+            (exported_job,) = json.loads(archive.read("jobs.json"))
+            self.assertEqual(exported_job["uid"], job["uid"])
+            self.assertEqual(exported_job["messages"][0]["uid"], thread["uid"])
+            self.assertEqual(exported_job["messages"][0]["attachments"], [attachment])
+
+        with web_server(target) as http:
+            report = self.payload(http.post("/api/import", files={"file": ("history.zip", blob, "application/zip")}))
+            self.assertTrue(report["ok"])
+            self.assertEqual(report["sections"]["messages"]["created"], 3)
+            imported = self.payload(http.get("/api/messages?channel=general"))
+            restored_parent, restored_reply = imported[:2]
+            self.assertEqual(restored_parent["text"], "Parent café")
+            self.assertEqual(restored_reply["reply_to"], restored_parent["id"])
+            (restored_job,) = self.payload(http.get("/api/jobs"))
+            self.assertEqual(restored_job["uid"], job["uid"])
+            self.assertEqual(restored_job["messages"][0]["attachments"], [attachment])
+            self.assertEqual(http.get(attachment["url"]).status_code, 404)
 
     def test_schedule_create_toggle_and_delete(self) -> None:
         with web_server(self.folder) as http, web_socket(http) as ws:
