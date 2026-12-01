@@ -37,6 +37,93 @@ ensure_venv() {
     }
 }
 
+server_probe() {
+    .venv/bin/python - "$@" <<'PYTHON'
+import http.client
+import json
+import sys
+import time
+from contextlib import closing
+
+port = int(sys.argv[1])
+
+def probe(timeout):
+    try:
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)) as connection:
+            connection.request("GET", "/api/ready")
+            response = connection.getresponse()
+            payload = json.loads(response.read(4096)) if response.status == 200 else None
+    except ConnectionRefusedError:
+        return 2
+    except (ValueError, OSError, http.client.HTTPException):
+        return 1
+    ready = (isinstance(payload, dict) and payload.get("service") == "agentchattr"
+             and payload.get("ready") is True)
+    return 0 if ready else 1
+
+if len(sys.argv) > 2:
+    deadline = time.monotonic() + 15
+    status = probe(1)
+    while status and time.monotonic() < deadline:
+        time.sleep(0.5)
+        status = probe(1)
+else:
+    status = probe(3)
+sys.exit(status)
+PYTHON
+}
+
+ensure_agent_server() {
+    launch_config=$(.venv/bin/python -c '
+from contextlib import redirect_stdout
+from pathlib import Path
+import sys
+from config_loader import configured_port, load_config
+with redirect_stdout(sys.stderr):
+    config = load_config()
+port = configured_port(config)
+if type(port) is not int or not 1 <= port <= 65535:
+    sys.exit("server.port must be an integer between 1 and 65535")
+print(port)
+print(Path(config.get("server", {}).get("data_dir", "./data")).resolve())
+    ') || return 1
+    {
+        IFS= read -r port
+        IFS= read -r data_dir
+    } <<EOF
+$launch_config
+EOF
+
+    server_probe "$port"
+    probe=$?
+    if [ "$probe" -eq 0 ]; then
+        return 0
+    fi
+    if [ "$probe" -eq 2 ]; then
+        if [ "$(uname -s)" = "Darwin" ]; then
+            osascript -e "tell app \"Terminal\" to do script \"cd '$(pwd)' && .venv/bin/python run.py\"" >/dev/null 2>&1 || return 1
+        elif command -v gnome-terminal >/dev/null 2>&1; then
+            gnome-terminal -- sh -c "cd '$(pwd)' && .venv/bin/python run.py; printf 'Press Enter to close... '; read _" || return 1
+        elif command -v xterm >/dev/null 2>&1; then
+            xterm -e sh -c "cd '$(pwd)' && .venv/bin/python run.py" &
+        else
+            mkdir -p "$data_dir" || return 1
+            .venv/bin/python run.py > "$data_dir/server.log" 2>&1 &
+        fi
+    fi
+
+    if server_probe "$port" --wait; then
+        return 0
+    fi
+    echo "dChatroom did not become ready on port $port. Check the server output." >&2
+    return 1
+}
+
+if [ "${1:-}" = "--ensure-agent-server" ]; then
+    ensure_agent_server
+    exit "$?"
+fi
+
 ensure_venv
 
 .venv/bin/python run.py

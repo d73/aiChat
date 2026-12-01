@@ -22,7 +22,13 @@ if %errorlevel% neq 0 (
     exit /b 1
 )
 
-call "%~dp0launcher.bat" agent-server
+if /i "%~1"=="--name" (
+    "%VENV_PY%" "%~dp0start_team.py" --ensure-wrapper-server --name "%~2"
+) else if "%~1"=="" (
+    "%VENV_PY%" "%~dp0start_team.py" --ensure-wrapper-server
+) else (
+    "%VENV_PY%" "%~dp0start_team.py" --ensure-wrapper-server %2 %3
+)
 if errorlevel 1 exit /b 1
 
 echo Launching Kilo...

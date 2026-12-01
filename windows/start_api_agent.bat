@@ -25,7 +25,7 @@ REM Auto-create venv and install deps on first run
 call "%~dp0ensure_venv.bat"
 if errorlevel 1 exit /b 1
 
-call "%~dp0launcher.bat" agent-server
+"%VENV_PY%" "%~dp0start_team.py" --ensure-wrapper-server %2 %3
 if errorlevel 1 exit /b 1
 
 echo Launching API agent...
