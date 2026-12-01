@@ -166,6 +166,7 @@ DISTRIBUTION = (
     "static/sounds/warm-bell.mp3",
     "static/store.js",
     "static/style.css",
+    "static/timeline.css",
     "static/timeline.js",
     "static/tokens.css",
     "store.py",
