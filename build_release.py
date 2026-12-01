@@ -110,6 +110,7 @@ DISTRIBUTION = (
     "static/alert-controls.js",
     "static/attachments.js",
     "static/channel-attention.js",
+    "static/channel-presence.css",
     "static/channels.js",
     "static/chat.js",
     "static/composer/index.js",

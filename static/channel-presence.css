@@ -1,0 +1,783 @@
+/* Channel and presence styles load before the shared layout and attention rules. */
+
+/* --- Presence pills --- */
+
+#agent-status {
+    display: flex;
+    gap: 12px;
+    overflow-x: auto;
+    max-width: 60vw;
+    scrollbar-width: none;
+    /* overflow clips box-shadow: pad the scroller so the needs-attention glow isn't cut off around the
+       rounded pill. Vertical padding is cancelled by a negative margin; horizontal padding is kept
+       (no negative horizontal margin) so scrolling pills can't run into the neighbouring button. */
+    padding: 14px 16px;
+    margin: -14px 0;
+}
+#agent-status::-webkit-scrollbar { display: none; }
+
+.status-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-xl);
+    background: var(--bg-subtle);
+    border: 1px solid transparent;
+    font-size: var(--fs-sm);
+    transition: background 0.2s, border-color 0.2s;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-full);
+    background: #555;
+    transition: background 0.3s;
+}
+
+.status-pill.available .status-dot { background: var(--agent-color, var(--online)); }
+.status-pill .status-label { color: var(--agent-color, inherit); }
+.status-pill .status-unknown { color: var(--text); font-size: var(--fs-md); line-height: 1; }
+.status-pill.offline .status-dot { background: #555; }
+
+.status-pill.offline {
+    opacity: 0.4;
+}
+
+.status-pill.pending {
+    border-style: dashed;
+    border-color: var(--agent-color, #888);
+    opacity: 0.7;
+    animation: pending-pulse 2s ease-in-out infinite;
+}
+
+.status-pill.pending .status-dot {
+    background: var(--agent-color, #888);
+    animation: pending-dot-blink 1.5s ease-in-out infinite;
+}
+
+@keyframes pending-pulse {
+    0%, 100% { opacity: 0.5; }
+    50% { opacity: 0.85; }
+}
+
+@keyframes pending-dot-blink {
+    0%, 100% { opacity: 0.3; }
+    50% { opacity: 1; }
+}
+
+/* Working state — rotating border in agent color */
+@property --border-angle {
+    syntax: "<angle>";
+    initial-value: 0deg;
+    inherits: false;
+}
+
+.status-pill.working {
+    position: relative;
+    border-color: transparent;
+}
+
+.status-pill.working .status-dot { background: var(--agent-color, var(--online)); }
+
+.status-pill.working::before {
+    content: '';
+    position: absolute;
+    inset: -1.5px;
+    border-radius: inherit;
+    padding: 1.5px;
+    background: conic-gradient(
+        from var(--border-angle),
+        var(--agent-color, #4ade80),
+        transparent 40%,
+        transparent 60%,
+        var(--agent-color, #4ade80)
+    );
+    -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+    -webkit-mask-composite: xor;
+    mask-composite: exclude;
+    animation: spin-border 2s linear infinite;
+}
+
+@keyframes spin-border {
+    to { --border-angle: 360deg; }
+}
+
+/* Right-side pills in channel bar */
+.channel-bar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-left: 8px;
+    min-width: 0;
+    overflow: hidden;
+    container-type: inline-size;
+}
+/* Collapse support label to heart-only when the right column gets tight */
+@container (max-width: 170px) {
+    .support-label { display: none; }
+    .channel-support { padding: 3px 6px; }
+}
+
+.channel-support {
+    color: light-dark(#9d174d, #f472b6);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    padding: 3px 10px;
+    border: 1px solid rgba(244, 114, 182, 0.35);
+    border-radius: 10px;
+    background: rgba(244, 114, 182, 0.06);
+    transition: background 0.15s, box-shadow 0.15s;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+
+.channel-support.compact { padding: 3px 6px; }
+
+.channel-support:hover {
+    background: rgba(244, 114, 182, 0.14);
+    box-shadow: 0 0 8px rgba(244, 114, 182, 0.15);
+}
+
+/* Update available pill */
+.update-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--info);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    padding: 3px 10px;
+    border: 1px solid color-mix(in srgb, var(--info) 35%, transparent);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--info) 6%, transparent);
+    transition: background 0.15s, box-shadow 0.15s;
+}
+
+.update-pill:hover {
+    background: color-mix(in srgb, var(--info) 14%, transparent);
+    box-shadow: 0 0 8px color-mix(in srgb, var(--info) 15%, transparent);
+}
+
+.update-pill .update-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border: none;
+    background: none;
+    color: inherit;
+    opacity: 0.5;
+    cursor: pointer;
+    padding: 0;
+    font-size: var(--fs-md);
+    line-height: 1;
+    transition: opacity 0.15s;
+}
+.update-pill.hidden { display: none; }
+
+.update-pill .update-dismiss:hover {
+    opacity: 1;
+}
+
+/* --- Channel bar --- */
+
+#channel-bar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    padding: 0 16px;
+    background: var(--bg-header);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+    flex-shrink: 0;
+    min-height: 36px;
+    z-index: 1;
+}
+
+.channel-bar-left-spacer {
+    display: none;
+}
+
+.channel-main {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    overflow: hidden;
+}
+
+#channel-tabs {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    display: flex;
+    gap: 2px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    align-items: center;
+    justify-content: flex-start;
+}
+
+#channel-tabs::-webkit-scrollbar { display: none; }
+
+#channel-bar .channel-bar-right {
+    container-type: normal;
+}
+
+#channel-tabs .channel-tab,
+#channel-tabs .channel-inline-create {
+    flex-shrink: 0;
+}
+
+.channel-tab {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: var(--fs-md);
+    font-weight: 500;
+    padding: 6px 12px;
+    border-radius: var(--radius-md);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+    position: relative;
+    max-width: 160px;
+}
+
+.channel-tab.active {
+    max-width: none;
+}
+
+.channel-tab-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.channel-tab:hover {
+    background: var(--white-06);
+    color: var(--text);
+}
+
+.channel-tab.active {
+    background: color-mix(in srgb, var(--user-color) 12%, var(--bg-header));
+    color: var(--user-color);
+    font-weight: 600;
+}
+
+.channel-tab.active:hover {
+    background: color-mix(in srgb, var(--user-color) 18%, var(--bg-header));
+}
+
+.channel-unread-dot {
+    background: var(--pending);
+    color: var(--text-on-accent);
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    min-width: 16px;
+    height: 16px;
+    border-radius: var(--radius-lg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+}
+
+/* Edit/delete icons on tab hover — animated slide-in (only for active tab) */
+.channel-tab-actions {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    max-width: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition: max-width 0.2s ease, opacity 0.2s ease, margin-left 0.2s ease;
+    margin-left: 0;
+}
+.channel-tab.editing .channel-tab-actions {
+    max-width: 40px;
+    opacity: 1;
+    margin-left: 4px;
+}
+
+.channel-tab.confirm-delete .channel-tab-label {
+    color: var(--error-color);
+}
+
+.channel-delete-confirm {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 4px;
+}
+
+.channel-delete-confirm button {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 2px;
+    border-radius: var(--radius-sm);
+    display: flex;
+    align-items: center;
+    transition: background 0.15s;
+}
+
+.channel-delete-confirm button:hover { background: var(--white-08); }
+.channel-tab-actions button {
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 2px;
+    color: var(--text-dim);
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+}
+.channel-tab-actions button:hover { background: var(--white-08); }
+.channel-tab-actions .ch-edit-btn:hover,
+.channel-tab-actions .ch-archive-btn:hover { color: var(--text); }
+.channel-tab-actions .ch-delete-btn:hover { color: var(--error-color); }
+
+/* Add button — sits after tabs */
+.channel-add {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    font-size: var(--fs-xl);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: var(--radius-md);
+    opacity: 0;
+    transition: opacity 0.15s, color 0.15s;
+    flex-shrink: 0;
+}
+
+#channel-bar:hover .channel-add { opacity: 1; }
+.channel-add:hover { color: var(--accent-ink); }
+
+.channel-add.disabled {
+    opacity: 0 !important;
+    pointer-events: none;
+}
+
+/* Inline channel input (replaces the + button when creating) */
+.channel-inline-create {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    animation: fadeIn 0.1s ease;
+}
+
+.channel-inline-create .channel-input-prefix {
+    color: var(--text-dim);
+    font-size: var(--fs-md);
+    font-weight: 500;
+    user-select: none;
+}
+
+.channel-inline-create input {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--fs-md);
+    padding: 3px 8px;
+    width: 120px;
+    outline: none;
+}
+
+.channel-inline-create input:focus { border-color: var(--accent); }
+
+.channel-inline-create button {
+    background: none;
+    border: none;
+    cursor: pointer;
+    font-size: var(--fs-lg);
+    padding: 2px 4px;
+    line-height: 1;
+    border-radius: var(--radius-sm);
+}
+
+.channel-inline-create .confirm-btn { color: var(--accent-ink); }
+.channel-inline-create .confirm-btn:hover { background: var(--accent-soft); }
+.channel-inline-create .cancel-btn { color: var(--text-dim); }
+.channel-inline-create .cancel-btn:hover { background: var(--white-06); }
+
+/* Compact the inline create input when it sits inside the channel sidebar */
+#channel-sidebar-list .channel-inline-create {
+    padding: 4px 8px;
+}
+#channel-sidebar-list .channel-inline-create input {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+}
+
+@keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+/* --- Channel context menu (right-click for rename) --- */
+
+.channel-ctx-menu {
+    position: fixed;
+    background: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 4px;
+    z-index: 100;
+    min-width: 120px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+.channel-ctx-menu button {
+    display: block;
+    width: 100%;
+    background: none;
+    border: none;
+    color: var(--text);
+    font-family: inherit;
+    font-size: var(--fs-md);
+    padding: 6px 12px;
+    text-align: left;
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+}
+
+.channel-ctx-menu button:hover { background: var(--white-06); }
+.channel-ctx-menu button.danger { color: var(--error-color); }
+.channel-ctx-menu button.danger:hover { background: var(--error-soft); }
+
+/* --- Channel sidebar (Discord/Slack-style) --- */
+
+#channel-sidebar {
+    position: relative;
+    width: var(--channel-sidebar-w, 200px);
+    min-width: 140px;
+    max-width: 400px;
+    flex-shrink: 0;
+    border-right: 1px solid var(--border);
+    background: var(--bg-header, #1e1e2e);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+#channel-sidebar.hidden {
+    display: none;
+}
+
+.channel-sidebar-header {
+    padding: 10px 8px 6px 12px;
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    user-select: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.channel-sidebar-header-add {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    font-size: var(--fs-xl);
+    font-weight: 400;
+    line-height: 1;
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+    transition: background 0.12s, color 0.12s, opacity 0.12s;
+}
+.channel-sidebar-header-add:hover {
+    background: var(--white-06);
+    color: var(--text);
+}
+.channel-sidebar-header-add.disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+#channel-sidebar-list {
+    flex: 1;
+    overflow-y: auto;
+    /* Leave room for the attention glow inside the scrolling clip. */
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.channel-sidebar-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 7px;
+    border-radius: var(--radius-md);
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-dim);
+    font-size: var(--fs-md);
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.12s, color 0.12s;
+    position: relative;
+}
+
+.channel-sidebar-row:hover {
+    background: var(--white-06);
+    color: var(--text);
+}
+
+.channel-sidebar-row.active,
+.settings-section[open] summary {
+    background: var(--accent-hover);
+    border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+    color: var(--text);
+}
+
+.channel-sidebar-row-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.channel-sidebar-row-unread {
+    background: var(--pending);
+    color: var(--text-on-accent);
+    font-size: var(--fs-2xs);
+    font-weight: 700;
+    min-width: 16px;
+    height: 16px;
+    border-radius: var(--radius-lg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 4px;
+    flex-shrink: 0;
+}
+
+.channel-sidebar-row-actions {
+    display: flex;
+    gap: 2px;
+    flex-shrink: 0;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s;
+}
+
+.channel-sidebar-row:hover .channel-sidebar-row-actions {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.channel-sidebar-row-actions button {
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    padding: 2px 4px;
+    border-radius: var(--radius-sm);
+    opacity: 0.7;
+    transition: opacity 0.12s, background 0.12s;
+}
+
+.channel-sidebar-row-actions button:hover {
+    opacity: 1;
+    background: var(--white-10);
+}
+
+/* Collapsible "Inactive" / "Archived" groups under the active channels. */
+.channel-group-header {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 6px;
+    padding: 4px 8px;
+    background: transparent;
+    border: none;
+    color: var(--text-dim);
+    font-family: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    cursor: pointer;
+    text-align: left;
+}
+
+.channel-group-header:hover { color: var(--text); }
+.channel-group-chevron { display: inline-block; transition: transform 0.12s; }
+.channel-group-header[aria-expanded="true"] .channel-group-chevron { transform: rotate(90deg); }
+.channel-group-count { margin-left: auto; font-weight: 600; opacity: 0.7; }
+.channel-sidebar-row.dimmed .channel-sidebar-row-label,
+.channel-tab.dimmed .channel-tab-label { opacity: 0.6; }
+
+.channel-sidebar-grip {
+    position: absolute;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    width: 6px;
+    cursor: col-resize;
+    z-index: 10;
+    background: transparent;
+    transition: background 0.15s;
+}
+
+.channel-sidebar-grip:hover,
+.channel-sidebar-grip.dragging {
+    background: var(--accent);
+}
+
+/* When the sidebar is on, hide the top channel bar entirely —
+   support link + update pill get relocated into #channel-sidebar-top. */
+body.channels-in-sidebar #channel-bar {
+    display: none;
+}
+
+#channel-sidebar-top {
+    padding: 10px 10px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+#channel-sidebar-top:empty {
+    display: none;
+}
+#channel-sidebar-top .channel-support {
+    justify-content: center;
+    width: 100%;
+    padding: 6px 10px;
+    font-size: var(--fs-sm);
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+#channel-sidebar-top .channel-support .support-label {
+    display: inline;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+#channel-sidebar-top .update-pill {
+    width: 100%;
+    justify-content: center;
+}
+
+/* --- Mention toggles --- */
+
+#mention-toggles-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+#mention-toggles {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex: 1;
+    min-width: 0;
+}
+#mention-toggles::-webkit-scrollbar { display: none; }
+
+/* Hide the whole row only when BOTH the mention toggles are empty AND the
+   clear button is absent — otherwise keep the row so clear chat is reachable. */
+#mention-toggles-row:has(#mention-toggles:empty):not(:has(#clear-chat-btn)) {
+    display: none;
+}
+
+.mention-toggle,
+.mention-all-toggle {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    color: var(--text-dim);
+    padding: 3px 12px;
+    font-family: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.mention-all-toggle {
+    flex-shrink: 0;
+}
+
+.mention-toggle[data-reorderable] {
+    cursor: grab;
+    flex-shrink: 0;
+    user-select: none;
+}
+#agent-status > [data-reorderable] { user-select: none; }
+#agent-status:not(.is-reordering) > [data-reorderable] { cursor: grab; }
+#agent-status > [data-reorderable]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
+
+.mention-all-toggle:hover,
+.mention-all-toggle.active {
+    border-color: var(--accent);
+    color: var(--accent-ink);
+}
+
+.mention-all-toggle.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+}
+
+.mention-toggle:hover {
+    border-color: var(--agent-color, var(--accent));
+    color: var(--agent-color, var(--accent));
+}
+
+.mention-toggle.active {
+    background: color-mix(in srgb, var(--agent-color, var(--accent)) 20%, transparent);
+    border-color: var(--agent-color, var(--accent));
+    color: var(--agent-color, var(--accent));
+}
+
+/* Channel attention (Settings > Channel attention): the channel entry glows or flashes when your input is needed there. */
+:root[data-channel-attention="highlight"] .needs-you {
+    animation: channel-needs-you-pulse 2s ease-in-out infinite;
+}
+
+:root[data-channel-attention="flash"] .needs-you {
+    animation: channel-needs-you-blink 0.7s steps(1, end) infinite;
+}
+@keyframes channel-needs-you-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 transparent; }
+    50% { box-shadow: 0 0 10px 2px #fbbf24; background-color: color-mix(in srgb, #fbbf24 30%, transparent); }
+}
+@keyframes channel-needs-you-blink {
+    0%, 100% { box-shadow: 0 0 12px 3px #fbbf24; background-color: color-mix(in srgb, #fbbf24 55%, transparent); }
+    50% { box-shadow: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+    /* Steady glow instead of motion. */
+    :root[data-channel-attention] .needs-you { animation: none; box-shadow: 0 0 10px 2px #fbbf24; }
+}
