@@ -29,7 +29,9 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 The [foundation](REFACTOR_PLAN.md#foundation-4) is complete. Stage 1 closed with an isolated performance baseline and a side-by-side startup, backup, restore and rollback rehearsal on synthetic data. The HTTP, WebSocket, MCP and tooling inventories are complete and feed Stage 2 and the later audits.
 
-Stage 3 is in progress. The first wave and the composer, Job detail and Rules role-control extractions are merged locally. The [refactor plan](REFACTOR_PLAN.md#stage-3-progress) records their scope and the next wave. Stage 4 uses the baseline for comparison. Stage 5 includes a fresh extracted-package smoke test in addition to the integrated security and release checks.
+Stage 3 is in progress. The [38-item checklist and wave](REFACTOR_PLAN.md#stage-3-progress) are based on local main `5898ddf` on December 1, 2026. [Later evidence](REFACTOR_PLAN.md#progress-after-the-snapshot) records subsequent merges and verifications through `612d05d`.
+
+The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) require integrated parity, a verified release archive, and isolated side-by-side startup, restart and rollback. Claude sends the milestone email after those checks pass. Stage 4 uses the baseline for comparison. Stage 5 retains the integrated security and release checks.
 
 ## Inventory and audit scope
 
@@ -61,6 +63,18 @@ Run the three read-only audits in Stage 4 using the baseline workloads. Each rep
 - **Backend:** the 3-second background loop, per-tick Job scans, store reads, lock contention on presence, dead and duplicated code.
 - **Frontend:** page weight, DOM size and re-render cost, listener leaks, redundant WebSocket handling, layout thrashing and forced reflows, unused CSS and JavaScript, font and asset sizes.
 - **Duplication and structure:** repeated blocks in Python and JavaScript, type-name `if/elif` chains that polymorphism should replace, and bare `except` blocks.
+
+### Stage 4 findings from parity verification
+
+- **Registry retirement (#166).** Deliberate retirement can return success when the registry snapshot write fails. A restart can restore the prior on-disk state. Review caller-visible failure and restart consistency as a focused follow-up. Stage 3 preserves the existing best-effort write behavior.
+- **Registry label and rename saves (#166).** Review their separate best-effort writes and how persistence failures should be reported. An isolated label-write failure left the in-memory label updated while reload showed the previous label.
+- **Role persistence (#166).** Review crash consistency between the separate display-role and registration-authority writes. The two-write window remains a verification gap, separate from retirement and label/rename handling.
+- **Unsaved session templates (#169).** Both revisions keep inline unsaved templates in memory. The run persists, but can stall after restart when the template is absent. Saved-template runs recovered in the isolated check.
+- **PTY lifecycle (#170).** Setup-failure cleanup gaps and control-channel EOF behavior predate the refactor. Review cleanup on incomplete setup separately from whether control EOF should trigger recovery.
+
+### Loop guard proposal (Stage 4)
+
+Review the proposal in #2478 and #2486 for separate Job and channel counters, scope-specific human resets and resets at defined Job lifecycle milestones. Replay productive handoffs and repeated wake loops against the existing behavior before proposing a change. Stage 3 keeps the current guard.
 
 ## Release checklist additions
 
