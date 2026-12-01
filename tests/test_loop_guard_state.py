@@ -375,3 +375,77 @@ class LoopGuardStateTests(unittest.TestCase):
                     self.reopen(hop_limit=limit)
                 with self.assertRaises(ValueError):
                     self.guard.set_hop_limit(limit)
+
+    def test_full_fanout_admission_and_retry_use_a_rolling_sixty_second_window(self):
+        self.guard = LoopGuardStore(self.path, hop_limit=20, burst_limit=BurstLimit(60, 60), clock=lambda: self.now)
+        first = self.guard.record_wake(self.job, "first", 1, recipient_count=35)
+        self.assertIs(first.result, WakeResult.ALLOW)
+        self.assertEqual(first.snapshot.hop_count, 1)
+
+        self.now += 20
+        second = self.guard.record_wake(self.channel, "second", 2, recipient_count=25)
+        self.assertIs(second.result, WakeResult.ALLOW)
+        self.assertEqual(second.snapshot.hop_count, 1)
+        self.assertIs(
+            self.guard.record_wake(self.job, "first", 1, recipient_count=35).result,
+            WakeResult.DUPLICATE,
+        )
+
+        self.now += 39
+        denied = self.guard.record_wake(self.channel, "deferred", 3, recipient_count=35)
+        self.assertIs(denied.result, WakeResult.BURST_BLOCKED)
+        self.assertEqual(denied.snapshot.message_ids, (2,))
+        self.now += 1
+        self.assertIs(
+            self.guard.record_wake(self.channel, "too-many", 4, recipient_count=36).result,
+            WakeResult.BURST_BLOCKED,
+        )
+        retry = self.guard.record_wake(self.channel, "deferred", 3, recipient_count=35)
+        self.assertIs(retry.result, WakeResult.ALLOW)
+        self.assertEqual(retry.snapshot.message_ids, (2, 3))
+        self.assertIs(
+            self.guard.record_wake(self.channel, "deferred", 3, recipient_count=35).result,
+            WakeResult.DUPLICATE,
+        )
+        self.assertIs(
+            self.guard.record_wake(self.job, "next", 5, recipient_count=1).result,
+            WakeResult.BURST_BLOCKED,
+        )
+
+    def test_weighted_simultaneous_trip_does_not_charge_either_budget(self):
+        self.guard = LoopGuardStore(self.path, hop_limit=1, burst_limit=BurstLimit(60, 60), clock=lambda: self.now)
+        self.assertIs(self.guard.record_wake(self.job, "first", 1, recipient_count=55).result, WakeResult.ALLOW)
+        trip = self.guard.record_wake(self.job, "trip", 2, recipient_count=6)
+        self.assertIs(trip.result, WakeResult.TRIPPED)
+        self.assertEqual(trip.signals, ("hop_limit", "global_burst"))
+        self.assertEqual(trip.snapshot.message_ids, (1,))
+        fills_remaining = self.guard.record_wake(self.channel, "fits", 3, recipient_count=5)
+        self.assertIs(fills_remaining.result, WakeResult.ALLOW)
+        self.assertEqual(fills_remaining.snapshot.hop_count, 1)
+        self.assertEqual(self.reopen().snapshot(self.job), trip.snapshot)
+
+    def test_concurrent_fanouts_cannot_partially_spend_headroom(self):
+        self.guard = LoopGuardStore(self.path, hop_limit=20, burst_limit=BurstLimit(60, 60), clock=lambda: self.now)
+        scopes = (self.job, self.channel)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            decisions = list(pool.map(
+                lambda scope: self.guard.record_wake(scope, "fanout", 1, recipient_count=40).result,
+                scopes,
+            ))
+        self.assertCountEqual(decisions, [WakeResult.ALLOW, WakeResult.BURST_BLOCKED])
+        winner = scopes[decisions.index(WakeResult.ALLOW)]
+        deferred = scopes[decisions.index(WakeResult.BURST_BLOCKED)]
+        self.assertEqual(self.guard.snapshot(winner).message_ids, (1,))
+        self.assertEqual(self.guard.snapshot(deferred), GuardSnapshot())
+        self.assertIs(self.guard.record_wake(winner, "fits", 2, recipient_count=20).result, WakeResult.ALLOW)
+        self.assertIs(
+            self.guard.record_wake(deferred, "fanout", 1, recipient_count=40).result,
+            WakeResult.BURST_BLOCKED,
+        )
+
+    def test_resolved_recipient_count_must_be_positive_integer(self):
+        for count in (0, -1, True, 1.5, "2"):
+            with self.subTest(count=count):
+                with self.assertRaisesRegex(ValueError, "positive integer"):
+                    self.guard.record_wake(self.job, "wake", 1, recipient_count=count)
+        self.assertEqual(self.guard.snapshot(self.job), GuardSnapshot())

@@ -109,6 +109,8 @@ class WakeResult(Enum):
 
 @dataclass(frozen=True)
 class BurstLimit:
+    """Maximum resolved recipients admitted during one rolling window."""
+
     count: int
     window_seconds: float
 
@@ -163,7 +165,8 @@ class LoopGuardStore:
         self._hop_limit = _checked_hop_limit(hop_limit)
         self._burst_limit = burst_limit
         # The short burst window is process-local. Scope pauses are durable.
-        self._burst_wakes: deque[float] = deque()
+        self._burst_wakes: deque[tuple[float, int]] = deque()
+        self._burst_recipient_count = 0
         self._states = self._load()
 
     def _load(self):
@@ -305,16 +308,21 @@ class LoopGuardStore:
     def _snapshot(state):
         return state.snapshot if state is not None else GuardSnapshot()
 
-    def _burst_full_locked(self, now):
+    def _burst_would_exceed_locked(self, now, recipient_count):
         if self._burst_limit is None:
             return False
         cutoff = now - self._burst_limit.window_seconds
-        while self._burst_wakes and self._burst_wakes[0] <= cutoff:
-            self._burst_wakes.popleft()
-        return len(self._burst_wakes) >= self._burst_limit.count
+        while self._burst_wakes and self._burst_wakes[0][0] <= cutoff:
+            _, expired_count = self._burst_wakes.popleft()
+            self._burst_recipient_count -= expired_count
+        return self._burst_recipient_count + recipient_count > self._burst_limit.count
 
-    def record_wake(self, scope: GuardScope, event_id: str, message_id: int) -> WakeDecision:
-        """Spend one hop for a new routed event, pausing once the budget is spent."""
+    def record_wake(
+        self, scope: GuardScope, event_id: str, message_id: int, *, recipient_count: int = 1,
+    ) -> WakeDecision:
+        """Admit one scoped hop and charge the full resolved recipient group."""
+        if type(recipient_count) is not int or recipient_count < 1:
+            raise ValueError("Resolved recipient count must be a positive integer")
         receipt = _receipt(event_id, kind="wake")
         message_id = _message_id(message_id)
         with self._lock:
@@ -326,16 +334,16 @@ class LoopGuardStore:
                     return WakeDecision(WakeResult.PAUSED, state.snapshot)
 
             now = self._clock()
-            burst_full = self._burst_full_locked(now)
+            burst_blocked = self._burst_would_exceed_locked(now, recipient_count)
             if state is not None and state.snapshot.hop_count >= self._hop_limit:
                 # The decision carries the immutable metadata even if a reset races with reporting.
-                signals = (_SCOPE_SIGNAL, _BURST_SIGNAL) if burst_full else (_SCOPE_SIGNAL,)
+                signals = (_SCOPE_SIGNAL, _BURST_SIGNAL) if burst_blocked else (_SCOPE_SIGNAL,)
                 key = json.dumps([scope.kind, scope.id, _receipt(event_id)]).encode()
                 state.snapshot = replace(state.snapshot, paused=True, trip_id=sha256(key).hexdigest(), signals=signals)
                 self._touch_locked(scope)
                 self._save_locked()
                 return WakeDecision(WakeResult.TRIPPED, state.snapshot, signals)
-            if burst_full:
+            if burst_blocked:
                 return WakeDecision(WakeResult.BURST_BLOCKED, self._snapshot(state), (_BURST_SIGNAL,))
 
             if state is None:
@@ -343,7 +351,8 @@ class LoopGuardStore:
                 if state is None:
                     return WakeDecision(WakeResult.CAPACITY, GuardSnapshot())
             if self._burst_limit is not None:
-                self._burst_wakes.append(now)
+                self._burst_wakes.append((now, recipient_count))
+                self._burst_recipient_count += recipient_count
             state.remember(receipt)
             state.snapshot = GuardSnapshot(message_ids=(*state.snapshot.message_ids, message_id))
             self._touch_locked(scope)
