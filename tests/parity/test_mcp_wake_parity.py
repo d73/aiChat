@@ -16,6 +16,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 from mcp import ClientSession
+from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 import wrapper
@@ -56,9 +57,9 @@ class McpWakeParityTests(LocalServerTestCase):
         config_dir.mkdir()
         shutil.copyfile(ROOT / "config.toml", config_dir / "config.toml")
         with ExitStack() as stack:
-            self.web, self.mcp, sse = [port.getsockname()[1] for port in reserve_ports(stack, 3)]
+            self.web, self.mcp, self.sse = [port.getsockname()[1] for port in reserve_ports(stack, 3)]
         server = self.start_server(
-            self.data.name, self.web, self.mcp, sse,
+            self.data.name, self.web, self.mcp, self.sse,
             before_run=_LOOPBACK_CONFIG.format(config_dir=str(config_dir)),
         )
         self.wait_for_readiness(self.web, server, 200)
@@ -81,6 +82,34 @@ class McpWakeParityTests(LocalServerTestCase):
                 return text
 
         return asyncio.run(call())
+
+    def test_authenticated_chat_send_preserves_attribution_on_both_transports(self):
+        writer = wrapper._register_instance(self.web, "claude", name="parity-writer")
+        reader = wrapper._register_instance(self.web, "codex", name="parity-reader")
+        http_message = self.tool("chat_send", writer, sender="codex", channel="general", message="streamable")
+
+        async def send_over_sse():
+            headers = {"Authorization": f"Bearer {reader['token']}", "X-Agent-Token": writer["token"]}
+            async with asyncio.timeout(8), sse_client(f"{base_url(self.sse)}/sse", headers=headers) as streams:
+                async with ClientSession(*streams) as session:
+                    await session.initialize()
+                    result = await session.call_tool("chat_send", {
+                        "sender": "claude", "channel": "general", "message": "sse",
+                    })
+                    self.assertFalse(result.isError)
+                    return result.structuredContent["result"]
+
+        sse_message = asyncio.run(send_over_sse())
+        response = self.client.get(f"{base_url(self.web)}/api/messages", headers={
+            "Authorization": f"Bearer {reader['token']}",
+        })
+        self.assertEqual(response.status_code, 200)
+        rows = [row for row in response.json() if row["type"] == "chat"]
+        self.assertEqual([http_message, sse_message], [f"Sent (id={row['id']})" for row in rows])
+        self.assertEqual(
+            [(row["text"], row["sender"], row["sender_identity"]) for row in rows],
+            [("streamable", writer["name"], writer["identity_id"]), ("sse", reader["name"], reader["identity_id"])],
+        )
 
     def test_wrapper_registration_and_mcp_channel_presence(self):
         self.assertEqual(self.tool("chat_who"), "Nobody online.")

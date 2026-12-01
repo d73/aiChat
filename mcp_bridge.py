@@ -173,13 +173,16 @@ def _extract_agent_token(ctx: Context | None) -> str:
     return headers.get("x-agent-token", "").strip()
 
 
+def _instance_for_token(token: str) -> dict | None:
+    if not registry or not token:
+        return None
+    return registry.resolve_token(token)
+
+
 def _authenticated_instance(ctx: Context | None) -> dict | None:
     if not registry:
         return None
-    token = _extract_agent_token(ctx)
-    if not token:
-        return None
-    return registry.resolve_token(token)
+    return _instance_for_token(_extract_agent_token(ctx))
 
 
 def _resolve_tool_identity(
@@ -202,7 +205,7 @@ def _resolve_tool_actor(
 ) -> tuple[str, dict | None, str | None]:
     provided = raw_name.strip() if raw_name else ""
     token = _extract_agent_token(ctx)
-    inst = _authenticated_instance(ctx)
+    inst = _instance_for_token(token)
     if inst:
         resolved = inst["name"]
         if resolved:
