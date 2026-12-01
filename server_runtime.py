@@ -8,6 +8,35 @@ from config_loader import configured_port
 from readiness import McpReadiness
 
 
+def start_background_runners(*, check_room, dispatch_schedules, maintain_data, maintenance_interval, logger):
+    """Run room checks and schedule dispatch on separate daemon threads.
+
+    The room thread stops when check_room returns False. Schedule dispatch
+    remains active until process exit.
+    """
+
+    def run_room_checks():
+        next_maintenance = time.monotonic() + maintenance_interval
+        while True:
+            time.sleep(3)
+            if time.monotonic() >= next_maintenance:
+                maintain_data()
+                next_maintenance = time.monotonic() + maintenance_interval
+            if not check_room():
+                return
+
+    def run_schedules():
+        while True:
+            time.sleep(30)
+            try:
+                dispatch_schedules()
+            except Exception:
+                logger.exception("schedule runner error")
+
+    threading.Thread(target=run_room_checks, daemon=True).start()
+    threading.Thread(target=run_schedules, daemon=True).start()
+
+
 def start_mcp_listeners(app, config, plugins):
     """Start both MCP transports with the same instance readiness proof."""
     import mcp_bridge

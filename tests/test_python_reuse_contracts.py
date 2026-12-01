@@ -7,6 +7,7 @@ from unittest.mock import Mock, call, patch
 
 import app
 import mcp_bridge
+import server_runtime
 import wrapper_unix
 
 
@@ -79,22 +80,24 @@ class BackgroundLoopTests(unittest.TestCase):
         # Configure real disposable stores, but capture both daemon targets for
         # synchronous tests so no production thread, server or timer starts.
         state_names = ("store", "rules", "summaries", "jobs", "schedules", "router",
-                       "agents", "registry", "session_store", "session_engine", "config")
+                       "agents", "registry", "session_store", "session_engine", "job_watchdog", "config")
         self.enterContext(patch.multiple(app, **{name: getattr(app, name) for name in state_names}))
+        self.maintain = self.enterContext(patch.object(app, "maintain"))
+        self.dispatch = self.enterContext(patch.object(app, "_dispatch_due_schedules"))
         with (
             patch.object(app, "_install_security_middleware"),
             patch.object(app, "_load_settings"),
             patch.object(app, "_load_hats"),
             patch("idle_shutdown.from_config", return_value=Mock(grace_seconds=30)) as idle_factory,
-            patch.object(app.threading, "Thread") as thread,
+            patch.object(server_runtime.threading, "Thread") as thread,
         ):
             app.configure({"server": {"data_dir": str(self.root)}})
         self.assertEqual(len(thread.call_args_list), 2)
         self.assertEqual(thread.return_value.start.call_count, 2)
         self.assertTrue(all(item.kwargs["daemon"] for item in thread.call_args_list))
-        self.background, self.scheduler = [
-            (item.kwargs["target"], item.kwargs.get("args", ())) for item in thread.call_args_list
-        ]
+        self.maintain.assert_called_once()
+        self.maintain.reset_mock()
+        self.background, self.scheduler = [item.kwargs["target"] for item in thread.call_args_list]
         self.idle = idle_factory.return_value
 
     def test_recovery_expiry_dispatch_and_shutdown_keep_their_order_and_cadence(self):
@@ -102,16 +105,23 @@ class BackgroundLoopTests(unittest.TestCase):
         flag.write_text("sample\n", encoding="utf-8")
         self.idle.check.side_effect = [False, False, True]
         activity = {"sample": True}
-        clock = Mock()
-        clock.sleep.side_effect = [None, None, None, AssertionError("shutdown did not stop loop")]
-        clock.monotonic.side_effect = [100, 1000, 1001]
+        runner_clock = Mock()
+        runner_clock.sleep.side_effect = [None, None, None, AssertionError("shutdown did not stop loop")]
+        runner_clock.monotonic.side_effect = [100, 100, 3700, 3701, 7300]
+        room_clock = Mock()
+        room_clock.monotonic.side_effect = [100, 1000, 1001]
+        operations = Mock()
+        operations.attach_mock(self.maintain, "rotate")
         with (
-            patch.object(app, "time", clock),
+            patch.object(server_runtime, "time", runner_clock),
+            patch.object(app, "time", room_clock),
             patch.object(app, "_expire_crashed_agents", return_value=set()) as expire,
             patch.object(app, "_event_loop", None),
-            patch.object(app, "_shutdown_hook") as shutdown,
+            patch.object(app, "_shutdown_hook", new_callable=Mock) as shutdown,
             patch.object(app, "ws_clients", set()),
             patch.object(app, "agents") as agents,
+            patch.object(app.job_watchdog, "prune_receipts", side_effect=OSError("disk busy")) as prune,
+            patch.object(app.job_watchdog, "tick", side_effect=[OSError("watchdog busy"), None]) as tick,
             patch.object(app.store, "add") as add,
             patch.object(mcp_bridge, "_presence", {"sample": 100}),
             patch.object(mcp_bridge, "_activity", activity),
@@ -120,11 +130,25 @@ class BackgroundLoopTests(unittest.TestCase):
             patch.object(mcp_bridge, "is_needs_input", return_value=False),
         ):
             agents.dispatch_proposal_writers.side_effect = [OSError("queue unavailable"), None]
-            with self.assertLogs(app.log, "ERROR"):
-                target, args = self.background
-                target(*args)
+            for name, operation in (
+                ("prune", prune), ("expire", expire), ("proposals", agents.dispatch_proposal_writers),
+                ("invitations", agents.dispatch_job_invitations), ("watchdog", tick), ("shutdown", shutdown),
+            ):
+                operations.attach_mock(operation, name)
+            with self.assertLogs(app.log, "ERROR") as logs:
+                self.background()
 
-        self.assertEqual(clock.sleep.call_args_list, [call(3)] * 3)
+        self.assertEqual(runner_clock.sleep.call_args_list, [call(3)] * 3)
+        self.assertEqual([item[0] for item in operations.mock_calls], [
+            "expire", "proposals", "invitations", "watchdog",
+            "rotate", "prune", "expire", "proposals", "invitations", "watchdog",
+            "expire", "shutdown",
+        ])
+        self.assertEqual([record.getMessage() for record in logs.records], [
+            "Could not dispatch pending proposal requests",
+            "Active Job watchdog check failed",
+            "Could not clean up acknowledged Job watchdog wakes",
+        ])
         self.assertEqual(expire.call_args_list, [call(100), call(1000), call(1001)])
         self.assertFalse(flag.exists())
         self.assertEqual(add.call_count, 2)
@@ -136,22 +160,18 @@ class BackgroundLoopTests(unittest.TestCase):
             call(0, 0, 1000, scheduled_work=False),
             call(0, 0, 1001, scheduled_work=False),
         ])
-        self.assertEqual(agents.mock_calls, [
-            call.dispatch_proposal_writers(), call.dispatch_job_invitations(app.jobs),
-            call.dispatch_proposal_writers(), call.dispatch_job_invitations(app.jobs),
-        ])
+        self.assertEqual(agents.dispatch_job_invitations.call_args_list, [call(app.jobs)] * 2)
         shutdown.assert_called_once_with()
 
     def test_scheduler_polls_every_thirty_seconds_and_recovers_after_failure(self):
         clock = Mock()
         clock.sleep.side_effect = [None, None, StopIteration]
+        self.dispatch.side_effect = [OSError("temporary"), None]
         with (
-            patch.object(app, "time", clock),
-            patch.object(app, "_dispatch_due_schedules", side_effect=[OSError("temporary"), None]) as dispatch,
+            patch.object(server_runtime, "time", clock),
             self.assertLogs(app.log, "ERROR"),
             self.assertRaises(StopIteration),
         ):
-            target, args = self.scheduler
-            target(*args)
+            self.scheduler()
         self.assertEqual(clock.sleep.call_args_list, [call(30)] * 3)
-        self.assertEqual(dispatch.call_count, 2)
+        self.assertEqual(self.dispatch.call_count, 2)

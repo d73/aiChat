@@ -42,6 +42,7 @@ from rotation import CHECK_INTERVAL, TEAM_OUTPUT, RotationLimits, maintain, miss
 import idle_shutdown
 from subprocess_helpers import git_probe as _git_probe
 from config_loader import configured_port
+from server_runtime import start_background_runners
 from web_routes import identity, jobs as job_routes, messaging, runtime, sessions
 
 log = logging.getLogger(__name__)
@@ -707,9 +708,21 @@ def configure(cfg: dict, session_token: str = ""):
     if "max_agent_hops" in room_settings:
         router.max_hops = room_settings["max_agent_hops"]
 
+    def maintain_background_data():
+        rotate_data()
+        try:
+            job_watchdog.prune_receipts()
+        except OSError:
+            log.exception("Could not clean up acknowledged Job watchdog wakes")
+
     idle = idle_shutdown.from_config(cfg)
-    threading.Thread(target=_background_checks, args=(data_path, idle, rotate_data, job_watchdog), daemon=True).start()
-    threading.Thread(target=_schedule_runner, daemon=True).start()
+    start_background_runners(
+        check_room=_make_background_check(data_path, idle, job_watchdog),
+        dispatch_schedules=_dispatch_due_schedules,
+        maintain_data=maintain_background_data,
+        maintenance_interval=CHECK_INTERVAL,
+        logger=log,
+    )
 
 
 def _watchdog_operator():
@@ -720,8 +733,8 @@ def _watchdog_operator():
     return username or "user"
 
 
-def _background_checks(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, rotate_data, watchdog) -> None:
-    """Watch wrapper recovery, agent presence, and idle shutdown."""
+def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog):
+    """Build one room maintenance pass with per-runner presence state."""
     import mcp_bridge
 
     _known_online: set[str] = set()  # agents we've seen join — track for leave messages
@@ -729,17 +742,8 @@ def _background_checks(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, 
 
     _known_active = set()
     _known_needs: set[str] = set()
-    next_rotation = time.monotonic() + CHECK_INTERVAL
 
-    while True:
-        time.sleep(3)
-        if time.monotonic() >= next_rotation:
-            rotate_data()
-            try:
-                watchdog.prune_receipts()
-            except OSError:
-                log.exception("Could not clean up acknowledged Job watchdog wakes")
-            next_rotation = time.monotonic() + CHECK_INTERVAL
+    def check_room() -> bool:
         # Recovery flags
         try:
             for flag in data_dir.glob("*_recovered"):
@@ -856,7 +860,7 @@ def _background_checks(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, 
                     log.info("Idle auto-shutdown: no browser or agents connected for %ss",
                              int(idle.grace_seconds))
                     _shutdown_hook()
-                    return
+                    return False
         except Exception:
             pass
 
@@ -871,15 +875,9 @@ def _background_checks(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, 
         except Exception:
             log.exception("Active Job watchdog check failed")
 
+        return True
 
-def _schedule_runner() -> None:
-    """Dispatch scheduled prompts every 30 seconds."""
-    while True:
-        time.sleep(30)
-        try:
-            _dispatch_due_schedules()
-        except Exception:
-            log.exception("schedule runner error")
+    return check_room
 
 
 def _expire_crashed_agents(now: float) -> set[str]:
