@@ -553,33 +553,44 @@ class JobStore:
                         and current["instructions"] == instructions and current_spec == spec):
                     return self._snapshot(job)
 
-            assignment_id = assignment["assignment_id"]
-            new_messages = []
-            next_message_id = len(job["messages"])
-            invitation_text = (
-                f"You have been assigned this Job. Accept or decline assignment {assignment_id} for Job #{job['id']}."
-            )
-            if spec is not None:
-                spec_message = self._new_message(next_message_id, assigned_by, spec)
-                spec_message["sender_identity"] = assigned_by_identity_id
-                new_messages.append(spec_message)
-                assignment["spec_message_id"] = next_message_id
-                next_message_id += 1
-                invitation_text += f"\n\nSummary: {self._assignment_work_text(assignment)}"
-            invitation = self._assignment_message(next_message_id, assignment, assignment_id, invitation_text)
-            new_messages.append(invitation)
-            changes = {"assignment": assignment, "assignee": assignee_name, "updated_at": invitation["timestamp"],
-                       "messages": [*job["messages"], *new_messages]}
-            if job_id is None:
-                job.update(changes)
-                self._save_new_job_locked(job)
-            else:
-                self._save_job_update_locked(job, changes)
+            new_messages = self._save_assignment_invitation_locked(job, assignment, spec, creating=job_id is None)
             result = self._snapshot(job)
         self._fire("create" if job_id is None else "update", result)
         for message in new_messages:
             self._fire("message", {"job_id": result["id"], "message": dict(message, job_id=result["id"])})
         return result
+
+    def _save_assignment_invitation_locked(self, job: dict, assignment: dict, spec: str | None,
+                                           *, creating: bool) -> list[dict]:
+        """Save an invitation and its optional spec in the same write as the assignment."""
+        assignment_id = assignment["assignment_id"]
+        messages = []
+        next_message_id = len(job["messages"])
+        invitation_text = (
+            f"You have been assigned this Job. Accept or decline assignment {assignment_id} for Job #{job['id']}."
+        )
+        if spec is not None:
+            spec_message = self._new_message(next_message_id, assignment["assigned_by"], spec)
+            spec_message["sender_identity"] = assignment["assigned_by_identity_id"]
+            messages.append(spec_message)
+            assignment["spec_message_id"] = next_message_id
+            next_message_id += 1
+            invitation_text += f"\n\nSummary: {self._assignment_work_text(assignment)}"
+
+        invitation = self._assignment_message(next_message_id, assignment, assignment_id, invitation_text)
+        messages.append(invitation)
+        changes = {
+            "assignment": assignment,
+            "assignee": assignment["assignee_name"],
+            "updated_at": invitation["timestamp"],
+            "messages": [*job["messages"], *messages],
+        }
+        if creating:
+            job.update(changes)
+            self._save_new_job_locked(job)
+        else:
+            self._save_job_update_locked(job, changes)
+        return messages
 
     def accept(self, job_id: int, assignment_id: str, *, assignee_identity_id: str, channel: str) -> dict | None:
         """Start the Job and append its work exactly once in the same write."""
@@ -645,6 +656,20 @@ class JobStore:
             job.update(previous)
             raise
 
+    def _accept_assignment_locked(self, job: dict, assignment: dict, identity_id: str) -> tuple[dict, dict]:
+        """Commit the lifecycle change together with the identity-bound work message."""
+        dispatch_id = str(uuid.uuid4())
+        assignment["dispatch_id"] = dispatch_id
+        message = self._assignment_message(
+            len(job["messages"]), assignment, dispatch_id, self._assignment_work_text(assignment),
+        )
+        updated = next_lifecycle(job["lifecycle"], "start", "assigned_agent")
+        result = self._commit_lifecycle_locked(
+            job, updated, "start", identity_id, "assigned_agent", dispatch_id, None,
+            changes={"assignment": assignment, "messages": [*job["messages"], message]},
+        )
+        return result, message
+
     def _decide_assignment(self, job_id, assignment_id, identity_id, channel, state, reason=None):
         message = None
         with self._lock:
@@ -663,16 +688,7 @@ class JobStore:
 
             assignment = dict(current, state=state)
             if state == "accepted":
-                dispatch_id = str(uuid.uuid4())
-                assignment["dispatch_id"] = dispatch_id
-                message = self._assignment_message(
-                    len(job["messages"]), assignment, dispatch_id, self._assignment_work_text(assignment),
-                )
-                updated = next_lifecycle(job["lifecycle"], "start", "assigned_agent")
-                result = self._commit_lifecycle_locked(
-                    job, updated, "start", identity_id, "assigned_agent", dispatch_id, None,
-                    changes={"assignment": assignment, "messages": [*job["messages"], message]},
-                )
+                result, message = self._accept_assignment_locked(job, assignment, identity_id)
             else:
                 assignment["decline_reason"] = reason
                 self._save_job_update_locked(job, {"assignment": assignment, "updated_at": time.time()})
