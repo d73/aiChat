@@ -37,14 +37,18 @@ class LoopGuardStateTests(unittest.TestCase):
         self.assertEqual(trip.signals, ("hop_limit",))
         self.assertEqual(self.guard.snapshot(self.channel), GuardSnapshot())
         self.assertIs(self.guard.record_wake(self.channel, "wake:0", 0).result, WakeResult.ALLOW)
-        self.assertIs(self.guard.record_wake(self.job, "wake:trip", 20).result, WakeResult.DUPLICATE)
+        retry = self.guard.record_wake(self.job, "wake:trip", 20)
+        self.assertIs(retry.result, WakeResult.PAUSED)
+        self.assertEqual(retry.snapshot.trip_id, trip.snapshot.trip_id)
         self.assertIs(self.guard.record_wake(self.job, "blocked-while-paused", 21).result, WakeResult.PAUSED)
 
         self.assertEqual(self.reopen().snapshot(self.job), trip.snapshot)
         self.assertTrue(self.guard.reset_from_human(self.job, "resume:1", paused_only=True))
         self.assertEqual(self.reopen().snapshot(self.job), GuardSnapshot())
         self.assertEqual(self.reopen().snapshot(self.channel).message_ids, (0,))
-        self.assertIs(self.guard.record_wake(self.job, "blocked-while-paused", 21).result, WakeResult.DUPLICATE)
+        self.assertIs(self.guard.record_wake(self.job, "wake:trip", 20).result, WakeResult.ALLOW)
+        self.assertIs(self.guard.record_wake(self.job, "blocked-while-paused", 21).result, WakeResult.ALLOW)
+        self.assertEqual(self.guard.snapshot(self.job).message_ids, (20, 21))
         self.assertEqual(trip.snapshot.message_ids, tuple(range(20)))
 
     def test_event_and_human_reset_replay_cannot_spend_or_reset_twice(self):
@@ -160,7 +164,7 @@ class LoopGuardStateTests(unittest.TestCase):
                 self.assertIs(self.guard.record_wake(self.job, "trip", 20).result, WakeResult.TRIPPED)
         self.assertTrue(self.guard.snapshot(self.job).paused)
         self.assertFalse(self.reopen().snapshot(self.job).paused)
-        self.assertIs(self.guard.record_wake(self.job, "trip", 20).result, WakeResult.DUPLICATE)
+        self.assertIs(self.guard.record_wake(self.job, "trip", 20).result, WakeResult.PAUSED)
         self.assertIs(self.guard.record_wake(self.job, "later", 21).result, WakeResult.PAUSED)
         self.assertTrue(self.guard.flush(force=True))
         self.assertTrue(self.reopen().snapshot(self.job).paused)
@@ -180,33 +184,39 @@ class LoopGuardStateTests(unittest.TestCase):
         self.assertEqual(restarted.snapshot(another_channel).message_ids, (1,))
 
     def test_corrupt_unreadable_and_oversized_files_start_fresh_without_overwrite(self):
+        backup = self.path.with_suffix(".json.corrupt")
         for content in (b"not-json", b'{"version":1,"scopes":[{}]}',
                         b'{"version":true,"scopes":[]}', b" " * 129):
             with self.subTest(content=content), patch("loop_guard_state._FILE_LIMIT", 128):
                 self.path.write_bytes(content)
                 with self.assertLogs("loop_guard_state", "ERROR"):
                     self.assertEqual(self.reopen().snapshot(self.job), GuardSnapshot())
-                self.assertEqual(self.path.read_bytes(), content)
+                self.assertFalse(self.path.exists())
+                self.assertEqual(backup.read_bytes(), content)
+        self.guard.record_wake(self.job, "fresh", 1)
+        self.guard.flush(force=True)
+        self.assertEqual(self.reopen().snapshot(self.job).message_ids, (1,))
+        self.assertEqual(backup.read_bytes(), b" " * 129)
         with patch("loop_guard_state.Path.open", side_effect=PermissionError("unreadable")):
             with self.assertLogs("loop_guard_state", "ERROR"):
                 self.assertEqual(self.reopen().snapshot(self.job), GuardSnapshot())
 
     def test_persisted_data_uses_ids_only_and_stays_bounded(self):
-        with patch("loop_guard_state._SCOPE_LIMIT", 2):
-            self.guard.reset_for_activation(self.job)
-            self.guard.record_wake(self.channel, "wake:1", 1)
-            with self.assertRaises(OverflowError):
-                self.guard.record_wake(GuardScope("channel", "new"), "event:1", 1)
-        for index in range(400):
-            self.guard.record_wake(self.job, f"private-event-id:{index}", index)
+        for batch in range(16):
+            for index in range(20):
+                wake = f"private-event-id:{batch}:{index}"
+                self.assertIs(self.guard.record_wake(self.job, wake, index).result, WakeResult.ALLOW)
+            if batch < 15:
+                self.guard.reset_from_human(self.job, f"reset:{batch}")
+        self.guard.record_wake(self.job, "trip", 20)
         self.guard.flush(force=True)
         text = self.path.read_text()
         self.assertNotIn("private-event-id", text)
-        rows = json.loads(text)["scopes"]
-        job = next(row for row in rows if row["kind"] == "job")
+        job, = json.loads(text)["scopes"]
         self.assertEqual(job["message_ids"], list(range(20)))
         self.assertEqual(len(job["receipts"]), 256)
-        self.assertIs(self.reopen().record_wake(self.job, "private-event-id:399", 399).result, WakeResult.DUPLICATE)
+        retry = self.reopen().record_wake(self.job, "private-event-id:15:19", 19)
+        self.assertIs(retry.result, WakeResult.DUPLICATE)
 
     def test_global_burst_spans_scopes_without_spending_local_hops(self):
         limit = BurstLimit(2, 5)
@@ -220,10 +230,11 @@ class LoopGuardStateTests(unittest.TestCase):
         self.assertEqual(blocked.signals, ("global_burst",))
         self.assertEqual(blocked.snapshot, GuardSnapshot())
 
+        self.assertIs(self.guard.record_wake(self.channel, "third", 3).result, WakeResult.BURST_BLOCKED)
         self.now += limit.window_seconds
+        self.assertIs(self.guard.record_wake(self.channel, "third", 3).result, WakeResult.ALLOW)
         self.assertIs(self.guard.record_wake(self.channel, "third", 3).result, WakeResult.DUPLICATE)
-        self.assertIs(self.guard.record_wake(self.channel, "fourth", 4).result, WakeResult.ALLOW)
-        self.assertEqual(self.guard.snapshot(self.channel).message_ids, (4,))
+        self.assertEqual(self.guard.snapshot(self.channel).message_ids, (3,))
 
     def test_scope_trip_captures_combined_signals_and_stable_metadata(self):
         self.guard = LoopGuardStore(self.path, burst_limit=BurstLimit(20, 5), clock=lambda: self.now)
@@ -234,3 +245,80 @@ class LoopGuardStateTests(unittest.TestCase):
         self.assertTrue(self.guard.reset_from_human(self.job, "resume", paused_only=True))
         self.assertEqual(trip.snapshot.message_ids, tuple(range(20)))
         self.assertIsNotNone(trip.snapshot.trip_id)
+
+    def test_milestones_cannot_clear_a_pause_or_spend_reset_credit(self):
+        trip = self.pause(self.job)
+        self.assertFalse(self.guard.reset_for_activation(self.job))
+        self.assertFalse(self.guard.reset_for_review(self.job, "review:1"))
+        self.assertEqual(self.reopen().snapshot(self.job), trip.snapshot)
+        self.assertTrue(self.guard.reset_from_human(self.job, "resume", paused_only=True))
+        self.assertTrue(self.guard.reset_for_activation(self.job))
+        self.assertTrue(self.guard.reset_for_review(self.job, "review:1"))
+
+    def test_human_and_wake_receipts_with_the_same_event_id_are_independent(self):
+        self.assertIs(self.guard.record_wake(self.job, "shared-id", 1).result, WakeResult.ALLOW)
+        self.assertTrue(self.guard.reset_from_human(self.job, "shared-id"))
+        self.assertIs(self.guard.record_wake(self.job, "next", 2).result, WakeResult.ALLOW)
+        self.assertFalse(self.guard.reset_from_human(self.job, "shared-id"))
+        self.assertIs(self.guard.record_wake(self.job, "shared-id", 1).result, WakeResult.DUPLICATE)
+        self.assertEqual(self.guard.snapshot(self.job).message_ids, (2,))
+
+    def test_capacity_evicts_the_fewest_hops_then_oldest_scope(self):
+        oldest = GuardScope("channel", "oldest")
+        fuller = GuardScope("channel", "fuller")
+        newer = GuardScope("channel", "newer")
+        self.guard.record_wake(fuller, "first", 1)
+        self.guard.record_wake(fuller, "second", 2)
+        self.guard.record_wake(oldest, "first", 1)
+        self.guard.record_wake(newer, "first", 1)
+        self.guard.flush(force=True)
+        self.guard = self.reopen()
+        with patch("loop_guard_state._SCOPE_LIMIT", 3), self.assertLogs("loop_guard_state", "WARNING") as logs:
+            self.assertIs(self.guard.record_wake(self.job, "first", 1).result, WakeResult.ALLOW)
+        self.assertIn("Evicted idle loop guard scope channel oldest", logs.output[0])
+        self.guard.flush(force=True)
+        restored = self.reopen()
+        self.assertEqual(restored.snapshot(oldest), GuardSnapshot())
+        self.assertEqual(restored.snapshot(newer).message_ids, (1,))
+        self.assertEqual(restored.snapshot(fuller).message_ids, (1, 2))
+
+    def test_capacity_all_paused_returns_fail_open_result_without_raising(self):
+        self.pause(self.job)
+        self.pause(self.channel)
+        other = GuardScope("job", "other")
+        with patch("loop_guard_state._SCOPE_LIMIT", 2), self.assertLogs("loop_guard_state", "WARNING"):
+            result = self.guard.record_wake(other, "wake", 1)
+            self.assertIs(result.result, WakeResult.CAPACITY)
+            self.assertFalse(self.guard.reset_from_human(other, "human"))
+            self.assertFalse(self.guard.reset_for_activation(other))
+            self.assertFalse(self.guard.reset_for_review(other, "review"))
+            self.assertFalse(self.guard.restore_job_history(other, JobResetHistory(closed=True), "reopen"))
+        self.assertTrue(self.guard.snapshot(self.job).paused)
+        self.assertTrue(self.guard.snapshot(self.channel).paused)
+
+    def test_capacity_retains_unhanded_job_milestones(self):
+        self.guard.reset_for_activation(self.job)
+        with patch("loop_guard_state._SCOPE_LIMIT", 1), self.assertLogs("loop_guard_state", "WARNING"):
+            self.assertIs(self.guard.record_wake(self.channel, "first", 1).result, WakeResult.CAPACITY)
+        self.assertFalse(self.guard.reset_for_activation(self.job))
+
+    def test_quarantine_failure_cannot_overwrite_original_and_is_retried(self):
+        content = b"invalid data"
+        self.path.write_bytes(content)
+        with patch("loop_guard_state.Path.replace", side_effect=PermissionError("file busy")):
+            with self.assertLogs("loop_guard_state", "ERROR"):
+                restarted = self.reopen()
+                self.assertTrue(restarted.reset_from_human(self.channel, "reset"))
+        self.assertEqual(self.path.read_bytes(), content)
+        self.assertTrue(restarted.flush(force=True))
+        self.assertEqual(self.path.with_suffix(".json.corrupt").read_bytes(), content)
+        self.assertFalse(self.reopen().reset_from_human(self.channel, "reset"))
+
+    def test_close_merges_only_three_earliest_review_cycles(self):
+        self.guard.reset_for_review(self.job, "later-first")
+        self.guard.reset_for_review(self.job, "later-second")
+        local = self.guard.job_history_for_close(self.job)
+        existing = JobResetHistory(closed=True, reviews=("a" * 64, "b" * 64))
+        combined = self.guard.job_history_for_close(self.job, existing=existing)
+        self.assertEqual(combined.reviews, (*existing.reviews, local.reviews[0]))
+        self.assertTrue(self.guard.close_job(self.job, combined))

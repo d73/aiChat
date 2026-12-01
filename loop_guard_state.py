@@ -37,8 +37,11 @@ def _checked_id(value, max_bytes):
     return value
 
 
-def _receipt(value):
-    return sha256(_checked_id(value, 256).encode("utf-8")).hexdigest()
+def _receipt(value, *, kind=None):
+    data = _checked_id(value, 256).encode("utf-8")
+    if kind is not None:
+        data = kind.encode("ascii") + b":" + data
+    return sha256(data).hexdigest()
 
 
 def _message_id(value):
@@ -85,7 +88,7 @@ class JobResetHistory:
 
 
 def _merge_history(current, saved):
-    reviews = tuple(dict.fromkeys((*current.reviews, *saved.reviews)))
+    reviews = tuple(dict.fromkeys((*saved.reviews, *current.reviews)))[:_REVIEW_LIMIT]
     return JobResetHistory(current.activated or saved.activated, current.closed or saved.closed, reviews)
 
 
@@ -95,6 +98,7 @@ class WakeResult(Enum):
     PAUSED = "paused"
     TRIPPED = "tripped"
     BURST_BLOCKED = "burst_blocked"
+    CAPACITY = "capacity"
 
 
 @dataclass(frozen=True)
@@ -149,6 +153,7 @@ class LoopGuardStore:
         self._clock = clock
         self._lock = Lock()
         self._flush_at = None
+        self._quarantine_pending = False
         self._burst_limit = burst_limit
         # The short burst window is process-local. Scope pauses are durable.
         self._burst_wakes: deque[float] = deque()
@@ -195,11 +200,32 @@ class LoopGuardStore:
             return states
         except FileNotFoundError:
             return {}
-        except (OSError, ValueError, TypeError, KeyError, RecursionError):
-            log.exception("Could not load loop guard state at %s; starting fresh", self._path)
+        except OSError:
+            log.exception("Could not read loop guard state at %s; starting fresh", self._path)
+            return {}
+        except (ValueError, TypeError, KeyError, RecursionError):
+            log.exception("Corrupt loop guard state at %s; starting fresh", self._path)
+            self._quarantine_pending = True
+            self._quarantine_corrupt()
             return {}
 
+    def _quarantine_corrupt(self):
+        # Preserve one sibling copy, replacing any prior corrupt fixture.
+        backup = self._path.with_name(self._path.name + ".corrupt")
+        try:
+            self._path.replace(backup)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            log.exception("Could not quarantine loop guard state at %s", self._path)
+            return False
+        self._quarantine_pending = False
+        return True
+
     def _save_locked(self):
+        if self._quarantine_pending and not self._quarantine_corrupt():
+            self._flush_at = self._clock() + _FLUSH_INTERVAL
+            return False
         rows = []
         for scope, state in self._states.items():
             row = {**asdict(scope), **asdict(state.snapshot), "receipts": state.receipts}
@@ -232,9 +258,25 @@ class LoopGuardStore:
         else:
             self._flush_locked(force=False)
 
+    def _touch_locked(self, scope):
+        # Dict order represents least-recently-updated first and survives saves.
+        self._states[scope] = self._states.pop(scope)
+
     def _create_locked(self, scope, *, history=JobResetHistory()):
         if len(self._states) >= _SCOPE_LIMIT:
-            raise OverflowError("Loop guard scope capacity reached")
+            unused_history = JobResetHistory()
+            evictable = (
+                key for key, state in self._states.items()
+                if not state.snapshot.paused and state.history == unused_history
+            )
+            # Prefer the fewest hops, then the oldest scope. A Job with consumed
+            # lifetime milestones cannot be evicted safely before lifecycle handoff.
+            oldest = min(evictable, key=lambda key: self._states[key].snapshot.hop_count, default=None)
+            if oldest is None:
+                log.warning("Loop guard at capacity; no safely evictable scope for %s %s", scope.kind, scope.id)
+                return None
+            del self._states[oldest]
+            log.warning("Evicted idle loop guard scope %s %s at capacity", oldest.kind, oldest.id)
         state = _ScopeState(history=history)
         self._states[scope] = state
         return state
@@ -246,7 +288,11 @@ class LoopGuardStore:
     def snapshot(self, scope: GuardScope) -> GuardSnapshot:
         with self._lock:
             state = self._states.get(scope)
-            return state.snapshot if state is not None else GuardSnapshot()
+            return self._snapshot(state)
+
+    @staticmethod
+    def _snapshot(state):
+        return state.snapshot if state is not None else GuardSnapshot()
 
     def _burst_full_locked(self, now):
         if self._burst_limit is None:
@@ -258,49 +304,55 @@ class LoopGuardStore:
 
     def record_wake(self, scope: GuardScope, event_id: str, message_id: int) -> WakeDecision:
         """Spend one hop for a new routed event. The first attempt beyond 20 trips."""
-        receipt = _receipt(event_id)
+        receipt = _receipt(event_id, kind="wake")
         message_id = _message_id(message_id)
         with self._lock:
-            state = self._get_or_create_locked(scope)
-            if receipt in state.receipts:
-                return WakeDecision(WakeResult.DUPLICATE, state.snapshot)
-            state.remember(receipt)
-            if state.snapshot.paused:
-                self._buffer_locked()
-                return WakeDecision(WakeResult.PAUSED, state.snapshot)
+            state = self._states.get(scope)
+            if state is not None:
+                if receipt in state.receipts:
+                    return WakeDecision(WakeResult.DUPLICATE, state.snapshot)
+                if state.snapshot.paused:
+                    return WakeDecision(WakeResult.PAUSED, state.snapshot)
 
             now = self._clock()
             burst_full = self._burst_full_locked(now)
-            if state.snapshot.hop_count == _HOP_LIMIT:
+            if state is not None and state.snapshot.hop_count == _HOP_LIMIT:
                 # The decision carries the immutable metadata even if a reset races with reporting.
                 signals = (_SCOPE_SIGNAL, _BURST_SIGNAL) if burst_full else (_SCOPE_SIGNAL,)
-                key = json.dumps([scope.kind, scope.id, receipt]).encode()
+                key = json.dumps([scope.kind, scope.id, _receipt(event_id)]).encode()
                 state.snapshot = replace(state.snapshot, paused=True, trip_id=sha256(key).hexdigest(), signals=signals)
+                self._touch_locked(scope)
                 self._save_locked()
                 return WakeDecision(WakeResult.TRIPPED, state.snapshot, signals)
             if burst_full:
-                self._buffer_locked()
-                return WakeDecision(WakeResult.BURST_BLOCKED, state.snapshot, (_BURST_SIGNAL,))
+                return WakeDecision(WakeResult.BURST_BLOCKED, self._snapshot(state), (_BURST_SIGNAL,))
 
+            if state is None:
+                state = self._create_locked(scope)
+                if state is None:
+                    return WakeDecision(WakeResult.CAPACITY, GuardSnapshot())
             if self._burst_limit is not None:
                 self._burst_wakes.append(now)
+            state.remember(receipt)
             state.snapshot = GuardSnapshot(message_ids=(*state.snapshot.message_ids, message_id))
+            self._touch_locked(scope)
             self._buffer_locked()
             return WakeDecision(WakeResult.ALLOW, state.snapshot)
 
     def reset_from_human(self, scope: GuardScope, event_id: str, *, paused_only=False) -> bool:
         """Reset only the resolved scope after authorization. Resume uses paused_only."""
-        receipt = _receipt(event_id)
+        receipt = _receipt(event_id, kind="human")
         with self._lock:
             state = self._states.get(scope)
             if paused_only and (state is None or not state.snapshot.paused):
                 return False
             if state is None:
                 state = self._create_locked(scope)
-            if receipt in state.receipts:
+            if state is None or receipt in state.receipts:
                 return False
             state.remember(receipt)
             state.snapshot = GuardSnapshot()
+            self._touch_locked(scope)
             self._save_locked()
             return True
 
@@ -314,10 +366,11 @@ class LoopGuardStore:
         self._require_job(scope)
         with self._lock:
             state = self._get_or_create_locked(scope)
-            if state.history.activated:
+            if state is None or state.snapshot.paused or state.history.activated:
                 return False
             state.history = replace(state.history, activated=True)
             state.snapshot = GuardSnapshot()
+            self._touch_locked(scope)
             self._save_locked()
             return True
 
@@ -327,11 +380,14 @@ class LoopGuardStore:
         receipt = _receipt(review_cycle_id)
         with self._lock:
             state = self._get_or_create_locked(scope)
+            if state is None or state.snapshot.paused:
+                return False
             reviews = state.history.reviews
             if len(reviews) == _REVIEW_LIMIT or receipt in reviews:
                 return False
             state.history = replace(state.history, reviews=(*reviews, receipt))
             state.snapshot = GuardSnapshot()
+            self._touch_locked(scope)
             self._save_locked()
             return True
 
@@ -352,8 +408,7 @@ class LoopGuardStore:
             state = self._states.get(scope)
             if state is None:
                 return False
-            if ((state.history.activated and not saved_history.activated)
-                    or not set(state.history.reviews).issubset(saved_history.reviews)):
+            if _merge_history(state.history, saved_history) != saved_history:
                 raise ValueError("Job reset history changed before cleanup")
             del self._states[scope]
             self._save_locked()
@@ -373,6 +428,8 @@ class LoopGuardStore:
             state = self._states.get(scope)
             if state is None:
                 state = self._create_locked(scope, history=history)
+                if state is None:
+                    return False
             else:
                 history = _merge_history(state.history, history)
                 if state.reopen_receipt == receipt:
@@ -383,6 +440,7 @@ class LoopGuardStore:
                 state.history = history
                 state.snapshot = GuardSnapshot()
             state.reopen_receipt = receipt
+            self._touch_locked(scope)
             self._save_locked()
             return True
 
