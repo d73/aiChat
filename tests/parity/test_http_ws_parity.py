@@ -1,0 +1,298 @@
+"""Characterize browser and agent traffic against the current web server.
+
+Set DCHATROOM_PARITY_TEMP to an existing scratch directory and run
+python -m unittest discover -s tests/parity -p test_http_ws_parity.py -v.
+"""
+
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from http_ws_fixtures import web_server, web_socket
+
+SCRATCH = os.environ.get("DCHATROOM_PARITY_TEMP")
+SNAPSHOT = (
+    "log_status",
+    "settings",
+    "agents",
+    "base_colors",
+    "todos",
+    "rules",
+    "hats",
+    "jobs",
+    "schedules",
+)
+
+
+@unittest.skipUnless(SCRATCH, "set DCHATROOM_PARITY_TEMP to opt in to child-process parity tests")
+class HttpWebSocketParityTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH))).resolve()
+
+    def payload(self, response, status: int = 200):
+        self.assertEqual(response.status_code, status, response.text if response.status_code != 200 else "")
+        return response.json()
+
+    def event(self, ws, expected: str, known: tuple[str, ...] = ()) -> dict:
+        deadline = time.monotonic() + 5
+        while (remaining := deadline - time.monotonic()) > 0:
+            frame = json.loads(ws.recv(timeout=remaining))
+            if frame["type"] in known:
+                continue
+            self.assertEqual(frame["type"], expected, frame)
+            return frame
+        self.fail(f"Timed out waiting for {expected!r}")
+
+    def snapshot(self, ws, history: list[dict] | None = None) -> dict:
+        frames = {name: self.event(ws, name, ("status",))["data"] for name in SNAPSHOT}
+        if history:
+            self.assertEqual(self.event(ws, "history", ("status",)), {"type": "history", "messages": history})
+        self.assertEqual(
+            self.event(ws, "history_complete", ("status",)),
+            {
+                "type": "history_complete",
+                "has_more": {"general": False},
+            },
+        )
+        self.assertIsInstance(self.event(ws, "status")["data"], dict)
+        return frames
+
+    def assert_fields(self, value: dict, expected: dict) -> None:
+        self.assertEqual({key: value[key] for key in expected}, expected)
+
+    def test_registration_agent_send_and_websocket_mention(self) -> None:
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.assertEqual(self.snapshot(ws)["agents"], {})
+            self.assertEqual(self.payload(http.post("/api/register", json={}), 400), {"error": "base is required"})
+            agent = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-worker"}))
+            self.assert_fields(agent, {"name": "fixture-worker", "base": "codex", "state": "active", "slot": 1})
+            self.assertTrue(agent["token"])
+            self.assertTrue(agent["identity_id"])
+            roster = self.event(ws, "agents")["data"]
+            self.assertEqual(
+                roster,
+                {"fixture-worker": {key: agent[key] for key in ("identity_id", "base", "label", "color", "state")}},
+            )
+            self.assertTrue(self.event(ws, "status")["data"][agent["name"]]["available"])
+
+            self.assertEqual(
+                self.payload(http.post("/api/send", json={"text": "hello"}), 401),
+                {
+                    "error": "missing Authorization: Bearer <token>",
+                },
+            )
+            first = self.payload(
+                http.post(
+                    "/api/send",
+                    json={"text": "hello"},
+                    headers={
+                        "Authorization": f"Bearer {agent['token']}",
+                    },
+                )
+            )
+            self.assert_fields(
+                first,
+                {
+                    "sender": "fixture-worker",
+                    "sender_kind": "agent",
+                    "sender_identity": agent["identity_id"],
+                    "sender_base": "codex",
+                    "text": "hello",
+                    "channel": "general",
+                    "type": "chat",
+                },
+            )
+            self.assertEqual(self.event(ws, "message", ("status", "log_status"))["data"], first)
+
+            text = "@fixture-worker follow up"
+            ws.send(json.dumps({"type": "message", "sender": "user", "text": text, "reply_to": first["id"]}))
+            second = self.event(ws, "message", ("status", "log_status"))["data"]
+            self.assert_fields(
+                second,
+                {
+                    "id": first["id"] + 1,
+                    "sender": "user",
+                    "sender_kind": "human",
+                    "text": text,
+                    "reply_to": first["id"],
+                    "channel": "general",
+                    "type": "chat",
+                },
+            )
+            self.assertEqual(self.payload(http.get("/api/messages?channel=general")), [first, second])
+            self.assert_mention(agent["identity_id"], second["id"], text)
+
+    def assert_mention(self, identity: str, message_id: int, text: str) -> None:
+        queue = self.folder / "data" / "identity_triggers" / identity
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            entries = list(queue.glob("*.json"))
+            if entries:
+                (entry,) = entries
+                self.assert_fields(
+                    json.loads(entry.read_text(encoding="utf-8")),
+                    {
+                        "kind": "mention",
+                        "channel": "general",
+                        "mention_id": message_id,
+                        "sender": "user",
+                        "text": f"user: {text}",
+                    },
+                )
+                return
+            time.sleep(0.025)
+        self.fail("WebSocket mention was not routed to the registered identity")
+
+    def create_job(self, http, ws) -> dict:
+        job = self.payload(http.post("/api/jobs", json={"title": "Parity Job", "body": "Test thread"}))
+        self.assert_fields(job, {"title": "Parity Job", "body": "Test thread", "status": "open", "channel": "general"})
+        self.assertEqual(job["lifecycle"]["core_id"], "core.todo")
+        self.assertEqual(
+            self.event(ws, "job", ("status", "log_status")),
+            {
+                "type": "job",
+                "action": "create",
+                "data": job,
+            },
+        )
+        self.assert_fields(
+            self.event(ws, "message", ("status", "log_status"))["data"],
+            {
+                "type": "job_created",
+                "text": "Job created: Parity Job",
+                "metadata": {"job_id": job["id"]},
+            },
+        )
+        return job
+
+    def post_job_reply(self, http, ws, job: dict) -> dict:
+        endpoint = f"/api/jobs/{job['id']}/messages"
+        reply = self.payload(http.post(endpoint, json={"text": "  thread reply  ", "sender": "user"}))
+        self.assert_fields(reply, {"id": 0, "job_id": job["id"], "text": "thread reply", "sender": "user"})
+        self.assertEqual(
+            self.event(ws, "job", ("status",)),
+            {
+                "type": "job",
+                "action": "message",
+                "data": {"job_id": job["id"], "message": reply},
+            },
+        )
+        stored = {key: value for key, value in reply.items() if key != "job_id"}
+        self.assertEqual(self.payload(http.get(endpoint)), [stored])
+        return stored
+
+    def test_job_list_detail_and_thread_post(self) -> None:
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.assertEqual(self.snapshot(ws)["jobs"], [])
+            self.assertEqual(self.payload(http.get("/api/jobs/9999"), 404), {"error": "Job not found"})
+            job = self.create_job(http, ws)
+            self.assertEqual(self.payload(http.get("/api/jobs?channel=general&status=open")), [job])
+            self.assertEqual(self.payload(http.get("/api/jobs?channel=other")), [])
+            self.assertEqual(self.payload(http.get(f"/api/jobs/{job['id']}")), job)
+            self.assertEqual(
+                self.payload(http.post(f"/api/jobs/{job['id']}/messages", json={}), 400),
+                {
+                    "error": "text or attachments required",
+                },
+            )
+            self.post_job_reply(http, ws, job)
+
+    def create_schedule(self, http, ws) -> dict:
+        send_at = int(time.time()) + 86400
+        schedule = self.payload(
+            http.post(
+                "/api/schedules",
+                json={
+                    "prompt": "scheduled reminder",
+                    "targets": ["codex"],
+                    "spec": "every 1d",
+                    "one_shot": True,
+                    "send_at": send_at,
+                },
+            )
+        )
+        self.assert_fields(
+            schedule,
+            {
+                "prompt": "scheduled reminder",
+                "targets": ["codex"],
+                "channel": "general",
+                "interval_seconds": 86400,
+                "one_shot": True,
+                "next_run": send_at,
+                "active": True,
+                "daily_at": None,
+                "last_run": None,
+            },
+        )
+        self.assertEqual(
+            self.event(ws, "schedule", ("status",)),
+            {
+                "type": "schedule",
+                "action": "create",
+                "data": schedule,
+            },
+        )
+        return schedule
+
+    def test_schedule_create_toggle_and_delete(self) -> None:
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.assertEqual(self.snapshot(ws)["schedules"], [])
+            self.assertEqual(
+                self.payload(http.post("/api/schedules", json={}), 400),
+                {
+                    "error": "prompt, targets, and spec are required",
+                },
+            )
+            schedule = self.create_schedule(http, ws)
+            endpoint = f"/api/schedules/{schedule['id']}"
+            self.assertEqual(self.payload(http.get("/api/schedules")), [schedule])
+            paused = self.payload(http.patch(f"{endpoint}/toggle"))
+            self.assertEqual(paused, {**schedule, "active": False})
+            self.assertEqual(
+                self.event(ws, "schedule", ("status",)),
+                {
+                    "type": "schedule",
+                    "action": "update",
+                    "data": paused,
+                },
+            )
+            self.assertEqual(self.payload(http.delete(endpoint)), {"ok": True})
+            self.assertEqual(
+                self.event(ws, "schedule", ("status",)),
+                {
+                    "type": "schedule",
+                    "action": "delete",
+                    "data": paused,
+                },
+            )
+            self.assertEqual(self.payload(http.get("/api/schedules")), [])
+
+    def test_restart_replays_history_and_persisted_jobs_and_schedules(self) -> None:
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.snapshot(ws)
+            ws.send(json.dumps({"type": "message", "text": "save across restart"}))
+            first = self.event(ws, "message", ("status", "log_status"))["data"]
+            job = self.create_job(http, ws)
+            job_path = f"/api/jobs/{job['id']}"
+            reply = self.post_job_reply(http, ws, job)
+            saved_job = self.payload(http.get(job_path))
+            schedule = self.create_schedule(http, ws)
+            history = self.payload(http.get("/api/messages?channel=general"))
+            self.assertEqual([message["type"] for message in history], ["chat", "job_created"])
+            self.assertEqual(history[0], first)
+
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            frames = self.snapshot(ws, history)
+            self.assertEqual(frames["jobs"], [saved_job])
+            self.assertEqual(frames["schedules"], [schedule])
+            self.assertEqual(self.payload(http.get("/api/messages?channel=general")), history)
+            self.assertEqual(self.payload(http.get(job_path)), saved_job)
+            self.assertEqual(self.payload(http.get(f"{job_path}/messages")), [reply])
+            self.assertEqual(self.payload(http.get("/api/schedules")), [schedule])
+            ws.send(json.dumps({"type": "message", "text": "live after restart"}))
+            after = self.event(ws, "message", ("status", "log_status"))["data"]
+            self.assert_fields(after, {"id": history[-1]["id"] + 1, "text": "live after restart"})
