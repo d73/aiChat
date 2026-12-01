@@ -40,6 +40,8 @@ from readiness import WEB_READY_PATH, is_loopback_request
 from rotation import CHECK_INTERVAL, TEAM_OUTPUT, RotationLimits, maintain, missing_record
 import idle_shutdown
 from subprocess_helpers import git_probe as _git_probe
+from config_loader import configured_port
+from web_routes import identity, jobs as job_routes, messaging, runtime, sessions
 
 log = logging.getLogger(__name__)
 
@@ -514,7 +516,7 @@ def _install_security_middleware(token: str, cfg: dict):
     """Add token validation and origin checking middleware to the app."""
     import app as _self
     _self.session_token = token
-    port = cfg.get("server", {}).get("port", 8300)
+    port = configured_port(cfg)
 
     class SecurityMiddleware(BaseHTTPMiddleware):
         async def dispatch(self, request: Request, call_next):
@@ -1667,7 +1669,6 @@ async def _initialize_websocket(websocket: WebSocket):
     await broadcast_status()
 
 
-@app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
     # --- Security: validate session token on WebSocket connect ---
     token = websocket.query_params.get("token", "")
@@ -2121,7 +2122,6 @@ ALLOWED_UPLOAD_EXTS = IMAGE_UPLOAD_EXTS  # backwards-compatible image policy
 MAX_UPLOAD_BYTES = DEFAULT_IMAGE_LIMIT_MB * 1024 * 1024
 
 
-@app.post("/api/upload")
 async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None)):
     upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -2172,7 +2172,6 @@ async def upload_image(file: UploadFile = File(...), display_name: str | None = 
 
 # --- Export / Import ---
 
-@app.get("/api/export")
 async def export_history():
     """Download a zip archive of project history."""
     import archive as _archive
@@ -2191,7 +2190,6 @@ async def export_history():
     )
 
 
-@app.post("/api/import")
 async def import_history(file: UploadFile = File(...)):
     """Upload a zip archive and merge it into current stores."""
     import archive as _archive
@@ -2224,7 +2222,6 @@ async def import_history(file: UploadFile = File(...)):
     return JSONResponse(report)
 
 
-@app.get("/api/messages")
 async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
     ch = channel if channel else None
     if since_id:
@@ -2236,13 +2233,11 @@ def _missing_message(msg_id, fallback="message not found"):
     return JSONResponse({"error": missing_record(store, "Message", msg_id, fallback)}, status_code=404)
 
 
-@app.get("/api/messages/{msg_id}")
 async def get_message(msg_id: int):
     message = store.get_by_id(msg_id)
     return message if message is not None else _missing_message(msg_id)
 
 
-@app.post("/api/send")
 async def api_send(request: Request):
     """REST endpoint for API agents to send messages without WebSocket.
 
@@ -2269,7 +2264,6 @@ async def api_send(request: Request):
     return JSONResponse(msg)
 
 
-@app.get(WEB_READY_PATH)
 async def service_ready(request: Request):
     if not is_loopback_request(request):
         return JSONResponse({"error": "forbidden: loopback required"}, status_code=403)
@@ -2284,14 +2278,12 @@ async def service_ready(request: Request):
     )
 
 
-@app.get("/api/status")
 async def get_status():
     status = agents.get_status()
     status["paused"] = any(router.is_paused(ch) for ch in room_settings.get("channels", ["general"]))
     return status
 
 
-@app.get("/api/launcher/registrations")
 async def get_launcher_registrations():
     """Return configured agent types with active registrations on this server."""
     return {"registered_bases": sorted({
@@ -2299,18 +2291,15 @@ async def get_launcher_registrations():
     })}
 
 
-@app.get("/api/browser-clients")
 async def get_browser_clients():
     """Number of open chat pages (WebSocket clients); lets launchers avoid opening a duplicate tab."""
     return {"count": len(ws_clients)}
 
 
-@app.get("/api/settings")
 async def get_settings():
     return room_settings
 
 
-@app.delete("/api/hat/{agent_name}")
 async def delete_hat(agent_name: str):
     """Remove an agent's hat (called by the trash-can UI)."""
     clear_agent_hat(agent_name)
@@ -2319,12 +2308,10 @@ async def delete_hat(agent_name: str):
 
 # --- Jobs API ---
 
-@app.get("/api/schedules")
 async def get_schedules():
     return schedules.list_all()
 
 
-@app.post("/api/schedules")
 async def create_schedule(request: Request):
     body = await request.json()
     prompt = body.get("prompt", "")
@@ -2377,7 +2364,6 @@ async def create_schedule(request: Request):
     return JSONResponse(s)
 
 
-@app.delete("/api/schedules/{schedule_id}")
 async def delete_schedule(schedule_id: str):
     removed = schedules.delete(schedule_id)
     if not removed:
@@ -2385,7 +2371,6 @@ async def delete_schedule(schedule_id: str):
     return JSONResponse({"ok": True})
 
 
-@app.patch("/api/schedules/{schedule_id}/toggle")
 async def toggle_schedule(schedule_id: str):
     result = schedules.toggle(schedule_id)
     if not result:
@@ -2393,7 +2378,6 @@ async def toggle_schedule(schedule_id: str):
     return JSONResponse(result)
 
 
-@app.get("/api/jobs")
 async def get_jobs(channel: str = "", status: str = ""):
     """List jobs, optionally filtered."""
     ch = channel if channel else None
@@ -2401,7 +2385,6 @@ async def get_jobs(channel: str = "", status: str = ""):
     return jobs.list_all(channel=ch, status=st)
 
 
-@app.post("/api/messages/{msg_id}/demote")
 async def demote_proposal(msg_id: int):
     """Demote a proposal-style message back to a regular chat message."""
     msg = store.get_by_id(msg_id)
@@ -2462,7 +2445,6 @@ async def demote_proposal(msg_id: int):
     return updated or {"ok": True}
 
 
-@app.post("/api/messages/{msg_id}/resolve_decision")
 async def resolve_decision(msg_id: int, request: Request):
     """Resolve an inline decision card by recording the chosen option."""
     body = await request.json()
@@ -2534,7 +2516,6 @@ async def resolve_decision(msg_id: int, request: Request):
     return {"ok": True, "chosen": chosen}
 
 
-@app.post("/api/messages/{msg_id}/resolve_rule_proposal")
 async def resolve_rule_proposal(msg_id: int, request: Request):
     """Activate or dismiss a rule proposal."""
     msg = store.get_by_id(msg_id)
@@ -2569,7 +2550,6 @@ async def resolve_rule_proposal(msg_id: int, request: Request):
     return updated or {"ok": True}
 
 
-@app.post("/api/messages/{msg_id}/demote_rule_proposal")
 async def demote_rule_proposal(msg_id: int):
     """Demote a rule_proposal message back to a regular chat message and delete the rule."""
     msg = store.get_by_id(msg_id)
@@ -2593,7 +2573,6 @@ async def demote_rule_proposal(msg_id: int):
     return updated or {"ok": True}
 
 
-@app.post("/api/jobs/proposal-requests")
 async def request_job_proposal(request: Request):
     """Request a proposal from one instance of the chosen writer type."""
     body = await request.json()
@@ -2620,7 +2599,6 @@ async def request_job_proposal(request: Request):
     return {"status": "dispatched" if dispatched else "queued"}
 
 
-@app.post("/api/trigger-agent")
 async def trigger_agent_silent(request: Request):
     """Silently trigger an agent with a message (no chat message posted)."""
     body = await request.json()
@@ -2696,7 +2674,6 @@ def _post_job_breadcrumb(job):
               channel=job["channel"], metadata={"job_id": job["id"]}, sender_kind="human")
 
 
-@app.post("/api/jobs")
 async def create_job(request: Request):
     """Create a new job."""
     body = await request.json()
@@ -2764,7 +2741,6 @@ def _missing_job(job_id, fallback="not found"):
     return JSONResponse({"error": missing_record(jobs, "Job", job_id, fallback)}, status_code=404)
 
 
-@app.get("/api/jobs/{job_id}")
 async def get_job(job_id: int):
     job = jobs.get(job_id)
     if job is None:
@@ -2772,7 +2748,6 @@ async def get_job(job_id: int):
     return job
 
 
-@app.patch("/api/jobs/{job_id}")
 async def update_job(job_id: int, request: Request):
     """Update a job's status, title, assignee, or waiting-on recipient."""
     body = await request.json()
@@ -2797,7 +2772,6 @@ async def update_job(job_id: int, request: Request):
     return result
 
 
-@app.post("/api/jobs/{job_id}/watchdog/actions")
 async def apply_job_watchdog_action(job_id: int, request: Request):
     actor = verify_operator(request, config, session_token, room_username=room_settings.get("username", "user"))
     if actor is None:
@@ -2820,7 +2794,6 @@ async def apply_job_watchdog_action(job_id: int, request: Request):
     return result
 
 
-@app.post("/api/jobs/{job_id}/reopen-requests")
 async def create_job_reopen_request(job_id: int, request: Request):
     try:
         body = await request.json()
@@ -2849,7 +2822,6 @@ async def create_job_reopen_request(job_id: int, request: Request):
     return {**result, "card_msg_id": card["id"]}
 
 
-@app.post("/api/jobs/{job_id}/reopen-requests/{request_id}/decision")
 async def decide_job_reopen_request(job_id: int, request_id: str, request: Request):
     actor = verify_operator(request, config, session_token, room_username=room_settings.get("username", "user"))
     if actor is None:
@@ -2869,7 +2841,6 @@ async def decide_job_reopen_request(job_id: int, request_id: str, request: Reque
     return result
 
 
-@app.post("/api/jobs/reorder")
 async def reorder_jobs(request: Request):
     """Reorder jobs within a status group (globally, not per-channel)."""
     body = await request.json()
@@ -2881,7 +2852,6 @@ async def reorder_jobs(request: Request):
     return {"ok": True, "updated": len(updated)}
 
 
-@app.get("/api/jobs/{job_id}/messages")
 async def get_job_messages(job_id: int):
     """Get all messages in a job."""
     msgs = jobs.get_messages(job_id)
@@ -2890,7 +2860,6 @@ async def get_job_messages(job_id: int):
     return msgs
 
 
-@app.post("/api/jobs/{job_id}/messages")
 async def post_job_message(job_id: int, request: Request):
     """Post a message to a job."""
     body = await request.json()
@@ -2932,7 +2901,6 @@ async def post_job_message(job_id: int, request: Request):
     return msg
 
 
-@app.delete("/api/jobs/{job_id}/messages/{msg_id}")
 async def delete_job_message(job_id: int, msg_id: int):
     """Soft-delete a message in a job thread."""
     result = jobs.delete_message(job_id, msg_id)
@@ -2941,7 +2909,6 @@ async def delete_job_message(job_id: int, msg_id: int):
     return {"ok": True, **result}
 
 
-@app.post("/api/jobs/{job_id}/messages/{msg_index}/resolve")
 async def resolve_job_message(job_id: int, msg_index: int, request: Request):
     """Resolve a suggestion message (accept/dismiss)."""
     body = await request.json()
@@ -2959,7 +2926,6 @@ async def resolve_job_message(job_id: int, msg_index: int, request: Request):
     return {"ok": True, "resolution": resolution}
 
 
-@app.delete("/api/jobs/{job_id}")
 async def delete_job(job_id: int, request: Request):
     """Delete or archive a job. ?permanent=true for real delete."""
     permanent = request.query_params.get("permanent", "").lower() == "true"
@@ -2972,14 +2938,12 @@ async def delete_job(job_id: int, request: Request):
     return result
 
 
-@app.get("/api/roles")
 async def get_roles():
     """Get all agent roles."""
     import mcp_bridge
     return mcp_bridge.get_all_roles()
 
 
-@app.post("/api/roles/{agent_name}")
 async def set_agent_role(agent_name: str, request: Request):
     """Set or clear an agent's role."""
     import mcp_bridge
@@ -3006,13 +2970,11 @@ async def set_agent_role(agent_name: str, request: Request):
 
 # --- Rules API ---
 
-@app.get("/api/rules")
 async def get_rules():
     """Get all rules (all states)."""
     return JSONResponse(rules.list_all())
 
 
-@app.get("/api/rules/active")
 async def get_active_rules():
     """Get compact active rules for agent injection."""
     data = rules.active_list()
@@ -3020,7 +2982,6 @@ async def get_active_rules():
     return JSONResponse(data)
 
 
-@app.post("/api/rules/remind")
 async def remind_agents():
     """Set remind flag — agents get rules on next trigger."""
     rules.set_remind()
@@ -3029,7 +2990,6 @@ async def remind_agents():
     return JSONResponse({"ok": True})
 
 
-@app.post("/api/rules/agent_sync/{agent_name}")
 async def report_rule_sync(agent_name: str, request: Request):
     """Wrapper reports that an agent has seen rules at a given epoch."""
     try:
@@ -3043,7 +3003,6 @@ async def report_rule_sync(agent_name: str, request: Request):
     return JSONResponse({"ok": True})
 
 
-@app.get("/api/rules/freshness")
 async def get_rules_freshness():
     """Get per-agent sync status."""
     return JSONResponse(rules.agent_freshness())
@@ -3078,7 +3037,6 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
     return True
 
 
-@app.post("/api/register")
 async def register_agent(request: Request):
     """Wrapper calls this to register a new agent instance."""
     try:
@@ -3164,7 +3122,6 @@ async def register_agent(request: Request):
     return JSONResponse(result)
 
 
-@app.post("/api/deregister/{name}")
 async def deregister_agent(name: str, request: Request):
     """Wrapper calls this on shutdown to remove its instance."""
     auth_inst = _resolve_authenticated_agent(request)
@@ -3199,7 +3156,6 @@ async def deregister_agent(name: str, request: Request):
     return JSONResponse({"ok": True})
 
 
-@app.post("/api/label/{name}")
 async def rename_agent_label(name: str, request: Request):
     """Rename an agent (human-initiated from UI). Changes identity + label."""
     try:
@@ -3233,7 +3189,6 @@ async def rename_agent_label(name: str, request: Request):
     return JSONResponse({"ok": True, "new_name": new_id})
 
 
-@app.post("/api/heartbeat/{agent_name}")
 async def heartbeat(agent_name: str, request: Request):
     """Wrapper calls this to keep presence alive and report activity.
 
@@ -3308,7 +3263,6 @@ async def heartbeat(agent_name: str, request: Request):
 
 # --- Open agent session in terminal ---
 
-@app.get("/api/platform")
 async def get_platform():
     """Return the server's platform so the web UI can match path formats."""
     return JSONResponse({"platform": sys.platform})
@@ -3324,7 +3278,6 @@ def _file_manager_command(path: Path, *, is_file: bool) -> list[str]:
     return ["xdg-open", str(path.parent if is_file else path)]
 
 
-@app.post("/api/open-path")
 async def open_path(body: dict):
     """Open a file or directory in the native file manager.
 
@@ -3352,14 +3305,12 @@ async def open_path(body: dict):
 # Serve uploaded images
 # --- Sessions API ---
 
-@app.get("/api/sessions/templates")
 async def get_session_templates():
     if not session_store:
         return JSONResponse({"error": "sessions not configured"}, status_code=500)
     return JSONResponse(session_store.get_templates())
 
 
-@app.get("/api/sessions/active")
 async def get_active_session(channel: str = "general"):
     if not session_engine:
         return JSONResponse(None)
@@ -3367,14 +3318,12 @@ async def get_active_session(channel: str = "general"):
     return JSONResponse(session)
 
 
-@app.get("/api/sessions/active-all")
 async def get_all_active_sessions():
     if not session_engine:
         return JSONResponse([])
     return JSONResponse(session_engine.list_active())
 
 
-@app.post("/api/sessions/start")
 async def start_session(request: Request):
     if not session_engine or not session_store:
         return JSONResponse({"error": "sessions not configured"}, status_code=500)
@@ -3438,7 +3387,6 @@ async def start_session(request: Request):
     return JSONResponse(session)
 
 
-@app.post("/api/sessions/{session_id}/end")
 async def end_session(session_id: int):
     if not session_engine:
         return JSONResponse({"error": "sessions not configured"}, status_code=500)
@@ -3450,7 +3398,6 @@ async def end_session(session_id: int):
     return JSONResponse(session)
 
 
-@app.post("/api/sessions/request-draft")
 async def request_session_draft(request: Request):
     """Ask an agent to design a session template. Called by the 'Design a session' UI."""
     body = await request.json()
@@ -3487,7 +3434,6 @@ async def request_session_draft(request: Request):
     return JSONResponse({"ok": True})
 
 
-@app.post("/api/sessions/save-draft")
 async def save_draft(request: Request):
     if not session_store:
         return JSONResponse({"error": "sessions not configured"}, status_code=500)
@@ -3510,7 +3456,6 @@ async def save_draft(request: Request):
     return JSONResponse({"ok": True, "template_id": tmpl["id"]})
 
 
-@app.delete("/api/sessions/templates/{template_id}")
 async def delete_session_template(template_id: str):
     if not session_store:
         return JSONResponse({"error": "sessions not configured"}, status_code=500)
@@ -3570,7 +3515,6 @@ def _compute_build_version() -> str:
 BUILD_VERSION = _compute_build_version()
 
 
-@app.get("/api/build")
 async def get_build():
     return {"build": BUILD_VERSION}
 
@@ -3629,7 +3573,6 @@ def _compare_versions(current: str, latest_tag: str) -> str:
         return "unknown"
 
 
-@app.get("/api/version_check")
 async def version_check():
     """Check for newer releases on GitHub."""
     current = _read_local_version()
@@ -3663,7 +3606,6 @@ async def version_check():
     })
 
 
-@app.get("/uploads/{filename}")
 async def serve_upload(filename: str):
     upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
     filepath = (upload_dir / filename).resolve()
@@ -3684,3 +3626,9 @@ async def serve_upload(filename: str):
                             filename=filepath.name,
                             headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
     return JSONResponse({"error": "not found"}, status_code=404)
+
+
+# Bind the legacy handlers at the composition root while feature workers move
+# their implementations behind these routers. The routers never import app.
+for route_area in (job_routes, messaging, identity, sessions, runtime):
+    app.include_router(route_area.build_router(sys.modules[__name__]))

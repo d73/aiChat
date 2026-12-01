@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 from agents import take_trigger
+from config_loader import configured_port
 from registry import sanitize_chat_id
 from role_labels import validate_role_label
 
@@ -208,9 +209,9 @@ def _resolve_activity_profile(agent: str, agent_cfg: dict) -> str:
 def _get_server_url(mcp_cfg: dict, transport: str) -> str:
     """Build the MCP server URL for the given transport."""
     if transport == "sse":
-        port = mcp_cfg.get("sse_port", 8201)
+        port = configured_port({"mcp": mcp_cfg}, "mcp", "sse_port")
         return f"http://127.0.0.1:{port}/sse"
-    port = mcp_cfg.get("http_port", 8200)
+    port = configured_port({"mcp": mcp_cfg}, "mcp", "http_port")
     return f"http://127.0.0.1:{port}/mcp"
 
 
@@ -577,9 +578,12 @@ def _exchange_mention_recovery(port, name, token, identity, attempts, ready, res
 
 
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
-                   server_port: int = 8300, get_token_fn=None, refresh_interval: int = 10,
+                   server_port: int | None = None, get_token_fn=None, refresh_interval: int = 10,
                    get_identity_id_fn=None, input_ready=None):
     """Poll queue file and inject an MCP read task when triggered."""
+    if server_port is None:
+        server_port = configured_port({})
+
     first_mention = True
     last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
     trigger_count = 0
@@ -774,7 +778,7 @@ def main():
     command = agent_cfg.get("command", agent)
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     data_dir.mkdir(parents=True, exist_ok=True)
-    server_port = config.get("server", {}).get("port", 8300)
+    server_port = configured_port(config)
     mcp_cfg = config.get("mcp", {})
 
     try:
@@ -811,12 +815,8 @@ def main():
         from mcp_proxy import McpIdentityProxy
 
         transport = inject_cfg.get("mcp_transport", "http")
-        if transport == "sse":
-            upstream_base = f"http://127.0.0.1:{mcp_cfg.get('sse_port', 8201)}"
-            proxy_path = "/sse"
-        else:
-            upstream_base = f"http://127.0.0.1:{mcp_cfg.get('http_port', 8200)}"
-            proxy_path = "/mcp"
+        upstream_base, _, path = _get_server_url(mcp_cfg, transport).rpartition("/")
+        proxy_path = f"/{path}"
 
         proxy = McpIdentityProxy(
             upstream_base=upstream_base,

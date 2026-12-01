@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from agents import AgentTrigger
+from config_loader import load_config
 import wrapper
 
 
@@ -43,7 +44,7 @@ class RuleDeliveryTests(unittest.TestCase):
                 self.assertIn("fixture rule", prompts[0])
                 self.assertIn("fixture rule", prompts[1])
                 self.assertNotIn("fixture rule", prompts[2])
-                report.assert_called_once_with(8300, "worker", 4, "")
+                report.assert_called_once_with(load_config()["server"]["port"], "worker", 4, "")
 
     @unittest.skipUnless(sys.platform == "win32", "Windows console injector")
     def test_windows_injector_surfaces_an_incomplete_enter_write(self):

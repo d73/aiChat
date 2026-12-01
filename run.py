@@ -1,4 +1,4 @@
-"""Entry point — starts MCP server (port 8200) + web UI (port 8300)."""
+"""Start the web UI and both MCP listeners on their configured ports."""
 
 import sys
 
@@ -92,7 +92,7 @@ def _log_level() -> int:
 
 
 def main():
-    from config_loader import apply_cli_overrides, load_config
+    from config_loader import apply_cli_overrides, configured_port, load_config
 
     args = _parse_args()
     apply_cli_overrides()
@@ -115,7 +115,7 @@ def main():
     if args.print_launch_config:
         import json
 
-        port = config["server"]["port"]
+        port = configured_port(config)
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("server.port must be an integer between 1 and 65535")
         print(json.dumps({"port": port, "data_dir": str(data_dir)}))
@@ -194,8 +194,8 @@ def main():
     # Start MCP servers in background threads
     from readiness import McpReadiness
 
-    http_port = config.get("mcp", {}).get("http_port", 8200)
-    sse_port = config.get("mcp", {}).get("sse_port", 8201)
+    http_port = configured_port(config, "mcp", "http_port")
+    sse_port = configured_port(config, "mcp", "sse_port")
     mcp_bridge.mcp_http.settings.port = http_port
     mcp_bridge.mcp_sse.settings.port = sse_port
 
@@ -247,7 +247,7 @@ def main():
     # Run web server
     import uvicorn
     host = config.get("server", {}).get("host", "127.0.0.1")
-    port = config.get("server", {}).get("port", 8300)
+    port = configured_port(config)
     # allow_lan: listen on every interface so the UI is reachable at localhost, 127.0.0.1 and
     # this PC's LAN IP. The app itself refuses other devices (see app.is_local_client).
     if config.get("server", {}).get("allow_lan", False):

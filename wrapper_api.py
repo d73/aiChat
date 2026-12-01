@@ -41,7 +41,7 @@ def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
 
 
 def main():
-    from config_loader import apply_cli_overrides, load_config
+    from config_loader import apply_cli_overrides, configured_port, load_config
     from wrapper import _register_instance
 
     # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
@@ -76,7 +76,7 @@ def main():
 
     agent = args.agent
     agent_cfg = config["agents"][agent]
-    server_port = config.get("server", {}).get("port", 8300)
+    server_port = configured_port(config)
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     data_dir.mkdir(parents=True, exist_ok=True)
 

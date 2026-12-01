@@ -42,8 +42,19 @@ class ConfigOverrideTests(unittest.TestCase):
 
     def test_no_env_vars_uses_config_toml_values(self):
         config = config_loader.load_config(ROOT)
-        self.assertEqual(config["server"]["port"], 8300)
+        self.assertEqual(config["server"]["port"], 8338)
         self.assertEqual(config["server"]["data_dir"], "./data")
+        self.assertEqual(config["mcp"]["http_port"], 8238)
+        self.assertEqual(config["mcp"]["sse_port"], 8239)
+
+    def test_port_resolution_with_partial_config(self):
+        self.assertEqual(config_loader.configured_port({}), 8338)
+        self.assertEqual(config_loader.configured_port({}, "mcp", "http_port"), 8238)
+        self.assertEqual(config_loader.configured_port({}, "mcp", "sse_port"), 8239)
+
+        os.environ["AGENTCHATTR_PORT"] = "8310"
+        self.assertEqual(config_loader.configured_port({}), 8310)
+        self.assertEqual(config_loader.configured_port({"server": {"port": 8311}}), 8311)
 
     def test_port_env_var_overrides_config(self):
         os.environ["AGENTCHATTR_PORT"] = "8310"
@@ -80,12 +91,12 @@ class ConfigOverrideTests(unittest.TestCase):
         os.environ["AGENTCHATTR_PORT"] = ""
         config = config_loader.load_config(ROOT)
         # Empty value is ignored, default stays
-        self.assertEqual(config["server"]["port"], 8300)
+        self.assertEqual(config["server"]["port"], 8338)
 
     def test_invalid_int_env_var_warns_and_keeps_default(self):
         os.environ["AGENTCHATTR_PORT"] = "not-a-number"
         config = config_loader.load_config(ROOT)
-        self.assertEqual(config["server"]["port"], 8300)
+        self.assertEqual(config["server"]["port"], 8338)
 
     def test_all_overrides_applied_together(self):
         abs_data = str(Path("/tmp/proj-a/.agentchattr").resolve())
