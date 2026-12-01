@@ -231,6 +231,12 @@ def _resolve_tool_actor(
     return provided, None, None
 
 
+def _missing_job_message(job_id: int, fallback: str | None = None) -> str:
+    if fallback is None:
+        fallback = f"job #{job_id} not found."
+    return missing_record(jobs, "Job", job_id, fallback)
+
+
 def chat_send(
     sender: str,
     message: str,
@@ -303,7 +309,7 @@ def chat_send(
     job_scope = None
     if job_uid or job_channel:
         if job is None and job_id:
-            error = missing_record(jobs, "Job", job_id, "the selected Job is outside this sender's scope.")
+            error = _missing_job_message(job_id, "the selected Job is outside this sender's scope.")
             return f"Error: {error}"
         owner = str(job.get("assignee", "") if job else "")
         if (not job or not job_uid or not job_channel or job.get("uid") != job_uid
@@ -323,7 +329,7 @@ def chat_send(
     reply_id = None
     if job_send:
         if jobs.get(job_id) is None:
-            return "Error: " + missing_record(jobs, "Job", job_id, f"job #{job_id} not found.")
+            return f"Error: {_missing_job_message(job_id)}"
     elif reply_to >= 0:
         if store.get_by_id(reply_to) is None:
             return missing_record(store, "Message", reply_to)
@@ -361,7 +367,7 @@ def chat_send(
         if msg is None:
             if attachment_path is not None:
                 attachment_path.unlink(missing_ok=True)
-            return "Error: " + missing_record(jobs, "Job", job_id, f"job #{job_id} not found.")
+            return f"Error: {_missing_job_message(job_id)}"
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
             " [suggestion]" if msg_type == "suggestion" else "")
 
@@ -754,7 +760,7 @@ def chat_read(
     if job_id and jobs:
         job = jobs.get(job_id)
         if job is None:
-            return "Error: " + missing_record(jobs, "Job", job_id, f"job #{job_id} not found.")
+            return f"Error: {_missing_job_message(job_id)}"
         msgs = list(job["messages"])
         # Remember so chat_send defaults back to this job thread.
         if sender:
@@ -1206,15 +1212,19 @@ def _assignment_channel(job_id, channel):
         return channel
     job = jobs.get(job_id)
     if job is None:
-        raise ValueError(missing_record(jobs, "Job", job_id, "Job not found."))
+        raise ValueError(_missing_job_message(job_id, "Job not found."))
     return job["channel"]
+
+
+def _job_reference(job: dict) -> dict:
+    return {"job_id": job["id"], "job_uid": job["uid"]}
 
 
 def _assignment_result(job, *, include_work=False):
     if job is None:
         return "Error: Job not found in this channel."
     assignment = job["assignment"]
-    result = {"job_id": job["id"], "job_uid": job["uid"], "channel": job["channel"],
+    result = {**_job_reference(job), "channel": job["channel"],
               "title": job["title"], "status": job["lifecycle"]["core_id"],
               "assignment_id": assignment["assignment_id"], "state": assignment["state"],
               "assignee": assignment["assignee_name"]}
@@ -1313,7 +1323,7 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
         job = jobs.close_as_leader(job_id, channel=channel, actor=actor, is_leader=_active_job_leader(actor),
                                    expected_version=expected_version, note=note)
         if job is None and channel is None:
-            return f"Error: {missing_record(jobs, 'Job', job_id, 'Job not found.')}"
+            return f"Error: {_missing_job_message(job_id, 'Job not found.')}"
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1322,7 +1332,7 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
     if job is None:
         return "Error: Job not found in this channel."
     lifecycle = job["lifecycle"]
-    return json.dumps({"job_id": job["id"], "job_uid": job["uid"], "status": lifecycle["core_id"],
+    return json.dumps({**_job_reference(job), "status": lifecycle["core_id"],
                        "close_outcome": lifecycle["close_outcome"],
                        "closed_by": job["lifecycle_events"][-1]["actor_name"], "waiting_on": None})
 
@@ -1343,7 +1353,7 @@ def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None 
         return "Error: the Job waiting-on recipient could not be saved."
     if job is None:
         return "Error: Job not found."
-    return json.dumps({"job_id": job["id"], "job_uid": job["uid"], "waiting_on": job["waiting_on"]})
+    return json.dumps({**_job_reference(job), "waiting_on": job["waiting_on"]})
 
 
 _ALL_TOOLS = [
