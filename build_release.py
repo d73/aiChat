@@ -145,6 +145,7 @@ DISTRIBUTION = (
     "static/jobs/thread.js",
     "static/logo.png",
     "static/mention-alerts.js",
+    "static/presence-ui.js",
     "static/rules-panel.js",
     "static/sessions.css",
     "static/sessions.js",

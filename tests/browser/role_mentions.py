@@ -40,7 +40,7 @@ def check_browser(page, directory, screenshot):
         expect(review).to_have_attribute("title", "Release Review: @review-a")
         expect(leaders).to_have_attribute("title", "Leaders: @lead-a, @lead-b")
         assert leaders.evaluate("button => button.classList.contains('mention-all-toggle')")
-        page.evaluate("order => applyAgentPillOrder(order)",
+        page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in reversed(agents)])
         expect(row.locator(":scope > button").nth(3)).to_have_text("Release Review")
         expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "review-a")
