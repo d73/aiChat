@@ -160,6 +160,7 @@ def main():
     mcp_bridge.rules = rules
     mcp_bridge.summaries = summaries
     mcp_bridge.jobs = jobs
+    mcp_bridge.job_service = app.state.job_service
     mcp_bridge.room_settings = room_settings
     mcp_bridge.registry = registry
     mcp_bridge.config = config

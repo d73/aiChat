@@ -16,6 +16,7 @@ from mcp.server.fastmcp import Context, FastMCP
 from atomic_io import atomic_write_text
 from job_lifecycle import TODO
 from job_reopen import ReopenConflict, delegate_role
+from job_service import JobPostContext, JobService
 from role_labels import is_leader_role
 from rotation import missing_record
 
@@ -30,6 +31,7 @@ store = None
 rules = None
 summaries = None
 jobs = None  # set by run.py — JobStore instance
+job_service: JobService | None = None
 room_settings = None  # set by run.py — dict with "channels" list etc.
 registry = None       # set by run.py — RuntimeRegistry instance
 config = None         # set by run.py — full config.toml dict
@@ -342,47 +344,21 @@ def chat_send(
         if text.lower().startswith("[suggestion]"):
             msg_type = "suggestion"
             text = text[len("[suggestion]"):].strip()
-        msg = jobs.add_message(job_id, sender, text, msg_type=msg_type,
-                               attachments=attachments or None,
-                               sender_identity=sender_identity,
-                               recipient_identity=recipient_identity or None, expected_scope=job_scope,
-                               recipient=target['name'] if recipient_identity else None)
+        context = JobPostContext(
+            sender_is_agent=authenticated is not None,
+            sender_identity=sender_identity,
+            recipient=target["name"] if recipient_identity else None,
+            recipient_identity=recipient_identity or None,
+            expected_scope=job_scope,
+        )
+        msg = job_service.post_message_sync(
+            job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
+            context=context, on_saved=lambda: _touch_presence(sender),
+        )
         if msg is None:
             if attachment_path is not None:
                 attachment_path.unlink(missing_ok=True)
             return "Error: " + missing_record(jobs, "Job", job_id, f"job #{job_id} not found.")
-        _touch_presence(sender)
-
-        # Route @mentions in job messages to trigger other agents
-        if router and agents:
-            job = jobs.get(job_id)
-            if job:
-                job_channel = job.get("channel", "general")
-                raw_targets = router.get_targets(text, job_channel,
-                                                 sender_is_agent=authenticated is not None)
-                targets = []
-                for t in raw_targets:
-                    if registry:
-                        targets.extend(registry.resolve_to_instances(t))
-                    else:
-                        targets.append(t)
-                targets = list(dict.fromkeys(targets))
-                if recipient_identity:
-                    targets = [target for target in targets if target == recipient]
-                chat_msg = f"{sender}: {text}" if text else ""
-                for target in targets:
-                    if registry:
-                        inst = registry.get_instance(target)
-                        if inst and inst.get("state") == "pending":
-                            continue
-                        if inst and inst["identity_id"] == sender_identity:
-                            continue
-                        if recipient_identity and (not inst or inst["identity_id"] != recipient_identity):
-                            continue
-                    if agents.is_available(target):
-                        agents.trigger_sync(target, message=chat_msg,
-                                            channel=job_channel, job_id=job_id)
-
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
             " [suggestion]" if msg_type == "suggestion" else "")
 
