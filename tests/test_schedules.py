@@ -104,6 +104,72 @@ class ScheduleDispatchTests(unittest.TestCase):
             self.assertFalse(schedules.get(paused["id"])["active"])
 
 
+class ScheduleRecurrenceTests(unittest.TestCase):
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.path = Path(folder) / "schedules.json"
+        self.schedules = ScheduleStore(str(self.path))
+
+    def test_daily_creation_uses_today_before_the_wall_clock_and_tomorrow_at_cutoff(self):
+        today = datetime.datetime(2027, 2, 15, 9)
+        for now, expected in (
+            (today - datetime.timedelta(seconds=1), today),
+            (today, today + datetime.timedelta(days=1)),
+            (today + datetime.timedelta(seconds=1), today + datetime.timedelta(days=1)),
+        ):
+            with self.subTest(now=now):
+                with patch("schedules.time.time", return_value=now.timestamp()):
+                    item = self.schedules.create("daily check", ["codex"], daily_at="09:00")
+                self.assertEqual(item["next_run"], expected.timestamp())
+                self.assertEqual(item["daily_at"], "09:00")
+                self.assertEqual(item["interval_seconds"], 86400)
+        self.assertEqual(ScheduleStore(str(self.path)).list_all(), self.schedules.list_all())
+
+    def test_daily_advance_uses_the_local_calendar_across_clock_changes(self):
+        for local_run in (datetime.datetime(2027, 3, 13, 9), datetime.datetime(2027, 11, 6, 9)):
+            with self.subTest(local_run=local_run):
+                with patch("schedules.time.time", return_value=local_run.timestamp() - 1):
+                    item = self.schedules.create("daily check", ["codex"], daily_at="09:00")
+                with patch("schedules.time.time", return_value=local_run.timestamp()):
+                    updated = self.schedules.mark_run(item["id"])
+                self.assertEqual(updated["last_run"], local_run.timestamp())
+                self.assertEqual(updated["next_run"], (local_run + datetime.timedelta(days=1)).timestamp())
+
+    def test_missed_daily_run_resumes_at_the_next_local_slot(self):
+        first_slot = datetime.datetime(2027, 2, 15, 9)
+        with patch("schedules.time.time", return_value=first_slot.timestamp() - 1):
+            item = self.schedules.create("daily check", ["codex"], daily_at="09:00")
+
+        restarted = ScheduleStore(str(self.path))
+        later_slot = first_slot + datetime.timedelta(days=4)
+        dispatch_time = later_slot.timestamp() - 1800
+        with patch("schedules.time.time", return_value=dispatch_time):
+            self.assertEqual(restarted.run_due(), [item])
+            with restarted.dispatch_due(item["id"]) as due:
+                self.assertEqual(due, item)
+            updated = restarted.mark_run(item["id"])
+            self.assertEqual(updated["last_run"], dispatch_time)
+            self.assertEqual(updated["next_run"], later_slot.timestamp())
+            self.assertEqual(restarted.run_due(), [])
+
+    def test_overdue_interval_resumes_from_dispatch_time_after_reload(self):
+        with patch("schedules.time.time", return_value=100):
+            item = self.schedules.create("interval check", ["codex"], interval_seconds=60)
+        self.assertEqual(item["next_run"], 160)
+
+        restarted = ScheduleStore(str(self.path))
+        with patch("schedules.time.time", return_value=355):
+            self.assertEqual(restarted.run_due(), [item])
+            updated = restarted.mark_run(item["id"])
+            self.assertEqual(updated["last_run"], 355)
+            self.assertEqual(updated["next_run"], 415)
+            self.assertEqual(restarted.run_due(), [])
+
+        reloaded = ScheduleStore(str(self.path))
+        with patch("schedules.time.time", return_value=415):
+            self.assertEqual(reloaded.run_due(), [updated])
+
+
 class OneShotDeliveryTests(unittest.TestCase):
     def setUp(self):
         import app

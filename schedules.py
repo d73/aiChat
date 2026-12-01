@@ -1,14 +1,16 @@
 """Schedule store — recurring prompts fired without human intervention."""
 
 import json
-from atomic_io import atomic_write_text
 import math
 import re
-import time
 import threading
+import time
 import uuid
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
+
+from atomic_io import atomic_write_text
 
 
 # Interval parsing: "every 30m", "every 1h", "every 2h", "daily at 09:00"
@@ -24,11 +26,12 @@ _DAILY_RE = re.compile(
 # Upper bound for an explicit send time (2100-01-01). Anything beyond this is
 # a mistake or an attack: it never fires, so the row sticks in the list forever.
 MAX_SEND_AT = 4102444800.0
+_SECONDS_PER_DAY = 86400
 
 
 def parse_schedule_spec(spec: str) -> tuple[int | None, str | None]:
     """Parse natural-language schedule spec.
-    Returns (interval_seconds, None) for intervals, or (None, cron_expr) for daily.
+    Returns (interval_seconds, None) for intervals, or (86400, "HH:MM") for daily.
     Returns (None, None) if unparseable.
     """
     spec = spec.strip()
@@ -41,7 +44,7 @@ def parse_schedule_spec(spec: str) -> tuple[int | None, str | None]:
         elif unit in ("h", "hr"):
             secs = val * 3600
         elif unit in ("d", "day"):
-            secs = val * 86400
+            secs = val * _SECONDS_PER_DAY
         else:
             return (None, None)
         if secs < 60:
@@ -54,7 +57,7 @@ def parse_schedule_spec(spec: str) -> tuple[int | None, str | None]:
         if hour > 23 or minute > 59:
             raise ValueError("Daily time must be between 00:00 and 23:59")
         # Store as "HH:MM" for daily; we compute next_run from current time
-        return (86400, f"{hour:02d}:{minute:02d}")  # interval=1 day, time hint
+        return (_SECONDS_PER_DAY, f"{hour:02d}:{minute:02d}")
 
     return (None, None)
 
@@ -64,37 +67,43 @@ def compute_next_run(
     last_run: float | None,
     daily_at: str | None = None,
 ) -> float:
-    """Compute next run timestamp. daily_at is "HH:MM" for daily schedules."""
-    now = time.time()
+    """Advance from the current time or the actual dispatch time."""
+    anchor = time.time() if last_run is None else last_run
+    if not daily_at:
+        return anchor + interval_seconds
+
+    local_anchor = datetime.fromtimestamp(anchor)
+    parts = daily_at.split(":")
+    target = local_anchor.replace(hour=int(parts[0]), minute=int(parts[1]), second=0, microsecond=0)
     if last_run is None:
-        if daily_at:
-            # First run: today at HH:MM, or tomorrow if already past
-            parts = daily_at.split(":")
-            hour, minute = int(parts[0]), int(parts[1])
-            from datetime import datetime
-            today = datetime.fromtimestamp(now)
-            target = today.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            ts = target.timestamp()
-            if ts <= now:
-                from datetime import timedelta
-                target = target + timedelta(days=1)
-                ts = target.timestamp()
-            return ts
-        return now + interval_seconds
-    if daily_at:
-        from datetime import datetime, timedelta
-        last_dt = datetime.fromtimestamp(last_run)
-        parts = daily_at.split(":")
-        hour, minute = int(parts[0]), int(parts[1])
-        next_dt = last_dt.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if next_dt <= last_dt:
-            next_dt = next_dt + timedelta(days=1)
-        return next_dt.timestamp()
-    return last_run + interval_seconds
+        # A first run must be in the future as an epoch, including on DST transitions.
+        target_epoch = target.timestamp()
+        if target_epoch > anchor:
+            return target_epoch
+    elif target > local_anchor:
+        # Later runs advance by local calendar time, skipping missed occurrences.
+        return target.timestamp()
+    return (target + timedelta(days=1)).timestamp()
+
+
+def _validated_send_at(value: float, now: float) -> float:
+    try:
+        send_at = float(value)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("That time is not a real moment")
+    if not math.isfinite(send_at) or send_at > MAX_SEND_AT:
+        raise ValueError("That time is not a real moment")
+    if send_at <= now:
+        raise ValueError("That time has already passed - pick a later one")
+    return send_at
 
 
 def _is_dispatchable(schedule: dict) -> bool:
     return bool(schedule.get("active") and schedule.get("prompt") and any(schedule.get("targets") or ()))
+
+
+def _is_due(schedule: dict, now: float) -> bool:
+    return _is_dispatchable(schedule) and schedule.get("next_run", 0) <= now
 
 
 class ScheduleStore:
@@ -113,13 +122,13 @@ class ScheduleStore:
             raw = json.loads(self._path.read_text("utf-8"))
             if not isinstance(raw, list):
                 raise ValueError("expected a JSON list")
-            if isinstance(raw, list):
-                self._schedules = raw
+            self._schedules = raw
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             raise ValueError(f"Cannot load schedules from {self._path.resolve()}: {exc}. The file was not changed.") from exc
 
     def _save(self):
-        atomic_write_text(self._path, 
+        atomic_write_text(
+            self._path,
             json.dumps(self._schedules, indent=2, ensure_ascii=False) + "\n",
             "utf-8",
         )
@@ -146,12 +155,13 @@ class ScheduleStore:
         with self._lock:
             return any(_is_dispatchable(s) for s in self._schedules)
 
+    def _find_locked(self, schedule_id: str) -> dict | None:
+        return next((schedule for schedule in self._schedules if schedule.get("id") == schedule_id), None)
+
     def get(self, schedule_id: str) -> dict | None:
         with self._lock:
-            for s in self._schedules:
-                if s.get("id") == schedule_id:
-                    return dict(s)
-            return None
+            schedule = self._find_locked(schedule_id)
+            return dict(schedule) if schedule is not None else None
 
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
@@ -194,42 +204,21 @@ class ScheduleStore:
 
         schedule_id = str(uuid.uuid4())[:8]
         now = time.time()
-        last_run = None
-        if daily_at:
-            interval_seconds = 86400
+        interval = _SECONDS_PER_DAY if daily_at else (interval_seconds or _SECONDS_PER_DAY)
         if send_at is not None:
-            try:
-                send_at = float(send_at)
-            except (TypeError, ValueError, OverflowError):
-                # OverflowError: JSON ints are arbitrary precision, so a
-                # 400-digit literal reaches float() and blows up there.
-                raise ValueError("That time is not a real moment")
-            # NaN loses every comparison, so an unchecked NaN would slip past
-            # the past-time guard below and then be written to the JSON store
-            # as a bare NaN, which no later read of that file can parse.
-            if not math.isfinite(send_at) or send_at > MAX_SEND_AT:
-                raise ValueError("That time is not a real moment")
-            if send_at <= now:
-                raise ValueError("That time has already passed - pick a later one")
-            next_run = send_at
+            next_run = _validated_send_at(send_at, now)
             if one_shot:
-                # A one-shot is defined solely by next_run. Keeping daily_at
-                # would claim a daily recurrence the schedule does not have,
-                # and the schedules bar renders that field verbatim.
+                # An explicit one-shot time does not carry a daily recurrence.
                 daily_at = None
         else:
-            next_run = compute_next_run(
-                interval_seconds or 86400,
-                last_run,
-                daily_at=daily_at,
-            )
+            next_run = compute_next_run(interval, None, daily_at=daily_at)
         with self._lock:
             s = {
                 "id": schedule_id,
                 "prompt": prompt,
                 "targets": targets,
                 "channel": channel or "general",
-                "interval_seconds": interval_seconds or 86400,
+                "interval_seconds": interval,
                 "daily_at": daily_at,
                 "next_run": next_run,
                 "created_at": now,
@@ -247,8 +236,7 @@ class ScheduleStore:
         """Return list of schedules that are due (next_run <= now). Does not update."""
         now = time.time()
         with self._lock:
-            due = [s for s in self._schedules if _is_dispatchable(s) and s.get("next_run", 0) <= now]
-        return [dict(s) for s in due]
+            return [dict(schedule) for schedule in self._schedules if _is_due(schedule, now)]
 
     @contextmanager
     def dispatch_due(self, schedule_id: str):
@@ -256,7 +244,7 @@ class ScheduleStore:
         with self._lock:
             now = time.time()
             item = next((s for s in self._schedules if s["id"] == schedule_id), None)
-            if item and _is_dispatchable(item) and item.get("next_run", 0) <= now:
+            if item and _is_due(item, now):
                 yield dict(item)
             else:
                 yield None
@@ -264,21 +252,18 @@ class ScheduleStore:
     def mark_run(self, schedule_id: str) -> dict | None:
         """Mark schedule as run, advance next_run. Returns updated schedule."""
         with self._lock:
-            for s in self._schedules:
-                if s.get("id") != schedule_id:
-                    continue
-                now = time.time()
-                s["last_run"] = now
-                s["next_run"] = compute_next_run(
-                    s.get("interval_seconds", 3600),
-                    now,
-                    daily_at=s.get("daily_at"),
-                )
-                self._save()
-                result = dict(s)
-                break
-            else:
+            schedule = self._find_locked(schedule_id)
+            if schedule is None:
                 return None
+            now = time.time()
+            schedule["last_run"] = now
+            schedule["next_run"] = compute_next_run(
+                schedule.get("interval_seconds", 3600),
+                now,
+                daily_at=schedule.get("daily_at"),
+            )
+            self._save()
+            result = dict(schedule)
         self._fire("update", result)
         return result
 
@@ -301,13 +286,11 @@ class ScheduleStore:
 
     def toggle(self, schedule_id: str) -> dict | None:
         with self._lock:
-            for s in self._schedules:
-                if s.get("id") == schedule_id:
-                    s["active"] = not s.get("active", True)
-                    self._save()
-                    result = dict(s)
-                    break
-            else:
+            schedule = self._find_locked(schedule_id)
+            if schedule is None:
                 return None
+            schedule["active"] = not schedule.get("active", True)
+            self._save()
+            result = dict(schedule)
         self._fire("update", result)
         return result
