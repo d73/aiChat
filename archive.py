@@ -59,23 +59,16 @@ def _ensure_uid(record: dict) -> str:
 # Export
 # ---------------------------------------------------------------------------
 
-def build_export(store, jobs_store, rules_store, summary_store,
-                 app_version: str = "") -> bytes:
-    """Build a zip archive from current stores. Returns zip bytes."""
-    buf = io.BytesIO()
+def _export_record(record: dict) -> dict:
+    exported = dict(record)
+    exported["uid"] = _ensure_uid(record)
+    return exported
 
-    # Collect data
-    messages = store.get_recent(count=999_999_999)
-    jobs_list = jobs_store.list_all() if jobs_store else []
-    rules_list = rules_store.list_all() if rules_store else []
-    summaries = summary_store.get_all() if summary_store else {}
 
-    message_uids = {message["id"]: _ensure_uid(message) for message in messages}
-    # Build messages JSONL
+def _export_message_lines(messages, message_uids) -> list[str]:
     messages_lines = []
     for msg in messages:
-        exported = dict(msg)
-        exported["uid"] = _ensure_uid(msg)
+        exported = _export_record(msg)
         reply_id = exported.get("reply_to")
         reply_uid = message_uids.get(reply_id) if type(reply_id) is int else None
         if reply_uid:
@@ -86,12 +79,13 @@ def build_export(store, jobs_store, rules_store, summary_store,
             if source_uid and msg["metadata"].get("source_msg_uid", source_uid) == source_uid:
                 exported["metadata"] = {**msg["metadata"], "source_msg_uid": source_uid}
         messages_lines.append(json.dumps(exported, ensure_ascii=False))
+    return messages_lines
 
-    # Build jobs
+
+def _export_jobs(jobs_list, message_uids) -> list[dict]:
     exported_jobs = []
     for job in jobs_list:
-        ej = dict(job)
-        ej["uid"] = _ensure_uid(job)
+        ej = _export_record(job)
         # Ensure job messages have uids
         exported_msgs = []
         for jm in ej.get("messages", []):
@@ -108,21 +102,35 @@ def build_export(store, jobs_store, rules_store, summary_store,
             if uid:
                 ej[uid_field] = uid
         exported_jobs.append(ej)
+    return exported_jobs
 
-    # Build rules
-    exported_rules = []
-    for rule in rules_list:
-        er = dict(rule)
-        er["uid"] = _ensure_uid(rule)
-        exported_rules.append(er)
 
-    # Build summaries
+def _export_summaries(summaries) -> list[dict]:
     exported_summaries = []
     for channel, summary in summaries.items():
         es = dict(summary)
         es["channel"] = channel
         es["uid"] = summary.get("uid", str(uuid.uuid4()))
         exported_summaries.append(es)
+    return exported_summaries
+
+
+def build_export(store, jobs_store, rules_store, summary_store,
+                 app_version: str = "") -> bytes:
+    """Build a zip archive from current stores. Returns zip bytes."""
+    buf = io.BytesIO()
+
+    # Collect data
+    messages = store.get_recent(count=999_999_999)
+    jobs_list = jobs_store.list_all() if jobs_store else []
+    rules_list = rules_store.list_all() if rules_store else []
+    summaries = summary_store.get_all() if summary_store else {}
+
+    message_uids = {message["id"]: _ensure_uid(message) for message in messages}
+    messages_lines = _export_message_lines(messages, message_uids)
+    exported_jobs = _export_jobs(jobs_list, message_uids)
+    exported_rules = [_export_record(rule) for rule in rules_list]
+    exported_summaries = _export_summaries(summaries)
 
     # Build manifest
     manifest = {
