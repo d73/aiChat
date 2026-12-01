@@ -44,7 +44,7 @@ _activity_ts: dict[str, float] = {}  # timestamp of last active=True heartbeat
 _needs_input_ts: dict[str, float] = {}  # name -> last needs_input=True heartbeat
 NEEDS_INPUT_TIMEOUT = 10  # auto-clear if the wrapper stops reporting
 ACTIVITY_TIMEOUT = 8  # auto-expire activity after 8s without a fresh active=True
-_presence_lock = threading.Lock()   # guards both _presence and _activity
+_presence_lock = threading.Lock()   # guards presence, activity, and input state
 _renamed_from: set[str] = set()    # old names from renames — suppress leave messages
 _cursors: dict[str, dict[str, int]] = {}  # agent_name → {channel_name → last_id}
 _cursors_lock = threading.Lock()
@@ -633,19 +633,18 @@ def _prune_registration_state(get_known_names, retired_names: set[str] | None):
         log.info("Removed %d stale role entries and %d stale cursor entries", roles_removed, cursors_removed)
 
 
+def _presence_maps_locked() -> tuple:
+    """Return the current connection-state maps under the caller's presence lock."""
+    # app.py still reads and writes these maps directly under the same lock.
+    return _presence, _activity, _activity_known, _activity_ts, _needs_input_ts
+
+
 def migrate_identity(old_name: str, new_name: str):
     """Migrate all runtime state when an agent is renamed (presence, cursors, activity, roles)."""
     with _presence_lock:
-        if old_name in _presence:
-            _presence[new_name] = _presence.pop(old_name)
-        if old_name in _activity:
-            _activity[new_name] = _activity.pop(old_name)
-        if old_name in _activity_known:
-            _activity_known[new_name] = _activity_known.pop(old_name)
-        if old_name in _activity_ts:
-            _activity_ts[new_name] = _activity_ts.pop(old_name)
-        if old_name in _needs_input_ts:
-            _needs_input_ts[new_name] = _needs_input_ts.pop(old_name)
+        for state in _presence_maps_locked():
+            if old_name in state:
+                state[new_name] = state.pop(old_name)
         _renamed_from.add(old_name)  # suppress leave message for old name
     with _cursors_lock:
         if old_name in _cursors:
@@ -671,11 +670,8 @@ def purge_identity(name: str, *, require_unregistered: bool = False) -> bool:
     with _presence_lock:
         if require_unregistered and registry and registry.is_registered(name):
             return False
-        _presence.pop(name, None)
-        _activity.pop(name, None)
-        _activity_known.pop(name, None)
-        _activity_ts.pop(name, None)
-        _needs_input_ts.pop(name, None)
+        for state in _presence_maps_locked():
+            state.pop(name, None)
     with _last_read_lock:
         _last_read_channel.pop(name, None)
         _last_read_job_id.pop(name, None)
@@ -926,11 +922,14 @@ def _touch_presence(name: str):
         _presence[name] = now
 
 
+def _presence_is_fresh(observed: float, now: float) -> bool:
+    return now - observed < PRESENCE_TIMEOUT
+
+
 def _get_online() -> list[str]:
     now = time.monotonic()
     with _presence_lock:
-        return [name for name, ts in _presence.items()
-                if now - ts < PRESENCE_TIMEOUT]
+        return [name for name, timestamp in _presence.items() if _presence_is_fresh(timestamp, now)]
 
 
 def is_online(name: str) -> bool:
@@ -942,7 +941,7 @@ def presence_state(name: str) -> bool | None:
     now = time.monotonic()
     with _presence_lock:
         observed = _presence.get(name)
-    return None if observed is None else now - observed < PRESENCE_TIMEOUT
+    return None if observed is None else _presence_is_fresh(observed, now)
 
 
 def set_active(name: str, active: bool):

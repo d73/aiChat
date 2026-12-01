@@ -69,3 +69,62 @@ class ActivityStatusTests(unittest.TestCase):
         with patch.object(mcp_bridge, '_save_cursors'):
             mcp_bridge.purge_identity('new')
         self.assertTrue(mcp_bridge.is_activity_known('new'))
+
+
+class PresenceBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        self.maps = {name: {} for name in (
+            '_presence', '_activity', '_activity_known', '_activity_ts', '_needs_input_ts',
+        )}
+        self.enterContext(patch.multiple(mcp_bridge, **self.maps))
+
+    def test_status_flags_keep_exact_names_and_their_timeout_boundaries(self):
+        now = 100
+        with patch.object(mcp_bridge, 'time', SimpleNamespace(monotonic=lambda: now)):
+            mcp_bridge._touch_presence('worker')
+            mcp_bridge._touch_presence('Worker')
+            mcp_bridge.set_active('worker', True)
+            mcp_bridge.set_needs_input('worker', True)
+            self.assertEqual(mcp_bridge.chat_who(), 'Online: worker, Worker')
+            self.assertIsNone(mcp_bridge.presence_state('WORKER'))
+            self.assertFalse(mcp_bridge.is_online('WORKER'))
+
+            now = 100 + mcp_bridge.ACTIVITY_TIMEOUT
+            self.assertTrue(mcp_bridge.is_active('worker'))
+            now += 0.5
+            self.assertFalse(mcp_bridge.is_active('worker'))
+            self.assertIs(self.maps['_activity']['worker'], False)
+            self.assertEqual(self.maps['_activity_ts']['worker'], 100)
+
+            now = 100 + mcp_bridge.PRESENCE_TIMEOUT
+            self.assertIs(mcp_bridge.presence_state('worker'), False)
+            self.assertFalse(mcp_bridge.is_online('worker'))
+            self.assertEqual(mcp_bridge.chat_who(), 'Nobody online.')
+            now = 100 + mcp_bridge.NEEDS_INPUT_TIMEOUT
+            self.assertTrue(mcp_bridge.is_needs_input('worker'))
+            now += 0.5
+            self.assertFalse(mcp_bridge.is_needs_input('worker'))
+            self.assertIn('worker', self.maps['_needs_input_ts'])
+
+    def test_rename_and_guarded_purge_use_the_live_maps_under_the_existing_lock(self):
+        for state in self.maps.values():
+            state['old'] = False
+            state['new'] = True
+            state['Old'] = True
+
+        def is_registered(name):
+            self.assertTrue(mcp_bridge._presence_lock.locked())
+            return name == 'new'
+
+        with patch.multiple(
+            mcp_bridge, registry=SimpleNamespace(is_registered=is_registered), _cursors={}, _roles={},
+            _last_read_channel={}, _last_read_job_id={}, _renamed_from=set(),
+        ), patch.object(mcp_bridge, '_save_cursors'):
+            mcp_bridge.migrate_identity('old', 'new')
+            self.assertEqual(mcp_bridge._renamed_from, {'old'})
+            self.assertFalse(mcp_bridge.purge_identity('new', require_unregistered=True))
+            for state in self.maps.values():
+                self.assertEqual(state, {'new': False, 'Old': True})
+            self.assertTrue(mcp_bridge.purge_identity('new'))
+            for state in self.maps.values():
+                self.assertEqual(state, {'Old': True})
