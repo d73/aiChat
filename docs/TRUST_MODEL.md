@@ -39,7 +39,7 @@ Bound data uses the stable identity ID. In the baseline, a rename keeps the ID, 
 
 ## Design review and audit questions
 
-- Job #128 is specifying how a fresh launch proves it came through the authorized local launcher and how the server binds the selected identity and requested startup role to the new registration. Protected actions still check the authenticated registration and its current authority. The product decision establishes continuity for an authorized launch.
+- The decisions in #2317 and #2324 apply to launches using the specified name and role. Job #128 is reviewing whether same-name continuity or a Leader role should require launcher authentication and how to bind the identity and role to the new registration. The launch authorization mechanism is open. Protected actions continue to check the authenticated registration and its current authority.
 - Review persistence of the name-to-identity association across deregistration and restart. The proposal makes the registry the owner and registration the updater. It proposes no automatic expiry and manual removal by the operator. Confirm removal and failure handling in the design review before introducing any stored data.
 - Review credential exposure in backups, exports and file permissions. Keep storage policy open until that review.
 - Review permission-flag launcher variants in the full Stage 5 security audit.
@@ -50,6 +50,7 @@ Use isolated registrations, both MCP transports (streamable HTTP and SSE), and n
 
 - Preserve restart reconnect with a valid credential, rename continuity, live-name conflict handling and rejection of retired credentials.
 - Record the fresh same-name launch as an intended parity difference. Verify identity and bound-data inheritance after deregistration and after restart.
+- Verify that a failed replacement registration leaves the old credential and role authoritative. Verify that delayed cleanup from the replaced registration cannot change the new registration.
 - Verify that protected actions continue to require the authenticated registration and the appropriate current role. Add coverage for the launch authentication and role-binding contract once reviewed.
 
 The full Stage 5 security audit rechecks these boundaries on the integrated build.

@@ -52,7 +52,7 @@ Trace thread reattachment, Job updates and message delivery across the transport
 - Release and shortcuts: `build_release.py` and `open_chat.html`, which still points at port `8300`. The macOS and Linux readiness scripts have the same stale port.
 - Supporting files include agent screen patterns, session templates, the feature template, `config.toml` and the local config example.
 
-Record how each is invoked, which platforms it supports, its inputs, side effects and tests, and whether the documented launch path uses the intended instance and config. Evaluate generating launchers from one definition per agent, once we confirm where the scripts really differ. The skip-permissions, bypass and yolo variants get a security look in stage 2.
+Record how each is invoked, which platforms it supports, its inputs, side effects and tests, and whether the documented launch path uses the intended instance and config. Evaluate generating launchers from one definition per agent, once we confirm where the scripts really differ. Review the skip-permissions, bypass and yolo variants in the Stage 5 security audit.
 
 ### Inefficiency audits (Stage 4)
 
