@@ -137,6 +137,7 @@ DISTRIBUTION = (
     "static/fonts/roboto-italic.woff2",
     "static/fonts/roboto-regular.woff2",
     "static/header-toolbar.js",
+    "static/help-guide.css",
     "static/horizontal-reorder.js",
     "static/index.html",
     "static/jobs.css",
