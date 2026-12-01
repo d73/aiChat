@@ -1,0 +1,218 @@
+/* Status and mention pills share one server-backed display order. */
+'use strict';
+
+window.createPresenceUi = function createPresenceUi({
+    readAgents, colorOverride, escapeHtml, showPillPopover, saveAppearanceSettings, playAttentionSound, updateRole,
+}) {
+    let agentPillOrder = [];
+    const workflowPillKeys = new Map();
+
+    function enableDragScroll(el, ignoreSelector) {
+        let isDown = false, startX, scrollLeft;
+        el.addEventListener('mousedown', e => {
+            if (e.button !== 0 || (ignoreSelector && e.target.closest(ignoreSelector))) return;
+            isDown = true; startX = e.pageX - el.offsetLeft; scrollLeft = el.scrollLeft;
+            el.style.cursor = 'grabbing';
+        });
+        el.addEventListener('mouseleave', () => { isDown = false; el.style.cursor = ''; });
+        el.addEventListener('mouseup', () => { isDown = false; el.style.cursor = ''; });
+        el.addEventListener('mousemove', e => {
+            if (!isDown) return;
+            e.preventDefault();
+            el.scrollLeft = scrollLeft - (e.pageX - el.offsetLeft - startX);
+        });
+    }
+
+    function setup() {
+        const mentionRow = document.getElementById('mention-toggles');
+        enableDragScroll(mentionRow, '[data-reorderable]');
+        const statusRow = document.getElementById('agent-status');
+        enableDragScroll(statusRow, '[data-reorderable]');
+        setupHorizontalReorder(statusRow, {
+            move: (item, anchor, after) => movePill(statusPillKey(item), statusPillKey(anchor), after),
+            status: document.getElementById('agent-pill-order-status'),
+            label: item => item.querySelector('.status-label').textContent,
+        });
+        setupHorizontalReorder(mentionRow, {
+            move: (item, anchor, after) => moveAgentPill(item.dataset.agent, anchor.dataset.agent, after),
+            status: document.getElementById('agent-pill-order-status'),
+            label: item => item.textContent,
+        });
+    }
+
+    function pillKey(name) {
+        return workflowPillKeys.get(name) || readAgents()[name]?.identity_id;
+    }
+
+    function canonicalPillOrder() {
+        const agentConfig = readAgents();
+        const aliases = new Map();
+        for (const [name, key] of workflowPillKeys) {
+            const identity = agentConfig[name]?.identity_id;
+            if (identity) aliases.set(identity, key);
+        }
+        return [...new Set(agentPillOrder.map(key => aliases.get(key) ?? key))];
+    }
+
+    function orderedAgentEntries() {
+        const positions = new Map(canonicalPillOrder().map((identity, index) => [identity, index]));
+        return Object.entries(readAgents()).sort(([a, left], [b, right]) => {
+            const leftPosition = positions.get(pillKey(a)) ?? agentPillOrder.length;
+            const rightPosition = positions.get(pillKey(b)) ?? agentPillOrder.length;
+            return leftPosition - rightPosition ||
+                (left.label || a).localeCompare(right.label || b, undefined, { sensitivity: 'base' });
+        });
+    }
+
+    function applyOrder(order) {
+        if (order.length === agentPillOrder.length && order.every((id, index) => id === agentPillOrder[index])) return;
+        agentPillOrder = order;
+        syncPillRows();
+    }
+
+    function statusPillKey(pill) {
+        return pill.dataset.workflowOrderKey || pillKey(pill.dataset.agent);
+    }
+
+    function syncPillRows() {
+        const entries = orderedAgentEntries();
+        const focused = document.activeElement;
+        const mentions = document.getElementById('mention-toggles');
+        const individualPills = [...mentions.querySelectorAll('.mention-toggle')];
+        const mentionPills = new Map(individualPills.map(pill => [pill.dataset.agent, pill]));
+        reorderPillRow(mentions, entries.map(([name]) => mentionPills.get(name)).filter(Boolean),
+            individualPills[0] || null);
+
+        const status = document.getElementById('agent-status');
+        const positions = new Map(canonicalPillOrder().map((key, index) => [key, index]));
+        const agents = new Map(entries.map(([name], index) => [name, index]));
+        const score = pill => positions.get(statusPillKey(pill)) ??
+            positions.size + (agents.get(pill.dataset.agent) ?? agents.size);
+        reorderPillRow(status, [...status.children].sort((a, b) => score(a) - score(b)), status.firstElementChild);
+        if (focused && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    }
+
+    function reorderPillRow(row, pills, next) {
+        const scroll = row.scrollLeft;
+        for (const pill of pills) {
+            if (pill !== next) row.insertBefore(pill, next);
+            next = pill.nextElementSibling;
+        }
+        row.scrollLeft = scroll;
+    }
+
+    function moveAgentPill(name, anchorName, after) {
+        return movePill(pillKey(name), pillKey(anchorName), after);
+    }
+
+    function movePill(identity, anchor, after) {
+        if (!identity || !anchor || identity === anchor) return false;
+        // Include saved identities that are currently absent, plus any new agents in label order.
+        const status = document.getElementById('agent-status');
+        const order = [...new Set([
+            ...canonicalPillOrder(), ...orderedAgentEntries().map(([name]) => pillKey(name)),
+            ...[...status.children].map(statusPillKey),
+        ].filter(Boolean))];
+        order.splice(order.indexOf(identity), 1);
+        order.splice(order.indexOf(anchor) + Number(after), 0, identity);
+        applyOrder(order);
+        saveAppearanceSettings({ agent_pill_order: order });
+        return true;
+    }
+
+    function createStatusPill(name, cfg = {}) {
+        const pill = document.createElement('div');
+        pill.className = 'status-pill';
+        pill.style.setProperty('--agent-color', colorOverride(name) || cfg.color || '#4ade80');
+        pill.innerHTML = `<span class="status-dot"></span><span class="status-label">${escapeHtml(cfg.label || name)}</span>`;
+        return pill;
+    }
+
+    function registerWorkflowStatusPill(pill, pluginId, identity) {
+        const key = `plugin:${pluginId}`;
+        workflowPillKeys.set(identity, key);
+        pill.dataset.workflowOrderKey = key;
+        pill.dataset.reorderable = '';
+        pill.tabIndex = 0;
+        syncPillRows();
+    }
+
+    function render() {
+        const container = document.getElementById('agent-status');
+        container.innerHTML = '';
+        for (const [name, cfg] of orderedAgentEntries()) {
+            const pill = createStatusPill(name, cfg);
+            if (cfg.state === 'pending') pill.classList.add('pending');
+            pill.id = `status-${name}`;
+            pill.dataset.agent = name;
+            pill.setAttribute('role', 'button');
+            pill.tabIndex = 0;
+            const reorderable = Boolean(pillKey(name));
+            if (reorderable) pill.dataset.reorderable = '';
+            pill.title = reorderable ? `@${name} · Drag to reorder` : `@${name}`;
+            const unknown = document.createElement('span');
+            unknown.className = 'status-unknown';
+            unknown.textContent = 'ⓘ';
+            unknown.title = 'Activity unknown · screen unavailable';
+            unknown.setAttribute('role', 'img');
+            unknown.setAttribute('aria-label', unknown.title);
+            unknown.hidden = true;
+            pill.appendChild(unknown);
+            // Left-click to toggle pill popover (rename + role + color)
+            pill.addEventListener('click', (e) => {
+                e.stopPropagation();
+                // Toggle: close if this pill's popover is already open
+                const existing = document.querySelector(`.pill-popover[data-agent="${name}"]`);
+                if (existing) { existing.remove(); return; }
+                const mode = cfg.state === 'pending' ? 'pending' : 'rename';
+                showPillPopover(pill, {
+                    name, label: cfg.label || name, color: cfg.color || '#888',
+                    base: cfg.base || '', mode,
+                });
+            });
+            pill.addEventListener('keydown', event => {
+                if (pill.dataset.workflowOrderKey || !['Enter', ' '].includes(event.key)) return;
+                event.preventDefault();
+                if (!event.repeat) pill.click();
+            });
+            container.appendChild(pill);
+        }
+    }
+
+    function updateStatus(data) {
+        for (const [name, info] of Object.entries(data)) {
+            if (name === 'paused') continue;
+            const pill = document.getElementById(`status-${name}`);
+            if (!pill) continue;
+
+            pill.classList.remove('available', 'working', 'offline');
+            const wasNeedsInput = pill.classList.contains('needs-input');
+            const needsInput = pill.dataset.workflowAttention === undefined
+                ? !!(info.needs_input && info.available) : pill.dataset.workflowAttention === 'true';
+            const unknown = info.available && info.activity_known === false;
+            const unknownIcon = pill.querySelector('.status-unknown');
+            if (unknownIcon) unknownIcon.hidden = !unknown;
+            pill.classList.toggle('needs-input', needsInput);
+            // Sound once when a pill starts needing you (not on every status refresh, not during history replay).
+            if (needsInput && !wasNeedsInput) playAttentionSound(name);
+            // Pending pills keep their pending animation (set when the pill is rendered)
+            if (!pill.classList.contains('pending')) {
+                if (info.busy && info.available && !unknown) {
+                    pill.classList.add('working');
+                } else if (info.available) {
+                    pill.classList.add('available');
+                } else {
+                    pill.classList.add('offline');
+                }
+            }
+
+            // Keep agent color in sync
+            if (info.color) pill.style.setProperty('--agent-color', colorOverride(name) || info.color);
+
+            // Track role (displayed on bubbles, not on pill)
+            if (info.role !== undefined) updateRole(name, info.role);
+        }
+    }
+
+    return { setup, render, updateStatus, applyOrder, orderedAgentEntries, createStatusPill, registerWorkflowStatusPill };
+};

@@ -292,68 +292,7 @@ function _buildSidebarRow(name, group) {
 
 function _showSidebarRenameDialog(oldName) {
     const list = document.getElementById('channel-sidebar-list');
-    if (!list) return;
-    list.querySelector('.channel-inline-create')?.remove();
-
-    const targetRow = list.querySelector(`.channel-sidebar-row[data-channel="${oldName}"]`);
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'channel-inline-create';
-
-    const prefix = document.createElement('span');
-    prefix.className = 'channel-input-prefix';
-    prefix.textContent = '#';
-    wrapper.appendChild(prefix);
-
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.maxLength = 20;
-    input.value = oldName;
-    wrapper.appendChild(input);
-
-    const cleanup = () => { wrapper.remove(); if (targetRow) targetRow.style.display = ''; };
-
-    const confirm = document.createElement('button');
-    confirm.className = 'confirm-btn';
-    confirm.innerHTML = '&#10003;';
-    confirm.title = 'Rename';
-    confirm.onclick = () => {
-        const newName = input.value.trim().toLowerCase();
-        if (!newName || !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(newName)) return;
-        if (newName !== oldName) {
-            window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
-            if (window.activeChannel === oldName) {
-                window._setActiveChannel(newName);
-                localStorage.setItem('agentchattr-channel', newName);
-                Store.set('activeChannel', newName);
-            }
-        }
-        cleanup();
-    };
-    wrapper.appendChild(confirm);
-
-    const cancel = document.createElement('button');
-    cancel.className = 'cancel-btn';
-    cancel.innerHTML = '&#10005;';
-    cancel.title = 'Cancel';
-    cancel.onclick = cleanup;
-    wrapper.appendChild(cancel);
-
-    input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); confirm.click(); }
-        if (e.key === 'Escape') cleanup();
-    });
-    input.addEventListener('input', () => {
-        input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
-    });
-
-    if (targetRow) {
-        targetRow.style.display = 'none';
-        targetRow.insertAdjacentElement('afterend', wrapper);
-    } else {
-        list.appendChild(wrapper);
-    }
-    input.select();
+    if (list) showInlineChannelRename(list, '.channel-sidebar-row', oldName);
 }
 
 function _sidebarConfirmDelete(name, row, label) {
@@ -525,11 +464,12 @@ function _submitInlineCreate(input, wrapper) {
 // ---------------------------------------------------------------------------
 
 function showChannelRenameDialog(oldName) {
-    const tabs = document.getElementById('channel-tabs');
-    tabs.querySelector('.channel-inline-create')?.remove();
+    showInlineChannelRename(document.getElementById('channel-tabs'), '.channel-tab', oldName);
+}
 
-    // Find the tab being renamed so we can insert the input in its place
-    const targetTab = tabs.querySelector(`.channel-tab[data-channel="${oldName}"]`);
+function showInlineChannelRename(container, entrySelector, oldName) {
+    container.querySelector('.channel-inline-create')?.remove();
+    const target = container.querySelector(`${entrySelector}[data-channel="${oldName}"]`);
 
     const wrapper = document.createElement('div');
     wrapper.className = 'channel-inline-create';
@@ -547,7 +487,7 @@ function showChannelRenameDialog(oldName) {
 
     const cleanup = () => {
         wrapper.remove();
-        if (targetTab) targetTab.style.display = '';
+        if (target) target.style.display = '';
     };
 
     const confirm = document.createElement('button');
@@ -584,12 +524,11 @@ function showChannelRenameDialog(oldName) {
         input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
     });
 
-    // Insert inline next to the tab, hide the original tab
-    if (targetTab) {
-        targetTab.style.display = 'none';
-        targetTab.insertAdjacentElement('afterend', wrapper);
+    if (target) {
+        target.style.display = 'none';
+        target.insertAdjacentElement('afterend', wrapper);
     } else {
-        tabs.appendChild(wrapper);
+        container.appendChild(wrapper);
     }
     input.select();
 }
@@ -793,6 +732,13 @@ function _channelsInit() {
 
     requestAnimationFrame(_syncClearChatWidth);
     window.addEventListener('resize', _syncClearChatWidth);
+
+    // Dismiss channel edit controls when clicking outside channel bar
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('#channel-bar')) {
+            document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
+        }
+    });
 
     // Channels go idle with the clock, not with an event, so re-check each minute
     // and redraw only when a channel actually changed group.
