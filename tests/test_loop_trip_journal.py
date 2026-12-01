@@ -128,14 +128,44 @@ class TripJournalTests(unittest.TestCase):
         self.assertEqual(restarted.get_trip(trip.trip_id), trip)
         self.assertEqual(len(json.loads(self.path.read_bytes())["trips"]), 1)
 
-    def test_unreadable_or_unknown_format_is_not_overwritten(self):
+    def test_corrupt_file_is_quarantined_without_blocking_restart(self):
         self.path.parent.mkdir()
-        for raw in (b'{"version":', b'{"version":2,"trips":[]}'):
+        backup = self.path.with_name("trips.json.corrupt")
+        bad_files = (
+            (b'{"version":', 100),
+            (b'{"version":2,"trips":[]}', 100),
+            (b"x" * 101, 100),
+        )
+        for raw, size_limit in bad_files:
             with self.subTest(raw=raw):
                 self.path.write_bytes(raw)
-                with self.assertRaises(ValueError):
-                    self.open_journal()
-                self.assertEqual(self.path.read_bytes(), raw)
+                with patch("loop_trip_journal._FILE_LIMIT", size_limit):
+                    with self.assertLogs("loop_trip_journal", level="WARNING"):
+                        restarted = self.open_journal()
+                self.assertIsNone(restarted.get_trip(self.trip().trip_id))
+                self.assertFalse(self.path.exists())
+                self.assertEqual(backup.read_bytes(), raw)
+                self.assertEqual(list(self.path.parent.iterdir()), [backup])
+
+        trip = self.trip()
+        self.assertEqual(restarted.record_trip(trip), trip)
+        self.assertEqual(self.open_journal().get_trip(trip.trip_id), trip)
+
+    def test_quarantine_failure_allows_reads_but_blocks_overwrite_until_retry(self):
+        self.path.parent.mkdir()
+        corrupt = b'{"version":'
+        self.path.write_bytes(corrupt)
+        trip = self.trip()
+        with patch("loop_trip_journal.Path.replace", side_effect=OSError("injected failure")):
+            with self.assertLogs("loop_trip_journal", level="WARNING"):
+                restarted = self.open_journal()
+            self.assertIsNone(restarted.get_trip(trip.trip_id))
+            with self.assertRaises(OSError):
+                restarted.record_trip(trip)
+            self.assertEqual(self.path.read_bytes(), corrupt)
+
+        self.assertEqual(restarted.record_trip(trip), trip)
+        self.assertEqual(self.path.with_name("trips.json.corrupt").read_bytes(), corrupt)
 
     def test_failed_atomic_replace_keeps_previous_disk_and_memory_state(self):
         trip = self.trip()
@@ -157,15 +187,37 @@ class TripJournalTests(unittest.TestCase):
         self.assertEqual(self.journal.record_trip(other), other)
         self.assertEqual(self.open_journal().get_trip(trip.trip_id).debug_job_id, 17)
 
-    def test_rotation_write_failure_is_visible_and_retryable(self):
-        trip = self.trip()
-        self.journal.record_trip(trip)
+    def test_reads_ignore_expired_records_and_rotation_retries_failed_writes(self):
+        expired = self.trip()
+        live = self.trip(2, timestamp=self.now + 1)
+        self.journal.record_trip(expired)
+        self.journal.record_trip(live)
         before = self.path.read_bytes()
         self.now += RETENTION_SECONDS
-        with patch("loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")):
-            with self.assertRaises(OSError):
-                self.journal.get_trip(trip.trip_id)
+        with patch("loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")) as write:
+            self.assertIsNone(self.journal.get_trip(expired.trip_id))
+            self.assertEqual(self.journal.get_trip(live.trip_id), live)
+            write.assert_not_called()
+            with self.assertLogs("loop_trip_journal", level="ERROR") as logs:
+                self.journal.rotate()
+            self.assertIn("Could not rotate", logs.output[0])
             self.assertEqual(self.path.read_bytes(), before)
+            self.assertIsNone(self.journal.get_trip(expired.trip_id))
+            self.assertEqual(self.journal.get_trip(live.trip_id), live)
+            write.assert_called_once()
 
-        self.assertIsNone(self.journal.get_trip(trip.trip_id))
-        self.assertEqual(json.loads(self.path.read_bytes())["trips"], [])
+        self.journal.rotate()
+        self.assertEqual([row["trip_id"] for row in json.loads(self.path.read_bytes())["trips"]],
+                         [live.trip_id])
+
+    def test_startup_keeps_in_memory_count_bound_if_cleanup_write_fails(self):
+        old = self.trip(0, timestamp=self.now - 1)
+        recent = [self.trip(index) for index in range(1, RECORD_LIMIT + 1)]
+        self.seed([asdict(old), *(asdict(record) for record in recent)])
+        with patch("loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")):
+            with self.assertLogs("loop_trip_journal", level="ERROR"):
+                restarted = self.open_journal()
+            self.assertIsNone(restarted.get_trip(old.trip_id))
+            self.assertEqual(restarted.get_trip(recent[0].trip_id), recent[0])
+        restarted.rotate()
+        self.assertEqual(len(json.loads(self.path.read_bytes())["trips"]), RECORD_LIMIT)

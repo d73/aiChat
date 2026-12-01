@@ -102,8 +102,17 @@ class TripJournal:
         self._path = Path(path)
         self._clock = clock
         self._lock = Lock()
-        self._records, clean = self._load()
-        self._commit(self._retained(self._records), force=not clean)
+        self._needs_quarantine = False
+        try:
+            self._records, clean = self._load()
+        except (OSError, ValueError) as exc:
+            log.warning("Starting with an empty loop-guard trip journal (%s)", exc)
+            self._records, clean = {}, True
+            self._needs_quarantine = True
+        retained = self._retained(self._records)
+        self._needs_rewrite = not clean or retained != self._records
+        self._records = retained
+        self.rotate()
 
     def _load(self):
         try:
@@ -148,17 +157,30 @@ class TripJournal:
             recent = sorted(recent, key=lambda record: record.timestamp)[-RECORD_LIMIT:]
         return {record.trip_id: record for record in recent}
 
-    def _commit(self, records, *, force=False):
-        if force or records != self._records:
+    def _commit(self, records):
+        if self._needs_quarantine:
+            if self._path.is_dir():
+                raise IsADirectoryError("Trip journal path is a directory")
+            backup = self._path.with_name(f"{self._path.name}.corrupt")
+            try:
+                self._path.replace(backup)
+            except FileNotFoundError:
+                pass
+            self._needs_quarantine = False
+        if self._needs_rewrite or records != self._records:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             payload = {"version": 1, "trips": [asdict(record) for record in records.values()]}
             atomic_write_text(self._path, json.dumps(payload, separators=(",", ":")) + "\n")
             self._records = records
+            self._needs_rewrite = False
 
     def rotate(self):
-        """Remove expired records, even if there is no new trip or Debug request."""
+        """Remove expired records or retry on the next rotation if storage fails."""
         with self._lock:
-            self._commit(self._retained(self._records))
+            try:
+                self._commit(self._retained(self._records))
+            except OSError:
+                log.exception("Could not rotate loop-guard trip journal")
 
     def record_trip(self, record: TripRecord) -> TripRecord | None:
         """Keep the first durable record for a trip ID and return the retained record."""
@@ -178,9 +200,10 @@ class TripJournal:
     def get_trip(self, trip_id: str) -> TripRecord | None:
         _trip_id(trip_id)
         with self._lock:
-            records = self._retained(self._records)
-            self._commit(records)
-            return records.get(trip_id)
+            record = self._records.get(trip_id)
+            if record is None or record.timestamp <= self._clock() - RETENTION_SECONDS:
+                return None
+            return record
 
     def link_debug_job(self, trip_id: str, job_id: int) -> TripRecord | None:
         """Persist a Debug Job number once, allowing retries of the same link."""
