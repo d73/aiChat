@@ -1,0 +1,162 @@
+"""Exercise composer behavior through the real page and routed network calls."""
+import argparse
+import json
+import re
+from functools import partial
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+
+from chat_timeline import message, send
+from side_panels import QuietHandler
+
+
+class FixtureServer(ThreadingHTTPServer):
+    request_queue_size = 64
+
+
+def verify(page, url, marked):
+    errors, sockets, frames, uploads = [], [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("https://cdn.jsdelivr.net/npm/marked/**", lambda route: route.fulfill(
+        body=marked, content_type="application/javascript",
+    ))
+    page.route("**/api/**", lambda route: route.fulfill(json=[]))
+    page.route("**/api/upload", lambda route: uploads.append(route))
+    page.route("**/sounds/**", lambda route: route.fulfill(status=204))
+    page.add_init_script("window.__SESSION_TOKEN__ = 'fixture-token'")
+
+    def connect(socket):
+        sockets.append(socket)
+        socket.on_message(lambda frame: frames.append(json.loads(frame)))
+        send(socket, "agents", data={
+            "c2": {"base": "codex", "label": "Worker Two", "color": "#aabbcc", "identity_id": "agent-two"},
+            "c10": {"base": "codex", "label": "Worker Ten", "color": "#ddeeaa", "identity_id": "agent-ten"},
+        })
+        send(socket, "history", messages=[
+            message(10, "agent message", sender="c2", sender_kind="agent", sender_identity="agent-two"),
+            message(11, "bound reply", metadata={"job_reopen": True}),
+        ])
+        send(socket, "history_complete", has_more={})
+
+    page.route_web_socket(re.compile(r"/ws\?"), connect)
+    page.goto(url)
+    input_box = page.locator("#input")
+    expect(page.locator("#message-10 .msg-text")).to_have_text("agent message")
+    assert page.evaluate("typeof window.Sessions.init === 'function'")
+    assert page.evaluate("typeof window.getMentionCandidates === 'function'")
+
+    input_box.fill("@Worker T")
+    mention_menu = page.locator("#mention-menu")
+    expect(mention_menu.locator(".mention-name")).to_have_text(["Worker Ten", "Worker Two"])
+    input_box.press("ArrowDown")
+    input_box.press("Tab")
+    expect(input_box).to_have_value("@c2 ")
+    expect(input_box).to_be_focused()
+    expect(mention_menu).to_be_hidden()
+    assert not [frame for frame in frames if frame["type"] == "message"]
+    input_box.fill("/summary")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("/summary @")
+    expect(mention_menu).to_be_visible()
+    input_box.press("Escape")
+    expect(mention_menu).to_be_hidden()
+    print("PASS: cold load with Sessions, mention autocomplete, keyboard focus, and slash hint")
+
+    page.locator("#message-10").get_by_role("button", name="Reply", exact=True).press("Enter")
+    expect(page.locator("#reply-preview")).to_contain_text("agent message")
+    expect(input_box).to_be_focused()
+    expect(page.locator('.mention-toggle[data-agent="c2"]')).to_have_class(re.compile(r"\bactive\b"))
+    input_box.fill("line one")
+    input_box.press("Shift+Enter")
+    input_box.type("line two")
+    expect(input_box).to_have_value("line one\nline two")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("")
+    expect(page.locator("#reply-preview")).to_be_hidden()
+    expect(input_box).to_be_focused()
+
+    def sent():
+        return [frame for frame in frames if frame["type"] == "message"]
+
+    assert sent() == [{
+        "type": "message", "text": "@c2 line one\nline two", "sender": "user",
+        "channel": "general", "attachments": [], "reply_to": 10,
+    }], sent()
+    page.locator("#message-11").get_by_role("button", name="Reply", exact=True).press("Enter")
+    input_box.fill("bound answer")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("")
+    assert sent()[-1]["text"] == "bound answer" and sent()[-1]["reply_to"] == 11, sent()
+
+    sockets[0].close(code=1012, reason="fixture reconnect")
+    page.wait_for_function("window.ws.readyState !== WebSocket.OPEN")
+    input_box.fill("unsent draft")
+    input_box.press("Enter")
+    expect(page.locator("#attachment-status")).to_have_text("Reconnecting. Your message has not been sent.")
+    expect(input_box).to_have_value("unsent draft")
+    page.wait_for_function("window.ws.readyState === WebSocket.OPEN")
+    expect(input_box).to_have_value("unsent draft")
+    assert len(sent()) == 2
+    print("PASS: resolved reply identity, bound replies, multiline input, and disconnected draft preservation")
+
+    input_box.evaluate("""input => {
+        const files = new DataTransfer();
+        files.items.add(new File(['fixture'], 'notes.txt', { type: 'text/plain' }));
+        input.dispatchEvent(new ClipboardEvent('paste', {
+            bubbles: true, cancelable: true, clipboardData: files,
+        }));
+    }""")
+    send_button = page.locator("#send")
+    expect(send_button).to_be_disabled()
+    expect(page.locator("#attachment-status")).to_contain_text("notes.txt")
+    assert len(uploads) == 1, len(uploads)
+    request = uploads[0].request
+    assert request.method == "POST"
+    assert request.headers["x-session-token"] == "fixture-token"
+    assert b'name="display_name"' in request.post_data_buffer and b"notes.txt" in request.post_data_buffer
+    attachment = {"url": "/uploads/fixture.txt", "name": "notes.txt", "kind": "file", "size": 7}
+    uploads[0].fulfill(json=attachment)
+    expect(page.get_by_role("button", name="Remove notes.txt")).to_be_visible()
+    expect(send_button).to_be_enabled()
+    send_button.click()
+    expect(page.locator("#attachments .attachment-preview")).to_have_count(0)
+    expect(input_box).to_have_value("")
+    assert sent()[-1] == {
+        "type": "message", "text": "@c2 unsent draft", "sender": "user",
+        "channel": "general", "attachments": [attachment],
+    }, sent()
+    stored = page.evaluate("JSON.parse(localStorage.getItem('agentchattr-channel-mentions'))")
+    assert stored["general"]["agents"] == ["c2"], stored
+    assert not errors, errors
+    print("PASS: pasted file upload, authenticated multipart request, attachment payload, and sticky mentions")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scratch", required=True, type=Path)
+    parser.add_argument("--browser", type=Path)
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    args = parser.parse_args()
+    marked = (args.root / "tests/fixtures/marked-12.0.2.min.js").read_bytes()
+    server = FixtureServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(args.root)))
+    Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with TemporaryDirectory(prefix="job121-browser-", dir=args.scratch) as profile, sync_playwright() as playwright:
+            context = playwright.chromium.launch_persistent_context(
+                profile, headless=True, executable_path=args.browser, viewport={"width": 1100, "height": 700},
+            )
+            try:
+                verify(context.pages[0], f"http://127.0.0.1:{server.server_port}/static/index.html", marked)
+            finally:
+                context.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

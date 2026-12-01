@@ -1,0 +1,110 @@
+export function createUploads({ state, uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, updateSendButton }) {
+    let pendingAttachments = [];
+    let channelUploads = 0;
+
+    // --- File and image paste/drop ---
+
+    function setupPaste() {
+        document.addEventListener('paste', async (e) => {
+            const items = e.clipboardData?.items;
+            if (!items) return;
+
+            // Route to job upload if job input is focused
+            const jobInput = document.getElementById('jobs-conv-input-text');
+            const isJobFocused = jobInput && document.activeElement === jobInput;
+
+            const files = Array.from(items).filter(item => item.kind === 'file')
+                .map(item => item.getAsFile()).filter(Boolean);
+            if (files.length) {
+                e.preventDefault();
+                await uploadFiles(files, isJobFocused);
+            }
+        });
+    }
+
+    function setupDragDrop() {
+        const dropzone = document.getElementById('dropzone');
+        let dragCount = 0;
+
+        document.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCount++;
+            if (e.dataTransfer?.types?.includes('Files')) {
+                dropzone.classList.remove('hidden');
+            }
+        });
+
+        document.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCount--;
+            if (dragCount <= 0) {
+                dragCount = 0;
+                dropzone.classList.add('hidden');
+            }
+        });
+
+        document.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+
+        document.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            dragCount = 0;
+            dropzone.classList.add('hidden');
+
+            const files = e.dataTransfer?.files;
+            if (!files) return;
+
+            const target = document.elementFromPoint(e.clientX, e.clientY) || e.target;
+            const inJob = target.closest('#jobs-panel') &&
+                !document.getElementById('jobs-conversation-view').classList.contains('hidden');
+            await uploadFiles(Array.from(files), Boolean(inJob));
+        });
+    }
+
+    async function uploadImage(file, channel = state.activeChannel) {
+        const status = document.getElementById('attachment-status');
+        if (channel !== state.activeChannel) return `${file.name}: channel changed. Please attach the file again.`;
+        channelUploads++;
+        updateSendButton();
+        status.textContent = `Uploading ${file.name}…`;
+        try {
+            const data = await uploadAttachment(file);
+            if (channel !== state.activeChannel) throw new Error('Channel changed. Please attach the file again.');
+            pendingAttachments.push(data);
+            renderAttachments();
+            status.textContent = '';
+        } catch (error) {
+            status.textContent = `${file.name}: ${error.message}`;
+            return status.textContent;
+        } finally {
+            channelUploads--;
+            updateSendButton();
+        }
+    }
+
+    function renderAttachments() {
+        const container = document.getElementById('attachments');
+        container.innerHTML = '';
+
+        pendingAttachments.forEach((att, i) => {
+            container.appendChild(createAttachmentPreview(att, () => removeAttachment(i)));
+        });
+        repositionScrollAnchor();
+        updateSendButton();
+    }
+
+    function removeAttachment(index) {
+        pendingAttachments.splice(index, 1);
+        renderAttachments();
+    }
+
+    function clearAttachments() {
+        pendingAttachments = [];
+        document.getElementById('attachments').innerHTML = '';
+        repositionScrollAnchor();
+    }
+
+    return { get pendingAttachments() { return pendingAttachments; },
+        get channelUploads() { return channelUploads; }, setupPaste, setupDragDrop, uploadImage, clearAttachments };
+}

@@ -4,8 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8');
-const code = source.slice(source.indexOf('// --- Mention toggles ---'), source.indexOf('// --- Voice typing ---'));
+const code = fs.readFileSync(path.join(__dirname, '../../static/composer/mentions.js'), 'utf8').replace('export ', '');
 
 class Element {
     constructor() { this.children = []; this.dataset = {}; this.className = ''; this.style = { setProperty() {} }; this.attrs = {}; }
@@ -30,22 +29,24 @@ class Element {
 
 test('double-click selects only the target, persists per channel, and preserves single-click toggling', () => {
     const container = new Element();
+    const storage = new Map();
+    const state = { activeChannel: 'one', agentConfigReady: true, colorOverrides: {},
+        agentConfig: { agy: { color: 'purple' }, claude: { color: 'orange' }, codex: { color: 'green' } } };
     const context = vm.createContext({
-        window: {}, activeChannel: 'one', activeMentions: new Set(), _channelMentions: {}, _agentConfigReady: true,
-        agentConfig: { agy: {color: 'purple'}, claude: {color: 'orange'}, codex: {color: 'green'} }, colorOverrides: {},
+        localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
         document: {
             getElementById: id => id === 'mention-toggles' ? container : container.children.find(c => c.id === id),
             createElement: () => new Element(), querySelectorAll: selector => container.querySelectorAll(selector),
         },
-        persistMentions(channel) { if (channel) context._channelMentions[channel] = [...context.activeMentions]; },
-        updateSchedulePopoverState() {},
-        orderedAgentEntries() { return Object.entries(context.agentConfig); },
     });
     vm.runInContext(code, context);
-    context.buildMentionToggles();
+    const mentions = context.createMentions({
+        state, updateSchedulePopoverState() {}, orderedAgentEntries: () => Object.entries(state.agentConfig),
+    });
+    mentions.buildMentionToggles();
     const button = name => container.children.find(c => c.dataset.agent === name);
     const all = container.children.find(c => c.id === 'mention-all-toggle');
-    context.updateMentionRoles({
+    mentions.updateMentionRoles({
         agy: { mention_role: ['leaders', 'Leaders'] },
         claude: { mention_role: ['leaders', 'Leaders'] },
         codex: { mention_role: ['workers', 'Workers'] },
@@ -60,26 +61,28 @@ test('double-click selects only the target, persists per channel, and preserves 
     assert.equal(leaders.attrs['aria-pressed'], 'true');
     assert.equal(workers.attrs['aria-pressed'], 'false');
     leaders.onclick();
-    assert.equal(context.activeMentions.size, 0);
+    assert.equal(mentions.activeMentions.size, 0);
     all.onclick();
     const target = button('codex');
     // Browsers dispatch two clicks before dblclick.
     target.onclick(); target.onclick(); target.ondblclick();
-    assert.deepEqual([...context.activeMentions], ['codex']);
-    assert.deepEqual([...context._channelMentions.one], ['codex']);
+    assert.deepEqual([...mentions.activeMentions], ['codex']);
+    assert.deepEqual(JSON.parse(storage.get('agentchattr-channel-mentions')).one.agents, ['codex']);
     assert.equal(all.attrs['aria-pressed'], 'false');
     assert.equal(leaders.attrs['aria-pressed'], 'false');
     assert.equal(workers.attrs['aria-pressed'], 'true');
     assert.equal(button('agy').classList.contains('active'), false);
     assert.equal(target.classList.contains('active'), true);
-    context.window._onChannelSwitchMentions('one', 'two');
-    assert.equal(context.activeMentions.size, 0);
-    context.window._onChannelSwitchMentions('two', 'one');
-    assert.deepEqual([...context.activeMentions], ['codex']);
+    state.activeChannel = 'two';
+    mentions.switchChannel('one', 'two');
+    assert.equal(mentions.activeMentions.size, 0);
+    state.activeChannel = 'one';
+    mentions.switchChannel('two', 'one');
+    assert.deepEqual([...mentions.activeMentions], ['codex']);
     button('claude').onclick();
-    assert.deepEqual([...context.activeMentions].sort(), ['claude', 'codex']);
+    assert.deepEqual([...mentions.activeMentions].sort(), ['claude', 'codex']);
     target.onclick();
-    assert.deepEqual([...context.activeMentions], ['claude']);
-    context.updateMentionRoles({});
+    assert.deepEqual([...mentions.activeMentions], ['claude']);
+    mentions.updateMentionRoles({});
     assert.equal(container.querySelectorAll('.mention-role-toggle').length, 0);
 });

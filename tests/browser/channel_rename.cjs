@@ -16,11 +16,12 @@ const rename = {
 
 function passiveTab(historyLoading) {
     const activity = [];
+    const mentionRenames = [];
     const message = { dataset: { channel: 'work' } };
     const tab = vm.createContext({
         historyLoading, pendingLiveEvents: [], earlierHistory: { work: true },
         activeChannel: 'work', channelList: ['general', 'work'], channelUnread: { work: 2 },
-        _channelMentions: {}, lastMessageDates: {}, pendingChannelSwitch: null,
+        composer: { mentions: { renameChannel: (...names) => mentionRenames.push(names) } }, lastMessageDates: {}, pendingChannelSwitch: null,
         document: { getElementById: () => ({ children: [message] }) },
         window: {
             _setActiveChannel(name) { tab.activeChannel = name; activity.push(name); },
@@ -36,17 +37,18 @@ function passiveTab(historyLoading) {
         between('function handleServerEvent(', 'function connectWebSocket('),
         between('function applySettings(', '// All right-hand slide-out panels'),
     ].join('\n'), tab);
-    return { tab, activity, message };
+    return { tab, activity, message, mentionRenames };
 }
 
 test('passive tab follows the rename without briefly visiting General', () => {
-    const { tab, activity, message } = passiveTab(false);
+    const { tab, activity, message, mentionRenames } = passiveTab(false);
     tab.handleServerEvent(rename);
     assert.deepEqual(activity, ['renamed']);
     assert.deepEqual(tab.channelList, rename.data.channels);
     assert.deepEqual(tab.channelPrefs.archived, ['renamed']);
     assert.equal(message.dataset.channel, 'renamed');
     assert.equal(tab.earlierHistory.renamed, true);
+    assert.deepEqual(mentionRenames, [['work', 'renamed']]);
 });
 
 test('later settings cannot overtake a rename buffered during history replay', () => {

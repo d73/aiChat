@@ -5,14 +5,14 @@
 const SESSION_TOKEN = window.__SESSION_TOKEN__ || "";
 
 let ws = null;
+let composer;
+let _lastMentionedAgent = ''; // track most recent mention for auto-assignment
 const pendingAppearanceSettings = new Map();
 let agentPillOrder = [];
 const workflowPillKeys = new Map();
 let systemTheme;
 let themeMode = document.documentElement.dataset.themeMode || 'dark';
 let themePalette = document.documentElement.dataset.palette || 'indigo';
-let pendingAttachments = [];
-let channelUploads = 0;
 let autoScroll = true;
 let reconnectTimer = null;
 let username = 'user';
@@ -23,48 +23,11 @@ let todos = {};  // { msg_id: "todo" | "done" }
 let todoSummaries = {};  // { msg_id: { id, status, sender, text, time, timestamp, channel } }
 let rules = [];  // array of rule objects from server
 let _agentConfigReady = false;  // true once the server's agent list has arrived (it may legitimately be empty)
-let activeMentions = new Set();  // agent names with pre-@ toggled on (for the active channel)
-let _channelMentions = {};  // channel -> array of toggled agent names (per-channel memory of activeMentions)
-let replyingTo = null;  // { id, sender, text } or null
 let lastMessageDate = null;  // track date for dividers (general channel)
 let lastMessageDates = {};  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
 let activeChannel = localStorage.getItem('agentchattr-channel') || 'general';
 
-// Sticky @-mention selection, remembered per channel in this browser only. Entries expire
-// after a day so a forgotten tag can't keep waking an agent.
-const MENTIONS_KEY = 'agentchattr-channel-mentions';
-const MENTIONS_TTL_MS = 24 * 60 * 60 * 1000;
-const _mentionTs = {};  // channel -> last time its selection changed (ms)
-function loadChannelMentions() {
-    try {
-        const raw = JSON.parse(localStorage.getItem(MENTIONS_KEY) || '{}') || {};
-        const now = Date.now();
-        for (const [ch, v] of Object.entries(raw)) {
-            if (!v || !Array.isArray(v.agents) || typeof v.ts !== 'number' || now - v.ts > MENTIONS_TTL_MS) continue;
-            const agents = v.agents.filter(a => typeof a === 'string').slice(0, 50);
-            if (!agents.length) continue;
-            _channelMentions[ch] = agents;
-            _mentionTs[ch] = v.ts;
-        }
-    } catch (e) {}
-    activeMentions = new Set(_channelMentions[activeChannel] || []);
-}
-// Pass the channel whose selection just changed so its expiry restarts; omit when only migrating names.
-function persistMentions(changedChannel) {
-    if (changedChannel) {
-        _channelMentions[changedChannel] = changedChannel === activeChannel ? [...activeMentions] : (_channelMentions[changedChannel] || []);
-        _mentionTs[changedChannel] = Date.now();
-    }
-    try {
-        const out = {};
-        for (const [ch, arr] of Object.entries(_channelMentions)) {
-            if (Array.isArray(arr) && arr.length) out[ch] = { agents: arr, ts: _mentionTs[ch] || Date.now() };
-        }
-        localStorage.setItem(MENTIONS_KEY, JSON.stringify(out));
-    } catch (e) {}
-}
-loadChannelMentions();
 let channelList = ['general'];
 let _savedInactiveHours = null;   // last idle threshold (hours) received from the server
 let channelUnread = {};  // { channelName: count }
@@ -502,9 +465,9 @@ function init() {
     detectPlatform();
     fetchRoles();
     connectWebSocket();
-    setupInput();
-    setupDragDrop();
-    setupPaste();
+    composer.setupInput();
+    composer.uploads.setupDragDrop();
+    composer.uploads.setupPaste();
     setupScroll();
     setupSidePanelGrips();
     setupSettingsKeys();
@@ -1025,15 +988,7 @@ function handleServerEvent(event) {
             channelUnread[event.new_name] = channelUnread[event.old_name];
             delete channelUnread[event.old_name];
         }
-        if (_channelMentions[event.old_name] !== undefined) {
-            _channelMentions[event.new_name] = _channelMentions[event.old_name];
-            delete _channelMentions[event.old_name];
-            if (_mentionTs[event.old_name] !== undefined) {
-                _mentionTs[event.new_name] = _mentionTs[event.old_name];
-                delete _mentionTs[event.old_name];
-            }
-            persistMentions();
-        }
+        composer.mentions.renameChannel(event.old_name, event.new_name);
         if (pendingChannelSwitch === event.old_name) {
             pendingChannelSwitch = event.new_name;
         }
@@ -1284,19 +1239,10 @@ function applyAgentConfig(data) {
         const current = identity ? agentNamesByIdentity.get(identity) : name;
         return current && agentConfig[current] && agentConfig[current].state !== 'pending' ? current : null;
     };
-    activeMentions = new Set([...activeMentions].map(currentName).filter(Boolean));
-    let savedMentionsChanged = false;
-    for (const [channel, mentions] of Object.entries(_channelMentions)) {
-        const current = mentions.map(currentName).filter(Boolean);
-        if (current.length !== mentions.length || current.some((name, index) => name !== mentions[index])) {
-            _channelMentions[channel] = current;
-            savedMentionsChanged = true;
-        }
-    }
-    if (savedMentionsChanged) persistMentions();
+    composer.mentions.reconcileNames(currentName);
     refreshRuleRoster(agentConfig);
     buildStatusPills();
-    buildMentionToggles();
+    composer.mentions.buildMentionToggles();
     buildSoundSettings();
     // Re-color any messages already rendered (e.g. from a reconnect)
     recolorMessages();
@@ -1346,7 +1292,7 @@ function recolorMessages() {
         }
     }
     updateAllHats();
-    if (replyingTo) renderReplyPreview();
+    if (composer.replies.replyingTo) composer.replies.renderReplyPreview();
 }
 
 // --- Hats ---
@@ -1920,7 +1866,7 @@ function showPillPopover(pillEl, opts) {
         // Recolor all messages
         recolorMessages();
         // Rebuild mention toggles with new colors
-        buildMentionToggles();
+        composer.mentions.buildMentionToggles();
         // Update active swatch + color input highlight
         const swatchColors = [];
         popover.querySelectorAll('.color-swatch').forEach(s => {
@@ -1960,7 +1906,7 @@ function showPillPopover(pillEl, opts) {
             if (pillToUpdate) pillToUpdate.style.setProperty('--agent-color', defaultColor);
             popover.style.setProperty('--agent-color', defaultColor);
             recolorMessages();
-            buildMentionToggles();
+            composer.mentions.buildMentionToggles();
             popover.querySelectorAll('.color-swatch').forEach(s => s.classList.remove('active'));
             if (colorInput) colorInput.value = defaultColor;
         });
@@ -2169,7 +2115,7 @@ const _ROLE_EMOJI = {
 
 function updateStatus(data) {
     if (window.ChannelAttention) window.ChannelAttention.noteStatus(data);
-    updateMentionRoles(data);
+    composer.mentions.updateMentionRoles(data);
     for (const [name, info] of Object.entries(data)) {
         if (name === 'paused') continue;
         const pill = document.getElementById(`status-${name}`);
@@ -2760,7 +2706,7 @@ function setupKeyboardShortcuts() {
             if (deleteJobModal && !deleteJobModal.classList.contains('hidden')) { closeDeleteJobModal(); return; }
             if (modalOpen) { closeImageModal(); return; }
             if (Jobs.handleEscape()) { e.preventDefault(); return; }
-            if (replyingTo) { cancelReply(); }
+            if (composer.replies.replyingTo) { composer.replies.cancelReply(); }
         }
         if (modalOpen && e.key === 'ArrowLeft') { e.preventDefault(); modalPrev(e); }
         if (modalOpen && e.key === 'ArrowRight') { e.preventDefault(); modalNext(e); }
@@ -2768,473 +2714,7 @@ function setupKeyboardShortcuts() {
     });
 }
 
-// --- Slash command menu ---
-
-function showSlashHint(text) {
-    const input = document.getElementById('input');
-    if (!input) return;
-    const original = input.placeholder;
-    input.placeholder = text;
-    input.classList.add('slash-hint-active');
-    setTimeout(() => {
-        input.placeholder = original;
-        input.classList.remove('slash-hint-active');
-    }, 3000);
-}
-
-const SLASH_COMMANDS = [
-    { cmd: '/artchallenge', desc: 'SVG art challenge — all agents create artwork (optional theme)', broadcast: true },
-    { cmd: '/hatmaking', desc: 'All agents design a hat to wear on their avatar', broadcast: true },
-    { cmd: '/roastreview', desc: 'Get all agents to review and roast each other\'s work', broadcast: true },
-    { cmd: '/poetry haiku', desc: 'Agents write a haiku about the codebase', broadcast: true },
-    { cmd: '/poetry limerick', desc: 'Agents write a limerick about the codebase', broadcast: true },
-    { cmd: '/poetry sonnet', desc: 'Agents write a sonnet about the codebase', broadcast: true },
-    { cmd: '/ping', desc: 'Check an agent or all agents — tag a target (e.g. /ping @claude)', broadcast: false, needsMention: true },
-    { cmd: '/summary', desc: 'Summarize recent messages — tag an agent (e.g. /summary @claude)', broadcast: false, needsMention: true },
-    { cmd: '/summarise', desc: 'Summarize recent messages — tag an agent (e.g. /summarise @claude)', broadcast: false, needsMention: true, hidden: true },
-    { cmd: '/continue', desc: 'Resume after loop guard pauses', broadcast: false },
-    { cmd: '/clear', desc: 'Clear messages in current channel', broadcast: false },
-];
-
-let slashMenuIndex = 0;
-let slashMenuVisible = false;
-let mentionMenuIndex = 0;
-let mentionMenuVisible = false;
-let mentionMenuStart = -1;  // cursor position of the '@'
-
-function updateSlashMenu(text) {
-    const menu = document.getElementById('slash-menu');
-    if (!text.startsWith('/') || text.includes(' ') && !text.startsWith('/poetry')) {
-        menu.classList.add('hidden');
-        slashMenuVisible = false;
-        return;
-    }
-
-    const query = text.toLowerCase();
-    const matches = SLASH_COMMANDS.filter(c => !c.hidden && c.cmd.startsWith(query));
-
-    if (matches.length === 0 || (matches.length === 1 && matches[0].cmd === query)) {
-        menu.classList.add('hidden');
-        slashMenuVisible = false;
-        return;
-    }
-
-    menu.innerHTML = '';
-    slashMenuIndex = Math.min(slashMenuIndex, matches.length - 1);
-
-    matches.forEach((item, i) => {
-        const row = document.createElement('div');
-        row.className = 'slash-item' + (i === slashMenuIndex ? ' active' : '');
-        row.innerHTML = `<span class="slash-cmd">${escapeHtml(item.cmd)}</span><span class="slash-desc">${escapeHtml(item.desc)}</span>`;
-        row.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            selectSlashCommand(item.cmd);
-        });
-        row.addEventListener('mouseenter', () => {
-            slashMenuIndex = i;
-            menu.querySelectorAll('.slash-item').forEach((el, j) => el.classList.toggle('active', j === i));
-        });
-        menu.appendChild(row);
-    });
-
-    menu.classList.remove('hidden');
-    slashMenuVisible = true;
-}
-
-function selectSlashCommand(cmd) {
-    const input = document.getElementById('input');
-    input.value = cmd;
-    restartVoiceAfterEdit();
-    input.focus();
-    document.getElementById('slash-menu').classList.add('hidden');
-    slashMenuVisible = false;
-}
-
-// --- Mention autocomplete ---
-
-function getMentionCandidates() {
-    // Build the list from registered agents and the broadcast option.
-    const candidates = [];
-    for (const [name, cfg] of Object.entries(agentConfig)) {
-        if (cfg.state === 'pending') continue;
-        candidates.push({ name, label: cfg.label || name, color: cfg.color });
-    }
-    candidates.push({ name: 'all', label: 'all', color: 'var(--accent)' });
-    return candidates.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) || a.name.localeCompare(b.name));
-}
-
-function updateMentionMenu() {
-    const menu = document.getElementById('mention-menu');
-    const input = document.getElementById('input');
-    const text = input.value;
-    const cursor = input.selectionStart;
-
-    // Don't show if slash menu is active
-    if (slashMenuVisible) {
-        menu.classList.add('hidden');
-        mentionMenuVisible = false;
-        return;
-    }
-
-    // Find the '@' before cursor that starts this mention
-    let atPos = -1;
-    for (let i = cursor - 1; i >= 0; i--) {
-        if (text[i] === '@') { atPos = i; break; }
-        // Allow spaces when matching a multi-word display label.
-        if (!/[\w\-\s]/.test(text[i])) break;
-        // Optimization: don't look back more than 30 chars
-        if (cursor - i > 30) break;
-    }
-
-    if (atPos < 0 || (atPos > 0 && /\w/.test(text[atPos - 1]))) {
-        // No @ found, or @ is mid-word (e.g. email)
-        menu.classList.add('hidden');
-        mentionMenuVisible = false;
-        return;
-    }
-
-    const query = text.slice(atPos + 1, cursor).toLowerCase();
-    mentionMenuStart = atPos;
-
-    const candidates = getMentionCandidates();
-    const matches = candidates.filter(c =>
-        c.name.toLowerCase().includes(query) || c.label.toLowerCase().includes(query)
-    );
-
-    if (matches.length === 0) {
-        menu.classList.add('hidden');
-        mentionMenuVisible = false;
-        return;
-    }
-
-    menu.innerHTML = '';
-    mentionMenuIndex = Math.min(mentionMenuIndex, matches.length - 1);
-
-    matches.forEach((item, i) => {
-        const row = document.createElement('div');
-        row.className = 'mention-item' + (i === mentionMenuIndex ? ' active' : '');
-        row.dataset.name = item.name;
-        row.innerHTML = `<span class="mention-dot" style="background: ${item.color}"></span><span class="mention-name">${escapeHtml(item.label)}</span>`;
-        row.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            selectMention(item.name);
-        });
-        row.addEventListener('mouseenter', () => {
-            mentionMenuIndex = i;
-            menu.querySelectorAll('.mention-item').forEach((el, j) => el.classList.toggle('active', j === i));
-        });
-        menu.appendChild(row);
-    });
-
-    menu.classList.remove('hidden');
-    mentionMenuVisible = true;
-}
-
-let _lastMentionedAgent = ''; // track most recent mention for auto-assignment
-
-function selectMention(name) {
-    const input = document.getElementById('input');
-    _lastMentionedAgent = name; // remember for auto-assigning jobs
-    const text = input.value;
-    const cursor = input.selectionStart;
-    // Replace from @ to cursor with @name + space
-    const before = text.slice(0, mentionMenuStart);
-    const after = text.slice(cursor);
-    const mention = `@${name} `;
-    input.value = before + mention + after;
-    restartVoiceAfterEdit();
-    const newPos = mentionMenuStart + mention.length;
-    input.setSelectionRange(newPos, newPos);
-    input.focus();
-    document.getElementById('mention-menu').classList.add('hidden');
-    mentionMenuVisible = false;
-}
-
-// --- Input ---
-
-function setupInput() {
-    const input = document.getElementById('input');
-
-    input.addEventListener('keydown', (e) => {
-        if (mentionMenuVisible) {
-            const menu = document.getElementById('mention-menu');
-            const items = menu.querySelectorAll('.mention-item');
-            if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                mentionMenuIndex = (mentionMenuIndex - 1 + items.length) % items.length;
-                items.forEach((el, i) => el.classList.toggle('active', i === mentionMenuIndex));
-                items[mentionMenuIndex]?.scrollIntoView({ block: 'nearest' });
-                return;
-            }
-            if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                mentionMenuIndex = (mentionMenuIndex + 1) % items.length;
-                items.forEach((el, i) => el.classList.toggle('active', i === mentionMenuIndex));
-                items[mentionMenuIndex]?.scrollIntoView({ block: 'nearest' });
-                return;
-            }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-                e.preventDefault();
-                const active = items[mentionMenuIndex];
-                if (active) {
-                    selectMention(active.dataset.name);
-                }
-                return;
-            }
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                menu.classList.add('hidden');
-                mentionMenuVisible = false;
-                return;
-            }
-        }
-        if (slashMenuVisible) {
-            const menu = document.getElementById('slash-menu');
-            const items = menu.querySelectorAll('.slash-item');
-            if (e.key === 'ArrowUp') {
-                e.preventDefault();
-                slashMenuIndex = (slashMenuIndex - 1 + items.length) % items.length;
-                items.forEach((el, i) => el.classList.toggle('active', i === slashMenuIndex));
-                return;
-            }
-            if (e.key === 'ArrowDown') {
-                e.preventDefault();
-                slashMenuIndex = (slashMenuIndex + 1) % items.length;
-                items.forEach((el, i) => el.classList.toggle('active', i === slashMenuIndex));
-                return;
-            }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
-                e.preventDefault();
-                const active = items[slashMenuIndex];
-                if (active) selectSlashCommand(active.querySelector('.slash-cmd').textContent);
-                if (e.key === 'Enter') sendMessage();
-                return;
-            }
-            if (e.key === 'Escape') {
-                menu.classList.add('hidden');
-                slashMenuVisible = false;
-                return;
-            }
-        }
-        if (e.key === 'Enter' && !e.shiftKey) {
-            e.preventDefault();
-            sendMessage();
-        }
-    });
-
-    // Auto-resize + slash menu + mention menu + send button state
-    function onInputChange() {
-        restartVoiceAfterEdit();
-        input.style.height = 'auto';
-        input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-        updateSlashMenu(input.value);
-        updateMentionMenu();
-        updateSendButton();
-        // Targets come from the composer, so the schedule popover's state goes
-        // stale as soon as this changes. It no-ops while the popover is closed.
-        updateSchedulePopoverState();
-    }
-    input.addEventListener('input', onInputChange);
-    // Voice typing doesn't always fire 'input' — catch with additional events
-    input.addEventListener('compositionend', onInputChange);
-    input.addEventListener('change', onInputChange);
-    // Fallback poll for speech-to-text that bypasses all events
-    let _lastInputVal = '';
-    setInterval(() => {
-        if (input.value !== _lastInputVal) {
-            _lastInputVal = input.value;
-            updateSendButton();
-        }
-    }, 300);
-    updateSendButton();
-}
-
-function updateSendButton() {
-    const input = document.getElementById('input');
-    const group = document.querySelector('.send-group');
-    if (!input || !group) return;
-    const hasContent = input.value.trim().length > 0 || pendingAttachments.length > 0;
-    group.classList.toggle('inactive', !hasContent || channelUploads > 0);
-    document.getElementById('send').disabled = channelUploads > 0;
-}
-
-function sendMessage() {
-    const input = document.getElementById('input');
-    let text = input.value.trim();
-
-    if (channelUploads > 0 || (!text && pendingAttachments.length === 0)) return;
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-        document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
-        return;
-    }
-
-    // Prepend active mention toggles if the message doesn't already mention them
-    // Skip for non-broadcast slash commands (e.g. /clear, /continue)
-    let skipMentions = false;
-    if (text.startsWith('/')) {
-        const cmdWord = text.split(/\s/)[0].toLowerCase();
-        const matchedCmd = SLASH_COMMANDS.find(c => c.cmd.startsWith(cmdWord) || cmdWord.startsWith(c.cmd.split(/\s/)[0]));
-        if (matchedCmd && !matchedCmd.broadcast) {
-            skipMentions = true;
-        }
-        // Commands that need an @mention — show hint and keep command in input
-        if (matchedCmd && matchedCmd.needsMention && !/@\w[\w-]*/.test(text)) {
-            const canonical = matchedCmd.cmd.split(/\s/)[0];  // e.g. '/summary'
-            input.value = canonical + ' @';
-            input.focus();
-            input.setSelectionRange(input.value.length, input.value.length);
-            showSlashHint(`Tag an agent: ${canonical} @claude`);
-            // Trigger mention autocomplete for the '@'
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-            return;
-        }
-    }
-    if (replyingTo?.bound && replyingTo.channel !== activeChannel) {
-        document.getElementById('attachment-status').textContent = `Return to #${replyingTo.channel} to send this Job reply.`;
-        return;
-    }
-    if (activeMentions.size > 0 && text && !skipMentions && !replyingTo?.bound) {
-        // A longer ID or a mention shown as code does not reach this agent.
-        const visible = text.replace(/(`+)([\s\S]*?)\1/g, '');
-        const mentioned = new Set(visible.toLowerCase().match(/@[\p{L}\p{N}_-]+/gu) || []);
-        const missing = [...activeMentions].filter(name => !mentioned.has(`@${name}`));
-        if (missing.length > 0) {
-            text = missing.map(n => `@${n}`).join(' ') + ' ' + text;
-        }
-    }
-
-    const payload = {
-        type: 'message',
-        text: text,
-        sender: username,
-        channel: activeChannel,
-        attachments: pendingAttachments,
-    };
-    if (replyingTo) {
-        payload.reply_to = replyingTo.id;
-    }
-
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify(payload));
-        autoScroll = true;
-        scrollToBottom();
-    }
-
-    input.value = '';
-    restartVoiceAfterEdit();
-    input.style.height = 'auto';
-    clearAttachments();
-    cancelReply();
-    updateSendButton();
-    input.focus();
-}
-
-// --- File and image paste/drop ---
-
-function setupPaste() {
-    document.addEventListener('paste', async (e) => {
-        const items = e.clipboardData?.items;
-        if (!items) return;
-
-        // Route to job upload if job input is focused
-        const jobInput = document.getElementById('jobs-conv-input-text');
-        const isJobFocused = jobInput && document.activeElement === jobInput;
-
-        const files = Array.from(items).filter(item => item.kind === 'file')
-            .map(item => item.getAsFile()).filter(Boolean);
-        if (files.length) {
-            e.preventDefault();
-            await uploadFiles(files, isJobFocused);
-        }
-    });
-}
-
-function setupDragDrop() {
-    const dropzone = document.getElementById('dropzone');
-    let dragCount = 0;
-
-    document.addEventListener('dragenter', (e) => {
-        e.preventDefault();
-        dragCount++;
-        if (e.dataTransfer?.types?.includes('Files')) {
-            dropzone.classList.remove('hidden');
-        }
-    });
-
-    document.addEventListener('dragleave', (e) => {
-        e.preventDefault();
-        dragCount--;
-        if (dragCount <= 0) {
-            dragCount = 0;
-            dropzone.classList.add('hidden');
-        }
-    });
-
-    document.addEventListener('dragover', (e) => {
-        e.preventDefault();
-    });
-
-    document.addEventListener('drop', async (e) => {
-        e.preventDefault();
-        dragCount = 0;
-        dropzone.classList.add('hidden');
-
-        const files = e.dataTransfer?.files;
-        if (!files) return;
-
-        const target = document.elementFromPoint(e.clientX, e.clientY) || e.target;
-        const inJob = target.closest('#jobs-panel') &&
-            !document.getElementById('jobs-conversation-view').classList.contains('hidden');
-        await uploadFiles(Array.from(files), Boolean(inJob));
-    });
-}
-
-async function uploadImage(file, channel = activeChannel) {
-    const status = document.getElementById('attachment-status');
-    if (channel !== activeChannel) return `${file.name}: channel changed. Please attach the file again.`;
-    channelUploads++;
-    updateSendButton();
-    status.textContent = `Uploading ${file.name}…`;
-    try {
-        const data = await uploadAttachment(file);
-        if (channel !== activeChannel) throw new Error('Channel changed. Please attach the file again.');
-        pendingAttachments.push(data);
-        renderAttachments();
-        status.textContent = '';
-    } catch (error) {
-        status.textContent = `${file.name}: ${error.message}`;
-        return status.textContent;
-    } finally {
-        channelUploads--;
-        updateSendButton();
-    }
-}
-
-function renderAttachments() {
-    const container = document.getElementById('attachments');
-    container.innerHTML = '';
-
-    pendingAttachments.forEach((att, i) => {
-        container.appendChild(createAttachmentPreview(att, () => removeAttachment(i)));
-    });
-    repositionScrollAnchor();
-    updateSendButton();
-}
-
-function removeAttachment(index) {
-    pendingAttachments.splice(index, 1);
-    renderAttachments();
-}
-
-function clearAttachments() {
-    pendingAttachments = [];
-    document.getElementById('attachments').innerHTML = '';
-    repositionScrollAnchor();
-}
-
-// --- Scroll tracking ---
-
-// --- Reply ---
+// --- Clipboard ---
 
 function copySelectedText(text) {
     if (typeof document.execCommand !== 'function') return false;
@@ -3303,58 +2783,6 @@ async function copyMessage(msgId, event) {
         button.classList.add('copied');
         setTimeout(() => button.classList.remove('copied'), 1500);
     }
-}
-
-function startReply(msgId, event) {
-    if (event) event.stopPropagation();
-    const el = document.querySelector(`.message[data-id="${msgId}"]`);
-    if (!el) return;
-    const sender = renderedSender(el);
-    const text = el.dataset.rawText || el.querySelector('.msg-text')?.textContent || '';
-    replyingTo = { id: msgId, sender, text, channel: el.dataset.channel, bound: el.dataset.boundReply === 'true' };
-    renderReplyPreview();
-
-    // Auto-activate mention chip for the replied-to sender, deactivate others
-    const resolved = senderAppearance(sender).agent;
-    if (!replyingTo.bound && resolved && agentConfig[resolved].state !== 'pending') {
-        for (const btn of document.querySelectorAll('.mention-toggle')) {
-            const agent = btn.dataset.agent;
-            if (agent === resolved) {
-                activeMentions.add(agent);
-                btn.classList.add('active');
-            } else {
-                activeMentions.delete(agent);
-                btn.classList.remove('active');
-            }
-        }
-        persistMentions(activeChannel);
-        syncMentionAllToggle();
-    }
-
-    document.getElementById('input').focus();
-}
-
-function renderReplyPreview() {
-    let container = document.getElementById('reply-preview');
-    if (!replyingTo) {
-        if (container) container.remove();
-        return;
-    }
-    if (!container) {
-        container = document.createElement('div');
-        container.id = 'reply-preview';
-        const inputRow = document.getElementById('input-row');
-        inputRow.parentNode.insertBefore(container, inputRow);
-    }
-    const truncated = replyingTo.text.length > 100 ? replyingTo.text.slice(0, 100) + '...' : replyingTo.text;
-    const { color, name } = senderAppearance(replyingTo.sender);
-    container.innerHTML = `<span class="reply-preview-label">replying to</span> <span style="color: ${color}; font-weight: 600">${escapeHtml(name)}</span>: ${escapeHtml(truncated)} <button class="dismiss-btn reply-cancel" onclick="cancelReply()">&times;</button>`;
-}
-
-function cancelReply() {
-    replyingTo = null;
-    const el = document.getElementById('reply-preview');
-    if (el) el.remove();
 }
 
 // --- Todos ---
@@ -3683,312 +3111,6 @@ function renderTodosPanel() {
         });
         list.appendChild(item);
     }
-}
-
-// --- Mention toggles ---
-
-let mentionRoles = {};
-const roleMentionGroups = new Map();
-
-// Called by switchChannel (channels.js) so the sticky @-tag toggles are
-// remembered per channel. Prevents carrying a tag (e.g. @codex from #bugfixing)
-// into a channel where you meant to tag someone else.
-window._onChannelSwitchMentions = function(oldChannel, newChannel) {
-    if (oldChannel) _channelMentions[oldChannel] = [...activeMentions];
-    // Also drop agents that are no longer registered (remembered selections can outlive them).
-    const known = _agentConfigReady ? (n => n in agentConfig) : (() => true);
-    activeMentions = new Set((_channelMentions[newChannel] || []).filter(known));
-    // Reflect the swapped state on the toggle buttons
-    for (const btn of document.querySelectorAll('.mention-toggle')) {
-        btn.classList.toggle('active', activeMentions.has(btn.dataset.agent));
-    }
-    syncMentionAllToggle();
-    if (typeof updateSchedulePopoverState === 'function') updateSchedulePopoverState();
-};
-
-// Agents that currently have a tag button (pending instances are excluded).
-function availableMentionAgents() {
-    return Object.entries(agentConfig)
-        .filter(([, cfg]) => cfg.state !== 'pending')
-        .map(([name]) => name);
-}
-
-function syncMentionAllToggle() {
-    const btn = document.getElementById('mention-all-toggle');
-    if (btn) syncMentionGroup(btn, availableMentionAgents());
-    for (const button of document.querySelectorAll('.mention-role-toggle')) {
-        syncMentionGroup(button, roleMentionGroups.get(button.dataset.role).members);
-    }
-}
-
-function syncMentionGroup(btn, members) {
-    const allOn = members.length > 0 && members.every(name => activeMentions.has(name));
-    btn.classList.toggle('active', allOn);
-    btn.setAttribute('aria-pressed', allOn ? 'true' : 'false');
-}
-
-function makeMentionGroup(container, label, title, getMembers) {
-    // Group pills are shortcuts for individual toggles and never add a persistent @role token.
-    const button = document.createElement('button');
-    button.className = 'mention-all-toggle';
-    button.type = 'button';
-    button.textContent = label;
-    button.title = title;
-    button.onclick = () => {
-        const members = getMembers();
-        const allOn = members.every(name => activeMentions.has(name));
-        for (const name of members) {
-            if (allOn) activeMentions.delete(name);
-            else activeMentions.add(name);
-        }
-        for (const btn of container.querySelectorAll('.mention-toggle')) {
-            btn.classList.toggle('active', activeMentions.has(btn.dataset.agent));
-        }
-        persistMentions(activeChannel);
-        syncMentionAllToggle();
-        updateSchedulePopoverState();
-    };
-    return button;
-}
-
-function updateMentionRoles(status) {
-    const next = Object.fromEntries(Object.entries(status)
-        .filter(([, info]) => info?.mention_role?.[0])
-        .map(([name, info]) => [name, info.mention_role]));
-    if (JSON.stringify(next) === JSON.stringify(mentionRoles)) return;
-    mentionRoles = next;
-    buildRoleMentionToggles(document.getElementById('mention-toggles'));
-}
-
-function buildRoleMentionToggles(container) {
-    for (const button of container.querySelectorAll('.mention-role-toggle')) button.remove();
-    roleMentionGroups.clear();
-    for (const [name, cfg] of orderedAgentEntries()) {
-        const [alias, label] = mentionRoles[name] || [];
-        if (!alias || cfg.state === 'pending') continue;
-        if (!roleMentionGroups.has(alias)) roleMentionGroups.set(alias, { label, members: [] });
-        roleMentionGroups.get(alias).members.push(name);
-    }
-
-    const firstIndividual = container.querySelectorAll('.mention-toggle')[0] || null;
-    const aliases = [...roleMentionGroups.keys()];
-    const custom = aliases.filter(alias => alias !== 'leaders' && alias !== 'workers').sort();
-    for (const alias of ['leaders', 'workers', ...custom]) {
-        const group = roleMentionGroups.get(alias);
-        if (!group) continue;
-        const members = group.members.map(name => '@' + name).join(', ');
-        const button = makeMentionGroup(container, group.label, `${group.label}: ${members}`, () => group.members);
-        button.classList.add('mention-role-toggle');
-        button.dataset.role = alias;
-        syncMentionGroup(button, group.members);
-        container.insertBefore(button, firstIndividual);
-    }
-}
-
-function buildMentionToggles() {
-    const container = document.getElementById('mention-toggles');
-    container.innerHTML = '';
-
-    // Prune stale mentions for agents no longer in config. Skip until the agent list has
-    // arrived, otherwise an empty config would wipe every remembered selection.
-    if (_agentConfigReady) {
-        for (const name of activeMentions) {
-            if (!(name in agentConfig)) activeMentions.delete(name);
-        }
-    }
-    if (_agentConfigReady) {
-        let pruned = false;
-        for (const ch of Object.keys(_channelMentions)) {
-            const kept = (_channelMentions[ch] || []).filter(name => name in agentConfig);
-            if (kept.length !== (_channelMentions[ch] || []).length) {
-                _channelMentions[ch] = kept;
-                pruned = true;
-            }
-        }
-        if (pruned) persistMentions();
-    }
-
-    if (availableMentionAgents().length > 0) {
-        const allBtn = makeMentionGroup(container, '@all', 'Select or deselect all agents', availableMentionAgents);
-        allBtn.id = 'mention-all-toggle';
-        container.appendChild(allBtn);
-    }
-
-    for (const [name, cfg] of orderedAgentEntries()) {
-        if (cfg.state === 'pending') continue;  // skip pending instances
-        const btn = document.createElement('button');
-        btn.className = 'mention-toggle';
-        btn.type = 'button';
-        btn.dataset.agent = name;
-        btn.textContent = `@${cfg.label || name}`;
-        btn.title = `@${name} — double-click to select only this agent`;
-        if (cfg.identity_id) {
-            btn.dataset.reorderable = '';
-            btn.title += ' · Drag to reorder or press Alt+Shift+Left/Right';
-            btn.setAttribute('aria-keyshortcuts', 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
-        }
-        btn.style.setProperty('--agent-color', colorOverrides[name] || cfg.color);
-        // Restore active state for mentions that survived the rebuild
-        if (activeMentions.has(name)) {
-            btn.classList.add('active');
-        }
-        btn.onclick = () => {
-            if (activeMentions.has(name)) {
-                activeMentions.delete(name);
-                btn.classList.remove('active');
-            } else {
-                activeMentions.add(name);
-                btn.classList.add('active');
-            }
-            persistMentions(activeChannel);
-            syncMentionAllToggle();
-            updateSchedulePopoverState();
-        };
-        btn.ondblclick = () => {
-            activeMentions.clear();
-            activeMentions.add(name);
-            for (const toggle of container.querySelectorAll('.mention-toggle')) {
-                toggle.classList.toggle('active', toggle.dataset.agent === name);
-            }
-            persistMentions(activeChannel);
-            syncMentionAllToggle();
-            updateSchedulePopoverState();
-        };
-        container.appendChild(btn);
-    }
-    buildRoleMentionToggles(container);
-    syncMentionAllToggle();
-}
-
-// --- Voice typing ---
-
-let recognition = null;
-let isListening = false;
-let voiceText = '';
-let voiceRestartPending = false;
-let voiceRestartTimer = null;
-
-function focusComposerInput() {
-    const input = document.getElementById('input');
-    if (!input) return null;
-    try {
-        input.focus({ preventScroll: true });
-    } catch (_) {
-        input.focus();
-    }
-    return input;
-}
-
-function toggleVoice() {
-    if (isListening) {
-        stopVoice();
-        return;
-    }
-    if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-        alert('Speech recognition not supported — use Chrome or Edge.');
-        return;
-    }
-    if (!focusComposerInput()) return;
-
-    // Reserve the recording immediately, including while start/permission is pending.
-    isListening = true;
-    const micButton = document.getElementById('mic');
-    micButton.classList.add('recording');
-    micButton.setAttribute('aria-pressed', 'true');
-    startVoiceRecognition();
-}
-
-function scheduleVoiceRestart() {
-    clearTimeout(voiceRestartTimer);
-    // Avoid restarting the microphone for every keystroke while the user edits.
-    voiceRestartTimer = setTimeout(startVoiceRecognition, 250);
-}
-
-function restartVoiceAfterEdit() {
-    const input = document.getElementById('input');
-    if (!isListening || !input || input.value === voiceText) return;
-    voiceText = input.value;
-    if (!recognition) {
-        scheduleVoiceRestart();
-    } else if (!voiceRestartPending) {
-        voiceRestartPending = true;
-        try { recognition.abort(); } catch (_) { stopVoice(); }
-    }
-}
-
-function startVoiceRecognition() {
-    clearTimeout(voiceRestartTimer);
-    voiceRestartTimer = null;
-    if (!isListening || recognition) return;
-    const input = document.getElementById('input');
-    const baseText = input.value;
-    voiceText = baseText;
-    voiceRestartPending = false;
-
-    try {
-        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-        const current = new SpeechRecognition();
-        recognition = current;
-        current.lang = 'en-GB';
-        current.continuous = true;
-        current.interimResults = true;
-
-        current.onresult = (e) => {
-            if (!isListening || recognition !== current || voiceRestartPending) return;
-            // Also protect programmatic edits that did not dispatch an input event.
-            if (input.value !== voiceText) {
-                restartVoiceAfterEdit();
-                return;
-            }
-            const transcript = Array.from(e.results, result => result[0].transcript).join('');
-            const separator = baseText && transcript && !/\s$/.test(baseText) && !/^\s/.test(transcript) ? ' ' : '';
-            voiceText = baseText + separator + transcript;
-            input.value = voiceText;
-            input.dispatchEvent(new Event('input', { bubbles: true }));
-        };
-
-        current.onerror = (e) => {
-            if (!isListening || recognition !== current) return;
-            if (e.error === 'no-speech' || e.error === 'aborted') return;
-            stopVoice();
-            if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-                alert('Microphone access was blocked. Allow microphone access in Chrome and try again.');
-            } else {
-                console.error('Speech error:', e.error);
-            }
-        };
-
-        current.onend = () => {
-            if (!isListening || recognition !== current) return;
-            recognition = null;
-            if (voiceRestartPending) scheduleVoiceRestart();
-            else startVoiceRecognition();
-        };
-
-        current.start();
-    } catch (e) {
-        console.error('Speech start failed:', e);
-        stopVoice();
-    }
-}
-
-function stopVoice() {
-    isListening = false;
-    clearTimeout(voiceRestartTimer);
-    voiceRestartTimer = null;
-    voiceRestartPending = false;
-    const current = recognition;
-    recognition = null;
-    const micButton = document.getElementById('mic');
-    if (micButton) {
-        micButton.classList.remove('recording');
-        micButton.setAttribute('aria-pressed', 'false');
-    }
-    // Invalidate this run before abort: its late events must not touch a new run.
-    if (current) {
-        try { current.abort(); } catch (_) {}
-    }
-    focusComposerInput();
 }
 
 // --- Image modal ---
@@ -4467,7 +3589,7 @@ function updateSchedulePopoverState() {
     const text = input ? input.value.trim() : '';
     const mentionMatches = text.match(/@(\w[\w-]*)/g) || [];
     const targets = new Set(mentionMatches.map(m => m.slice(1)));
-    for (const name of activeMentions) targets.add(name);
+    for (const name of composer.mentions.activeMentions) targets.add(name);
 
     let problem = '';
     if (targets.size === 0) {
@@ -4500,7 +3622,7 @@ async function submitSchedulePopover() {
     // Gather targets
     const mentionMatches = text.match(/@(\w[\w-]*)/g) || [];
     const targets = new Set(mentionMatches.map(m => m.slice(1)));
-    for (const name of activeMentions) targets.add(name);
+    for (const name of composer.mentions.activeMentions) targets.add(name);
     let prompt = text.replace(/@\w[\w-]*/g, '').trim();
 
     const errEl = document.getElementById('sched-pop-error');
@@ -4590,9 +3712,9 @@ async function submitSchedulePopover() {
             // user's choices intact, rather than make them start over.
             closeSchedulePopover();
             input.value = '';
-            restartVoiceAfterEdit();
+            composer.voice.restartVoiceAfterEdit();
             input.style.height = 'auto';
-            updateSendButton();
+            composer.updateSendButton();
             handleScheduleEvent('create', await resp.json());
             showScheduleConfirmation();
         } else {
@@ -5242,4 +4364,30 @@ function initHelpTour() {}
 
 // --- Start ---
 
-document.addEventListener('DOMContentLoaded', function() { init(); initHelpTour(); });
+function initComposer() {
+    composer = window.createChatComposer({
+        state: {
+            get ws() { return ws; },
+            get username() { return username; },
+            get activeChannel() { return activeChannel; },
+            get agentConfig() { return agentConfig; },
+            get agentConfigReady() { return _agentConfigReady; },
+            get colorOverrides() { return colorOverrides; },
+            set autoScroll(value) { autoScroll = value; },
+        },
+        escapeHtml, orderedAgentEntries, updateSchedulePopoverState, renderedSender, senderAppearance,
+        uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, scrollToBottom,
+        rememberMention: (name) => { _lastMentionedAgent = name; },
+    });
+    Object.assign(window, {
+        _onChannelSwitchMentions: composer.mentions.switchChannel,
+        getMentionCandidates: composer.menus.getMentionCandidates,
+        startReply: composer.replies.startReply,
+        cancelReply: composer.replies.cancelReply,
+        uploadImage: composer.uploads.uploadImage,
+        sendMessage: composer.sendMessage,
+        toggleVoice: composer.voice.toggleVoice,
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() { initComposer(); init(); initHelpTour(); });
