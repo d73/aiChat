@@ -15,81 +15,98 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 
 ## Stage 3 progress
 
-The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111), and initial trust-model write-up (#112) are complete. Derek authorized continued work in #2235. Local dChatroom main includes the following Stage 3 work through `b84df83`.
+Stage 3 is in progress. This checklist uses local dChatroom main’s first-parent history through `5898ddf` and the corresponding Job closures. A checked item has merged evidence for its planned scope. An unchecked item names the merged portion and remaining work where applicable. Named queue slots describe follow-ups for the leads to schedule.
 
-| Area | Merged scope |
+The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111), and initial trust-model write-up (#112) are complete. Derek authorized continued work in #2235.
+
+### Current wave
+
+| Job | Scope |
 |---|---|
-| Jobs | List, detail and thread-post service pilot (#113) |
-| Frontend | Timeline (#114), Jobs board (#115), Sessions panel (#116), composer and mentions/replies (#121), Job detail and thread (#122), and Rules role controls (#123) |
-| Wrappers and release | Shared wrapper behavior (#117) and release packaging with extracted-archive verification (#120) |
-| Runtime | Startup, readiness and shutdown wiring (#118) |
-| Sessions and extensions | Session phase-transition policy (#119) |
+| #159 | Job assignment create, accept and decline storage coordination |
+| #160 | MCP presence, activity and needs-input helpers |
+| #161 | Channel create, rename, delete and archive coordination |
+| #162 | Archive rotation preparation and verification |
+| #163 | Windows team launcher planning and command preparation |
+| #164 | Message store writes and persistence helpers |
+| #165 | Reconcile this checklist and the roadmap |
 
-The next wave covers MCP Job thread posts through the Jobs service (#124), platform wrapper delegation (#125), schedules (#126), channel summaries (#127) and toolbar and alert controls (#129). Job #128 closed after Derek chose to preserve current registration behavior. Keep retention and write acknowledgments at parity.
+### Decisions outside the implementation queue
+
+- Derek declined JSONC for now and declined the operator revoke UI in #2308.
+- Derek chose to keep current registration and reconnect behavior in Job #128, message 13. Job #131 recorded the decision at `312bc0f`. Fresh same-name identity inheritance and new credential handling are outside the refactor.
+- Keep retention and write acknowledgments at parity. The [loop-guard proposal](ROADMAP.md#loop-guard-proposal-stage-4) belongs to Stage 4.
 
 ## Foundation (4)
 
-1. Record HTTP and WebSocket behavior in parity fixtures.
-2. Record MCP tool and wrapper wake-spool behavior in parity fixtures.
-3. Isolate ports and data and establish per-area routers and dependency-direction checks.
-4. Establish shared frontend state, WebSocket client, safe renderer, component lifecycle, and CSS token contracts.
+- [x] **1. HTTP and WebSocket parity fixtures.** #101 (`d3bfcf8`).
+- [x] **2. MCP and wrapper wake-spool parity fixtures.** #102 (`d3bfcf8`).
+- [x] **3. Isolated ports and data, per-area routers and dependency-direction checks.** #103 (`5c2c5be`).
+- [x] **4. Shared frontend state, WebSocket client, safe renderer, component lifecycle and CSS tokens.** #104 (`bdb4cc3`).
 
 ## Jobs (6)
 
-1. Prove the full stack with Jobs list, detail, and posting a thread message.
-2. Extract Job storage and verify on-disk compatibility.
-3. Extract lifecycle transitions and reopen behavior.
-4. Extract Job assignments.
-5. Extract the Job watchdog.
-6. Move the remaining Job HTTP and MCP adapters.
+- [x] **1. Jobs list, detail and thread-post pilot.** #113 (`c71b695`) and #124 (verified at `21bd6c4`) share the thread-post service across transports.
+- [ ] **2. Job storage and on-disk compatibility.** Read projections merged in #155 (`f84fc40`). **Queue slot: Job persistence** after #159. Verify reload, failed writes and compatibility with stored Jobs.
+- [x] **3. Lifecycle transitions and reopen.** #140 (`3b32c4f`).
+- [ ] **4. Job assignments.** #159 owns assignment creation, acceptance and decline.
+- [x] **5. Job watchdog.** #153 extracted the watchdog state helpers (`c9edf1c`).
+- [ ] **6. Remaining Job HTTP and MCP adapters.** #113 and #124 cover the pilot. **Queue slot: remaining Job write adapters** after #159 and #160, coordinated with the shared MCP adapter slot. Verify remaining mutation contracts across HTTP and MCP.
 
 ## Messaging (6)
 
-1. Extract the message store.
-2. Extract channel management and message routing.
-3. Extract mention handling and recovery.
-4. Extract summaries.
-5. Extract uploads and attachments.
-6. Extract archiving and rotation.
+- [ ] **1. Message store.** History reads merged in #149 (`9645254`). #164 owns writes and persistence helpers.
+- [ ] **2. Channel management and routing.** Routing merged in #135 (`94f3f23`). #161 owns channel management.
+- [x] **3. Mention handling and recovery.** Target selection in #135 (`94f3f23`) and recovery state in #150 (`b37f020`).
+- [x] **4. Summaries.** #127 (verified at `21bd6c4`).
+- [x] **5. Uploads and attachments.** #151 extracted bounded attachment preparation and verified ordinary upload paths (`a1a9ae7`).
+- [ ] **6. Archiving and rotation.** Export assembly merged in #156 (`5898ddf`). #162 owns rotation preparation and verification.
 
 ## Identity and MCP (4)
 
 Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-decisions-and-parity-scope) for these slices. Preserve fresh registration identity, credential-based reconnect, live-name conflicts and the current `--name` and `--role` semantics.
 
-1. Extract the registry.
-2. Extract presence.
-3. Extract authorization.
-4. Extract the shared MCP adapter boundaries.
+- [ ] **1. Registry.** Read lookups merged in #132 (`577281d`). **Queue slot: registry write-boundary review** after #160. Check registration, reconnect, role and persistence parity.
+- [ ] **2. Presence.** #160 owns the MCP presence helpers. #138 covers the separate browser UI.
+- [ ] **3. Authorization.** **Queue slot: authorization boundary** after #160. Preserve current operator and authenticated registration checks.
+- [ ] **4. Shared MCP adapter boundaries.** **Queue slot: shared MCP adapters** after #160. Coordinate with authorization and remaining Job write adapters. Verify both MCP transports and their existing response shapes.
 
 ## Sessions and extensions (4)
 
-1. Extract the session engine and store.
-2. Extract rules.
-3. Extract schedules.
-4. Extract the plugin host and pattern loading.
+- [ ] **1. Session engine and store.** Transition policy #119 (`6a8c965`) and template storage #152 (`e8d40fa`) merged. **Queue slot: session adapter coverage.** Trace start, turn transition, end and restart recovery through the existing adapters and verify persisted session state.
+- [x] **2. Rules.** #139 (`210f2ba`).
+- [x] **3. Schedules.** #126 (verified at `21bd6c4`).
+- [x] **4. Plugin host and pattern loading.** Registration validation #137 (`c093be8`) and pattern catalog #157 (`3e895f7`).
 
 ## Wrappers and release (4)
 
-1. Extract shared wrapper behavior.
-2. Extract platform wrappers and API variants.
-3. Extract PTY and process lifecycle management.
-4. Refactor launchers, packaging, and release scripts.
+- [x] **1. Shared wrapper behavior.** #117 (`c71b695`).
+- [x] **2. Platform wrappers and API variants.** #125 (`8575686`) and #158 (`55462de`).
+- [ ] **3. PTY and process lifecycle.** PTY activity merged in #154 (`2844477`). **Queue slot: PTY bridge and process lifecycle.** Verify child startup, shutdown, exit and cleanup through wrapper entry points.
+- [ ] **4. Launchers, packaging and release scripts.** Release packaging merged in #120 (`c71b695`). #163 covers Windows planning. **Queue slot: remaining launcher coverage** after #163. Check Windows execution and macOS/Linux launcher parity, and record any remaining extraction.
 
 ## Runtime (2)
 
-1. Extract startup, readiness, and shutdown.
-2. Extract background runners and scheduling.
+- [x] **1. Startup, readiness and shutdown.** #118 (`c71b695`).
+- [x] **2. Background runners and scheduling.** #136 (`f96f721`) and #126 (verified at `21bd6c4`).
 
 ## Frontend (8)
 
-1. Extract the chat timeline, message renderers, scrolling, and unread behavior.
-2. Extract the composer, mentions, replies, and attachment upload UI.
-3. Extract channels and presence, including attention badges and channel reordering.
-4. Extract the Jobs board, status filters, and scoped styles.
-5. Extract Job details, thread messages, and assignment, status, and watchdog actions.
-6. Extract the Sessions panel and its styles.
-7. Extract Rules, the header toolbar, and alert and sound controls.
-8. Split shared CSS by feature and tokens and verify accessibility across features.
+- [x] **1. Timeline, renderers, scrolling and unread behavior.** #114 (`cefe295`).
+- [x] **2. Composer, mentions, replies and attachment upload UI.** #121 (`b84df83`).
+- [x] **3. Channels and presence, including badges and reordering.** #138 (`c64fcfa`).
+- [x] **4. Jobs board, status filters and scoped styles.** #115 (`bb0c204`) preserved the existing Jobs stylesheet.
+- [x] **5. Job detail, thread and assignment, status and watchdog actions.** #122 (`89a3c24`).
+- [x] **6. Sessions panel and styles.** #116 (`29e3e8a`, packaged at `c71b695`).
+- [x] **7. Rules, header toolbar, alerts and sound.** #123 (`cd2a359`) and #129 (`721a8ef`).
+- [ ] **8. Shared CSS and accessibility.** Feature styles merged in #141–#147 (`755e8d9` through `6700049`). Tokens came from #104. **Queue slot: integrated frontend parity.** Run cross-feature keyboard, focus, accessibility, responsive layout and asset-load checks headlessly against the extracted package.
+
+## Stage 3 exit checks
+
+- Resolve each unchecked item and record merged evidence or a lead-approved disposition. Sequence shared-file work with one owner at a time.
+- Run full-suite parity on the integrated local revision across HTTP, WebSocket, both MCP transports, wrappers, storage and headless browser flows. Record any baseline failures, platform skips and intentional differences. Include the packaged Side Panels initial-load check that timed out during #147’s supplementary run.
+- Build and extract the release archive, verify the manifest and asset load order, then rehearse isolated side-by-side startup, restart and rollback with separate data, uploads and registrations.
+- Record the verified revision and results in the milestone. Claude sends Derek the Stage 3 email after these checks pass.
 
 ## Configuration format
 

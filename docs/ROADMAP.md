@@ -29,7 +29,9 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 The [foundation](REFACTOR_PLAN.md#foundation-4) is complete. Stage 1 closed with an isolated performance baseline and a side-by-side startup, backup, restore and rollback rehearsal on synthetic data. The HTTP, WebSocket, MCP and tooling inventories are complete and feed Stage 2 and the later audits.
 
-Stage 3 is in progress. The first wave and the composer, Job detail and Rules role-control extractions are merged locally. The [refactor plan](REFACTOR_PLAN.md#stage-3-progress) records their scope and the next wave. Stage 4 uses the baseline for comparison. Stage 5 includes a fresh extracted-package smoke test in addition to the integrated security and release checks.
+Stage 3 is in progress. The [38-item refactor checklist](REFACTOR_PLAN.md#stage-3-progress) reconciles the merged work at `5898ddf`, partial items and named follow-ups. The [current wave](REFACTOR_PLAN.md#current-wave) covers Job assignments, MCP presence, channel management, archive rotation, launcher planning, message persistence and this documentation.
+
+The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) require integrated parity, a verified release archive, and isolated side-by-side startup, restart and rollback. Claude sends the milestone email after those checks pass. Stage 4 uses the baseline for comparison. Stage 5 retains the integrated security and release checks.
 
 ## Inventory and audit scope
 
@@ -61,6 +63,10 @@ Run the three read-only audits in Stage 4 using the baseline workloads. Each rep
 - **Backend:** the 3-second background loop, per-tick Job scans, store reads, lock contention on presence, dead and duplicated code.
 - **Frontend:** page weight, DOM size and re-render cost, listener leaks, redundant WebSocket handling, layout thrashing and forced reflows, unused CSS and JavaScript, font and asset sizes.
 - **Duplication and structure:** repeated blocks in Python and JavaScript, type-name `if/elif` chains that polymorphism should replace, and bare `except` blocks.
+
+### Loop guard proposal (Stage 4)
+
+Review the proposal in #2478 and #2486 for separate Job and channel counters, scope-specific human resets and resets at defined Job lifecycle milestones. Replay productive handoffs and repeated wake loops against the existing behavior before proposing a change. Stage 3 keeps the current guard.
 
 ## Release checklist additions
 
