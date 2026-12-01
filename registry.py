@@ -14,8 +14,9 @@ import secrets
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field
-from itertools import count
+from itertools import chain, count
 from pathlib import Path
 
 from atomic_io import atomic_write_text, repair_corrupt_json
@@ -514,12 +515,25 @@ class RuntimeRegistry:
 
     # --- Queries ---
 
+    def _instance_for_name_locked(self, name: str, *, include_reclaimable: bool) -> Instance | None:
+        instance = self._instances.get(name)
+        if instance is None and include_reclaimable:
+            return self._reclaimable.get(name)
+        return instance
+
+    def _known_instances_locked(self) -> Iterator[Instance]:
+        return chain(self._instances.values(), self._reclaimable.values())
+
+    def _active_instance_for_identity_locked(self, identity_id: str) -> Instance | None:
+        for instance in self._instances.values():
+            if instance.identity_id == identity_id and instance.state == "active":
+                return instance
+        return None
+
     def get_instance(self, name: str, *, include_reclaimable: bool = False) -> dict | None:
         """Look up an exact chat ID, optionally including its offline registration."""
         with self._lock:
-            inst = self._instances.get(name)
-            if inst is None and include_reclaimable:
-                inst = self._reclaimable.get(name)
+            inst = self._instance_for_name_locked(name, include_reclaimable=include_reclaimable)
             return _inst_dict(inst) if inst else None
 
     def get_all(self) -> dict[str, dict]:
@@ -542,13 +556,13 @@ class RuntimeRegistry:
 
     def get_identity_ids(self) -> set[str]:
         with self._lock:
-            return {inst.identity_id for inst in (*self._instances.values(), *self._reclaimable.values())}
+            return {inst.identity_id for inst in self._known_instances_locked()}
 
     def get_identity_snapshot(self) -> tuple[set[str], set[str]]:
         """Return active and known registration IDs from the same registry state."""
         with self._lock:
             active = {inst.identity_id for inst in self._instances.values() if inst.state == "active"}
-            known = {inst.identity_id for inst in (*self._instances.values(), *self._reclaimable.values())}
+            known = {inst.identity_id for inst in self._known_instances_locked()}
             return active, known
 
     def get_known_names(self) -> set[str]:
@@ -587,9 +601,7 @@ class RuntimeRegistry:
     def family_instance_count(self, name: str) -> int:
         """Count instances for an exact registered chat ID or configured family."""
         with self._lock:
-            inst = self._instances.get(name)
-            if inst is None:
-                inst = self._reclaimable.get(name)
+            inst = self._instance_for_name_locked(name, include_reclaimable=True)
             base = inst.base if inst is not None else name
             return sum(1 for inst in self._instances.values() if inst.base == base)
 
@@ -639,23 +651,19 @@ class RuntimeRegistry:
 
     def is_active_identity(self, identity_id: str) -> bool:
         with self._lock:
-            return any(i.identity_id == identity_id and i.state == "active"
-                       for i in self._instances.values())
+            return self._active_instance_for_identity_locked(identity_id) is not None
 
     def is_known_identity(self, identity_id: str, *, name: str | None = None) -> bool:
         with self._lock:
             if name is not None:
-                inst = self._instances.get(name) or self._reclaimable.get(name)
+                inst = self._instance_for_name_locked(name, include_reclaimable=True)
                 return inst is not None and inst.identity_id == identity_id
-            return any(i.identity_id == identity_id
-                       for i in (*self._instances.values(), *self._reclaimable.values()))
+            return any(inst.identity_id == identity_id for inst in self._known_instances_locked())
 
     def get_active_instance_by_identity(self, identity_id: str) -> dict | None:
         with self._lock:
-            for instance in self._instances.values():
-                if instance.identity_id == identity_id and instance.state == "active":
-                    return _inst_dict(instance)
-        return None
+            instance = self._active_instance_for_identity_locked(identity_id)
+            return _inst_dict(instance) if instance is not None else None
 
     def set_leader_authority(self, name: str, identity_id: str, enabled: bool) -> None:
         """Persist authority only for the registration the operator selected."""
