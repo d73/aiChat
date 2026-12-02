@@ -30,9 +30,9 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 The [foundation](REFACTOR_PLAN.md#foundation-4) is complete. Stage 1 closed with an isolated performance baseline and a side-by-side startup, backup, restore and rollback rehearsal on synthetic data. The HTTP, WebSocket, MCP and tooling inventories are complete and feed Stage 2 and the later audits.
 
-Stage 3 is in progress. The [38-item checklist and wave](REFACTOR_PLAN.md#stage-3-progress) are based on local main `5898ddf` on December 1, 2026. [Later evidence](REFACTOR_PLAN.md#progress-after-the-snapshot) records subsequent merges and verifications through `612d05d`.
+Stage 3 is complete at local dChatroom main `42de21f`. The [38-item checklist and wave](REFACTOR_PLAN.md#stage-3-progress) retain the December 1, 2026 snapshot at `5898ddf`. [Later evidence](REFACTOR_PLAN.md#progress-after-the-snapshot) records the disposition of all 14 items left open in that snapshot.
 
-The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) require integrated parity, Windows launcher verification, a verified release archive, and isolated side-by-side startup, restart and rollback. Native macOS and Linux launcher execution was not tested, and Derek confirmed in #2540 that no native run is planned for this effort. The existing Git POSIX shell checks ran on Windows. Claude sends the milestone email after the exit checks pass. Stage 4 uses the baseline for comparison. Stage 5 retains the integrated security and release checks.
+The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) verified 781 of 787 Python cases with six documented skips, all 11 opt-in transport cases, the Windows launcher and extracted package, headless browser parity, and a synthetic side-by-side restart and rollback. Git POSIX shell checks ran on Windows. Native macOS and Linux launcher execution was not tested, per #2540. Stage 4 uses the baseline for comparison. The Stage 5 pre-cutover gate and separate Stage 7 approval still apply.
 
 ## Inventory and audit scope
 
@@ -72,6 +72,7 @@ Run the three read-only audits in Stage 4 using the baseline workloads. Each rep
 - **Role persistence (#166).** Review crash consistency between the separate display-role and registration-authority writes. The two-write window remains a verification gap, separate from retirement and label/rename handling.
 - **Unsaved session templates (#169).** Both revisions keep inline unsaved templates in memory. The run persists, but can stall after restart when the template is absent. Saved-template runs recovered in the isolated check.
 - **PTY lifecycle (#170).** Setup-failure cleanup gaps and control-channel EOF behavior predate the refactor. Review cleanup on incomplete setup separately from whether control EOF should trigger recovery.
+- **Job thread scroll anchoring (#185).** The late-image anchor jump reproduced at the same offset on the integrated and baseline revisions. Follow up on preserving the reading position when an image loads above it. The paired rerun did not corroborate a higher failure rate on the integrated revision.
 
 ### Loop guard proposal (Stage 4)
 

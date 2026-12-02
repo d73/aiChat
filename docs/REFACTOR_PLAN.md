@@ -15,7 +15,7 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 
 ## Stage 3 progress
 
-Stage 3 is in progress. The original checklist and wave below are a December 1, 2026 snapshot at local dChatroom main `5898ddf`, checked against first-parent history and Job closures. A checked item has merged evidence for its planned scope at that revision. An unchecked item names the merged portion and remaining work at that snapshot. Later Job closures and remaining verification appear separately under [Progress after the snapshot](#progress-after-the-snapshot).
+Stage 3 is complete at local dChatroom main `42de21f`. The original checklist and wave below are a December 1, 2026 snapshot at `5898ddf`, checked against first-parent history and Job closures. The checkbox state reflects that revision. [Progress after the snapshot](#progress-after-the-snapshot) resolves the items that were open, and the [Stage 3 exit checks](#stage-3-exit-checks) record the final verification.
 
 The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111), and initial trust-model write-up (#112) are complete. Derek authorized continued work in #2235.
 
@@ -103,23 +103,25 @@ Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-de
 
 ## Progress after the snapshot
 
-Later evidence through local main `612d05d` on December 1, 2026.
+Disposition of the 14 items open in the `5898ddf` snapshot, through local main `42de21f` on December 1, 2026.
 
-| Follow-up | Evidence |
+| Checklist items | Verified disposition |
 |---|---|
-| Assigned implementation wave | #159–#164 merged and were verified together at `f3c77a7`. |
-| Job persistence and write adapters | #167 merged JobStore reload and persistence (`30c23b4`). The remaining Job write adapter slot still needs a disposition after Job persistence, #161 and the shared MCP adapter slot. |
-| Registry and MCP | #166 closed the read-only registry write-boundary review at `f3c77a7`. #172 merged MCP authorization (`cd0e205`). #177 merged the shared MCP Job adapter boundary (`f9c1a13`). |
-| Frontend and sessions | #168 closed the integrated frontend verification from the extracted archive. #169 closed session adapter verification, including saved-template recovery over isolated HTTP, WebSocket and MCP. The unsaved-template case is a [Stage 4 finding](ROADMAP.md#stage-4-findings-from-parity-verification). |
-| PTY and launcher verification | #170 closed the isolated PTY bridge and process lifecycle comparison. #171 identified launcher port/readiness and Windows regressions as Stage 3 exit work. #175 merged the launcher fixes (`612d05d`) and verified them with hidden Windows fixtures, extracted-package checks and Git POSIX shell fixtures run on Windows. Native macOS and Linux launcher execution was not tested. |
+| Jobs 2, 4 and 6 | #167 merged JobStore reload and persistence (`30c23b4`). #159 merged assignment storage (`9149e7a`). #179 closed remaining Job write adapters at `c1e4b75` after #167, #161 and #177. MCP assignment writes share service coordination, and transport-specific handlers retain their established behavior. All 11 opt-in transport checks passed. |
+| Messaging 1, 2 and 6 | #164 merged message persistence, #161 merged channel management, and #162 merged rotation preparation. The #159–#164 wave was verified together at `f3c77a7`. |
+| Identity and MCP 1–4 | #166 closed the registry write-boundary review at `f3c77a7`, preserving current registration and best-effort write behavior. #160 merged presence and was verified in the same revision. #172 merged MCP authorization (`cd0e205`), and #177 merged shared MCP Job adapter coordination (`f9c1a13`). Registry durability remains a [Stage 4 follow-up](ROADMAP.md#stage-4-findings-from-parity-verification). |
+| Sessions and extensions 1 | #169 verified the session adapters, including saved-template recovery over isolated HTTP, WebSocket and MCP. The unsaved-template case remains a [Stage 4 finding](ROADMAP.md#stage-4-findings-from-parity-verification). |
+| Wrappers and release 3–4 | #170 verified PTY bridge and process lifecycle parity with synthetic fixtures. #163 merged Windows launcher planning. #171 identified launcher readiness gaps, #175 merged the fixes (`612d05d`), and #184 verified the extracted package and Windows launchers. Git POSIX shell checks ran on Windows. Native macOS and Linux launcher execution was not tested, per #2540. |
+| Frontend 8 | #168 verified integrated frontend parity from an extracted archive. #185 closed the final packaged browser check, including Side Panels. The pre-existing late-image Job scroll issue remains a [Stage 4 UX follow-up](ROADMAP.md#stage-4-findings-from-parity-verification). |
 
 ## Stage 3 exit checks
 
-- Resolve each unchecked item and record merged evidence or a lead-approved disposition. Sequence shared-file work with one owner at a time.
-- Run full-suite parity on the integrated local revision across HTTP, WebSocket, both MCP transports, wrappers, storage and headless browser flows. Record any baseline failures, platform skips and intentional differences. Use #168’s packaged frontend verification as evidence for the prior Side Panels initial-load concern and include Side Panels in the integrated run.
-- Check the #171 launcher port/readiness and Windows cases on the integrated revision with #175 included. Derek’s decision in #2540 closes the native coverage question for this effort. Report native macOS and Linux launcher execution as not tested, with no native run planned. Report the Windows and Git POSIX shell results separately.
-- Build and extract the release archive, verify the manifest and asset load order, then rehearse isolated side-by-side startup, restart and rollback with separate data, uploads and registrations.
-- Record the verified revision and results in the milestone. Claude sends Derek the Stage 3 email after these checks pass.
+The Stage 3 exit gate passed at `42de21f`. Since `d30afd1`, changes were limited to documentation and the #188 Windows test fixture, so the #184 and #185 checks apply to the same runtime code.
+
+- **Python and transports (#183, #188).** Default-order Python discovery passed 781 of 787 cases with no failures. Six documented skips covered three Unix-only tmux transport cases, one Unix executable fixture and two Windows symlink cases requiring unavailable privileges. All 11 opt-in HTTP, WebSocket, SSE and streamable HTTP MCP parity cases passed, with no skips. #188 corrected the Windows test fixture isolation leak before the integrated rerun.
+- **Windows and package (#184).** Verified all 207 release manifest entries byte for byte and checked ZIP CRC, extracted startup, asset load order and Sessions initialization. Windows launcher and readiness checks passed, including normal Gemini launch, overrides, unrelated listeners and failed startup. Git POSIX shell parsed all 16 shell scripts on Windows. Native macOS and Linux launcher execution was not tested, and no native run is planned for this effort.
+- **Side-by-side, restart and rollback (#184).** Isolated AgentChattr `9678daf` and the extracted dChatroom candidate ran with separate data, uploads and registrations. The rehearsal upgraded a hashed synthetic copy, verified old and new records across restart, then restored the backup and confirmed that AgentChattr recovered the original IDs, credential access, Jobs and attachments.
+- **Browser parity (#185).** Both extracted packages passed 22 headless scenario groups, including Side Panels, and completed 24 real cold loads per revision. The candidate passed all 72 Node tests and the reply identity smoke check. The late-image Job scroll anchor jump reproduced on both compared revisions and was accepted as a Stage 4 UX follow-up.
 
 Derek approved adding [Stage 7 live cutover](ROADMAP.md#stage-7-live-cutover) in #2550. It follows the Stage 5 release gate and requires a separately approved plan before any live migration or switch.
 
