@@ -1,13 +1,16 @@
 const JOB_BOTTOM_THRESHOLD = 32;
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
 
 // Keep an anchor per thread and track the viewport currently being read.
 export function createJobScroll() {
     const jobScrollPositions = new Map();
     let visibleJobScroll = null;
+    let scrollInputFrame = null;
 
     function readJobScroll(viewport) {
         const top = viewport.getBoundingClientRect().top;
-        const bottom = top + viewport.clientHeight;
+        const height = viewport.clientHeight;
+        const bottom = top + height;
         const anchor = Array.from(document.getElementById('jobs-conv-message-content').children).find(message => {
             if (!message.dataset.msgId || message.dataset.removing === '1') return false;
             const rect = message.getBoundingClientRect();
@@ -15,7 +18,8 @@ export function createJobScroll() {
         });
         return {
             top: viewport.scrollTop,
-            maxTop: viewport.scrollHeight - viewport.clientHeight,
+            maxTop: viewport.scrollHeight - height,
+            height,
             pinned: isJobNearBottom(viewport),
             anchorId: anchor?.dataset.msgId,
             offset: anchor ? anchor.getBoundingClientRect().top - top : 0,
@@ -26,13 +30,32 @@ export function createJobScroll() {
         return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= JOB_BOTTOM_THRESHOLD;
     }
 
+    function clearScrollIntent() {
+        if (scrollInputFrame !== null) cancelAnimationFrame(scrollInputFrame);
+        scrollInputFrame = null;
+    }
+
+    function noteScrollIntent() {
+        clearScrollIntent();
+        // Native input can move the viewport on the next frame, after a resize has been queued.
+        scrollInputFrame = requestAnimationFrame(() => {
+            scrollInputFrame = requestAnimationFrame(() => { scrollInputFrame = null; });
+        });
+    }
+
+    function sameScrollExtent(viewport, position) {
+        return viewport.clientHeight === position.height
+            && viewport.scrollHeight - viewport.clientHeight === position.maxTop;
+    }
+
     function readJobScrollInput(viewport) {
         if (!visibleJobScroll || !viewport.clientHeight) return;
         const maxTop = viewport.scrollHeight - viewport.clientHeight;
-        // Layout can clamp scrollTop before the resize observer runs.
-        if (viewport.scrollTop !== Math.min(visibleJobScroll.top, maxTop)) {
-            visibleJobScroll = readJobScroll(viewport);
-        }
+        if (viewport.scrollTop === Math.min(visibleJobScroll.top, maxTop)) return;
+        // A layout change can move the viewport before either observer or scroll listener runs.
+        if (scrollInputFrame === null && !sameScrollExtent(viewport, visibleJobScroll)) return;
+        visibleJobScroll = readJobScroll(viewport);
+        clearScrollIntent();
     }
 
     function applyJobScroll(viewport, position) {
@@ -54,18 +77,38 @@ export function createJobScroll() {
         const viewport = document.getElementById('jobs-conv-messages');
         if (viewport.clientHeight && !document.querySelector('#jobs-conv-message-content .job-thread-error')) {
             readJobScrollInput(viewport);
-            const sameExtent = viewport.scrollHeight - viewport.clientHeight === visibleJobScroll.maxTop;
+            const sameExtent = sameScrollExtent(viewport, visibleJobScroll);
             jobScrollPositions.set(jobId, {
                 ...visibleJobScroll,
                 pinned: visibleJobScroll.pinned || (sameExtent && isJobNearBottom(viewport)),
             });
         }
         visibleJobScroll = null;
+        clearScrollIntent();
     }
 
     function setupJobScroll() {
         const viewport = document.getElementById('jobs-conv-messages');
         viewport.addEventListener('scroll', () => readJobScrollInput(viewport));
+        viewport.addEventListener('wheel', event => {
+            if (event.deltaY && !event.ctrlKey) noteScrollIntent();
+        }, { passive: true });
+        viewport.addEventListener('touchmove', noteScrollIntent, { passive: true });
+        viewport.addEventListener('pointerdown', event => {
+            const left = viewport.getBoundingClientRect().left + viewport.clientLeft;
+            if (event.button === 0 && (event.clientX < left || event.clientX >= left + viewport.clientWidth)) {
+                noteScrollIntent();
+            }
+        });
+        viewport.addEventListener('pointermove', event => {
+            if (event.pointerType === 'mouse' && (event.buttons & 1)) noteScrollIntent();
+        });
+        viewport.addEventListener('keydown', event => {
+            if (SCROLL_KEYS.has(event.key) && !event.defaultPrevented
+                && !event.target.closest('button, input, textarea, select, [contenteditable]')) {
+                noteScrollIntent();
+            }
+        });
         // Images can resize the content, while the composer and panel resize the viewport.
         const observer = new ResizeObserver(() => {
             if (visibleJobScroll && viewport.clientHeight) {
