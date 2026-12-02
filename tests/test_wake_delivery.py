@@ -370,6 +370,20 @@ class WakeDeliveryTests(unittest.TestCase):
         retry_guard.record_wake.assert_not_called()
         self.assertIsNone(self.take(FIRST))
 
+    def test_invalid_trigger_cannot_lower_the_corrupt_ledger_cutoff(self):
+        old = self.source()
+        self.delivery.deliver(old, [self.first], self.guard)
+        self.assertIsNotNone(self.take(FIRST))
+        next(self.directory.glob("*.json")).write_bytes(b"unreadable fixture")
+        high = self.source()
+        wrong_uid = WakeSource(old.scope, "unrelated-source", old.message_id)
+
+        recovery = self.fresh_delivery()
+        self.assertEqual(recovery.deliver(wrong_uid, [self.first], self.guard).status, "retired")
+        self.assertEqual(self.ledger()["cutoff"], high.message_id)
+        self.assertEqual(recovery.deliver(high, [self.first], self.guard).status, "retired")
+        self.assertIsNone(self.take(FIRST))
+
     def test_corrupt_ledger_defers_rebuilding_until_source_high_water_is_authoritative(self):
         source = self.source()
         self.delivery.deliver(source, [self.first], self.guard)
