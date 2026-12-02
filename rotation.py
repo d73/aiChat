@@ -82,13 +82,21 @@ def _verified_zip(temp, member, write_payload, metadata):
 
 def _verify_written_zip(temp, member, manifest):
     with zipfile.ZipFile(temp) as archive:
-        if archive.namelist() != [member, "manifest.json"] or json.loads(
-            archive.read("manifest.json")
-        ) != manifest:
+        if _read_archive_manifest(archive, member) != manifest:
             raise ValueError("Rotation archive entries failed verification")
-        with archive.open(member) as stream:
-            if _digest(stream) != manifest["sha256"]:
-                raise ValueError("Rotation archive payload failed verification")
+        _verify_archive_payload(archive, member, manifest)
+
+
+def _read_archive_manifest(archive, member):
+    if archive.namelist() != [member, "manifest.json"]:
+        raise ValueError("Rotation archive entries failed verification")
+    return json.loads(archive.read("manifest.json"))
+
+
+def _verify_archive_payload(archive, member, manifest):
+    with archive.open(member) as stream:
+        if _digest(stream) != manifest["sha256"]:
+            raise ValueError("Rotation archive payload failed verification")
 
 
 def _write_chunks(stream, chunks):
@@ -107,30 +115,95 @@ def rotation_pending(source):
     return os.path.lexists(_pending_path(source))
 
 
+class RotationJournalError(ValueError):
+    """Recovery could not establish the transaction state."""
+
+
+def _read_rotation_journal(pending, source):
+    try:
+        transaction = json.loads(pending.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeError):
+        raise RotationJournalError("Invalid rotation journal JSON") from None
+    if not isinstance(transaction, dict):
+        raise RotationJournalError("Invalid rotation journal record")
+
+    archive_name = transaction.get("archive")
+    temp_name = transaction.get("temp")
+    original = transaction.get("original_sha256")
+    live = transaction.get("live_sha256")
+    if not isinstance(archive_name, str) or any(char in archive_name for char in "/\\:\x00"):
+        raise RotationJournalError("Invalid rotation journal archive name")
+    if live is None:
+        archive_pattern = rf"{re.escape(source.name)}-\d{{8}}T\d{{6}}Z-[0-9a-f]{{8}}\.zip"
+    else:
+        archive_pattern = r"(?:messages|jobs)-\d{8}-\d{8}-\d{6,}\.zip"
+    if not re.fullmatch(archive_pattern, archive_name):
+        raise RotationJournalError("Invalid rotation journal archive name")
+    if not isinstance(temp_name, str) or not re.fullmatch(
+        rf"\.{re.escape(archive_name)}\.[0-9a-f]{{32}}\.tmp", temp_name,
+    ):
+        raise RotationJournalError("Invalid rotation journal temporary name")
+    if ("live_sha256" not in transaction or not isinstance(original, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", original)
+            or (live is not None and (not isinstance(live, str) or not re.fullmatch(r"[0-9a-f]{64}", live)))
+            or original == live):
+        raise RotationJournalError("Invalid rotation journal digest")
+    return archive_name, temp_name, original, live
+
+
+def _verify_published_archive(path, source, live_digest):
+    if live_digest is None:
+        kind, member = "server-log", source.name
+    elif path.name.startswith("messages-"):
+        kind, member = "messages", "messages.jsonl"
+    else:
+        kind, member = "jobs", "jobs.json"
+    with open_regular_file(path, regular_file(path)) as stream, zipfile.ZipFile(stream) as archive:
+        manifest = _read_archive_manifest(archive, member)
+        if not isinstance(manifest, dict) or any(
+            manifest.get(key) != value for key, value in {
+                "kind": kind, "member": member, "product": "agentchattr", "rotation_version": 1,
+            }.items()
+        ):
+            raise ValueError("Rotation archive manifest failed verification")
+        _verify_archive_payload(archive, member, manifest)
+
+
 def recover_rotation(source, directory, *, allow_live_changes=True):
     """Finish an interrupted archive publication before further writes."""
     pending = _pending_path(source)
-    if not pending.exists():
+    try:
+        regular_file(pending)
+    except FileNotFoundError:
         return
-    transaction = json.loads(pending.read_text(encoding="utf-8"))
-    archive_name = transaction["archive"]
-    temp_name = transaction["temp"]
-    if Path(archive_name).name != archive_name or Path(temp_name).name != temp_name:
-        raise ValueError(f"Invalid rotation journal: {pending}")
+    except ValueError:
+        raise RotationJournalError("Rotation journal is not a regular file") from None
+    archive_name, temp_name, original, live = _read_rotation_journal(pending, source)
     if source.exists():
         with source.open("rb") as stream:
             current = _digest(stream)
     else:
         current = None
-    committed = current == transaction["live_sha256"] or (
-        allow_live_changes and current != transaction["original_sha256"] and (directory / archive_name).is_file()
-    )
-    if not committed:
-        (directory / archive_name).unlink(missing_ok=True)
-    elif not (directory / archive_name).is_file():
-        raise OSError(f"Missing committed rotation archive: {directory / archive_name}")
+    archive = directory / archive_name
+    recovered_later_writes = False
+    if current == original:
+        archive.unlink(missing_ok=True)
+    elif current == live:
+        if not archive.is_file():
+            raise RotationJournalError("Missing committed rotation archive")
+    elif not allow_live_changes or current is None:
+        raise RotationJournalError("Live file does not match either rotation journal digest")
+    else:
+        # A failed journal unlink can leave a valid archive followed by more live writes.
+        try:
+            _verify_published_archive(archive, source, live)
+        except ARCHIVE_READ_ERRORS:
+            raise RotationJournalError("Changed live file without a verified rotation archive") from None
+        recovered_later_writes = True
     (directory / temp_name).unlink(missing_ok=True)
     pending.unlink()
+    if recovered_later_writes:
+        log.info("Recovered committed rotation with later writes for %s (%s)", source.name, archive.name)
 
 
 def _publish(source, destination, member, write_payload, metadata, live_digest, commit):
@@ -152,9 +225,10 @@ def _publish(source, destination, member, write_payload, metadata, live_digest, 
         raise
     try:
         pending.unlink()
-    except OSError:
+    except OSError as error:
         # Live replacement committed. Leave the journal for the next operation.
-        log.exception("Could not remove committed rotation journal %s", pending)
+        log.warning("Could not remove committed rotation journal %s (%s)", pending.name,
+                    type(error).__name__)
     return destination
 
 
@@ -429,10 +503,15 @@ def maintain_logs(data_dir, limits, now, *, legacy_team_log=None):
     for path in paths:
         try:
             _rotate_log(path, directory, limits, now)
-        except (OSError, ValueError, zipfile.BadZipFile):
-            log.exception("Could not rotate server log %s", path)
+        except RotationJournalError as error:
+            log.warning("Could not recover log rotation for %s: %s; journal retained", path.name, error)
+        except (OSError, ValueError, zipfile.BadZipFile) as error:
+            log.warning("Could not rotate server log %s (%s)", path.name, type(error).__name__)
+    pending_prefixes = tuple(f"{path.name}-" for path in paths if rotation_pending(path))
     for path in directory.glob("*.zip"):
-        if not any(path.name.startswith(f"{name}-") for name in SERVER_LOGS):
+        if path.name.startswith(pending_prefixes) or not any(
+            path.name.startswith(f"{name}-") for name in SERVER_LOGS
+        ):
             continue
         try:
             with zipfile.ZipFile(path) as archive:
@@ -480,8 +559,11 @@ def maintain(data_dir, messages, jobs, limits, *, legacy_team_log=None):
             for store in (messages, jobs):
                 try:
                     store.rotate(limits, now)
-                except (OSError, ValueError, zipfile.BadZipFile):
-                    log.exception("Could not rotate %s", type(store).__name__)
+                except RotationJournalError as error:
+                    log.warning("Could not recover rotation for %s: %s; journal retained",
+                                type(store).__name__, error)
+                except (OSError, ValueError, zipfile.BadZipFile) as error:
+                    log.warning("Could not rotate %s (%s)", type(store).__name__, type(error).__name__)
             if limits.job_zip_retention_days:
                 try:
                     jobs.expire_archives(now)
