@@ -1,0 +1,184 @@
+import asyncio
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import app
+from atomic_io import atomic_write_text
+from registry import RuntimeRegistry
+from session_engine import SessionEngine
+from session_store import SessionStore
+from store import MessageStore
+
+
+TEMPLATE = {
+    "id": "fixture-template",
+    "name": "Inline definition",
+    "roles": ["author"],
+    "phases": [
+        {"name": "Inline phase", "participants": ["author"], "prompt": "Fixture prompt.", "is_output": True},
+    ],
+}
+
+
+class InlineSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.run_path = self.root / "session_runs.json"
+        self.message_path = self.root / "messages.jsonl"
+        self.runs = SessionStore(str(self.run_path))
+        self.messages = MessageStore(str(self.message_path))
+        self.registry = RuntimeRegistry(self.root)
+        self.registry.seed({"codex": {}})
+        self.worker = self.registry.register("codex", requested_name="worker")
+        self.trigger = Mock()
+        self.engine = SessionEngine(self.runs, self.messages, self.trigger, self.registry)
+        self.draft = self.messages.add(
+            "system", "Draft fixture", metadata={"valid": True, "template": deepcopy(TEMPLATE)},
+        )
+
+    def start(self, **extra):
+        async def body():
+            return {"channel": "general", "cast": {"author": "worker"}, **extra}
+
+        with patch.multiple(
+            app, store=self.messages, session_store=self.runs, session_engine=self.engine, registry=self.registry,
+        ):
+            return asyncio.run(app.start_session(SimpleNamespace(json=body)))
+
+    def test_inline_snapshot_is_saved_before_wake_without_changing_catalog_or_public_session(self):
+        self.assertEqual(self.draft["id"], 0)
+        catalog = deepcopy(TEMPLATE)
+        catalog["name"] = "Saved definition with the same ID"
+        self.runs.save_custom_template(catalog)
+        events = []
+        self.runs.on_change(lambda action, run: events.append((action, run)))
+
+        def verify_before_wake(*args, **kwargs):
+            persisted, = json.loads(self.run_path.read_text(encoding="utf-8"))
+            self.assertEqual(persisted["inline_template"], TEMPLATE)
+            self.assertIn("Fixture prompt.", kwargs["prompt"])
+
+        first_writes = []
+
+        def capture_write(path, body, encoding):
+            first_writes.append(json.loads(body))
+            return atomic_write_text(path, body, encoding)
+
+        self.trigger.trigger_sync.side_effect = verify_before_wake
+        with patch("session_store.atomic_write_text", side_effect=capture_write):
+            response = self.start(draft_message_id=self.draft["id"])
+        self.assertEqual(response.status_code, 200)
+        initial_run, = first_writes[0]
+        self.assertEqual(initial_run["state"], "active")
+        self.assertEqual(initial_run["inline_template"], TEMPLATE)
+        run = json.loads(response.body)
+        self.trigger.trigger_sync.assert_called_once()
+        self.assertNotIn("inline_template", run)
+        self.assertEqual(self.runs.get_templates()[0]["name"], catalog["name"])
+        self.assertNotIn("inline_template", self.engine.list_active()[0])
+        self.assertTrue(events)
+        self.assertTrue(all("inline_template" not in view for _, view in events))
+        resolved = self.runs.get_run_template(run)
+        resolved["phases"][0]["prompt"] = "caller change"
+        self.assertEqual(self.runs.get_run_template(run), TEMPLATE)
+
+    def test_restart_recovers_pending_wake_and_completes_after_draft_deletion(self):
+        self.trigger.trigger_sync.side_effect = OSError("fixture wake queue is blocked")
+        with self.assertLogs("session_engine", "ERROR"):
+            response = self.start(draft_message_id=self.draft["id"])
+        self.assertEqual(response.status_code, 200)
+        run_id = json.loads(response.body)["id"]
+        self.assertTrue(self.runs.get(run_id)["wake_pending"])
+        self.messages.delete([self.draft["id"]])
+
+        runs = SessionStore(str(self.run_path))
+        messages = MessageStore(str(self.message_path))
+        trigger = Mock()
+        registry = RuntimeRegistry(self.root)
+        registry.seed({"codex": {}})
+        engine = SessionEngine(runs, messages, trigger, registry)
+        self.assertIsNone(messages.get_by_id(self.draft["id"]))
+        self.assertEqual(runs.get_templates(), [])
+        engine.resume_active_sessions()
+        trigger.trigger_sync.assert_not_called()
+
+        identity = registry.resolve_token(self.worker["token"])["identity_id"]
+        engine.retry_pending_wakes("worker", identity)
+        engine.retry_pending_wakes("worker", identity)
+        trigger.trigger_sync.assert_called_once()
+        self.assertIn("Fixture prompt.", trigger.trigger_sync.call_args.kwargs["prompt"])
+        self.assertFalse(runs.get(run_id).get("wake_pending"))
+        self.assertEqual(engine.get_active("general")["phase_name"], "Inline phase")
+
+        def immediate_timer(delay, callback, args):
+            return Mock(start=lambda: callback(*args))
+
+        with patch("session_engine.threading.Timer", side_effect=immediate_timer):
+            reply = messages.add(
+                "worker", "Fixture output", sender_kind="agent", sender_identity=identity,
+            )
+        restored = SessionStore(str(self.run_path)).get(run_id)
+        self.assertEqual((restored["state"], restored["output_message_id"]), ("complete", reply["id"]))
+
+    def test_first_write_failure_leaves_no_run_callback_or_wake_and_retry_can_start(self):
+        changed = Mock()
+        self.runs.on_change(changed)
+        with patch("session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
+            with self.assertRaisesRegex(OSError, "fixture disk busy"):
+                self.start(draft_message_id=self.draft["id"])
+        self.assertEqual(self.runs.list_all(), [])
+        self.assertEqual(self.runs.get_templates(), [])
+        self.assertFalse(self.run_path.exists())
+        changed.assert_not_called()
+        self.trigger.trigger_sync.assert_not_called()
+
+        response = self.start(draft_message_id=self.draft["id"])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.body)["id"], 1)
+        self.trigger.trigger_sync.assert_called_once()
+
+    def test_draft_is_revalidated_before_cast_and_initial_write(self):
+        invalid = deepcopy(TEMPLATE)
+        invalid["roles"] = [{"not": "a role"}]
+        draft = self.messages.add("system", "Invalid", metadata={"valid": True, "template": invalid})
+        response = self.start(draft_message_id=draft["id"], cast={})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("roles must be", json.loads(response.body)["error"])
+        self.assertFalse(self.run_path.exists())
+        self.trigger.trigger_sync.assert_not_called()
+
+    def test_legacy_runs_use_the_catalog_and_missing_templates_keep_existing_disposition(self):
+        legacy = {
+            "id": 1, "template_id": "missing", "channel": "general", "cast": {"author": "worker"},
+            "state": "waiting", "wake_pending": True, "current_phase": 0, "current_turn": 0,
+            "waiting_on": "worker",
+        }
+        self.run_path.write_text(json.dumps([legacy]), encoding="utf-8")
+        runs = SessionStore(str(self.run_path))
+        engine = SessionEngine(runs, self.messages, self.trigger, self.registry)
+        engine.resume_active_sessions()
+        self.assertEqual(runs.get(1), legacy)
+        self.assertIsNone(runs.get_run_template(legacy))
+        self.trigger.trigger_sync.assert_not_called()
+
+        runs.save_custom_template({**deepcopy(TEMPLATE), "id": "missing"})
+        self.assertEqual(runs.get_run_template(legacy)["name"], TEMPLATE["name"])
+        engine.resume_active_sessions()
+        self.trigger.trigger_sync.assert_called_once()
+        persisted, = json.loads(self.run_path.read_text(encoding="utf-8"))
+        self.assertNotIn("inline_template", persisted)
+
+    def test_saved_template_start_keeps_existing_response_and_disk_schema(self):
+        self.runs.save_custom_template(TEMPLATE)
+        response = self.start(template_id=TEMPLATE["id"], draft_message_id="")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("inline_template", json.loads(response.body))
+        run, = json.loads(self.run_path.read_text(encoding="utf-8"))
+        self.assertNotIn("inline_template", run)
+        self.assertEqual(run["template_id"], TEMPLATE["id"])
+        self.trigger.trigger_sync.assert_called_once()

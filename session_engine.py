@@ -34,7 +34,7 @@ class SessionEngine:
     # --- Public API ---
 
     def start_session(self, template_id: str, channel: str, cast: dict,
-                      started_by: str, goal: str = "") -> dict | None:
+                      started_by: str, goal: str = "", *, inline_template: dict | None = None) -> dict | None:
         """Start a new session. Returns the session dict or None on failure."""
         roster = self._registry.get_all() if self._registry else {}
         identities = {role: roster[name]["identity_id"] for role, name in cast.items()
@@ -46,6 +46,7 @@ class SessionEngine:
             started_by=started_by,
             goal=goal,
             cast_identities=identities,
+            inline_template=inline_template,
         )
         if not session:
             return None
@@ -59,7 +60,7 @@ class SessionEngine:
 
     def emit_current_phase_banner(self, session: dict):
         """Post the banner for the session's current phase."""
-        tmpl = self._store.get_template(session.get("template_id", ""))
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             return
 
@@ -242,7 +243,7 @@ class SessionEngine:
             self._advance_current(current, message_id)
 
     def _advance_current(self, session: dict, message_id: int):
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             self._store.interrupt(session["id"], "template not found")
             return
@@ -273,7 +274,7 @@ class SessionEngine:
 
     def _trigger_current(self, session: dict):
         """Trigger the agent whose turn it is."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             return
 
@@ -369,7 +370,7 @@ class SessionEngine:
 
     def _get_expected_role(self, session: dict) -> str | None:
         """Get the cast role whose turn it is."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             return None
 
@@ -390,7 +391,7 @@ class SessionEngine:
 
     def _enrich(self, session: dict) -> dict:
         """Add computed fields to a session dict for the frontend."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if tmpl:
             phases = tmpl.get("phases", [])
             session["total_phases"] = len(phases)

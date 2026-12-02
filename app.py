@@ -33,7 +33,7 @@ from router import Router
 from agents import AgentTrigger, PROPOSAL_WRITER_BASES
 from registry import RuntimeRegistry, sanitize_chat_id
 from role_labels import PRESET_ROLES, validate_role_label
-from session_store import SessionStore, validate_session_template
+from session_store import InvalidInlineTemplate, SessionStore, validate_inline_template, validate_session_template
 from session_engine import SessionEngine
 from plugin_host import ASSET_PREFIX
 from operator_auth import verify_operator
@@ -3303,27 +3303,29 @@ async def start_session(request: Request):
     goal = body.get("goal", "")
     started_by = body.get("started_by", "user")
 
-    # If running from a draft, load the inline template from message metadata
-    tmpl = None
-    if draft_message_id:
-        draft_msg = store.get_by_id(int(draft_message_id))
+    # Keep the draft definition on its run, leaving the saved catalog alone.
+    inline_template = None
+    if draft_message_id or type(draft_message_id) is int:
+        try:
+            draft_message_id = int(draft_message_id)
+        except (TypeError, ValueError, OverflowError):
+            return JSONResponse({"error": "invalid draft message ID"}, status_code=400)
+        draft_msg = store.get_by_id(draft_message_id)
         if not draft_msg:
             return JSONResponse({"error": "draft message not found"}, status_code=404)
         meta = draft_msg.get("metadata", {})
         if not meta.get("valid"):
             return JSONResponse({"error": "draft is not valid"}, status_code=400)
-        tmpl = meta.get("template")
-        if not tmpl:
+        inline_template = meta.get("template")
+        if not isinstance(inline_template, dict) or not inline_template:
             return JSONResponse({"error": "draft has no template"}, status_code=400)
-        # Register as a temporary template
-        template_id = tmpl.get("id", f"draft-{draft_message_id}")
-        tmpl["id"] = template_id
-        tmpl["is_custom"] = True
-        session_store._templates[template_id] = tmpl
+        template_id = inline_template.get("id", f"draft-{draft_message_id}")
+        try:
+            validate_inline_template(template_id, inline_template)
+        except InvalidInlineTemplate as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
 
-    # Validate template exists
-    if not tmpl:
-        tmpl = session_store.get_template(template_id)
+    tmpl = inline_template if inline_template is not None else session_store.get_template(template_id)
     if not tmpl:
         return JSONResponse({"error": f"unknown template: {template_id}"}, status_code=400)
 
@@ -3338,7 +3340,9 @@ async def start_session(request: Request):
                 status_code=400,
             )
 
-    session = session_engine.start_session(template_id, channel, cast, started_by, goal)
+    session = session_engine.start_session(
+        template_id, channel, cast, started_by, goal, inline_template=inline_template,
+    )
     if not session:
         return JSONResponse({"error": "could not start session (one may already be active)"}, status_code=409)
 
