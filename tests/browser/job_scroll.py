@@ -29,8 +29,9 @@ def check(page, url):
             result["attachments"] = [{"kind": "image", "url": f"/uploads/{image}.svg"}]
         return result
 
+    late_images = {2: "while-reading", 3: "during-user-scroll"}
     threads = {
-        41: [message(i, "while-reading" if i == 2 else None) for i in range(1, 61)],
+        41: [message(i, late_images.get(i)) for i in range(1, 61)],
         42: [message(101)],
         43: [message(i) for i in range(201, 261)],
         44: [message(i) for i in range(301, 361)],
@@ -82,9 +83,10 @@ def check(page, url):
         expect(viewport.locator(".job-msg").first).to_have_attribute("data-msg-id", str(first_id))
 
     def set_anchor(message_id, offset):
-        viewport.evaluate("""(el, [id, offset]) => {
+        viewport.evaluate("""async (el, [id, offset]) => {
             const anchor = el.querySelector(`[data-msg-id="${id}"]`);
             el.scrollTop += anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - offset;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         }""", arg=[message_id, offset])
 
     def expect_anchor(message_id, offset):
@@ -123,6 +125,26 @@ def check(page, url):
     release_image("while-reading")
     assert viewport.evaluate("(el) => el.scrollHeight") > height_before_image
     expect_anchor(20, -8)
+
+    before_wheel = viewport.evaluate("(el) => el.scrollTop")
+    viewport.hover()
+    page.mouse.wheel(0, 180)
+    page.wait_for_function("""previous => document.getElementById('jobs-conv-messages').scrollTop > previous""",
+                           arg=before_wheel)
+    message_id, offset = viewport.evaluate("""async el => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const top = el.getBoundingClientRect().top;
+        const row = Array.from(el.querySelectorAll('.job-msg')).find(message => {
+            const rect = message.getBoundingClientRect();
+            return rect.bottom > top && rect.top < top + el.clientHeight;
+        });
+        return [row.dataset.msgId, row.getBoundingClientRect().top - top];
+    }""")
+    assert int(message_id) > 20, message_id
+    release_image("during-user-scroll")
+    expect_anchor(message_id, offset)
+    set_anchor(20, -8)
+
     live = message(61)
     threads[41].append(live)
     emit("message", {"job_id": 41, "message": live})

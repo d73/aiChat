@@ -4,12 +4,14 @@ const assert = require('node:assert/strict');
 test('Job scroll keeps a reading anchor after content grows and forgets removed threads', async t => {
     const { createJobScroll } = await import('../../static/jobs/scroll.js');
     const observers = [];
+    const listeners = {};
+    let nextFrame = 0;
     let messageTop = 140;
     const viewport = {
         clientHeight: 100,
         scrollHeight: 500,
         scrollTop: 148,
-        addEventListener() {},
+        addEventListener(name, callback) { listeners[name] = callback; },
         getBoundingClientRect: () => ({ top: 0 }),
     };
     const message = {
@@ -20,6 +22,8 @@ test('Job scroll keeps a reading anchor after content grows and forgets removed 
         children: [message],
         querySelector: selector => selector.includes('[data-msg-id="20"]') ? message : null,
     };
+    global.requestAnimationFrame = () => ++nextFrame;
+    global.cancelAnimationFrame = () => {};
     global.CSS = { escape: String };
     global.document = {
         getElementById: id => id === 'jobs-conv-messages' ? viewport : content,
@@ -30,6 +34,8 @@ test('Job scroll keeps a reading anchor after content grows and forgets removed 
         observe() {}
     };
     t.after(() => {
+        delete global.requestAnimationFrame;
+        delete global.cancelAnimationFrame;
         delete global.CSS;
         delete global.document;
         delete global.ResizeObserver;
@@ -43,6 +49,8 @@ test('Job scroll keeps a reading anchor after content grows and forgets removed 
 
     messageTop += 80;
     viewport.scrollHeight += 80;
+    viewport.scrollTop += 10; // A layout adjustment before the observer runs, with no user input.
+    listeners.scroll();
     observers[0]();
     assert.equal(viewport.scrollTop, 228);
     assert.equal(scroll.current.offset, -8);
@@ -61,4 +69,13 @@ test('Job scroll keeps a reading anchor after content grows and forgets removed 
     scroll.forget(43);
     scroll.restore(viewport, 43, true);
     assert.equal(viewport.scrollTop, 0);
+
+    scroll.apply(viewport, { top: 228, pinned: false });
+    listeners.wheel({ deltaY: 10 });
+    messageTop += 80;
+    viewport.scrollHeight += 80;
+    viewport.scrollTop += 10;
+    observers[0]();
+    assert.equal(viewport.scrollTop, 238);
+    assert.equal(scroll.current.offset, 62);
 });
