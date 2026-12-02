@@ -7,6 +7,8 @@ import time
 from config_loader import configured_port
 from readiness import McpReadiness
 
+MAINTENANCE_RETRY_INTERVAL = 60.0
+
 
 def start_background_runners(*, check_room, dispatch_schedules, maintain_data, maintenance_interval, logger):
     """Run room checks and schedule dispatch on separate daemon threads.
@@ -20,8 +22,14 @@ def start_background_runners(*, check_room, dispatch_schedules, maintain_data, m
         while True:
             time.sleep(3)
             if time.monotonic() >= next_maintenance:
-                maintain_data()
-                next_maintenance = time.monotonic() + maintenance_interval
+                delay = maintenance_interval
+                try:
+                    maintain_data()
+                except Exception as error:  # noqa: BLE001 - maintenance must not stop room checks
+                    delay = min(maintenance_interval, MAINTENANCE_RETRY_INTERVAL)
+                    logger.error("Background data maintenance failed (%s); retry in %g s",
+                                 type(error).__name__, delay)
+                next_maintenance = time.monotonic() + delay
             if not check_room():
                 return
 

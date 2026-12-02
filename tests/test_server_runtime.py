@@ -4,9 +4,12 @@ from contextlib import ExitStack
 import re
 import socket
 import time
+import unittest
+from unittest.mock import Mock, patch
 
 from websockets.sync.client import connect
 
+from server_runtime import start_background_runners
 from tests.test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
@@ -23,6 +26,50 @@ def loopback_idle_config(root=None):
 
 config_loader.load_config = loopback_idle_config
 """
+
+
+class BackgroundMaintenanceTests(unittest.TestCase):
+    def test_failed_maintenance_keeps_room_ticks_running_and_retries_later(self):
+        targets = []
+        calls = []
+        logger = Mock()
+        now = 0.0
+
+        def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        def maintain_data():
+            calls.append(("maintenance", now))
+            if now == 90:
+                raise RuntimeError("sensitive fixture contents")
+
+        def check_room():
+            if now >= 90:
+                calls.append(("room", now))
+            return now < 150
+
+        def make_thread(*, target, daemon):
+            targets.append(target)
+            return Mock()
+
+        with (
+            patch("server_runtime.threading.Thread", side_effect=make_thread),
+            patch("server_runtime.time.monotonic", side_effect=lambda: now),
+            patch("server_runtime.time.sleep", side_effect=sleep),
+        ):
+            start_background_runners(
+                check_room=check_room, dispatch_schedules=Mock(), maintain_data=maintain_data,
+                maintenance_interval=90, logger=logger,
+            )
+            targets[0]()
+
+        self.assertEqual(calls[:3], [("maintenance", 90), ("room", 90), ("room", 93)])
+        self.assertEqual(calls[-2:], [("maintenance", 150), ("room", 150)])
+        self.assertEqual([tick for operation, tick in calls if operation == "maintenance"], [90, 150])
+        logger.error.assert_called_once_with(
+            "Background data maintenance failed (%s); retry in %g s", "RuntimeError", 60.0,
+        )
 
 
 class ServerRuntimeTests(LocalServerTestCase):

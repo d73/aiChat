@@ -198,6 +198,68 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(rotation.rotation_pending(self.chat_path))
         self.assertEqual(list(published.parent.iterdir()), [published])
 
+    def test_invalid_or_unresolved_journal_keeps_live_and_archive_evidence(self):
+        self.add_chat("live")
+        live = self.chat_path.read_bytes()
+        directory = self.root / "archive"
+        directory.mkdir()
+        archive = directory / "messages-20261201-20261201-000001.zip"
+        temp = directory / f".{archive.name}.{'1' * 32}.tmp"
+        archive.write_bytes(b"published candidate")
+        temp.write_bytes(b"temporary candidate")
+        pending = self.chat_path.with_name(f".{self.chat_path.name}.rotation")
+        record = {"archive": archive.name, "temp": temp.name,
+                  "original_sha256": "a" * 64, "live_sha256": "b" * 64}
+
+        for journal in (b"{}", b"[]", b"\xff", b'{"message":"private fixture data"',
+                        json.dumps({**record, "archive": "..\\outside.zip"}).encode(),
+                        json.dumps({**record, "live_sha256": "bad hash"}).encode(),
+                        json.dumps(record).encode()):
+            with self.subTest(journal=journal):
+                pending.write_bytes(journal)
+                with self.assertRaises(rotation.RotationJournalError):
+                    MessageStore(str(self.chat_path))
+                self.assertEqual(self.chat_path.read_bytes(), live)
+                self.assertEqual(pending.read_bytes(), journal)
+                self.assertEqual(archive.read_bytes(), b"published candidate")
+                self.assertEqual(temp.read_bytes(), b"temporary candidate")
+
+        pending.write_bytes(b'{"message":"private fixture data"')
+        old_job = self.job("archived", 8)
+        with (
+            patch("rotation.time.time", return_value=NOW),
+            self.assertLogs("rotation", level="WARNING") as logged,
+        ):
+            maintain(self.root, self.chat, self.jobs, RotationLimits())
+        self.assertIn("MessageStore", logged.output[0])
+        self.assertIn("journal retained", logged.output[0])
+        self.assertNotIn("private fixture data", logged.output[0])
+        self.assertEqual(pending.read_bytes(), b'{"message":"private fixture data"')
+        job_archive = self.jobs.archive_for_id(old_job["id"])
+        self.assertIsNotNone(job_archive)
+        archived, = json.loads(self.read_archive(job_archive, "jobs.json"))
+        self.assertEqual(archived["id"], old_job["id"])
+        self.assertEqual(archived["lifecycle"], old_job["lifecycle"])
+
+    def test_log_expiry_leaves_archives_with_unresolved_rotation(self):
+        path = self.root / SERVER_OUTPUT[0]
+        path.write_bytes(b"live")
+        pending = path.with_name(f".{path.name}.rotation")
+        pending.write_bytes(b"{}")
+        directory = self.root / "logs"
+        directory.mkdir()
+        archive = directory / f"{path.name}-20261201T120000Z-1234abcd.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"kind": "server-log", "rotated_at": NOW - 31 * DAY}))
+        original_archive = archive.read_bytes()
+
+        with self.assertLogs("rotation", level="WARNING"):
+            maintain_logs(self.root, RotationLimits(), NOW)
+
+        self.assertEqual(path.read_bytes(), b"live")
+        self.assertEqual(pending.read_bytes(), b"{}")
+        self.assertEqual(archive.read_bytes(), original_archive)
+
     def test_lookup_endpoints_and_mcp_name_the_archives(self):
         msg = self.add_chat("old", age=8)
         job = self.job("archived", 8)
