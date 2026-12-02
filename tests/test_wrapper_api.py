@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 import wrapper_api
@@ -35,7 +36,7 @@ class TranscriptTests(unittest.TestCase):
 
 
 class TransportTests(unittest.TestCase):
-    def run_wrapper(self, history, reply="  api-agent: Pong.  "):
+    def run_wrapper(self, history, reply="  api-agent: Pong.  ", *, retirement_statuses=(200,)):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         agent = {
             "type": "api", "base_url": "https://example.invalid/v1/", "model": "fixture-model",
@@ -49,6 +50,7 @@ class TransportTests(unittest.TestCase):
             {"api-agent": {"available": True}, "peer": {"available": True}, "offline": {"available": False}},
             {"api-agent": {"role": "Worker"}},
         ])
+        retirements = iter(retirement_statuses)
         responses = {
             "/api/messages?limit=5&channel=ops": history,
             "/v1/chat/completions": {"choices": [{"message": {"content": reply}}]},
@@ -59,6 +61,10 @@ class TransportTests(unittest.TestCase):
         def urlopen(request, timeout):
             body = json.loads(request.data) if request.data else None
             calls.append((request.full_url, request.get_method(), timeout, body))
+            if request.selector == "/api/deregister/api-agent":
+                status = next(retirements)
+                if status != 200:
+                    raise urllib.error.HTTPError(request.full_url, status, "fixture", {}, io.BytesIO())
             response = next(statuses) if request.selector == "/api/status" else responses[request.selector]
             return io.BytesIO(json.dumps(response).encode())
 
@@ -104,13 +110,21 @@ class TransportTests(unittest.TestCase):
                 ],
             }),
             (chat + "/api/send", "POST", 10, {"text": "Pong.", "channel": "ops"}),
-            (chat + "/api/deregister/api-agent", "POST", 5, None),
+            (chat + "/api/deregister/api-agent", "POST", 2.5, None),
         ])
 
     def test_empty_history_skips_status_and_model_requests(self):
         self.assertEqual(self.run_wrapper([]), [
             ("http://127.0.0.1:18400/api/messages?limit=5&channel=ops", "GET", 10, None),
-            ("http://127.0.0.1:18400/api/deregister/api-agent", "POST", 5, None),
+            ("http://127.0.0.1:18400/api/deregister/api-agent", "POST", 2.5, None),
+        ])
+
+    def test_api_shutdown_retries_503_at_the_existing_transport_boundary(self):
+        calls = self.run_wrapper([], retirement_statuses=(503, 200))
+        retirements = [call for call in calls if "/api/deregister/" in call[0]]
+        self.assertEqual(retirements, [
+            ("http://127.0.0.1:18400/api/deregister/api-agent", "POST", 2.5, None),
+            ("http://127.0.0.1:18400/api/deregister/api-agent", "POST", 2.5, None),
         ])
 
     def test_blank_reply_is_not_sent(self):

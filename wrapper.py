@@ -194,10 +194,7 @@ def _register_instance(server_port: int, base: str, label: str | None = None,
     if error:
         # An older server may ignore registration fields it does not know.
         try:
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{server_port}/api/deregister/{result['name']}",
-                method='POST', headers=_auth_headers(result['token']))
-            urllib.request.urlopen(req, timeout=5).close()
+            _retire_registration(server_port, result["name"], result["token"])
         except Exception:
             pass
         raise RuntimeError(f"{error}; update and restart agentchattr")
@@ -219,6 +216,38 @@ def _register_at_startup(server_port, base, label, name, timeout=40, *, role=Non
                 print(f"  Name {sanitize_chat_id(name)} is in use. Retrying for up to {timeout:g} seconds...", flush=True)
                 announced = True
             time.sleep(min(1, remaining))
+
+
+def _retire_registration(server_port: int, name: str, token: str) -> bool:
+    """Best-effort retirement using at most two short loopback requests."""
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{server_port}/api/deregister/{name}",
+        method="POST",
+        data=b"",
+        headers=_auth_headers(token),
+    )
+    deadline = time.monotonic() + 5
+    for attempt in range(2):
+        timeout = min(2.5, deadline - time.monotonic())
+        if timeout <= 0:
+            return False
+        try:
+            urllib.request.urlopen(request, timeout=timeout).close()
+            return True
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code != 503:
+                return False
+            if attempt == 0:
+                print("  Registration retirement returned HTTP 503. Retrying once.")
+            else:
+                print("  Registration retirement still unavailable (HTTP 503).")
+        except Exception:
+            return False
+    return False
 
 
 def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
@@ -903,16 +932,10 @@ def main():
         raise
     finally:
         try:
-            current_name, _ = get_identity()
-            current_token = get_token()
-            dereg_req = urllib.request.Request(
-                f"http://127.0.0.1:{server_port}/api/deregister/{current_name}",
-                method="POST",
-                data=b"",
-                headers=_auth_headers(current_token),
-            )
-            urllib.request.urlopen(dereg_req, timeout=5)
-            print(f"  Deregistered {current_name}")
+            with _identity_lock:
+                current_name, current_token = _identity["name"], _identity["token"]
+            if _retire_registration(server_port, current_name, current_token):
+                print(f"  Deregistered {current_name}")
         except Exception:
             pass
 
