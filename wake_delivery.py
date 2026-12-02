@@ -20,7 +20,7 @@ from loop_guard_state import GuardScope, WakeDecision, WakeResult
 log = logging.getLogger(__name__)
 _IDENTITY = re.compile(r"[0-9a-f]{32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_VERSION = 1
+_VERSION = 2
 
 
 def _encode(value):
@@ -85,34 +85,37 @@ class WakeDelivery:
     """Single server owner. The source lease yields (status, current channel).
 
     A source is 'live', 'retired' upon a committed replay boundary, or
-    'unavailable' if authority cannot be established. Lock order is delivery,
-    source store, guard, then spool. No policy callback runs inside this service.
+    'unavailable' if authority cannot be established. Scope leases yield status,
+    a proven retired-prefix limit, and the scope's allocation high-water mark.
+    Lock order is delivery, source store, guard, then spool.
     """
 
-    def __init__(self, directory, source_lease, spool):
+    def __init__(self, directory, source_lease, spool, *, scope_lease, known_scopes):
         self._directory = Path(directory)
         self._source_lease = source_lease
+        self._scope_lease = scope_lease
+        self._known_scopes = known_scopes
         self._spool = spool
         self._lock = Lock()
-        self._suspended = set()
+        self._reported_deferred = set()
+        self._reported_capacity = False
 
     def _path(self, scope):
         return self._directory / (_digest((scope.kind, scope.id)) + ".json")
 
-    def _empty(self, scope):
-        return {"version": _VERSION, "scope": asdict(scope), "events": {}, "cutoffs": {}}
+    @staticmethod
+    def _empty(scope, cutoff=-1):
+        return {"version": _VERSION, "scope": asdict(scope), "events": {}, "cutoff": cutoff}
 
     def _read(self, path, scope=None):
         backup = path.with_suffix(".corrupt")
-        if path in self._suspended:
-            return None
+        data = None
         try:
-            if backup.exists():
-                self._suspended.add(path)
-                return None
             try:
                 raw = path.read_text(encoding="utf-8")
             except FileNotFoundError:
+                if backup.exists():
+                    return self._recover(path, scope, None)
                 return self._empty(scope) if scope is not None else None
             wrapper = json.loads(raw)
             data = wrapper["data"]
@@ -125,19 +128,48 @@ class WakeDelivery:
             self._validate(data, actual)
             return data
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
-            self._suspended.add(path)
-            log.warning("Unreadable wake delivery ledger %s; replay suspended", path.name)
             try:
                 if not backup.exists():
                     path.replace(backup)
+                    log.warning("Quarantined unreadable wake delivery ledger %s", path.name)
             except OSError:
-                log.warning("Could not quarantine wake delivery ledger %s", path.name)
+                self._report_deferred(path)
+                return None
+            return self._recover(path, scope, self._pending_count(data))
+
+    @staticmethod
+    def _pending_count(data):
+        try:
+            return sum(any(state["accepted"] is False for state in event["recipients"].values())
+                       for event in data["events"].values())
+        except (AttributeError, KeyError, TypeError):
             return None
+
+    def _report_deferred(self, path):
+        if path not in self._reported_deferred:
+            self._reported_deferred.add(path)
+            log.warning("Wake delivery recovery deferred for %s; no safe replay boundary", path.name)
+
+    def _recover(self, path, scope, pending_count):
+        if scope is not None:
+            try:
+                with self._scope_lease(scope) as (status, _, high_water):
+                    if status == "live" and type(high_water) is int and -1 <= high_water < 2**63:
+                        data = self._empty(scope, high_water)
+                        self._save(path, data)
+                        self._reported_deferred.discard(path)
+                        log.warning("Rebuilt wake delivery ledger %s at source boundary %d; discarded pending events: %s",
+                                    path.name, high_water, pending_count if pending_count is not None else "unknown")
+                        return data
+            except OSError:
+                pass
+        self._report_deferred(path)
+        return None
 
     @staticmethod
     def _validate(data, scope):
-        events, cutoffs = data["events"], data["cutoffs"]
-        if not isinstance(events, dict) or not isinstance(cutoffs, dict) or events.keys() & cutoffs.keys():
+        events, cutoff = data["events"], data["cutoff"]
+        if not isinstance(events, dict) or type(cutoff) is not int or not -1 <= cutoff < 2**63:
             raise ValueError("Invalid delivery events or cutoff")
         for key, event in events.items():
             source = WakeSource(scope, **event["source"])
@@ -147,11 +179,6 @@ class WakeDelivery:
                 WakeRecipient(identity, state["prompt"], state["track_mention"])
                 if type(state["accepted"]) is not bool:
                     raise ValueError("Invalid receipt state")
-        for key, identities in cutoffs.items():
-            if (not _DIGEST.fullmatch(key) or not isinstance(identities, list)
-                    or any(not isinstance(identity, str) or not _IDENTITY.fullmatch(identity)
-                           for identity in identities) or len(set(identities)) != len(identities)):
-                raise ValueError("Invalid replay cutoff")
 
     def _save(self, path, data):
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -164,8 +191,8 @@ class WakeDelivery:
         with self._lock:
             data = self._read(path, source.scope)
             if data is None:
-                return DeliveryResult("suspended")
-            if key in data["cutoffs"]:
+                return DeliveryResult("deferred")
+            if source.message_id <= data["cutoff"]:
                 return DeliveryResult("retired")
             with self._source_lease(source) as (status, channel):
                 if status != "live":
@@ -190,7 +217,12 @@ class WakeDelivery:
 
                     decision = guard.record_wake(source.scope, key, source.message_id, recipient_count=len(resolved),
                                                  persist_admission=persist_admission)
-                    if decision.result is not WakeResult.ALLOW:
+                    if decision.result is WakeResult.CAPACITY:
+                        persist_admission()
+                        if not self._reported_capacity:
+                            self._reported_capacity = True
+                            log.warning("Loop guard at capacity; delivering durable wakes without charging")
+                    elif decision.result is not WakeResult.ALLOW:
                         return DeliveryResult("denied", decision=decision)
                 original = data["events"][key]
                 if original["source"]["message_id"] != source.message_id:
@@ -228,31 +260,67 @@ class WakeDelivery:
             except OSError:
                 log.warning("Could not scan wake delivery ledgers; will retry")
                 return
-            for path in files:
-                if path.suffix != ".json" or not _DIGEST.fullmatch(path.stem):
-                    continue
+            paths = {path.with_suffix(".json") for path in files
+                     if path.suffix in (".json", ".corrupt") and _DIGEST.fullmatch(path.stem)}
+            if not paths:
+                return
+            scopes = {self._path(scope): scope for scope in self._known_scopes()}
+            for path in paths:
                 try:
-                    self._maintain_scope(path)
+                    self._maintain_scope(path, scopes.get(path))
                 except OSError:
                     log.warning("Wake delivery maintenance could not finish %s; will retry", path.name)
 
-    def _maintain_scope(self, path):
-        data = self._read(path)
+    def _maintain_scope(self, path, known_scope):
+        data = self._read(path, known_scope)
         if data is None:
             return
         scope = GuardScope(**data["scope"])
-        for key, event in list(data["events"].items()):
+        events = data["events"]
+        with self._scope_lease(scope) as (status, prefix, _):
+            if status == "deferred":
+                self._report_deferred(path)
+                return
+        self._reported_deferred.discard(path)
+
+        cutoff = data["cutoff"]
+        if status == "removed":
+            cutoff = max((event["source"]["message_id"] for event in events.values()), default=cutoff)
+        else:
+            # The prefix survives a later append because source IDs are never
+            # reused. Confirm each retiring receipt and stop on any uncertainty.
+            ordered = sorted(events.values(), key=lambda event: event["source"]["message_id"])
+            for event in ordered:
+                source = WakeSource(scope, **event["source"])
+                if source.message_id <= cutoff:
+                    continue
+                if source.message_id > prefix:
+                    break
+                with self._source_lease(source) as (source_status, _):
+                    if source_status != "retired":
+                        break
+                cutoff = source.message_id
+        if cutoff > data["cutoff"]:
+            data["cutoff"] = cutoff
+            self._save(path, data)
+
+        reclaimed = False
+        for key, event in list(events.items()):
             source = WakeSource(scope, **event["source"])
-            with self._source_lease(source) as (status, channel):
-                if status == "retired":
-                    data["cutoffs"][key] = list(event["recipients"])
-                    del data["events"][key]
-                    self._save(path, data)
-                elif status == "live":
-                    self._publish(path, data, source, channel, event["recipients"])
-        for key, identities in data["cutoffs"].items():
-            if identities:
-                for identity in identities:
+            if source.message_id <= data["cutoff"]:
+                for identity in event["recipients"]:
                     self._spool.reclaim_guarded_wake(identity, self._receipt(key, identity))
-                identities.clear()
-                self._save(path, data)
+                del events[key]
+                reclaimed = True
+                continue
+            recipients = event["recipients"]
+            if any(not state["accepted"] for state in recipients.values()):
+                with self._source_lease(source) as (source_status, channel):
+                    if source_status == "live":
+                        self._publish(path, data, source, channel, recipients)
+
+        if status == "removed":
+            path.with_suffix(".corrupt").unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        elif reclaimed:
+            self._save(path, data)

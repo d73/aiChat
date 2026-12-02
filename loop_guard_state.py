@@ -282,7 +282,8 @@ class LoopGuardStore:
             # lifetime milestones cannot be evicted safely before lifecycle handoff.
             oldest = min(evictable, key=lambda key: self._states[key].snapshot.hop_count, default=None)
             if oldest is None:
-                log.warning("Loop guard at capacity; no safely evictable scope for %s %s", scope.kind, scope.id)
+                if persist_admission is None:
+                    log.warning("Loop guard at capacity; no safely evictable scope for %s %s", scope.kind, scope.id)
                 return None
         if persist_admission is not None:
             persist_admission()

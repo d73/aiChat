@@ -46,6 +46,7 @@ import idle_shutdown
 from subprocess_helpers import git_probe as _git_probe
 from config_loader import configured_port
 from server_runtime import start_background_runners
+from loop_guard_state import GuardScope
 from wake_delivery import WakeDelivery
 from web_routes import identity, jobs as job_routes, messaging, runtime, sessions
 
@@ -723,6 +724,14 @@ def configure(cfg: dict, session_token: str = ""):
 
     # Delivery recovery is independent of which wakes routing opts into the
     # guard. The existing channel names are the current room scope identifiers.
+    def scope_deleted(scope_id):
+        try:
+            channels = json.loads((data_path / "settings.json").read_text(encoding="utf-8")).get("channels")
+        except (OSError, ValueError, AttributeError):
+            return False
+        return (isinstance(channels, list) and "general" in channels
+                and all(isinstance(channel, str) for channel in channels) and scope_id not in channels)
+
     def source_lease(source):
         if source.job_id is not None:
             return job_store.lease_wake_source(
@@ -730,19 +739,25 @@ def configure(cfg: dict, session_token: str = ""):
             )
         scope_id = source.scope.id
 
-        def scope_deleted():
-            try:
-                channels = json.loads((data_path / "settings.json").read_text(encoding="utf-8")).get("channels")
-            except (OSError, ValueError, AttributeError):
-                return False
-            return (isinstance(channels, list) and "general" in channels
-                    and all(isinstance(channel, str) for channel in channels) and scope_id not in channels)
-
         return message_store.lease_wake_source(
-            source.message_id, source.uid, lambda channel: channel == scope_id, scope_deleted,
+            source.message_id, source.uid, lambda channel: channel == scope_id, lambda: scope_deleted(scope_id),
         )
 
-    delivery = WakeDelivery(data_path / "wake_delivery", source_lease, agents)
+    def scope_lease(scope):
+        if scope.kind == "job":
+            return job_store.lease_wake_scope(scope.id)
+        return message_store.lease_wake_scope(scope.id, lambda: scope_deleted(scope.id))
+
+    def known_scopes():
+        for kind, identifiers in (("channel", room_settings["channels"]), ("job", job_store.wake_scope_ids())):
+            for identifier in identifiers:
+                try:
+                    yield GuardScope(kind, identifier)
+                except ValueError:
+                    log.warning("Skipping an invalid %s scope during wake delivery recovery", kind)
+
+    delivery = WakeDelivery(data_path / "wake_delivery", source_lease, agents,
+                            scope_lease=scope_lease, known_scopes=known_scopes)
     app.state.wake_delivery = delivery
     delivery.maintain()
 

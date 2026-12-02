@@ -266,7 +266,7 @@ class MessageStore:
     def lease_wake_source(self, msg_id, uid, matches_channel, scope_deleted):
         """Verify a source belongs to the persisted chat log during admission."""
         with self._lock:
-            if self._log_dirty or self._log_repair_required or rotation_pending(self._path):
+            if not self._wake_history_ready():
                 yield "unavailable", None
                 return
             _, message = self._message_row(msg_id)
@@ -279,6 +279,26 @@ class MessageStore:
                 yield "live", channel
             else:
                 yield "unavailable", None
+
+    def _wake_history_ready(self):
+        return not (self._log_dirty or self._log_repair_required or rotation_pending(self._path))
+
+    @contextmanager
+    def lease_wake_scope(self, channel, scope_deleted):
+        """Return the retired prefix and the durable chat allocation high-water mark."""
+        with self._lock:
+            if not self._wake_history_ready():
+                yield "deferred", None, None
+                return
+            oldest, = self._db.execute(
+                "SELECT MIN(msg_id) FROM messages WHERE channel = ?", (json.dumps(channel),)
+            ).fetchone()
+            high_water = self._next_id - 1
+            if oldest is None and scope_deleted():
+                yield "removed", high_water, high_water
+            else:
+                # Rotation can remove younger IDs while earlier messages still live.
+                yield "live", high_water if oldest is None else oldest - 1, high_water
 
     def rotate(self, limits, now):
         """Archive past the retention limits while keeping the live SQL index in sync."""

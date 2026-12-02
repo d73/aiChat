@@ -512,6 +512,31 @@ class JobStore:
                     return
             yield "unavailable", None
 
+    def wake_scope_ids(self):
+        with self._lock:
+            return tuple(job["uid"] for job in self._jobs)
+
+    @contextmanager
+    def lease_wake_scope(self, job_uid):
+        """Prove a prefix by the committed lifecycle and monotonic thread positions."""
+        with self._lock:
+            job = next((item for item in self._jobs if item["uid"] == job_uid), None)
+            if job is None:
+                yield "removed", None, None
+                return
+            messages = job["messages"]
+            ids = [message.get("id") for message in messages]
+            if any(type(value) is not int or not 0 <= value < 2**63 for value in ids) or ids != sorted(set(ids)):
+                yield "deferred", None, None
+                return
+            high_water = ids[-1] if ids else -1
+            if job["lifecycle"]["core_id"] == CLOSED:
+                yield "live", high_water, high_water
+                return
+            start = job.get(_WAKE_GENERATION_START)
+            prefix = ids[start - 1] if type(start) is int and 0 < start <= len(ids) else -1
+            yield "live", prefix, high_water
+
     def record_guard_review(
         self, job_id: int, *, expected_uid: str, expected_version: int, review_cycle_id: str,
     ) -> JobResetHistory | None:

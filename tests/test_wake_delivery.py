@@ -29,6 +29,7 @@ class WakeDeliveryTests(unittest.TestCase):
         self.registry.get_identity_snapshot.return_value = ({}, {FIRST, SECOND})
         self.spool = AgentTrigger(self.registry, self.root)
         self.deleted_channels = set()
+        self.channel_scopes = set()
         self.directory = self.root / "wake_delivery"
         self.delivery = self.fresh_delivery()
         self.guard = LoopGuardStore(self.root / "guard.json", hop_limit=20)
@@ -46,11 +47,23 @@ class WakeDeliveryTests(unittest.TestCase):
         )
 
     def fresh_delivery(self):
-        return WakeDelivery(self.directory, self.source_lease, self.spool)
+        return WakeDelivery(self.directory, self.source_lease, self.spool,
+                            scope_lease=self.scope_lease, known_scopes=self.known_scopes)
+
+    def scope_lease(self, scope):
+        if scope.kind == "job":
+            return self.jobs.lease_wake_scope(scope.id)
+        return self.chat.lease_wake_scope(scope.id, lambda: scope.id in self.deleted_channels)
+
+    def known_scopes(self):
+        yield from self.channel_scopes
+        yield from (GuardScope("job", uid) for uid in self.jobs.wake_scope_ids())
 
     def source(self, channel="general", *, timestamp=None):
         message = self.chat.add("worker", "fixture only", channel=channel, timestamp=timestamp)
-        return WakeSource(GuardScope("channel", channel), message["uid"], message["id"])
+        scope = GuardScope("channel", channel)
+        self.channel_scopes.add(scope)
+        return WakeSource(scope, message["uid"], message["id"])
 
     def take(self, identity=FIRST):
         return take_trigger(self.root / "worker_queue.jsonl", identity)
@@ -173,7 +186,7 @@ class WakeDeliveryTests(unittest.TestCase):
         retry_guard.record_wake.assert_not_called()
         self.assertIsNone(self.take())
 
-    def test_archived_source_cuts_off_before_spool_reclaim_even_if_old_uid_returns(self):
+    def test_archived_source_persists_cutoff_before_reclaim_and_compacts_on_retry(self):
         source = self.source(timestamp=100)
         self.delivery.deliver(source, [self.first], self.guard)
         self.assertIsNotNone(self.take())
@@ -186,8 +199,8 @@ class WakeDeliveryTests(unittest.TestCase):
         self.assertIn(source.key, self.ledger()["events"])
 
         def crash_after_cutoff(*args):
-            self.assertNotIn(source.key, self.ledger()["events"])
-            self.assertEqual(self.ledger()["cutoffs"][source.key], [FIRST])
+            self.assertIn(source.key, self.ledger()["events"])
+            self.assertEqual(self.ledger()["cutoff"], source.message_id)
             raise OSError("fixture cutoff crash")
 
         with patch.object(self.spool, "reclaim_guarded_wake", side_effect=crash_after_cutoff):
@@ -197,11 +210,31 @@ class WakeDeliveryTests(unittest.TestCase):
         with patch.object(self.spool, "reclaim_guarded_wake", wraps=original) as reclaim:
             self.fresh_delivery().maintain()
             reclaim.assert_called_once()
-        self.assertEqual(self.ledger()["cutoffs"][source.key], [])
+        self.assertEqual(self.ledger()["cutoff"], source.message_id)
+        self.assertEqual(self.ledger()["events"], {})
         self.assertEqual(list(self.root.glob("identity_triggers/*/*.delivered")), [])
-        restored = self.chat.add("worker", "restored fixture", uid=source.uid)
-        duplicate = WakeSource(source.scope, source.uid, restored["id"])
-        self.assertEqual(self.fresh_delivery().deliver(duplicate, [self.first], self.guard).status, "retired")
+        self.assertEqual(self.fresh_delivery().deliver(source, [self.first], self.guard).status, "retired")
+
+    def test_younger_archive_cannot_jump_over_earlier_pending_wake(self):
+        earlier = self.source(timestamp=10_000_000)
+        later = self.source(timestamp=100)
+        with patch.object(self.spool, "accept_guarded_wake", return_value=False):
+            self.assertEqual(self.delivery.deliver(earlier, [self.first], self.guard).status, "pending")
+        self.delivery.deliver(later, [self.second], self.guard)
+        self.assertIsNotNone(self.take(SECOND))
+
+        self.chat.rotate(RotationLimits(), now=10_000_000)
+        self.fresh_delivery().maintain()
+        self.assertEqual(self.ledger()["cutoff"], -1)
+        self.assertIn(later.key, self.ledger()["events"])
+        self.assertIsNotNone(self.take(FIRST))
+        self.assertEqual(self.delivery.deliver(later, [self.second], self.guard).status, "retired")
+        self.assertIsNone(self.take(SECOND))
+
+        self.chat.rotate(RotationLimits(), now=20_000_000)
+        self.fresh_delivery().maintain()
+        self.assertEqual(self.ledger()["cutoff"], later.message_id)
+        self.assertEqual(self.ledger()["events"], {})
 
     def test_channel_deletion_cancels_pending_and_missing_source_alone_keeps_receipt(self):
         source = self.source("project")
@@ -211,8 +244,9 @@ class WakeDeliveryTests(unittest.TestCase):
         self.assertIn(source.key, self.ledger()["events"])
         self.deleted_channels.add("project")
         self.delivery.maintain()
-        self.assertEqual(self.ledger()["cutoffs"][source.key], [])
+        self.assertEqual(list(self.directory.glob("*.json")), [])
         self.assertIsNone(self.take())
+        self.assertEqual(self.delivery.deliver(source, [self.first], self.guard).status, "retired")
 
     def make_job_source(self, job):
         context = self.jobs.get_guard_context(job["id"])
@@ -242,13 +276,25 @@ class WakeDeliveryTests(unittest.TestCase):
         fresh = self.make_job_source(reopened)
         self.assertIsNotNone(fresh.generation)
         self.fresh_delivery().maintain()
-        self.assertEqual(self.ledger()["cutoffs"][old.key], [])
+        self.assertEqual(self.ledger()["cutoff"], old.message_id)
+        self.assertEqual(self.ledger()["events"], {})
         self.assertEqual(self.delivery.deliver(old, [self.first], self.guard).status, "retired")
         relabelled = WakeSource(old.scope, old.uid, old.message_id, old.job_id, fresh.generation)
         self.assertEqual(self.delivery.deliver(relabelled, [self.first], self.guard).status, "retired")
         self.assertEqual(self.delivery.deliver(fresh, [self.first], self.guard).status, "accepted")
         self.assertEqual(self.take()["job_id"], job["id"])
         self.assertIsNone(self.take())
+
+    def test_removed_job_ledger_is_deleted_after_reclaim(self):
+        job = self.transition(self.jobs.create("fixture", "details", "general", "operator"), "start")
+        source = self.make_job_source(job)
+        self.delivery.deliver(source, [self.first], self.guard)
+        self.transition(job, "complete")
+        self.jobs.delete(job["id"])
+        self.fresh_delivery().maintain()
+        self.assertEqual(list(self.directory.glob("*.json")), [])
+        self.assertIsNone(self.take())
+        self.assertEqual(self.delivery.deliver(source, [self.first], self.guard).status, "retired")
 
     def test_job_close_cannot_commit_inside_generation_lease(self):
         job = self.transition(self.jobs.create("fixture", "details", "general", "operator"), "start")
@@ -274,27 +320,78 @@ class WakeDeliveryTests(unittest.TestCase):
             self.assertEqual(send.result(timeout=5).status, "accepted")
             self.assertEqual(close.result(timeout=5)["lifecycle"]["core_id"], "core.closed")
 
-    def test_corrupt_cutoff_quarantines_once_and_suspends_only_its_scope(self):
-        source = self.source()
-        self.delivery.deliver(source, [self.first], self.guard)
-        self.assertIsNotNone(self.take())
+    def test_corrupt_ledger_rebases_once_and_only_newer_sources_can_wake(self):
+        old = self.source()
+        with patch.object(self.spool, "accept_guarded_wake", return_value=False):
+            self.assertEqual(self.delivery.deliver(old, [self.first], self.guard).status, "pending")
         path = next(self.directory.glob("*.json"))
         data = json.loads(path.read_text(encoding="utf-8"))
-        data["data"]["cutoffs"][source.key] = []
+        data["data"]["cutoff"] = 20  # valid JSON with a checksum mismatch
         raw = json.dumps(data).encode("utf-8")
         path.write_bytes(raw)
-        self.fresh_delivery().maintain()
+        high = self.source()
+        with self.assertLogs("wake_delivery") as logs:
+            self.fresh_delivery().maintain()
+        self.assertTrue(any("discarded pending events: 1" in row for row in logs.output))
         self.assertEqual(path.with_suffix(".corrupt").read_bytes(), raw)
-        self.assertFalse(path.exists())
-        other = self.source("other")
-        for _ in range(2):
-            delivery = self.fresh_delivery()
-            self.assertEqual(delivery.deliver(source, [self.first], self.guard).status, "suspended")
-            self.assertEqual(delivery.deliver(other, [self.second], self.guard).status, "accepted")
-        self.assertEqual(len(list(self.directory.glob("*.corrupt"))), 1)
+        self.assertEqual(self.ledger()["cutoff"], high.message_id)
+        self.assertEqual(self.ledger()["events"], {})
+        self.assertEqual(self.fresh_delivery().deliver(old, [self.first], self.guard).status, "retired")
+        self.assertEqual(self.fresh_delivery().deliver(high, [self.first], self.guard).status, "retired")
         self.assertIsNone(self.take(FIRST))
-        self.assertIsNotNone(self.take(SECOND))
-        self.assertIsNone(self.take(SECOND))
+        fresh = self.source()
+        self.assertEqual(self.fresh_delivery().deliver(fresh, [self.first], self.guard).status, "accepted")
+        self.assertIsNotNone(self.take(FIRST))
+        self.assertIsNone(self.take(FIRST))
+
+        path.write_bytes(b"unreadable again")
+        self.fresh_delivery().maintain()
+        self.assertEqual(len(list(self.directory.glob("*.corrupt"))), 1)
+        self.assertEqual(path.with_suffix(".corrupt").read_bytes(), raw)
+        self.assertEqual(self.ledger()["cutoff"], fresh.message_id)
+
+    def test_corrupt_ledger_defers_rebuilding_until_source_high_water_is_authoritative(self):
+        source = self.source()
+        self.delivery.deliver(source, [self.first], self.guard)
+        self.assertIsNotNone(self.take(FIRST))
+        path = next(self.directory.glob("*.json"))
+        path.write_bytes(b"unreadable fixture")
+        self.chat.add("fixture", "bulk not persisted", _bulk=True)
+        delivery = self.fresh_delivery()
+        with self.assertLogs("wake_delivery") as logs:
+            delivery.maintain()
+        self.assertTrue(any("recovery deferred" in row for row in logs.output))
+        self.assertFalse(path.exists())
+        self.assertTrue(path.with_suffix(".corrupt").is_file())
+        self.assertEqual(delivery.deliver(source, [self.first], self.guard).status, "deferred")
+        self.assertIsNone(self.take(FIRST))
+
+        self.chat.flush_bulk()
+        delivery.maintain()
+        fresh = self.source()
+        self.assertEqual(delivery.deliver(fresh, [self.first], self.guard).status, "accepted")
+        self.assertIsNotNone(self.take(FIRST))
+        self.assertIsNone(self.take(FIRST))
+
+    def test_guard_capacity_delivers_without_charging_and_warns_once(self):
+        guard = LoopGuardStore(self.root / "capacity.json", hop_limit=1)
+        occupied = GuardScope("channel", "occupied")
+        guard.record_wake(occupied, "first", 0)
+        self.assertEqual(guard.record_wake(occupied, "trip", 1).result, WakeResult.TRIPPED)
+        first, second = self.source(), self.source()
+        with patch("loop_guard_state._SCOPE_LIMIT", 1), self.assertLogs("wake_delivery") as logs:
+            for source in (first, second):
+                result = self.delivery.deliver(source, [self.first], guard)
+                self.assertEqual((result.status, result.decision.result), ("accepted", WakeResult.CAPACITY))
+        self.assertEqual(sum("at capacity" in row for row in logs.output), 1)
+        self.assertEqual(guard.snapshot(first.scope).hop_count, 0)
+        self.assertIsNotNone(self.take())
+        self.assertIsNotNone(self.take())
+        self.assertIsNone(self.take())
+        retry_guard = Mock()
+        self.assertEqual(self.fresh_delivery().deliver(first, [], retry_guard).status, "accepted")
+        retry_guard.record_wake.assert_not_called()
+        self.assertIsNone(self.take())
 
     def test_ordinary_coalescing_preserves_guarded_entry_and_retirement_preserves_proof(self):
         self.spool.trigger_sync("worker", channel="general", identity_id=FIRST)
