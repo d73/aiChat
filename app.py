@@ -46,6 +46,7 @@ import idle_shutdown
 from subprocess_helpers import git_probe as _git_probe
 from config_loader import configured_port
 from server_runtime import start_background_runners
+from wake_delivery import WakeDelivery
 from web_routes import identity, jobs as job_routes, messaging, runtime, sessions
 
 log = logging.getLogger(__name__)
@@ -720,8 +721,34 @@ def configure(cfg: dict, session_token: str = ""):
     if "max_agent_hops" in room_settings:
         router.max_hops = room_settings["max_agent_hops"]
 
+    # Delivery recovery is independent of which wakes routing opts into the
+    # guard. The existing channel names are the current room scope identifiers.
+    def source_lease(source):
+        if source.job_id is not None:
+            return job_store.lease_wake_source(
+                source.job_id, source.scope.id, source.generation, source.message_id, source.uid,
+            )
+        scope_id = source.scope.id
+
+        def scope_deleted():
+            try:
+                channels = json.loads((data_path / "settings.json").read_text(encoding="utf-8")).get("channels")
+            except (OSError, ValueError, AttributeError):
+                return False
+            return (isinstance(channels, list) and "general" in channels
+                    and all(isinstance(channel, str) for channel in channels) and scope_id not in channels)
+
+        return message_store.lease_wake_source(
+            source.message_id, source.uid, lambda channel: channel == scope_id, scope_deleted,
+        )
+
+    delivery = WakeDelivery(data_path / "wake_delivery", source_lease, agents)
+    app.state.wake_delivery = delivery
+    delivery.maintain()
+
     def maintain_background_data():
         rotate_data()
+        delivery.maintain()
         try:
             job_watchdog.prune_receipts()
         except OSError:

@@ -10,6 +10,7 @@ import time
 import threading
 import uuid
 from copy import deepcopy
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from itertools import chain
@@ -53,6 +54,9 @@ _DETACHED_OPTIONAL_JOB_FIELDS = (
 )
 
 _GUARD_HISTORY_KEY = "_loop_guard_reset_history"
+# Thread messages keep their positions after soft deletion. This private Job
+# field is committed with reopening and follows the Job through retention.
+_WAKE_GENERATION_START = "_wake_generation_start"
 _GUARD_REVIEW_LIMIT = 3
 # Use digests of invalid UTF-8 so valid review cycle IDs can't match these receipts.
 _EXHAUSTED_GUARD_REVIEWS = tuple(
@@ -479,6 +483,34 @@ class JobStore:
                 generation=_guard_generation(job),
                 history=self._guard_history_locked(job),
             )
+
+    @contextmanager
+    def lease_wake_source(self, job_id, job_uid, generation, message_id, message_uid):
+        """Hold the committed Job generation stable through wake publication."""
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None:
+                yield ("retired" if job_id < self._next_id else "unavailable"), None
+                return
+            if (job["uid"] != job_uid or job["lifecycle"]["core_id"] == CLOSED
+                    or generation != _guard_generation(job)):
+                yield "retired", None
+                return
+            messages = job["messages"]
+            start = job.get(_WAKE_GENERATION_START, 0 if generation is None else None)
+            if type(start) is not int or not 0 <= start <= len(messages):
+                yield "unavailable", None
+                return
+            for index, message in enumerate(messages):
+                if message.get("id") == message_id and message.get("uid") == message_uid:
+                    if index < start:
+                        yield "retired", None
+                    elif message.get("deleted"):
+                        yield "unavailable", None
+                    else:
+                        yield "live", job["channel"]
+                    return
+            yield "unavailable", None
 
     def record_guard_review(
         self, job_id: int, *, expected_uid: str, expected_version: int, review_cycle_id: str,
@@ -973,6 +1005,8 @@ class JobStore:
                                          decline_reason="Job status changed using manual controls")
         changes.update(status=status, lifecycle=deepcopy(updated), updated_at=now,
                        lifecycle_events=[*job.get("lifecycle_events", []), record])
+        if event == "reopen" and approved_reopen:
+            changes[_WAKE_GENERATION_START] = len(job["messages"])
         before, after = job["lifecycle"]["core_id"], updated["core_id"]
         if _GUARD_HISTORY_KEY in job or (before, after) == (TODO, ACTIVE) or CLOSED in (before, after):
             history = self._guard_history_locked(job)
@@ -1164,6 +1198,11 @@ class JobStore:
                             msg["recipient"] = recipient
                     now = time.time()
                     changes = {"messages": [*a["messages"], msg], "updated_at": now}
+                    if (_WAKE_GENERATION_START not in a and a["lifecycle"]["core_id"] != CLOSED
+                            and _guard_generation(a) is not None):
+                        # A legacy reopened Job lacks a provable boundary for its
+                        # prior messages. Establish it with its first new post.
+                        changes[_WAKE_GENERATION_START] = len(a["messages"])
                     reset = (a["lifecycle"]["core_id"] == ACTIVE and sender != "system"
                              and msg_type not in ("system", "join", "leave", "heartbeat"))
                     was_stalled = reset and public_state(a, now)["stalled"]

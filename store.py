@@ -13,7 +13,7 @@ from pathlib import Path
 
 from attachment_storage import UPLOAD_URL_PREFIX, upload_references
 from atomic_io import atomic_write_text
-from rotation import DAY, archive_records, archived_attachment_messages, archived_id, recover_rotation
+from rotation import DAY, archive_records, archived_attachment_messages, archived_id, recover_rotation, rotation_pending
 
 log = logging.getLogger(__name__)
 
@@ -157,7 +157,9 @@ class MessageStore:
                 msg["metadata"] = metadata
             position = self._insert_message(msg)
             self._next_id += 1
-            if not _bulk:
+            if _bulk:
+                self._log_dirty = True
+            else:
                 try:
                     self._persist_added_message(msg, require_rewrite=once)
                     self._log_dirty = False
@@ -195,6 +197,7 @@ class MessageStore:
         """Flush newly indexed messages to the JSONL log after bulk adds."""
         with self._lock:
             self._rewrite()
+            self._log_dirty = False
 
     def _persist_added_message(self, msg: dict, *, require_rewrite: bool) -> None:
         """Persist the indexed record while the caller holds the store lock."""
@@ -258,6 +261,24 @@ class MessageStore:
     def archive_for_id(self, msg_id):
         with self._lock:
             return archived_id(self._path.parent / "archive", "messages", msg_id)
+
+    @contextmanager
+    def lease_wake_source(self, msg_id, uid, matches_channel, scope_deleted):
+        """Verify a source belongs to the persisted chat log during admission."""
+        with self._lock:
+            if self._log_dirty or self._log_repair_required or rotation_pending(self._path):
+                yield "unavailable", None
+                return
+            _, message = self._message_row(msg_id)
+            if message is None:
+                archived = archived_id(self._path.parent / "archive", "messages", msg_id)
+                yield ("retired" if archived is not None or scope_deleted() else "unavailable"), None
+                return
+            channel = message.get("channel", "general")
+            if message.get("uid") == uid and matches_channel(channel):
+                yield "live", channel
+            else:
+                yield "unavailable", None
 
     def rotate(self, limits, now):
         """Archive past the retention limits while keeping the live SQL index in sync."""
@@ -514,9 +535,11 @@ class MessageStore:
 
     def _rewrite_jsonl(self):
         """Save the ID high-water mark before rewriting messages."""
+        self._log_dirty = True
         self._require_writable_log()
         atomic_write_text(self._id_path, str(self._next_id))
         self._rewrite()
+        self._log_dirty = False
 
     def _delete_channel_messages(self, channel, *, include_legacy_general, always_rewrite):
         # Match the normal channel index, but keep channel-less legacy messages

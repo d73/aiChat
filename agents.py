@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 from pathlib import Path
+import re
 import shutil
 import stat
 import threading
@@ -18,6 +19,8 @@ log = logging.getLogger(__name__)
 PROPOSAL_WRITER_BASES = ("antigravity", "claude", "codex")
 PROPOSAL_DISPATCH_GRACE_SECONDS = 10
 WATCHDOG_WAKE_PREFIX = "watchdog-"
+GUARDED_WAKE_PREFIX = "guarded-"
+_RETAINED_WAKE_PREFIXES = (WATCHDOG_WAKE_PREFIX, GUARDED_WAKE_PREFIX)
 
 
 def _watchdog_wake_name(alert_uid: str) -> str:
@@ -42,8 +45,8 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None) -> str |
     for path in paths:
         try:
             payload = path.read_text(encoding="utf-8")
-            if path.name.startswith(WATCHDOG_WAKE_PREFIX):
-                # Retain the claim until the Job records that its wake was queued.
+            if path.name.startswith(_RETAINED_WAKE_PREFIXES):
+                # Keep the publication proof after the wrapper claims the queue entry.
                 path.rename(path.with_suffix(".delivered"))
                 return payload
             path.unlink()
@@ -53,7 +56,7 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None) -> str |
         if key is not None:
             entry = json.loads(payload)
             for other in paths:
-                if other.name.startswith(WATCHDOG_WAKE_PREFIX):
+                if other.name.startswith(_RETAINED_WAKE_PREFIXES):
                     continue
                 try:
                     other_payload = other.read_text(encoding="utf-8")
@@ -152,6 +155,44 @@ class AgentTrigger:
         self._job_invitation_wakes: set[str] = set()
         self._identity_trigger_lock = threading.Lock()
 
+    def _guarded_wake_path(self, identity_id, receipt_id):
+        if not re.fullmatch(r"[0-9a-f]{32}", identity_id) or not re.fullmatch(r"[0-9a-f]{64}", receipt_id):
+            raise ValueError("Invalid guarded wake identity or receipt")
+        return self._data_dir / "identity_triggers" / identity_id / f"{GUARDED_WAKE_PREFIX}{receipt_id}.json"
+
+    def accept_guarded_wake(self, identity_id, receipt_id, *, channel, job_id=None, prompt="", mention_id=None):
+        """Durably publish once to the resolved registration, including after consumption."""
+        path = self._guarded_wake_path(identity_id, receipt_id)
+        with self._identity_trigger_lock:
+            # Read the pending path before the consumed path: the wrapper can
+            # move it between these two checks, but never the other way round.
+            already_queued = path.is_file() or path.with_suffix(".delivered").is_file()
+            if not already_queued:
+                if not self._registry.is_known_identity(identity_id):
+                    return False
+                entry = {"kind": "mention", "channel": channel}
+                if job_id is not None:
+                    entry["job_id"] = job_id
+                if prompt:
+                    entry["prompt"] = prompt
+                if mention_id is not None:
+                    entry["mention_id"] = mention_id
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_text(path, json.dumps(entry))
+        if mention_id is not None:
+            try:
+                self.mentions.track(identity_id, channel, mention_id)
+            except OSError:
+                log.exception("Could not save mention #%s for recovery; original wake was queued", mention_id)
+        return True
+
+    def reclaim_guarded_wake(self, identity_id, receipt_id):
+        """Remove queue evidence after delivery has persisted a replay cutoff."""
+        path = self._guarded_wake_path(identity_id, receipt_id)
+        with self._identity_trigger_lock:
+            path.unlink(missing_ok=True)
+            path.with_suffix(".delivered").unlink(missing_ok=True)
+
     def prune_watchdog_receipts(self, pending_alert_uids):
         """Delete consumed wake receipts after the Jobs server no longer needs them."""
         root = self._data_dir / "identity_triggers"
@@ -183,6 +224,15 @@ class AgentTrigger:
                     try:
                         if not _is_trigger_directory(queue):
                             continue
+                        # Retiring a registration cannot retire its source event.
+                        # Keep guarded publication proof for delivery reclamation.
+                        for path in queue.glob(f"{GUARDED_WAKE_PREFIX}*.json"):
+                            try:
+                                path.rename(path.with_suffix(".delivered"))
+                            except FileNotFoundError:
+                                pass  # The wrapper already claimed it.
+                            else:
+                                triggers_dropped += 1
                         for path in queue.glob("*.json"):
                             if path.is_file():
                                 try:
@@ -190,11 +240,11 @@ class AgentTrigger:
                                 except FileNotFoundError:
                                     continue  # A wrapper already consumed it.
                                 triggers_dropped += 1
-                        shutil.rmtree(queue)
+                        if not any(queue.glob(f"{GUARDED_WAKE_PREFIX}*.delivered")):
+                            shutil.rmtree(queue)
+                            folders_removed += 1
                     except OSError:
                         failures += 1
-                    else:
-                        folders_removed += 1
         except OSError:
             failures += 1
         if folders_removed or triggers_dropped:

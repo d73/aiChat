@@ -212,6 +212,7 @@ DISTRIBUTION = (
     "windows/start_team.py",
     "windows/stop.bat",
     "windows/test_server_ctl.ps1",
+    "wake_delivery.py",
     "wrapper.py",
     "wrapper_api.py",
     "wrapper_mcp.py",

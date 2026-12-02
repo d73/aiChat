@@ -270,7 +270,8 @@ class LoopGuardStore:
         # Dict order represents least-recently-updated first and survives saves.
         self._states[scope] = self._states.pop(scope)
 
-    def _create_locked(self, scope, *, history=JobResetHistory()):
+    def _create_locked(self, scope, *, history=JobResetHistory(), persist_admission=None):
+        oldest = None
         if len(self._states) >= _SCOPE_LIMIT:
             unused_history = JobResetHistory()
             evictable = (
@@ -283,6 +284,9 @@ class LoopGuardStore:
             if oldest is None:
                 log.warning("Loop guard at capacity; no safely evictable scope for %s %s", scope.kind, scope.id)
                 return None
+        if persist_admission is not None:
+            persist_admission()
+        if oldest is not None:
             del self._states[oldest]
             log.warning("Evicted idle loop guard scope %s %s at capacity", oldest.kind, oldest.id)
         state = _ScopeState(history=history)
@@ -319,8 +323,9 @@ class LoopGuardStore:
 
     def record_wake(
         self, scope: GuardScope, event_id: str, message_id: int, *, recipient_count: int = 1,
+        persist_admission=None,
     ) -> WakeDecision:
-        """Admit one scoped hop and charge the full resolved recipient group."""
+        """Commit an optional delivery intent before charging the resolved group."""
         if type(recipient_count) is not int or recipient_count < 1:
             raise ValueError("Resolved recipient count must be a positive integer")
         receipt = _receipt(event_id, kind="wake")
@@ -347,9 +352,11 @@ class LoopGuardStore:
                 return WakeDecision(WakeResult.BURST_BLOCKED, self._snapshot(state), (_BURST_SIGNAL,))
 
             if state is None:
-                state = self._create_locked(scope)
+                state = self._create_locked(scope, persist_admission=persist_admission)
                 if state is None:
                     return WakeDecision(WakeResult.CAPACITY, GuardSnapshot())
+            elif persist_admission is not None:
+                persist_admission()
             if self._burst_limit is not None:
                 self._burst_wakes.append((now, recipient_count))
                 self._burst_recipient_count += recipient_count
