@@ -10,6 +10,7 @@ const source = fs.readFileSync(path.join(__dirname, '../../static/timeline.js'),
 function setup() {
     const classes = new Set(['hidden']);
     const badge = { style: {} };
+    const status = { textContent: '' };
     const anchor = {
         classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
         style: {}, querySelector: () => badge,
@@ -30,7 +31,7 @@ function setup() {
         requestAnimationFrame() {},
         window: { addEventListener() {} },
         document: {
-            getElementById: id => ({ timeline, messages, 'scroll-anchor': anchor }[id]),
+            getElementById: id => ({ timeline, messages, 'scroll-anchor': anchor, 'unread-message-status': status }[id]),
             createElement: () => ({ dataset: {}, classList: { add() {} } }),
             querySelector: selector => selector === 'footer' ? { offsetHeight: 100 } : contentArea,
         },

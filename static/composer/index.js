@@ -1,4 +1,4 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=2';
 import { createMentions } from './mentions.js';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js';

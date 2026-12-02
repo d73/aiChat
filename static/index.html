@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>agentchattr</title>
+    <title>dChatroom</title>
     <script>
         // Apply the last server-confirmed theme before the stylesheet paints.
         try {
@@ -19,7 +19,7 @@
         } catch {}
     </script>
     <link rel="stylesheet" href="/static/channel-presence.css?v=1">
-    <link rel="stylesheet" href="/static/timeline.css?v=1">
+    <link rel="stylesheet" href="/static/timeline.css?v=2">
     <link rel="stylesheet" href="/static/composer.css?v=1">
     <link rel="stylesheet" href="/static/settings-panels.css?v=1">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
     <link rel="stylesheet" href="/static/jobs.css?v=241">
-    <link rel="icon" href="/static/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 </head>
 <body>
     <div id="app">
@@ -136,7 +136,7 @@
                 <div id="channel-sidebar-list"></div>
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
             </aside>
-            <main id="timeline">
+            <main id="timeline" tabindex="-1">
                 <div id="day-float" aria-hidden="true"><span></span></div>
                 <div id="loading-indicator">
                     <div class="loading-spinner"></div>
@@ -460,7 +460,13 @@
             </aside>
         </div>
 
-        <div id="scroll-anchor" class="hidden" onclick="scrollToBottom()"><span class="unread-badge">0</span><svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+        <button id="scroll-anchor" type="button" class="hidden" onclick="scrollToBottom()"
+                aria-label="Jump to latest" title="Jump to latest">
+            <span class="unread-badge" aria-hidden="true">0</span>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <span id="unread-message-status" class="visually-hidden" role="status"></span>
+        <span id="connection-status" class="visually-hidden" role="status"></span>
 
         <footer>
             <div id="mention-toggles-row">
@@ -469,7 +475,7 @@
                 <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear Chat</button>
             </div>
             <div id="slash-menu" class="hidden"></div>
-            <div id="mention-menu" class="hidden"></div>
+            <div id="mention-menu" class="hidden" role="listbox" aria-label="Agent suggestions"></div>
             <div id="attachments"></div>
             <div id="attachment-status" class="attachment-status" role="status"></div>
             <div id="input-row">
@@ -479,7 +485,7 @@
                         <polygon points="5 3 19 12 5 21 5 3"/>
                     </svg>
                 </button>
-                <textarea id="input"
+                <textarea id="input" aria-label="Message" aria-autocomplete="list" aria-controls="mention-menu"
                     placeholder="Type a message... (use @name to mention agents)"
                     rows="1"
                     autofocus></textarea>
@@ -595,9 +601,9 @@
     <script src="/static/channel-attention.js?v=1"></script>
     <script src="/static/horizontal-reorder.js?v=3"></script>
     <script src="/static/header-toolbar.js?v=1"></script>
-    <script src="/static/timeline.js?v=1"></script>
-    <script type="module" src="/static/composer/index.js?v=1"></script>
+    <script src="/static/timeline.js?v=2"></script>
+    <script type="module" src="/static/composer/index.js?v=2"></script>
     <script src="/static/presence-ui.js?v=1"></script>
-    <script src="/static/chat.js?v=314"></script>
+    <script src="/static/chat.js?v=315"></script>
 </body>
 </html>

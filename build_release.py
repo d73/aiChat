@@ -129,6 +129,7 @@ DISTRIBUTION = (
     "static/core/store.js",
     "static/core/ws-client.js",
     "static/favicon.ico",
+    "static/favicon.svg",
     "static/fonts/montserrat-OFL.txt",
     "static/fonts/montserrat-italic.woff2",
     "static/fonts/montserrat-regular.woff2",
