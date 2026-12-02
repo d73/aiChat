@@ -66,7 +66,7 @@ def _format_transcript(chat_msgs, *, my_name, online, my_role, system_prompt):
 
 def main():
     from config_loader import apply_cli_overrides, configured_port, load_config
-    from wrapper import _register_instance
+    from wrapper import _register_instance, _retire_registration
 
     # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
     # config so the API wrapper connects to the same data_dir/ports as a
@@ -340,16 +340,10 @@ def main():
         print("\n  Shutting down...")
     finally:
         try:
-            n = get_name()
-            t = get_token()
-            req = urllib.request.Request(
-                f"http://127.0.0.1:{server_port}/api/deregister/{n}",
-                method="POST",
-                data=b"",
-                headers=_auth_headers(t),
-            )
-            urllib.request.urlopen(req, timeout=5)
-            print(f"  Deregistered {n}")
+            with _lock:
+                n, t = _state["name"], _state["token"]
+            if _retire_registration(server_port, n, t):
+                print(f"  Deregistered {n}")
         except Exception:
             pass
 

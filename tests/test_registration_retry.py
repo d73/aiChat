@@ -128,5 +128,74 @@ class RegistrationRetryTests(unittest.TestCase):
             self.assertNotIn("color", json.loads(urlopen.call_args.args[0].data))
 
 
+class RetirementRetryTests(unittest.TestCase):
+    @staticmethod
+    def http_error(status, body):
+        return urllib.error.HTTPError("http://127.0.0.1", status, "fixture", {}, body)
+
+    def test_retires_with_identical_request_only_after_503(self):
+        for statuses, expected, messages in (
+            ((200,), True, 0),
+            ((503, 200), True, 1),
+            ((503, 503), False, 2),
+            ((503, 409), False, 1),
+            ((409,), False, 0),
+            ((500,), False, 0),
+        ):
+            with self.subTest(statuses=statuses):
+                bodies = [io.BytesIO(b"private response details") for _ in statuses]
+                results = [
+                    body if status == 200 else self.http_error(status, body)
+                    for status, body in zip(statuses, bodies, strict=True)
+                ]
+                with (
+                    patch("urllib.request.urlopen", side_effect=results) as urlopen,
+                    patch("builtins.print") as output,
+                ):
+                    self.assertIs(wrapper._retire_registration(8300, "fixture-agent", "fixture-token"), expected)
+                self.assertEqual(output.call_count, messages)
+                for notice in output.call_args_list:
+                    self.assertIn("503", notice.args[0])
+                    self.assertNotIn("fixture-token", notice.args[0])
+                    self.assertNotIn("private response details", notice.args[0])
+                self.assertEqual(urlopen.call_count, len(statuses))
+                request = urlopen.call_args_list[0].args[0]
+                self.assertEqual(request.full_url, "http://127.0.0.1:8300/api/deregister/fixture-agent")
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(request.get_header("Authorization"), "Bearer fixture-token")
+                for call in urlopen.call_args_list:
+                    self.assertIs(call.args[0], request)
+                    self.assertGreater(call.kwargs["timeout"], 0)
+                    self.assertLessEqual(call.kwargs["timeout"], 2.5)
+                self.assertTrue(all(body.closed for body in bodies))
+
+    def test_does_not_retry_transport_errors_or_an_expired_deadline(self):
+        error = self.http_error(503, io.BytesIO())
+        with (
+            patch("urllib.request.urlopen", side_effect=TimeoutError) as urlopen,
+            patch("builtins.print") as output,
+        ):
+            self.assertFalse(wrapper._retire_registration(8300, "fixture-agent", "fixture-token"))
+            urlopen.assert_called_once()
+            output.assert_not_called()
+
+        with (
+            patch("urllib.request.urlopen", side_effect=error) as urlopen,
+            patch("wrapper.time.monotonic", side_effect=[10, 10, 15]),
+            patch("builtins.print"),
+        ):
+            self.assertFalse(wrapper._retire_registration(8300, "fixture-agent", "fixture-token"))
+            urlopen.assert_called_once()
+
+    def test_retry_uses_only_the_remaining_timeout(self):
+        with (
+            patch("urllib.request.urlopen", side_effect=[self.http_error(503, io.BytesIO()), io.BytesIO()]) as urlopen,
+            patch("wrapper.time.monotonic", side_effect=[10, 10, 14]),
+            patch("builtins.print"),
+        ):
+            self.assertTrue(wrapper._retire_registration(8300, "fixture-agent", "fixture-token"))
+        self.assertEqual([call.kwargs["timeout"] for call in urlopen.call_args_list], [2.5, 1])
+
+
 if __name__ == '__main__':
     unittest.main()

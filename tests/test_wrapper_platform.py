@@ -1,12 +1,14 @@
 """Exercise wrapper platform delegation without starting an agent."""
 
 from contextlib import contextmanager
+import io
 import os
 from pathlib import Path
 import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+import urllib.error
 from unittest.mock import Mock, patch
 
 import wrapper
@@ -168,6 +170,24 @@ class WrapperPlatformTests(unittest.TestCase):
         backends["wrapper_windows"].run_agent.assert_not_called()
         urlopen.assert_called_once()
         self.assertEqual(urlopen.call_args.args[0].full_url, "http://127.0.0.1:18400/api/deregister/registered")
+
+    def test_interactive_shutdown_stops_the_proxy_after_retry_is_exhausted(self):
+        proxy = Mock(url="http://127.0.0.1:18402")
+        with (
+            self.launch_fixture("win32", {}, tuning={"mcp_inject": "proxy_flag"}) as (
+                _, _, _, urlopen,
+            ),
+            patch("mcp_proxy.McpIdentityProxy", return_value=proxy),
+        ):
+            def unavailable(*_args, **_kwargs):
+                proxy.stop.assert_not_called()
+                raise urllib.error.HTTPError("http://127.0.0.1", 503, "fixture", {}, io.BytesIO())
+
+            urlopen.side_effect = unavailable
+            wrapper.main()
+
+        self.assertEqual(urlopen.call_count, 2)
+        proxy.stop.assert_called_once()
 
     def test_pty_preparation_and_runner_errors_release_registration_and_proxy(self):
         env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
