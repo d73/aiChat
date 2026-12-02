@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import socket
 import struct
 import os
@@ -49,10 +50,14 @@ class FramingTests(unittest.TestCase):
         result = []
         child_pid = [None]
         env = os.environ | {'TERMGRID_BRIDGE_TOKEN': 'secret', 'TERMGRID_BRIDGE_PORT': str(listener.getsockname()[1])}
+        popen = subprocess.Popen
+
+        def launch_hidden(*args, **kwargs):
+            return popen(*args, **kwargs, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
         def run():
             try:
-                with patch.dict('os.environ', env):
+                with patch.dict('os.environ', env), patch.object(wrapper_pty.subprocess, 'Popen', launch_hidden):
                     wrapper_pty.run_agent(sys.executable, ['-c', 'import time; time.sleep(60)'], '.', env,
                                           None, 'test', False, lambda callback: None, pid_holder=child_pid)
                 result.append('returned')
@@ -106,6 +111,91 @@ class FramingTests(unittest.TestCase):
         injection.close.assert_called_once()
         screen.close.assert_called_once()
         control.close.assert_called_once()
+        thread.return_value.join.assert_called_once_with(timeout=1)
+
+    def test_each_failed_acquisition_closes_only_previously_acquired_clients(self):
+        env = {'TERMGRID_BRIDGE_PORT': '1234', 'TERMGRID_BRIDGE_TOKEN': 'fixture'}
+        for stage, count in (('injection', 0), ('screen', 1), ('control', 2)):
+            with self.subTest(stage=stage):
+                acquired = [Mock() for _ in range(count)]
+                error = ConnectionError(stage)
+                watcher = Mock()
+                with (
+                    patch.dict('os.environ', env),
+                    patch.object(wrapper_pty, 'BridgeClient', side_effect=[*acquired, error]) as bridge,
+                    patch.object(wrapper_pty.threading, 'Thread') as thread,
+                    patch.object(wrapper_pty.subprocess, 'Popen') as popen,
+                    self.assertRaises(ConnectionError) as raised,
+                ):
+                    wrapper_pty.run_agent('worker', [], '.', {}, None, 'worker', True, watcher)
+
+                self.assertIs(raised.exception, error)
+                self.assertEqual(bridge.call_count, count + 1)
+                for client in acquired:
+                    client.close.assert_called_once()
+                thread.assert_not_called()
+                watcher.assert_not_called()
+                popen.assert_not_called()
+
+    def test_setup_failures_release_all_clients_and_preserve_original_error(self):
+        env = {'TERMGRID_BRIDGE_PORT': '1234', 'TERMGRID_BRIDGE_TOKEN': 'fixture'}
+        for stage in ('control_thread', 'activity', 'queue_watcher', 'spawn'):
+            with self.subTest(stage=stage):
+                error = RuntimeError(stage)
+                injection, screen, control = Mock(), Mock(), Mock()
+                set_activity, watcher = Mock(), Mock()
+                with (
+                    patch.dict('os.environ', env),
+                    patch.object(wrapper_pty, 'BridgeClient', side_effect=[injection, screen, control]),
+                    patch.object(wrapper_pty.threading, 'Thread') as thread,
+                    patch.object(wrapper_pty.subprocess, 'Popen') as popen,
+                ):
+                    failures = {
+                        'control_thread': thread.return_value.start,
+                        'activity': set_activity,
+                        'queue_watcher': watcher,
+                        'spawn': popen,
+                    }
+                    failures[stage].side_effect = [error, None] if stage == 'activity' else error
+                    if stage == 'spawn':
+                        screen.close.side_effect = OSError('cleanup failed')
+                    with self.assertLogs(wrapper_pty.__name__) if stage == 'spawn' else nullcontext():
+                        with self.assertRaises(RuntimeError) as raised:
+                            wrapper_pty.run_agent('worker', [], '.', {}, None, 'worker', True, watcher,
+                                                  set_activity_checker=set_activity)
+
+                self.assertIs(raised.exception, error)
+                for client in (injection, screen, control):
+                    client.close.assert_called_once()
+                control.socket.shutdown.assert_called_once_with(socket.SHUT_RDWR)
+                if stage == 'control_thread':
+                    set_activity.assert_not_called()
+                    thread.return_value.join.assert_not_called()
+                else:
+                    self.assertEqual(set_activity.call_count, 2)
+                    self.assertIsNone(set_activity.call_args.args[0])
+                    thread.return_value.join.assert_called_once_with(timeout=1)
+                self.assertEqual(popen.call_count, int(stage == 'spawn'))
+
+    def test_control_eof_does_not_prevent_provider_start(self):
+        env = {'TERMGRID_BRIDGE_PORT': '1234', 'TERMGRID_BRIDGE_TOKEN': 'fixture'}
+        injection, screen, control = Mock(), Mock(), Mock()
+        process = Mock()
+        process.poll.return_value = 0
+        with (
+            patch.dict('os.environ', env),
+            patch.object(wrapper_pty, 'BridgeClient', side_effect=[injection, screen, control]),
+            patch.object(wrapper_pty, 'receive_frame', side_effect=ConnectionError('bridge EOF')),
+            patch.object(wrapper_pty.threading, 'Thread') as thread,
+            patch.object(wrapper_pty.subprocess, 'Popen', return_value=process) as popen,
+        ):
+            thread.return_value.start.side_effect = lambda: thread.call_args.kwargs['target']()
+            wrapper_pty.run_agent('worker', [], '.', {}, None, 'worker', True, Mock())
+
+        popen.assert_called_once()
+        process.terminate.assert_not_called()
+        for client in (injection, screen, control):
+            client.close.assert_called_once()
 
     def test_screen_poll_rejects_invalid_or_oversized_snapshots(self):
         with patch.object(BridgeClient, '_connect'):
