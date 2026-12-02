@@ -11,6 +11,8 @@ function makeTimeline() {
     const sockets = [];
     const tasks = [];
     const retry = [];
+    const announcements = [];
+    const connectionStatus = { set textContent(value) { announcements.push(value); } };
     const container = {
         replaceChildren() { shown.clear(); },
         appendChild(fragment) {
@@ -23,7 +25,7 @@ function makeTimeline() {
         SESSION_TOKEN: 'fixture',
         document: {
             createDocumentFragment: () => ({ messages: [], querySelectorAll: () => [] }),
-            getElementById: (id) => id === 'messages' ? container : null,
+            getElementById: (id) => ({ messages: container, 'connection-status': connectionStatus })[id],
         },
         appendMessage(message, { container: fragment }) {
             if (!shown.has(message.id)) fragment.messages.push(message);
@@ -39,16 +41,17 @@ function makeTimeline() {
         historyLoading: false, historyScheduled: false, historyReceived: false,
         pendingHistory: [], pendingLiveEvents: [], earlierHistory: {},
         lastMessageDate: null, lastMessageDates: {},
-        ws: null, reconnectTimer: null, soundEnabled: false,
+        ws: null, reconnectTimer: null, reconnecting: false, soundEnabled: false,
+        pendingAppearanceSettings: new Map(),
     });
-    for (const name of ['scheduleHistoryRender', 'renderHistoryBatch', 'handleServerEvent', 'connectWebSocket']) {
+    for (const name of ['scheduleHistoryRender', 'renderHistoryBatch', 'handleServerEvent', 'setReconnecting', 'connectWebSocket']) {
         const fn = source.match(new RegExp(`^function ${name}\\([\\s\\S]*?\\n}\\n`, 'm'));
         assert.ok(fn, `${name} is present`);
         vm.runInContext(fn[0], context);
     }
     context.connectWebSocket();
     return {
-        shown, sockets,
+        shown, sockets, announcements,
         reconnect() {
             sockets.at(-1).onclose({ code: 1006 });
             retry.shift()();
@@ -85,4 +88,17 @@ test('reconnect replaces stale messages with the server snapshot', () => {
     timeline.send({ type: 'history_complete', has_more: {} });
     timeline.render();
     assert.equal(timeline.shown.size, 0);
+});
+
+test('connection announcements follow transitions once across failed retries', () => {
+    const timeline = makeTimeline();
+    timeline.sockets[0].onopen();
+    assert.deepEqual(timeline.announcements, []);
+    timeline.reconnect();
+    timeline.reconnect();
+    assert.deepEqual(timeline.announcements, ['Reconnecting to dChatroom\u2026']);
+    timeline.sockets[0].onopen();
+    timeline.sockets.at(-1).onopen();
+    timeline.sockets.at(-1).onopen();
+    assert.deepEqual(timeline.announcements, ['Reconnecting to dChatroom\u2026', 'Reconnected to dChatroom.']);
 });

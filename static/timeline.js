@@ -383,6 +383,7 @@ window.createChatTimeline = function createChatTimeline({
         const tl = document.getElementById('timeline');
         const moreThanScreenBelow = tl && (tl.scrollHeight - tl.scrollTop - tl.clientHeight) > tl.clientHeight;
         if (state.autoScroll || !moreThanScreenBelow) {
+            if (document.activeElement === anchor) tl.focus({ preventScroll: true });
             anchor.classList.add('hidden');
         } else {
             anchor.classList.remove('hidden');
@@ -392,6 +393,10 @@ window.createChatTimeline = function createChatTimeline({
                 badge.style.display = unreadCount > 0 ? 'flex' : 'none';
             }
         }
+        const status = document.getElementById('unread-message-status');
+        const announcement = unreadCount === 0 ? '' :
+            unreadCount === 1 ? '1 unread message' : `${unreadCount} unread messages`;
+        if (status.textContent !== announcement) status.textContent = announcement;
         repositionScrollAnchor();
     }
 

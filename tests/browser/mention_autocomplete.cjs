@@ -5,9 +5,9 @@ const vm = require('node:vm');
 const part = fs.readFileSync('static/composer/menus.js', 'utf8').replaceAll('export ', '');
 function setup(text) {
   let keydown, scrolled = [];
-  const input = {value:text, selectionStart:text.length, style:{}, scrollHeight:0, addEventListener(type, fn) {if(type === 'keydown') keydown=fn;}, focus(){}, setSelectionRange(a){this.selectionStart=a;}};
+  const input = {value:text, selectionStart:text.length, style:{}, scrollHeight:0, setAttribute(){}, removeAttribute(){}, addEventListener(type, fn) {if(type === 'keydown') keydown=fn;}, focus(){}, setSelectionRange(a){this.selectionStart=a;}};
   const menu = {children:[], classList:{add(){},remove(){}}, set innerHTML(v){this.children=[];}, appendChild(row){this.children.push(row);}, querySelectorAll(){return this.children;}};
-  const document = {getElementById(id){return id === 'input' ? input : menu;},createElement(){return {dataset:{},classList:{toggle(){}},addEventListener(){},scrollIntoView(opts){scrolled.push(opts.block);}};}, querySelector(){return {classList:{toggle(){}}};}};
+  const document = {getElementById(id){return id === 'input' ? input : menu;},createElement(){return {dataset:{},setAttribute(){},classList:{toggle(){}},addEventListener(){},scrollIntoView(opts){scrolled.push(opts.block);}};}, querySelector(){return {classList:{toggle(){}}};}};
   const ctx = vm.createContext({ document });
   vm.runInContext(part, ctx);
   const menus = ctx.createMenus({

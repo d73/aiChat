@@ -94,6 +94,23 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         return candidates.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) || a.name.localeCompare(b.name));
     }
 
+    function hideMentionMenu() {
+        document.getElementById('mention-menu').classList.add('hidden');
+        document.getElementById('input').removeAttribute('aria-activedescendant');
+        mentionMenuVisible = false;
+    }
+
+    function setActiveMention(menu, index) {
+        mentionMenuIndex = index;
+        Array.from(menu.children).forEach((option, i) => {
+            option.classList.toggle('active', i === index);
+            option.setAttribute('aria-selected', String(i === index));
+        });
+        const active = menu.children[index];
+        document.getElementById('input').setAttribute('aria-activedescendant', active.id);
+        return active;
+    }
+
     function updateMentionMenu() {
         const menu = document.getElementById('mention-menu');
         const input = document.getElementById('input');
@@ -102,8 +119,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
 
         // Don't show if slash menu is active
         if (slashMenuVisible) {
-            menu.classList.add('hidden');
-            mentionMenuVisible = false;
+            hideMentionMenu();
             return;
         }
 
@@ -119,8 +135,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
 
         if (atPos < 0 || (atPos > 0 && /\w/.test(text[atPos - 1]))) {
             // No @ found, or @ is mid-word (e.g. email)
-            menu.classList.add('hidden');
-            mentionMenuVisible = false;
+            hideMentionMenu();
             return;
         }
 
@@ -133,8 +148,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         );
 
         if (matches.length === 0) {
-            menu.classList.add('hidden');
-            mentionMenuVisible = false;
+            hideMentionMenu();
             return;
         }
 
@@ -143,22 +157,22 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
 
         matches.forEach((item, i) => {
             const row = document.createElement('div');
-            row.className = 'mention-item' + (i === mentionMenuIndex ? ' active' : '');
+            row.className = 'mention-item';
+            row.id = 'composer-mention-option-' + i;
+            row.setAttribute('role', 'option');
             row.dataset.name = item.name;
             row.innerHTML = `<span class="mention-dot" style="background: ${item.color}"></span><span class="mention-name">${escapeHtml(item.label)}</span>`;
             row.addEventListener('mousedown', (e) => {
                 e.preventDefault();
                 selectMention(item.name);
             });
-            row.addEventListener('mouseenter', () => {
-                mentionMenuIndex = i;
-                menu.querySelectorAll('.mention-item').forEach((el, j) => el.classList.toggle('active', j === i));
-            });
+            row.addEventListener('mouseenter', () => setActiveMention(menu, i));
             menu.appendChild(row);
         });
 
         menu.classList.remove('hidden');
         mentionMenuVisible = true;
+        setActiveMention(menu, mentionMenuIndex);
     }
 
     function selectMention(name) {
@@ -175,8 +189,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         const newPos = mentionMenuStart + mention.length;
         input.setSelectionRange(newPos, newPos);
         input.focus();
-        document.getElementById('mention-menu').classList.add('hidden');
-        mentionMenuVisible = false;
+        hideMentionMenu();
     }
 
     function handleMenuKey(e) {
@@ -185,16 +198,14 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
             const items = menu.querySelectorAll('.mention-item');
             if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                mentionMenuIndex = (mentionMenuIndex - 1 + items.length) % items.length;
-                items.forEach((el, i) => el.classList.toggle('active', i === mentionMenuIndex));
-                items[mentionMenuIndex]?.scrollIntoView({ block: 'nearest' });
+                const nextIndex = (mentionMenuIndex - 1 + items.length) % items.length;
+                setActiveMention(menu, nextIndex).scrollIntoView({ block: 'nearest' });
                 return true;
             }
             if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                mentionMenuIndex = (mentionMenuIndex + 1) % items.length;
-                items.forEach((el, i) => el.classList.toggle('active', i === mentionMenuIndex));
-                items[mentionMenuIndex]?.scrollIntoView({ block: 'nearest' });
+                const nextIndex = (mentionMenuIndex + 1) % items.length;
+                setActiveMention(menu, nextIndex).scrollIntoView({ block: 'nearest' });
                 return true;
             }
             if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
@@ -207,8 +218,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
             }
             if (e.key === 'Escape') {
                 e.preventDefault();
-                menu.classList.add('hidden');
-                mentionMenuVisible = false;
+                hideMentionMenu();
                 return true;
             }
         }

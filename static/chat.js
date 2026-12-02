@@ -13,6 +13,8 @@ let themeMode = document.documentElement.dataset.themeMode || 'dark';
 let themePalette = document.documentElement.dataset.palette || 'indigo';
 let autoScroll = true;
 let reconnectTimer = null;
+let reconnecting = false;
+
 let username = 'user';
 let agentConfig = Object.create(null);  // Registered agents keyed by chat ID.
 let agentNamesByIdentity = new Map();
@@ -890,6 +892,14 @@ function handleServerEvent(event) {
     }
 }
 
+function setReconnecting(value) {
+    if (reconnecting === value) return;
+    reconnecting = value;
+    document.getElementById('connection-status').textContent = value
+        ? 'Reconnecting to dChatroom…'
+        : 'Reconnected to dChatroom.';
+}
+
 function connectWebSocket() {
     historyNeedsReset = ws !== null;
     historyGeneration++;
@@ -906,6 +916,7 @@ function connectWebSocket() {
     socket.onopen = () => {
         if (ws !== socket) return;
         console.log('WebSocket connected');
+        setReconnecting(false);
         if (reconnectTimer) {
             clearTimeout(reconnectTimer);
             reconnectTimer = null;
@@ -934,6 +945,7 @@ function connectWebSocket() {
             return;
         }
         console.log('Disconnected, reconnecting in 2s...');
+        setReconnecting(true);
         resetEarlierHistory();
         soundEnabled = false;  // suppress sounds during reconnect history replay
         historyGeneration++;
@@ -1884,8 +1896,9 @@ function saveAppearanceSettings(data) {
 function applySettings(data, appearanceRequestId) {
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
-        // Tab title carries both names, so several servers are distinguishable
-        document.title = data.subtitle ? data.title + ' - ' + data.subtitle : data.title;
+        // Room settings still use the legacy default name for the in-page header.
+        const tabTitle = data.title === 'agentchattr' ? 'dChatroom' : data.title;
+        document.title = data.subtitle ? tabTitle + ' - ' + data.subtitle : tabTitle;
     }
     if (data.subtitle !== undefined) {
         roomSubtitle = data.subtitle || '';

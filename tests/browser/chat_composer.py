@@ -52,11 +52,18 @@ def verify(page, url, marked):
     input_box.fill("@Worker T")
     mention_menu = page.locator("#mention-menu")
     expect(mention_menu.locator(".mention-name")).to_have_text(["Worker Ten", "Worker Two"])
+    options = page.get_by_role("listbox", name="Agent suggestions").get_by_role("option")
+    expect(options.nth(0)).to_have_attribute("aria-selected", "true")
+    expect(input_box).to_have_attribute("aria-activedescendant", options.nth(0).get_attribute("id"))
     input_box.press("ArrowDown")
+    expect(options.nth(0)).to_have_attribute("aria-selected", "false")
+    expect(options.nth(1)).to_have_attribute("aria-selected", "true")
+    expect(input_box).to_have_attribute("aria-activedescendant", options.nth(1).get_attribute("id"))
     input_box.press("Tab")
     expect(input_box).to_have_value("@c2 ")
     expect(input_box).to_be_focused()
     expect(mention_menu).to_be_hidden()
+    assert input_box.get_attribute("aria-activedescendant") is None
     assert not [frame for frame in frames if frame["type"] == "message"]
     input_box.fill("/summary")
     input_box.press("Enter")
@@ -64,6 +71,7 @@ def verify(page, url, marked):
     expect(mention_menu).to_be_visible()
     input_box.press("Escape")
     expect(mention_menu).to_be_hidden()
+    assert input_box.get_attribute("aria-activedescendant") is None
     print("PASS: cold load with Sessions, mention autocomplete, keyboard focus, and slash hint")
 
     page.locator("#message-10").get_by_role("button", name="Reply", exact=True).press("Enter")
