@@ -164,7 +164,18 @@ def find_conemu(env):
     return shutil.which("ConEmu64.exe", path=env.get("PATH")) or shutil.which("ConEmu.exe", path=env.get("PATH"))
 
 
-def _server_ready(url):
+class MaintenanceWarning:
+    def __init__(self):
+        self.shown = False
+
+    def show(self):
+        if not self.shown:
+            print("dChatroom maintenance error: Log and history cleanup is failing. "
+                  "Check the server log for details.", file=sys.stderr, flush=True)
+            self.shown = True
+
+
+def _server_ready(url, warning):
     endpoint = urlsplit(url)
     with closing(http.client.HTTPConnection(endpoint.hostname, endpoint.port, timeout=1)) as connection:
         try:
@@ -178,8 +189,7 @@ def _server_ready(url):
             if ready:
                 degraded = payload.get("degraded")
                 if isinstance(degraded, list) and "data_maintenance" in degraded:
-                    print("dChatroom maintenance error: Log and history cleanup is failing. "
-                          "Check the server log for details.", file=sys.stderr, flush=True)
+                    warning.show()
             return ready
         except (OSError, ValueError, http.client.HTTPException):
             return False
@@ -200,7 +210,8 @@ def _ensure_wrapper_server(argv):
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("server.port must be an integer between 1 and 65535")
     url = f"http://127.0.0.1:{port}"
-    if _server_ready(url):
+    warning = MaintenanceWarning()
+    if _server_ready(url, warning):
         print(f"dChatroom is already ready at {url}.")
         return 0
     if _server_listening(url):
@@ -213,14 +224,14 @@ def _ensure_wrapper_server(argv):
         raise RuntimeError("Server startup failed. See details above.")
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
-        if _server_ready(url):
+        if _server_ready(url, warning):
             return 0
         time.sleep(0.5)
     raise RuntimeError(f"dChatroom did not become ready at {url}. Check the server output.")
 
 
-def server_session_token(url):
-    if not _server_ready(url):
+def server_session_token(url, warning):
+    if not _server_ready(url, warning):
         return None
     try:
         # The local page supplies the session token. Keep it in memory and
@@ -303,7 +314,54 @@ def main():
 
     with startup_lock():
         data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
-        start_team(url, env, commands, data_dir=data_dir)
+        maintenance_warning = start_team(url, env, commands, data_dir=data_dir)
+    _pause_after_team_launch(maintenance_warning)
+
+
+def _is_explorer_team_launch():
+    # Python's Windows venv launcher can sit between this process and cmd.exe.
+    script = f"""$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$process = Get-CimInstance Win32_Process -Filter 'ProcessId = {os.getppid()}'
+if ($process.Name -in @('python.exe', 'pythonw.exe', 'py.exe')) {{
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ParentProcessId)"
+}}
+if ($process.Name -ne 'cmd.exe') {{ exit 1 }}
+$parent = Get-CimInstance Win32_Process -Filter "ProcessId = $($process.ParentProcessId)"
+if ($parent.Name -ne 'explorer.exe') {{ exit 1 }}
+$process.CommandLine
+"""
+    try:
+        result = run_hidden(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if result.returncode:
+        return False
+
+    # Explorer runs a batch file through cmd /c. A terminal script or a
+    # shell with a persistent /k command must never be held open here.
+    match = re.fullmatch(r'(?:"[^"]+"|\S+)\s+(?:/[ds]\s+)*/c\s+(.+)', result.stdout.strip(), re.IGNORECASE)
+    if match is None:
+        return False
+    command = match[1].strip()
+    if command.startswith('""') and command.endswith('"'):
+        command = command[1:-1].strip()
+    return os.path.normcase(command.strip('"')) == os.path.normcase(str(ROOT / "windows" / "start_team.bat"))
+
+
+def _pause_after_team_launch(maintenance_warning):
+    if not maintenance_warning or os.environ.get("AGENTCHATTR_NO_PAUSE") == "1":
+        return
+    if not all(stream and stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
+        return
+    if _is_explorer_team_launch():
+        try:
+            input("Press Enter to close...")
+        except (EOFError, OSError):
+            return
 
 
 def _plan_agent_console(name, *, root, python, comspec, conemu):
@@ -325,7 +383,8 @@ def start_team(url, env, commands, *, data_dir=None):
     # Fail closed before starting the server if process inspection is unavailable.
     inspect_agents(commands)
 
-    token = server_session_token(url)
+    warning = MaintenanceWarning()
+    token = server_session_token(url, warning)
     if not token:
         if _server_listening(url):
             raise RuntimeError(f"The listener at {url} is not ready for team startup.")
@@ -341,7 +400,7 @@ def start_team(url, env, commands, *, data_dir=None):
             if server.poll() is not None or time.monotonic() >= deadline:
                 raise RuntimeError(f"Server did not become ready. See {log_path}")
             time.sleep(0.5)
-            token = server_session_token(url)
+            token = server_session_token(url, warning)
         print(f"agentchattr is ready at {url}.")
     else:
         print(f"Reusing the server at {url}")
@@ -377,6 +436,7 @@ def start_team(url, env, commands, *, data_dir=None):
     webbrowser.open(url)
     print("Use @mentions in chat to invite the agents into a conversation.")
     print("Run this launcher again to start only missing agents.")
+    return warning.shown
 
 
 if __name__ == "__main__":
