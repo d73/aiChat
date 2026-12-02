@@ -375,6 +375,41 @@ class RuntimeRegistry:
         self._save_renames()
         return result
 
+    def retire_authenticated(self, token: str) -> str | None:
+        """Durably retire the exact registration that owns a presented token."""
+        with self._persistence_lock, self._lock:
+            inst = next((item for item in self._known_instances_locked() if item.token == token), None)
+            if inst is None:
+                return None
+            name = inst.name
+            live = self._instances.get(name)
+            if live is not inst and (
+                live is not None or any(
+                    other.base == inst.base and other.slot == inst.slot for other in self._instances.values()
+                )
+            ):
+                return None
+
+            previous_state = (
+                dict(self._instances), dict(self._reclaimable),
+                {family: dict(slots) for family, slots in self._profiles.items()},
+            )
+            self._remember_profile_locked(inst)
+            registrations = self._instances if live is inst else self._reclaimable
+            del registrations[name]
+            try:
+                self._write_instances(self._serialize_instances_locked())
+            except Exception:
+                self._instances, self._reclaimable, self._profiles = previous_state
+                raise
+
+            self._renames = {old: new for old, new in self._renames.items() if name not in (old, new)}
+
+        self._save_renames()
+        self._notify_retirement([inst])
+        self._notify()
+        return name
+
     def deregister(self, name: str, reclaimable: bool = False, *,
                    identity_id: str | None = None, last_seen_before: float | None = None) -> dict | None:
         """Remove a session, keeping its display profile available for immediate reuse.

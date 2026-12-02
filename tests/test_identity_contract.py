@@ -325,6 +325,81 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIsNone(self.registry.get_instance(inst["name"]))
 
+    def test_deregister_write_failure_preserves_token_and_defers_cleanup_until_retry(self):
+        inst = self.registry.register("claude")
+        request = FakeRequest(headers={"authorization": f"Bearer {inst['token']}"})
+        retirement = mock.Mock()
+        changed = mock.Mock()
+        self.registry.on_retirement(retirement)
+        self.registry.on_change(changed)
+
+        with (
+            mock.patch("registry.atomic_write_text", side_effect=OSError("fixture disk error")),
+            mock.patch.object(mcp_bridge, "purge_identity") as purge,
+            self.assertLogs("app", level="ERROR"),
+        ):
+            response = asyncio.run(app.deregister_agent("claude", request))
+            self.assertEqual(response.status_code, 503)
+            purge.assert_not_called()
+        retirement.assert_not_called()
+        changed.assert_not_called()
+        self.assertEqual(self.registry.resolve_token(inst["token"])["identity_id"], inst["identity_id"])
+        self.assertEqual(RuntimeRegistry(self.registry._data_dir).resolve_token(inst["token"])["identity_id"],
+                         inst["identity_id"])
+
+        persisted_at_callback = []
+
+        def observe_retirement(*_):
+            persisted_at_callback.append(RuntimeRegistry(self.registry._data_dir).resolve_token(inst["token"]))
+
+        retirement.side_effect = observe_retirement
+        with mock.patch.object(mcp_bridge, "purge_identity") as purge:
+            response = asyncio.run(app.deregister_agent("claude", request))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(json.loads(response.body), {"ok": True})
+        purge.assert_called_once_with("claude", require_unregistered=True)
+        retirement.assert_called_once_with({inst["identity_id"]}, {"claude"})
+        self.assertEqual(persisted_at_callback, [None])
+        changed.assert_called_once()
+        self.assertIsNone(self.registry.resolve_token(inst["token"]))
+        self.assertEqual(asyncio.run(app.deregister_agent("claude", request)).status_code, 409)
+
+    def test_deregister_racing_same_name_replacement_leaves_replacement_active(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        inst = self.registry.register("claude")
+        request = FakeRequest(headers={"authorization": f"Bearer {inst['token']}"})
+        original_retire = self.registry.retire_authenticated
+        since = self.registry._instances["claude"].last_seen
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            def retire_after_replacement(token):
+                with mock.patch("registry.time.monotonic", return_value=since + 16):
+                    replacement = pool.submit(self.registry.register, "claude").result(timeout=5)
+                self.assertNotEqual(replacement["identity_id"], inst["identity_id"])
+                return original_retire(token)
+
+            with (mock.patch.object(self.registry, "retire_authenticated", side_effect=retire_after_replacement),
+                  mock.patch.object(mcp_bridge, "purge_identity") as purge):
+                response = asyncio.run(app.deregister_agent("claude", request))
+
+        self.assertEqual(response.status_code, 409)
+        purge.assert_not_called()
+        current = self.registry.get_instance("claude")
+        self.assertIsNotNone(current)
+        self.assertNotEqual(current["identity_id"], inst["identity_id"])
+
+    def test_deregister_reclaimable_token_retires_without_reactivation(self):
+        inst = self.registry.register("claude")
+        self.registry.deregister("claude", reclaimable=True)
+        changed = mock.Mock()
+        self.registry.on_change(changed)
+        response = asyncio.run(app.deregister_agent(
+            "claude", FakeRequest(headers={"authorization": f"Bearer {inst['token']}"}),
+        ))
+        self.assertEqual(response.status_code, 200)
+        changed.assert_called_once()
+        self.assertIsNone(RuntimeRegistry(self.registry._data_dir).resolve_token(inst["token"]))
+
     def test_register_replaces_expired_session_and_purges_old_runtime_state(self):
         inst = self.registry.register("claude")
         mcp_bridge._activity["claude"] = True
