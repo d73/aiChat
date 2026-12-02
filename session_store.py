@@ -1,13 +1,18 @@
 """JSON storage for session runs and their templates."""
 
+from copy import deepcopy
 import json
 from atomic_io import atomic_write_text
 import time
 import threading
 import logging
 from pathlib import Path
+from uuid import uuid4
 
 log = logging.getLogger(__name__)
+_INLINE_TEMPLATE = "inline_template"
+_TEMPLATE_END_NOTICE = "template_end_notice_pending"
+_TEMPLATE_UNAVAILABLE = "its template is unavailable"
 
 
 class SessionStore:
@@ -109,6 +114,29 @@ class SessionStore:
         with self._template_lock:
             return self._templates.get(template_id)
 
+    def get_run_template(self, session: dict) -> dict | None:
+        """Resolve the run-owned snapshot, or the current catalog entry for legacy/saved runs."""
+        with self._lock:
+            run = self._find(session["id"])
+            if run is not None and _INLINE_TEMPLATE in run:
+                return deepcopy(run[_INLINE_TEMPLATE])
+        return self.get_template(session.get("template_id", ""))
+
+    def has_recoverable_template(self, session: dict) -> bool:
+        """Check whether the persisted run can resume from a valid definition."""
+        template = self.get_run_template(session)
+        if not isinstance(template, dict):
+            return False
+        phases = template.get("phases")
+        roles = template.get("roles")
+        if not isinstance(phases, list) or not phases or not isinstance(roles, list) or not roles:
+            return False
+        try:
+            validate_inline_template(session.get("template_id", ""), template)
+        except InvalidInlineTemplate:
+            log.warning("Session %d uses an existing template outside current draft validation", session["id"])
+        return True
+
     def save_custom_template(self, tmpl: dict) -> dict:
         with self._template_lock:
             custom = self._custom_templates_for_write()
@@ -154,11 +182,17 @@ class SessionStore:
     # --- Session lifecycle ---
 
     def create(self, template_id: str, channel: str, cast: dict,
-               started_by: str, goal: str = "", *, cast_identities: dict | None = None) -> dict | None:
-        """Create and persist a new session run."""
-        tmpl = self._templates.get(template_id)
-        if not tmpl:
-            return None
+               started_by: str, goal: str = "", *, cast_identities: dict | None = None,
+               inline_template: dict | None = None) -> dict | None:
+        """Commit a new run and any inline template before publishing the creation."""
+        if inline_template is not None:
+            tmpl = deepcopy(inline_template)
+            validate_inline_template(template_id, tmpl)
+            tmpl["id"] = template_id
+        else:
+            tmpl = self.get_template(template_id)
+            if not tmpl:
+                return None
 
         with self._lock:
             # One active session per channel
@@ -184,18 +218,32 @@ class SessionStore:
             }
             if cast_identities is not None:
                 session["cast_identities"] = dict(cast_identities)
-            self._next_id += 1
+            if inline_template is not None:
+                session[_INLINE_TEMPLATE] = tmpl
             self._sessions.append(session)
-            self._save()
+            try:
+                self._save()
+            except Exception:
+                self._sessions.pop()
+                raise
+            self._next_id += 1
+            result = self._run_view(session)
 
-        self._fire("create", session)
-        return session
+        self._fire("create", result)
+        return result
+
+    @staticmethod
+    def _run_view(session: dict) -> dict:
+        result = dict(session)
+        result.pop(_INLINE_TEMPLATE, None)
+        result.pop(_TEMPLATE_END_NOTICE, None)
+        return result
 
     def get(self, session_id: int) -> dict | None:
         with self._lock:
             for s in self._sessions:
                 if s["id"] == session_id:
-                    return dict(s)
+                    return self._run_view(s)
             return None
 
     def get_active(self, channel: str) -> dict | None:
@@ -203,12 +251,12 @@ class SessionStore:
         with self._lock:
             for s in self._sessions:
                 if s.get("channel") == channel and s.get("state") in ("active", "waiting", "paused"):
-                    return dict(s)
+                    return self._run_view(s)
             return None
 
     def list_all(self, channel: str | None = None) -> list[dict]:
         with self._lock:
-            result = list(self._sessions)
+            result = [self._run_view(session) for session in self._sessions]
         if channel:
             result = [s for s in result if s.get("channel") == channel]
         return result
@@ -226,7 +274,7 @@ class SessionStore:
             if message_id is not None:
                 session["last_message_id"] = message_id
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("update", result)
         return result
 
@@ -244,7 +292,7 @@ class SessionStore:
             if message_id is not None:
                 session["last_message_id"] = message_id
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("update", result)
         return result
 
@@ -262,7 +310,7 @@ class SessionStore:
                 session.pop("wake_pending", None)
             session["updated_at"] = time.time()
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("update", result)
         return result
 
@@ -284,7 +332,7 @@ class SessionStore:
                 session["last_choice_message_id"] = message_id
             session["updated_at"] = time.time()
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("update", result)
         return result
 
@@ -297,7 +345,7 @@ class SessionStore:
             session["state"] = "paused"
             session["updated_at"] = time.time()
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("update", result)
         return result
 
@@ -310,7 +358,7 @@ class SessionStore:
             session["state"] = "active"
             session["updated_at"] = time.time()
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("update", result)
         return result
 
@@ -325,7 +373,7 @@ class SessionStore:
             if output_message_id is not None:
                 session["output_message_id"] = output_message_id
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("complete", result)
         return result
 
@@ -339,9 +387,47 @@ class SessionStore:
             session["interrupt_reason"] = reason
             session["updated_at"] = time.time()
             self._save()
-            result = dict(session)
+            result = self._run_view(session)
         self._fire("interrupt", result)
         return result
+
+    def end_unrecoverable_run(self, session_id: int) -> None:
+        """Commit an orphan's end and pending system notice in the same write."""
+        with self._lock:
+            session = self._find(session_id)
+            if session is None or session.get("state") not in ("active", "waiting", "paused"):
+                return
+            before = dict(session)
+            session.update(
+                state="interrupted", interrupt_reason=_TEMPLATE_UNAVAILABLE, updated_at=time.time(),
+            )
+            session[_TEMPLATE_END_NOTICE] = f"session-template-unavailable:{uuid4().hex}"
+            try:
+                self._save()
+            except Exception:
+                session.clear()
+                session.update(before)
+                raise
+        # Startup owns the one durable notice rather than the ordinary interrupt callback.
+
+    def pending_template_end_notices(self) -> list[tuple[int, str, str]]:
+        with self._lock:
+            return [
+                (session["id"], session.get("channel", "general"), session[_TEMPLATE_END_NOTICE])
+                for session in self._sessions if _TEMPLATE_END_NOTICE in session
+            ]
+
+    def mark_template_end_notice_sent(self, session_id: int, notice_uid: str) -> None:
+        with self._lock:
+            session = self._find(session_id)
+            if session is None or session.get(_TEMPLATE_END_NOTICE) != notice_uid:
+                return
+            del session[_TEMPLATE_END_NOTICE]
+            try:
+                self._save()
+            except Exception:
+                session[_TEMPLATE_END_NOTICE] = notice_uid
+                raise
 
     def _find(self, session_id: int) -> dict | None:
         """Find session by ID (caller must hold lock)."""
@@ -407,3 +493,22 @@ def validate_session_template(tmpl: dict) -> list[str]:
         errors.append(f"Multiple phases marked as output ({output_count}, expected 1)")
 
     return errors
+
+
+class InvalidInlineTemplate(ValueError):
+    """An inline draft cannot be used as the durable definition of a run."""
+
+
+def validate_inline_template(template_id: str, tmpl: dict) -> None:
+    """Validate the draft and the role strings used by casting and wake prompts."""
+    if not isinstance(template_id, str) or not template_id:
+        raise InvalidInlineTemplate("Inline template ID must be a non-empty string")
+    roles = tmpl.get("roles") if isinstance(tmpl, dict) else None
+    if isinstance(roles, list) and any(not isinstance(role, str) or not role for role in roles):
+        raise InvalidInlineTemplate("Inline template roles must be non-empty strings")
+    try:
+        errors = validate_session_template(tmpl)
+    except TypeError as exc:
+        raise InvalidInlineTemplate("Inline template participants must be role names") from exc
+    if errors:
+        raise InvalidInlineTemplate(". ".join(errors))

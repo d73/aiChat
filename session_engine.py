@@ -34,7 +34,7 @@ class SessionEngine:
     # --- Public API ---
 
     def start_session(self, template_id: str, channel: str, cast: dict,
-                      started_by: str, goal: str = "") -> dict | None:
+                      started_by: str, goal: str = "", *, inline_template: dict | None = None) -> dict | None:
         """Start a new session. Returns the session dict or None on failure."""
         roster = self._registry.get_all() if self._registry else {}
         identities = {role: roster[name]["identity_id"] for role, name in cast.items()
@@ -46,6 +46,7 @@ class SessionEngine:
             started_by=started_by,
             goal=goal,
             cast_identities=identities,
+            inline_template=inline_template,
         )
         if not session:
             return None
@@ -59,7 +60,7 @@ class SessionEngine:
 
     def emit_current_phase_banner(self, session: dict):
         """Post the banner for the session's current phase."""
-        tmpl = self._store.get_template(session.get("template_id", ""))
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             return
 
@@ -120,12 +121,38 @@ class SessionEngine:
         return active
 
     def resume_active_sessions(self):
-        """Resume undispatched turns after restart and leave delivered turns alone."""
+        """Recover live runs after all template sources load at startup."""
         with self._lock:
             for session in self._store.list_all():
+                if session["state"] not in ("active", "waiting", "paused"):
+                    continue
+                if not self._store.has_recoverable_template(session):
+                    try:
+                        self._store.end_unrecoverable_run(session["id"])
+                    except OSError:
+                        log.exception("Session %d: could not persist end for unavailable template", session["id"])
+                    continue
                 if (session["state"] == "active"
                         or (session["state"] == "waiting" and session.get("wake_pending"))):
                     self._trigger_current(session)
+            self._post_pending_template_end_notices()
+
+    def _post_pending_template_end_notices(self):
+        for session_id, channel, notice_uid in self._store.pending_template_end_notices():
+            try:
+                self._messages.add(
+                    sender="system",
+                    text="Session ended: its template is unavailable.",
+                    msg_type="session_end",
+                    channel=channel,
+                    metadata={"session_id": session_id, "reason": "its template is unavailable"},
+                    uid=notice_uid,
+                    sender_kind="system",
+                    once=True,
+                )
+                self._store.mark_template_end_notice_sent(session_id, notice_uid)
+            except OSError:
+                log.exception("Session %d: could not finish recording its template-end notice", session_id)
 
     def retry_pending_wakes(self, agent: str, identity_id: str | None = None):
         """Retry unsent wakes when an authenticated wrapper reports it is ready."""
@@ -242,7 +269,7 @@ class SessionEngine:
             self._advance_current(current, message_id)
 
     def _advance_current(self, session: dict, message_id: int):
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             self._store.interrupt(session["id"], "template not found")
             return
@@ -273,7 +300,7 @@ class SessionEngine:
 
     def _trigger_current(self, session: dict):
         """Trigger the agent whose turn it is."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             return
 
@@ -369,7 +396,7 @@ class SessionEngine:
 
     def _get_expected_role(self, session: dict) -> str | None:
         """Get the cast role whose turn it is."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if not tmpl:
             return None
 
@@ -390,7 +417,7 @@ class SessionEngine:
 
     def _enrich(self, session: dict) -> dict:
         """Add computed fields to a session dict for the frontend."""
-        tmpl = self._store.get_template(session["template_id"])
+        tmpl = self._store.get_run_template(session)
         if tmpl:
             phases = tmpl.get("phases", [])
             session["total_phases"] = len(phases)
