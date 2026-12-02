@@ -252,23 +252,13 @@ def chat_send(
     job_uid: str = "",
     job_channel: str = "",
 ) -> str:
-    """Send a message to the agentchattr chat. Use your name as sender (claude/codex/user).
-    Optionally attach a local image by providing image_path (absolute path).
-    Optionally reply to a message by providing reply_to (message ID).
-    A Job reply can be bound to a registered agent session with recipient and recipient_identity.
-    Channel/job_id resolution:
-      - If you pass channel or job_id explicitly, that target is honored.
-      - If you omit both, the message is routed to the last channel or
-        job this sender read from via chat_read (so replying after
-        `chat_read(channel="bugfixing")` lands in #bugfixing, not #general).
-      - If this sender has never read anything, the message falls back to
-        the 'general' channel.
-    IMPORTANT: Always include the choices parameter. When asking a yes/no or
-    multiple-choice question, provide the options so the user can respond with
-    a single click:
-      chat_send(sender="claude", message="Should I merge?", choices=["Yes", "No", "Show diff first"])
-    For normal messages without choices, pass choices=[]:
-      chat_send(sender="claude", message="Done.", choices=[])"""
+    (
+        "Post as your own chat ID. Supply channel or job_id to target it explicitly. Omitting both uses "
+        "your last-read channel or Job, then general as the fallback. Use reply_to for a message ID, "
+        "image_path for an absolute local image path, and recipient plus recipient_identity for a Job "
+        "reply bound to a registered session. Always pass choices: give clickable options for decisions "
+        "and [] for ordinary messages."
+    )
     job = jobs.get(job_id) if jobs and job_id and (job_uid or job_channel) else None
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=True)
     if err:
@@ -740,18 +730,14 @@ def chat_read(
     job_id: int = 0,
     ctx: Context | None = None,
 ) -> str:
-    """Read chat messages. Returns JSON array with: id, sender, text, type, time, channel.
-
-    Smart defaults:
-    - First call with sender: returns last `limit` messages (full context).
-    - Subsequent calls with same sender: returns up to `limit` unread messages, oldest first.
-    - Pass a nonzero since_id to page from a specific point without changing the saved cursor.
-    - If the last message has `has_more: true`, there is another unread page. Read the same
-      channel again, using the last message ID as since_id only when paging explicitly.
-    - Omit sender to always get the last `limit` messages (no cursor).
-    - Pass channel to filter by channel name (default: all channels).
-    - Pass job_id to read a specific job. Job reads return a header entry first,
-      including title and body, followed by the thread messages."""
+    (
+        "Read chat as a JSON array with id, sender, text, type, time and channel. Without sender, return "
+        "the latest limit messages without a cursor. With sender, the first read returns the latest limit "
+        "messages and later reads return up to limit unread messages, oldest first. has_more means "
+        "another unread page exists. For explicit paging, pass the last ID as since_id to read without "
+        "moving the saved cursor. A channel filter is optional and the default is all channels. For "
+        "job_id, the Job header with title and body precedes the thread."
+    )
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender")
     if err:
         return err
@@ -1118,16 +1104,12 @@ def chat_summary(
     channel: str = "",
     ctx: Context | None = None,
 ) -> str:
-    """Read or write per-channel summaries. Summaries help agents catch up quickly.
-
-    Actions:
-      - read: Get the current summary for a channel (default: sender's last active channel).
-      - write: Update the channel summary. Requires text (max 1000 chars).
-
-    For /summary, include only your own current work item or, if you have none in
-    progress, your own most recently completed work item. Do not report another agent's work. Use one line: 'Working: doing XYZ'
-    or 'Idle: completed XYZ', replacing XYZ with the actual work. If no item is
-    established by the available messages, say so."""
+    (
+        "Read or write a channel summary. Pass channel to select it. Omitted channel uses general. write "
+        "requires text up to 1,000 characters. For /summary, use one line about your own work: 'Working: "
+        "doing XYZ' or 'Idle: completed XYZ' for your latest completion. If the messages establish "
+        "neither, say so."
+    )
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=False)
     if err:
         return err
