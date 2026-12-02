@@ -2,16 +2,16 @@
 import asyncio
 import contextlib
 import io
-from pathlib import Path, PureWindowsPath
+import json
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path, PureWindowsPath
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
-from unittest.mock import call, patch, Mock
 
 import app
 from windows import start_team as team
-
 
 COMMANDS = {"codex": "C:/bin/codex.exe", "claude": "C:/bin/claude.exe",
             "antigravity": "C:/bin/agy.exe"}
@@ -261,6 +261,49 @@ class TeamLauncherTests(unittest.TestCase):
         self.assertEqual(ready.call_args_list, [call(url), call(url)])
         sleep.assert_called_once_with(0.5)
         browser.assert_called_once_with(url)
+
+    def test_team_launch_reports_only_serving_maintenance_degradation(self):
+        healthy = {"service": "agentchattr", "ready": True}
+        degraded = {**healthy, "degraded": ["data_maintenance"]}
+        not_ready = {"service": "agentchattr", "ready": False, "pending": "registration"}
+        url = "http://127.0.0.1:8300"
+        for status, payload in ((200, healthy), (200, degraded), (503, not_ready)):
+            with (
+                self.subTest(payload=payload),
+                patch.object(team, "AGENTS", ("codex",)),
+                patch.object(team, "inspect_agents"),
+                patch.object(team, "_server_listening", return_value=True),
+                patch.object(team, "find_conemu", return_value=None),
+                patch.object(team.http.client, "HTTPConnection") as connection,
+                patch.object(team.urllib.request, "urlopen") as page,
+                patch.object(team, "server_registrations", side_effect=[set(), {"codex"}]),
+                patch.object(team.subprocess, "Popen") as popen,
+                patch.object(team.webbrowser, "open"),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()) as visible_output,
+            ):
+                response = Mock(status=status)
+                response.read.return_value = json.dumps(payload).encode()
+                connection.return_value.getresponse.return_value = response
+                page.return_value.__enter__.return_value.read.return_value = (
+                    b'window.__SESSION_TOKEN__="' + b'a' * 64 + b'";'
+                )
+
+                def launch(*args, expected_degraded=payload == degraded, **kwargs):
+                    if expected_degraded:
+                        self.assertIn("Log and history cleanup is failing", visible_output.getvalue())
+                    else:
+                        self.assertEqual(visible_output.getvalue(), "")
+
+                popen.side_effect = launch
+                if status == 503:
+                    with self.assertRaisesRegex(RuntimeError, "not ready for team startup"):
+                        team.start_team(url, {}, COMMANDS)
+                    popen.assert_not_called()
+                    self.assertEqual(visible_output.getvalue(), "")
+                else:
+                    team.start_team(url, {}, COMMANDS)
+                    popen.assert_called_once()
 
     def test_team_refuses_existing_listener_without_app_readiness(self):
         url = "http://127.0.0.1:18400"

@@ -2282,12 +2282,13 @@ async def service_ready(request: Request):
 
     readiness = getattr(request.app.state, "mcp_readiness", None)
     pending = "registration" if registry is None or readiness is None else await readiness.pending_component()
-    maintenance_failed = getattr(request.app.state, "maintenance_failed", None)
-    if pending is None and maintenance_failed is not None and maintenance_failed.is_set():
-        pending = "data_maintenance"
     result = {"service": "agentchattr", "ready": pending is None}
     if pending is not None:
         result["pending"] = pending
+    else:
+        maintenance_failed = getattr(request.app.state, "maintenance_failed", None)
+        if maintenance_failed is not None and maintenance_failed.is_set():
+            result["degraded"] = ["data_maintenance"]
     return JSONResponse(
         result, status_code=200 if pending is None else 503, headers={"Cache-Control": "no-store"},
     )

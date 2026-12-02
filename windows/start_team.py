@@ -173,8 +173,14 @@ def _server_ready(url):
             if response.status != 200:
                 return False
             payload = json.loads(response.read(4096))
-            return (isinstance(payload, dict) and payload.get("service") == "agentchattr"
-                    and payload.get("ready") is True)
+            ready = (isinstance(payload, dict) and payload.get("service") == "agentchattr"
+                     and payload.get("ready") is True)
+            if ready:
+                degraded = payload.get("degraded")
+                if isinstance(degraded, list) and "data_maintenance" in degraded:
+                    print("dChatroom maintenance error: Log and history cleanup is failing. "
+                          "Check the server log for details.", file=sys.stderr, flush=True)
+            return ready
         except (OSError, ValueError, http.client.HTTPException):
             return False
 
