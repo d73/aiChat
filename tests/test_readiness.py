@@ -1,9 +1,8 @@
 """Exercise the web readiness route with isolated AgentChattr listeners."""
 
 import asyncio
-from contextlib import closing, ExitStack
+import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -11,6 +10,9 @@ import sysconfig
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack, closing
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 import httpx
 from mcp import ClientSession
@@ -18,7 +20,6 @@ from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from readiness import McpReadiness
-
 
 ROOT = Path(__file__).resolve().parents[1]
 NOT_READY = {"service": "agentchattr", "ready": False}
@@ -128,6 +129,32 @@ class ReadinessTests(LocalServerTestCase):
 
         asyncio.run(check_with_deadline())
 
+    def test_rotation_journal_degrades_readiness_until_a_successful_retry(self):
+        with ExitStack() as stack:
+            web, http, sse = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
+        server = self.start_server(
+            "degraded", web, http, sse, before_run="import app\napp.CHECK_INTERVAL = 0.1",
+        )
+        self.wait_for_readiness(web, server, 200)
+        journal = self.temp / "degraded" / ".plugins.log.rotation"
+        evidence = "malformed journal with private fixture data"
+        journal.write_text(evidence, encoding="utf-8")
+
+        expected = {**NOT_READY, "pending": "data_maintenance"}
+        response = self.wait_for_readiness(web, server, 503, "data_maintenance")
+        self.assertEqual(response.json(), expected)
+        for _ in range(3):
+            response = self.client.get(f"{base_url(web)}/api/ready")
+            self.assertEqual(response.status_code, 503)
+            self.assertEqual(response.json(), expected)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(journal.read_text(encoding="utf-8"), evidence)
+
+        repaired = journal.rename(self.temp / "preserved-rotation-journal")
+        response = self.wait_for_readiness(web, server, 200)
+        self.assertEqual(response.json(), {"service": "agentchattr", "ready": True})
+        self.assertEqual(repaired.read_text(encoding="utf-8"), evidence)
+
     def test_wrong_instance_on_configured_sse_port(self):
         with ExitStack() as stack:
             web, http, sse, other_web, other_http = [sock.getsockname()[1] for sock in reserve_ports(stack, 5)]
@@ -149,6 +176,27 @@ class ReadinessTests(LocalServerTestCase):
             server = self.start_server("unresponsive", web_port, unresponsive_port, http_port)
             response = self.wait_for_readiness(web_port, server, 503, "mcp_http")
             self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_http"})
+
+
+class LauncherReadinessTests(unittest.TestCase):
+    def test_windows_and_unix_probes_reject_degradation_and_accept_recovery(self):
+        from windows.start_team import _server_ready
+
+        unix_script = (ROOT / "macos-linux" / "start.sh").read_text(encoding="utf-8")
+        _, embedded_python = unix_script.split("<<'PYTHON'\n", 1)
+        unix_probe = compile(embedded_python.split("\nPYTHON\n", 1)[0], "start.sh probe", "exec")
+        for status, body, ready in (
+            (503, {**NOT_READY, "pending": "data_maintenance"}, False),
+            (200, {"service": "agentchattr", "ready": True}, True),
+        ):
+            with self.subTest(status=status), patch("http.client.HTTPConnection") as connection:
+                response = Mock(status=status)
+                response.read.return_value = json.dumps(body).encode()
+                connection.return_value.getresponse.return_value = response
+                self.assertIs(_server_ready(base_url(8300)), ready)
+                with patch.object(sys, "argv", ["-", "8300"]), self.assertRaises(SystemExit) as exit_status:
+                    exec(unix_probe, {})  # noqa: S102 - checked-in launcher probe
+                self.assertEqual(exit_status.exception.code, 0 if ready else 1)
 
 
 class ProbeDeadlineTests(unittest.IsolatedAsyncioTestCase):
