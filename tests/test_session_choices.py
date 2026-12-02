@@ -8,10 +8,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app
-from session_engine import SessionEngine
-from session_store import SessionStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.sessions.session_engine import SessionEngine
+from dchatroom.sessions.session_store import SessionStore
+from dchatroom.server.store import MessageStore
 
 
 def setup_session(tmp_path, stack):
@@ -28,7 +28,7 @@ def setup_session(tmp_path, stack):
         result = Mock()
         result.start.side_effect = lambda: timers.append(lambda: callback(*args))
         return result
-    stack.enter_context(patch('session_engine.threading.Timer', timer))
+    stack.enter_context(patch('dchatroom.sessions.session_engine.threading.Timer', timer))
     stack.enter_context(patch.object(app, 'store', messages))
     stack.enter_context(patch.object(app, 'room_settings', {'username': 'Ben'}))
     stack.enter_context(patch.object(app, 'ws_clients', set()))
@@ -157,7 +157,7 @@ class SessionChoiceTests(unittest.TestCase):
         sessions, messages, engine, trigger, timers = self.fixture
         trigger.trigger_sync.side_effect = OSError("queue write failed")
         messages.add("claude", "My turn is done.", sender_kind="agent")
-        with self.assertLogs("session_engine", level="ERROR"):
+        with self.assertLogs("dchatroom.sessions.session_engine", level="ERROR"):
             timers[-1]()
 
         restored = SessionStore(str(self.tmp_path / "session_runs.json"))

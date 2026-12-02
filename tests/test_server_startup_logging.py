@@ -17,7 +17,8 @@ class ServerStartupLoggingTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="startup-log-")))
         (self.root / "windows").mkdir()
-        for name in ("run.py", "config_loader.py", "rotation.py", "atomic_io.py",
+        shutil.copytree(ROOT / "dchatroom", self.root / "dchatroom", ignore=shutil.ignore_patterns("__pycache__"))
+        for name in ("run.py",
                      "windows/server_ctl.ps1", "windows/server_ctl_lib.ps1"):
             shutil.copy2(ROOT / name, self.root / name)
         self.data = self.root / "synthetic data"

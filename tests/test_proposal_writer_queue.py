@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-import app
-from agents import AgentTrigger
+from dchatroom.server import app
+from dchatroom.server.agents import AgentTrigger
 
 
 def instance(name, base, slot, *, state="active"):

@@ -6,10 +6,10 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import Mock, patch
 
-import mcp_bridge as bridge
-from job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
-from jobs import JobStore
-from registry import RuntimeRegistry
+import dchatroom.server.mcp_bridge as bridge
+from dchatroom.jobs.job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.registry import RuntimeRegistry
 
 
 class JobCloseMcpTests(unittest.TestCase):
@@ -193,7 +193,7 @@ class JobCloseMcpTests(unittest.TestCase):
         path = self.root / "registry.json"
         damaged = b'{"instances":'
         path.write_bytes(damaged)
-        with self.assertLogs("atomic_io", "WARNING"):
+        with self.assertLogs("dchatroom.common.atomic_io", "WARNING"):
             registry = RuntimeRegistry(self.root)
         backup, = path.parent.glob("registry.json.corrupt-*")
         self.assertEqual(backup.read_bytes(), damaged)
@@ -268,7 +268,7 @@ class JobCloseMcpTests(unittest.TestCase):
         self.waiting(job, self.worker, "Derek")
         before = self.jobs.get(job["id"])
         self.events.reset_mock()
-        with patch.object(self.jobs, "_save", side_effect=OSError("fixture")), self.assertLogs("mcp_bridge", "ERROR"):
+        with patch.object(self.jobs, "_save", side_effect=OSError("fixture")), self.assertLogs("dchatroom.server.mcp_bridge", "ERROR"):
             self.assertIn("could not be saved", self.close(job, self.other))
         self.assertEqual(self.jobs.get(job["id"]), before)
         self.assertEqual(JobStore(self.path).get(job["id"]), before)

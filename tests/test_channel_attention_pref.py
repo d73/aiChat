@@ -1,7 +1,7 @@
 """The synced channel_attention UI pref accepts only its three modes."""
 import unittest
 
-import app
+from dchatroom.server import app
 
 
 class ChannelAttentionPrefTests(unittest.TestCase):

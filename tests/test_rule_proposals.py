@@ -12,10 +12,10 @@ from fastapi import FastAPI, WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import app
-import mcp_bridge
-from rules import RuleStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.server.rules import RuleStore
+from dchatroom.server.store import MessageStore
 
 
 def proposal(stores):

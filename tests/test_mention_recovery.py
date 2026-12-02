@@ -6,14 +6,14 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import app
-import mcp_bridge
-import wrapper
-from agents import AgentTrigger, take_trigger
-from mention_recovery import MentionRecovery
-from registry import RuntimeRegistry
-from router import Router
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.wrappers import wrapper
+from dchatroom.server.agents import AgentTrigger, take_trigger
+from dchatroom.server.mention_recovery import MentionRecovery
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.router import Router
+from dchatroom.server.store import MessageStore
 
 
 class StopWatcher(BaseException):
@@ -54,7 +54,7 @@ class MentionRecoveryStateTests(unittest.TestCase):
         get_message = {5: message}.get
         self.recovery.track(identity, "general", 5)
         self.recovery.terminal_attempt(identity, 5, True)
-        with patch("mention_recovery.atomic_write_text", side_effect=OSError("storage unavailable")):
+        with patch("dchatroom.server.mention_recovery.atomic_write_text", side_effect=OSError("storage unavailable")):
             with self.assertRaises(OSError):
                 self.recovery.claim(identity, get_message)
             self.assertTrue(self.recovery.has_pending_followup(identity))

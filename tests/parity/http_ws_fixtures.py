@@ -92,8 +92,8 @@ def _serve(folder: Path) -> None:
     import uvicorn
 
     sys.path.insert(0, str(ROOT))
-    import app as room
-    import mcp_bridge
+    import dchatroom.server.app as room
+    from dchatroom.server import mcp_bridge
 
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))

@@ -7,10 +7,10 @@ import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-import app
-import archive
-from jobs import JobStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import archive
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.store import MessageStore
 
 
 class JobLifecycleTests(unittest.TestCase):
@@ -39,7 +39,7 @@ class JobLifecycleTests(unittest.TestCase):
         original = (json.dumps(records, indent=2).replace("\n", "\r\n") + "\r\n").encode("utf-8")
         self.path.write_bytes(original)
         backup = self.path.with_name("jobs.json.pre-lifecycle")
-        with self.assertLogs("jobs", "INFO") as logs:
+        with self.assertLogs("dchatroom.jobs.jobs", "INFO") as logs:
             self.jobs = JobStore(self.path)
         self.assertIn(str(backup), logs.output[0])
         self.assertEqual(backup.read_bytes(), original)
@@ -50,7 +50,7 @@ class JobLifecycleTests(unittest.TestCase):
         self.assertIsNone(self.jobs.get(8)["lifecycle"]["close_outcome"])
         self.assertTrue(self.jobs.get(9)["uid"])
         self.assertTrue(all("status" not in job for job in json.loads(self.path.read_text(encoding="utf-8"))))
-        with patch("jobs.atomic_write_text") as write:
+        with patch("dchatroom.jobs.jobs.atomic_write_text") as write:
             self.assertEqual(JobStore(self.path).list_all(), self.jobs.list_all())
         write.assert_not_called()
         self.assertEqual(backup.read_bytes(), original)
@@ -60,7 +60,7 @@ class JobLifecycleTests(unittest.TestCase):
         original = b'[{"id": 1, "status": "open"}]\n'
         self.path.write_bytes(original)
         backup = self.path.with_name("jobs.json.pre-lifecycle")
-        with patch("jobs.atomic_write_text", side_effect=OSError("save denied")):
+        with patch("dchatroom.jobs.jobs.atomic_write_text", side_effect=OSError("save denied")):
             with self.assertRaises(OSError):
                 JobStore(self.path)
         self.assertEqual(self.path.read_bytes(), original)
@@ -73,7 +73,7 @@ class JobLifecycleTests(unittest.TestCase):
     def test_failed_backup_leaves_legacy_store_unchanged(self):
         original = b'[{"id": 1, "status": "open"}]\n'
         self.path.write_bytes(original)
-        with patch("jobs.write_backup_once", side_effect=OSError("backup denied")):
+        with patch("dchatroom.jobs.jobs.write_backup_once", side_effect=OSError("backup denied")):
             with self.assertRaises(OSError):
                 JobStore(self.path)
         self.assertEqual(self.path.read_bytes(), original)
@@ -164,7 +164,7 @@ class JobLifecycleTests(unittest.TestCase):
         callback = Mock()
         self.jobs.on_change(callback)
         original = self.path.read_bytes()
-        with patch("jobs.atomic_write_text", side_effect=OSError("denied")):
+        with patch("dchatroom.jobs.jobs.atomic_write_text", side_effect=OSError("denied")):
             with self.assertRaises(OSError):
                 self.emit(job, "start", actor_kind="human")
         self.assertEqual(self.jobs.get(job["id"]), job)

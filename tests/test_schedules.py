@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from schedules import ScheduleStore
+from dchatroom.server.schedules import ScheduleStore
 
 
 def _store():
@@ -31,7 +31,7 @@ class ScheduleDispatchTests(unittest.TestCase):
             ]), encoding="utf-8")
             schedules = ScheduleStore(str(path))
 
-            with patch("schedules.time.time", return_value=200):
+            with patch("dchatroom.server.schedules.time.time", return_value=200):
                 self.assertFalse(schedules.has_active())
                 self.assertEqual(schedules.run_due(), [])
                 with schedules.dispatch_due("blank-target") as item:
@@ -39,14 +39,14 @@ class ScheduleDispatchTests(unittest.TestCase):
             self.assertEqual(len(schedules.list_all()), 2)
 
     def test_failed_one_shot_does_not_block_other_due_tasks(self):
-        import app
-        from store import MessageStore
+        from dchatroom.server import app
+        from dchatroom.server.store import MessageStore
 
         with tempfile.TemporaryDirectory() as folder:
             schedules = ScheduleStore(str(Path(folder) / "schedules.json"))
             message_path = Path(folder) / "messages.jsonl"
             messages = MessageStore(str(message_path))
-            with patch("schedules.time.time", return_value=100):
+            with patch("dchatroom.server.schedules.time.time", return_value=100):
                 failed = schedules.create("first", ["codex"], one_shot=True, send_at=200)
                 ready = schedules.create("second", ["codex"], one_shot=True, send_at=200)
 
@@ -58,10 +58,10 @@ class ScheduleDispatchTests(unittest.TestCase):
                 return replace(source, destination)
 
             with (
-                patch("schedules.time.time", return_value=200),
+                patch("dchatroom.server.schedules.time.time", return_value=200),
                 patch.object(app, "schedules", schedules),
                 patch.object(app, "store", messages),
-                patch("atomic_io.os.replace", side_effect=fail_first_write),
+                patch("dchatroom.common.atomic_io.os.replace", side_effect=fail_first_write),
             ):
                 with self.assertLogs(app.log, "ERROR") as logs:
                     app._dispatch_due_schedules()
@@ -73,11 +73,11 @@ class ScheduleDispatchTests(unittest.TestCase):
             self.assertIsNone(schedules.get(ready["id"]))
 
     def test_dispatch_skips_tasks_deleted_or_paused_after_poll(self):
-        import app
+        from dchatroom.server import app
 
         with tempfile.TemporaryDirectory() as folder:
             schedules = ScheduleStore(str(Path(folder) / "schedules.json"))
-            with patch("schedules.time.time", return_value=100):
+            with patch("dchatroom.server.schedules.time.time", return_value=100):
                 ready = schedules.create("ready", ["codex"], one_shot=True, send_at=200)
                 deleted = schedules.create("deleted", ["codex"], one_shot=True, send_at=200)
                 paused = schedules.create("paused", ["codex"], one_shot=True, send_at=200)
@@ -92,7 +92,7 @@ class ScheduleDispatchTests(unittest.TestCase):
                 return due
 
             with (
-                patch("schedules.time.time", return_value=200),
+                patch("dchatroom.server.schedules.time.time", return_value=200),
                 patch.object(schedules, "run_due", side_effect=cancel_after_poll),
                 patch.object(app, "schedules", schedules),
                 patch.object(app, "_post_scheduled_message") as post,
@@ -118,7 +118,7 @@ class ScheduleRecurrenceTests(unittest.TestCase):
             (today + datetime.timedelta(seconds=1), today + datetime.timedelta(days=1)),
         ):
             with self.subTest(now=now):
-                with patch("schedules.time.time", return_value=now.timestamp()):
+                with patch("dchatroom.server.schedules.time.time", return_value=now.timestamp()):
                     item = self.schedules.create("daily check", ["codex"], daily_at="09:00")
                 self.assertEqual(item["next_run"], expected.timestamp())
                 self.assertEqual(item["daily_at"], "09:00")
@@ -128,22 +128,22 @@ class ScheduleRecurrenceTests(unittest.TestCase):
     def test_daily_advance_uses_the_local_calendar_across_clock_changes(self):
         for local_run in (datetime.datetime(2027, 3, 13, 9), datetime.datetime(2027, 11, 6, 9)):
             with self.subTest(local_run=local_run):
-                with patch("schedules.time.time", return_value=local_run.timestamp() - 1):
+                with patch("dchatroom.server.schedules.time.time", return_value=local_run.timestamp() - 1):
                     item = self.schedules.create("daily check", ["codex"], daily_at="09:00")
-                with patch("schedules.time.time", return_value=local_run.timestamp()):
+                with patch("dchatroom.server.schedules.time.time", return_value=local_run.timestamp()):
                     updated = self.schedules.mark_run(item["id"])
                 self.assertEqual(updated["last_run"], local_run.timestamp())
                 self.assertEqual(updated["next_run"], (local_run + datetime.timedelta(days=1)).timestamp())
 
     def test_missed_daily_run_resumes_at_the_next_local_slot(self):
         first_slot = datetime.datetime(2027, 2, 15, 9)
-        with patch("schedules.time.time", return_value=first_slot.timestamp() - 1):
+        with patch("dchatroom.server.schedules.time.time", return_value=first_slot.timestamp() - 1):
             item = self.schedules.create("daily check", ["codex"], daily_at="09:00")
 
         restarted = ScheduleStore(str(self.path))
         later_slot = first_slot + datetime.timedelta(days=4)
         dispatch_time = later_slot.timestamp() - 1800
-        with patch("schedules.time.time", return_value=dispatch_time):
+        with patch("dchatroom.server.schedules.time.time", return_value=dispatch_time):
             self.assertEqual(restarted.run_due(), [item])
             with restarted.dispatch_due(item["id"]) as due:
                 self.assertEqual(due, item)
@@ -153,12 +153,12 @@ class ScheduleRecurrenceTests(unittest.TestCase):
             self.assertEqual(restarted.run_due(), [])
 
     def test_overdue_interval_resumes_from_dispatch_time_after_reload(self):
-        with patch("schedules.time.time", return_value=100):
+        with patch("dchatroom.server.schedules.time.time", return_value=100):
             item = self.schedules.create("interval check", ["codex"], interval_seconds=60)
         self.assertEqual(item["next_run"], 160)
 
         restarted = ScheduleStore(str(self.path))
-        with patch("schedules.time.time", return_value=355):
+        with patch("dchatroom.server.schedules.time.time", return_value=355):
             self.assertEqual(restarted.run_due(), [item])
             updated = restarted.mark_run(item["id"])
             self.assertEqual(updated["last_run"], 355)
@@ -166,14 +166,14 @@ class ScheduleRecurrenceTests(unittest.TestCase):
             self.assertEqual(restarted.run_due(), [])
 
         reloaded = ScheduleStore(str(self.path))
-        with patch("schedules.time.time", return_value=415):
+        with patch("dchatroom.server.schedules.time.time", return_value=415):
             self.assertEqual(reloaded.run_due(), [updated])
 
 
 class OneShotDeliveryTests(unittest.TestCase):
     def setUp(self):
-        import app
-        from store import MessageStore
+        from dchatroom.server import app
+        from dchatroom.server.store import MessageStore
 
         self.app = app
         folder = self.enterContext(tempfile.TemporaryDirectory())
@@ -184,22 +184,22 @@ class OneShotDeliveryTests(unittest.TestCase):
         self.delivered = Mock()
         self.messages.on_message(self.delivered)
         self.enterContext(patch.object(app, "store", self.messages))
-        with patch("schedules.time.time", return_value=100):
+        with patch("dchatroom.server.schedules.time.time", return_value=100):
             self.schedule = self.schedules.create("ping", ["codex"], one_shot=True, send_at=200)
 
     def test_one_shot_does_not_repost_after_cleanup_write_fails(self):
         self.app._post_scheduled_message(self.schedule, "user", "@codex ping", "general")
-        with patch("schedules.atomic_write_text", side_effect=OSError("disk unavailable")):
+        with patch("dchatroom.server.schedules.atomic_write_text", side_effect=OSError("disk unavailable")):
             with self.assertRaises(OSError):
                 self.schedules.delete(self.schedule["id"])
         self.assertIsNotNone(self.schedules.get(self.schedule["id"]))
 
-        from store import MessageStore
+        from dchatroom.server.store import MessageStore
 
         restarted_schedules = ScheduleStore(str(self.schedule_path))
         restarted_messages = MessageStore(str(self.message_path))
         restarted_messages.on_message(self.delivered)
-        with patch("schedules.time.time", return_value=201):
+        with patch("dchatroom.server.schedules.time.time", return_value=201):
             pending, = restarted_schedules.run_due()
             with patch.object(self.app, "store", restarted_messages):
                 self.app._post_scheduled_message(pending, "user", "@codex ping", "general")
@@ -210,7 +210,7 @@ class OneShotDeliveryTests(unittest.TestCase):
         self.assertEqual(restarted_schedules.list_all(), [])
 
     def test_scheduled_mentions_route_to_the_target(self):
-        from router import Router
+        from dchatroom.server.router import Router
 
         agents = Mock()
         agents.trigger = AsyncMock()
@@ -223,7 +223,7 @@ class OneShotDeliveryTests(unittest.TestCase):
             patch.object(self.app, "_last_active_channel", "general"),
             patch.object(self.app, "broadcast", AsyncMock()),
             patch.object(self.app, "_unarchive_for_activity", return_value=False),
-            patch("mcp_bridge.is_online", return_value=True),
+            patch("dchatroom.server.mcp_bridge.is_online", return_value=True),
         ):
             for once in (True, False):
                 with self.subTest(one_shot=once):
@@ -235,7 +235,7 @@ class OneShotDeliveryTests(unittest.TestCase):
                     )
 
     def test_one_shot_is_only_delivered_after_message_is_persisted(self):
-        with patch("store.atomic_write_text", side_effect=OSError("disk unavailable")):
+        with patch("dchatroom.server.store.atomic_write_text", side_effect=OSError("disk unavailable")):
             with self.assertRaises(OSError):
                 self.app._post_scheduled_message(self.schedule, "user", "@codex ping", "general")
         self.delivered.assert_not_called()
@@ -423,7 +423,7 @@ class _FakeRequest:
 
 class CreateEndpointTests(unittest.TestCase):
     def setUp(self):
-        import app
+        from dchatroom.server import app
 
         self.app = app
         self._saved = app.schedules
@@ -468,7 +468,7 @@ class RelativeSendAtTests(unittest.TestCase):
     """
 
     def setUp(self):
-        import app
+        from dchatroom.server import app
 
         self.app = app
         self._saved = app.schedules

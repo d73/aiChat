@@ -7,13 +7,13 @@ import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from agents import AgentTrigger, take_identity_trigger
-import app
-from job_service import JobService
-from jobs import JobStore
-import mcp_bridge as bridge
-from registry import RuntimeRegistry
-import wrapper
+from dchatroom.server.agents import AgentTrigger, take_identity_trigger
+from dchatroom.server import app
+from dchatroom.jobs.job_service import JobService
+from dchatroom.jobs.jobs import JobStore
+import dchatroom.server.mcp_bridge as bridge
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.wrappers import wrapper
 
 
 class StopWatcher(BaseException):

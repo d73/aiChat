@@ -193,7 +193,7 @@ ends: [y/n]
 match: codex approval - allow once
 ```
 
-Plain text and the partial-row rules ignore terminal border and selection symbols, common trailing key hints, and repeated whitespace. Quotes and prose remain significant. A `match:` rule uses a predefined matcher from `pattern_loader.py`. Copy its name from a shipped pattern file, or comment out its line to disable it for that file. Matcher names are case-insensitive. The file still determines which profile and state use the rule. An unknown name is reported with its file and line number.
+Plain text and the partial-row rules ignore terminal border and selection symbols, common trailing key hints, and repeated whitespace. Quotes and prose remain significant. A `match:` rule uses a predefined matcher from `dchatroom/wrappers/pattern_loader.py`. Copy its name from a shipped pattern file, or comment out its line to disable it for that file. Matcher names are case-insensitive. The file still determines which profile and state use the rule. An unknown name is reported with its file and line number.
 
 Advanced custom rules can use `re:` followed by a Python regular expression. Both `match:` and `re:` use the original screen row and the same timeout limits. To match text beginning with the reserved `match:` prefix literally, use a custom rule such as `re: ^match: example$`.
 
@@ -201,7 +201,7 @@ Only the last 12 rows are searched for working, eight for idle, and 20 for atten
 
 The service validates file syntax at startup. Each wrapper loads the shared files and the exact directory configured by its optional `activity_profile`, then checks for changes every five seconds. An invalid, missing or oversized runtime set produces a warning and leaves the last-known-good set active; on initial failure, bundled defaults are used. Runtime matching has a 25ms per-search limit and a 250ms total budget per screen. A timeout preserves the previous state and logs a warning; three consecutive timed-out checks report needing attention. Pattern files are trusted local configuration. The `regex` dependency supplies the match timeout; after upgrading, install updated dependencies with `python -m pip install -r requirements.txt` if not using a provided launcher.
 
-To preview a captured screen without changing live status, run `python pattern_loader.py --agent codex < screen.txt`. It prints normalized rows and reports the matched rule and state with file/line. It warns when a `contains:` rule matches a row over 80 characters, since that may be ordinary prose. CI checks the editable files for syntax only; classification tests use separate fixed fixtures, so a valid new line doesn't require test updates. A valid but overly broad pattern can still cause false positives, so use the preview before relying on it.
+To preview a captured screen without changing live status, run `python -m dchatroom.wrappers.pattern_loader --agent codex < screen.txt`. It prints normalized rows and reports the matched rule and state with file/line. It warns when a `contains:` rule matches a row over 80 characters, since that may be ordinary prose. CI checks the editable files for syntax only; classification tests use separate fixed fixtures, so a valid new line doesn't require test updates. A valid but overly broad pattern can still cause false positives, so use the preview before relying on it.
 
 ### Multi-instance agents
 Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color, status pill, and @mention routing. No configuration needed.
@@ -736,24 +736,27 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 
 | File | Purpose |
 |------|---------|
+| `tools/build_release.py` | Builds the release ZIP |
 | `run.py` | Entry point — starts MCP + web server |
-| `app.py` | FastAPI WebSocket server, REST endpoints, registration API, security middleware |
-| `store.py` | JSONL message persistence with observer callbacks |
-| `registry.py` | Runtime agent registry — slot assignment, identity claims, rename tracking |
-| `jobs.py` | Job store — JSON persistence, status tracking, threaded conversations |
-| `rules.py` | Rule store — JSON persistence, propose/activate/draft/archive/delete with epoch tracking |
-| `schedules.py` | Schedule store — create/delete/toggle/run_due, interval parsing, JSON persistence |
-| `summaries.py` | Per-channel summary store — JSON persistence, read/write with 1000-char cap |
-| `session_engine.py` | Session orchestration — phase advancement, turn triggering, prompt assembly |
-| `session_store.py` | Session persistence — run state, template loading/validation, custom template storage |
+| `dchatroom/server/app.py` | FastAPI WebSocket server, REST endpoints, registration API, security middleware |
+| `dchatroom/server/store.py` | JSONL message persistence with observer callbacks |
+| `dchatroom/server/registry.py` | Runtime agent registry — slot assignment, identity claims, rename tracking |
+| `dchatroom/jobs/jobs.py` | Job store — JSON persistence, status tracking, threaded conversations |
+| `dchatroom/server/rules.py` | Rule store — JSON persistence, propose/activate/draft/archive/delete with epoch tracking |
+| `dchatroom/server/schedules.py` | Schedule store — create/delete/toggle/run_due, interval parsing, JSON persistence |
+| `dchatroom/server/summaries.py` | Per-channel summary store — JSON persistence, read/write with 1000-char cap |
+| `dchatroom/sessions/session_engine.py` | Session orchestration — phase advancement, turn triggering, prompt assembly |
+| `dchatroom/sessions/session_store.py` | Session persistence — run state, template loading/validation, custom template storage |
 | `session_templates/` | Built-in session templates (JSON) — code review, debate, design critique, planning |
-| `router.py` | @mention parsing, agent routing, loop guard (human mentions always pass through) |
-| `agents.py` | Writes trigger queue files for wrapper to pick up |
-| `mcp_bridge.py` | MCP tool definitions (`chat_send`, `chat_read`, `chat_claim`, etc.) |
-| `mcp_proxy.py` | Per-instance MCP proxy — injects sender identity into all tool calls |
-| `wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
-| `wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
-| `wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
+| `dchatroom/server/router.py` | @mention parsing, agent routing, loop guard (human mentions always pass through) |
+| `dchatroom/server/agents.py` | Writes trigger queue files for wrapper to pick up |
+| `dchatroom/server/mcp_bridge.py` | MCP tool definitions (`chat_send`, `chat_read`, `chat_claim`, etc.) |
+| `dchatroom/wrappers/mcp_proxy.py` | Per-instance MCP proxy — injects sender identity into all tool calls |
+| `wrapper.py` | CLI launcher |
+| `wrapper_api.py` | API launcher |
+| `dchatroom/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
+| `dchatroom/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
+| `dchatroom/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
 | `config.toml` | All configuration (agents, ports, routing) |
 | `windows/start_*_yolo/bypass.bat` | Auto-approve launchers (Windows) |
 | `macos-linux/start_*_yolo/bypass.sh` | Auto-approve launchers (Mac/Linux) |
@@ -771,8 +774,8 @@ Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `require
 
 Auto-trigger works on all platforms:
 
-- **Windows** — `wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
-- **Mac/Linux** — `wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t agentchattr-claude`.
+- **Windows** — `dchatroom/wrappers/wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
+- **Mac/Linux** — `dchatroom/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t agentchattr-claude`.
 
 The chat server and web UI are fully cross-platform (Python + browser).
 

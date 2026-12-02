@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from registry import RuntimeRegistry
-from summaries import SummaryStore
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.summaries import SummaryStore
 
 
 class StateRecoveryTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class StateRecoveryTests(unittest.TestCase):
         path = self.root / "registry.json"
         original = b'{"instances":'
         path.write_bytes(original)
-        with self.assertLogs("atomic_io", level="WARNING"):
+        with self.assertLogs("dchatroom.common.atomic_io", level="WARNING"):
             registry = RuntimeRegistry(self.root)
         registry.seed({"codex": {}})
         registry.register("codex")
@@ -39,7 +39,7 @@ class StateRecoveryTests(unittest.TestCase):
         data["reclaimable"] = []
         original = json.dumps(data).encode()
         path.write_bytes(original)
-        with self.assertLogs("atomic_io", level="WARNING"):
+        with self.assertLogs("dchatroom.common.atomic_io", level="WARNING"):
             recovered = RuntimeRegistry(self.root)
         recovered.seed({"codex": {}})
         reopened = RuntimeRegistry(self.root)
@@ -51,7 +51,7 @@ class StateRecoveryTests(unittest.TestCase):
         path = self.root / "summaries.json"
         original = b'{"general":'
         path.write_bytes(original)
-        with self.assertLogs("atomic_io", level="WARNING"):
+        with self.assertLogs("dchatroom.common.atomic_io", level="WARNING"):
             summaries = SummaryStore(path)
         summaries.write("general", "replacement", "codex")
         self.assertEqual(json.loads(path.read_text())["general"]["text"], "replacement")
@@ -70,7 +70,7 @@ class StateRecoveryTests(unittest.TestCase):
         path = self.root / "summaries.json"
         original = b'{"general":{"text":"retained"},"broken":null}'
         path.write_bytes(original)
-        with self.assertLogs("atomic_io", level="WARNING"):
+        with self.assertLogs("dchatroom.common.atomic_io", level="WARNING"):
             recovered = SummaryStore(path)
         self.assertEqual(recovered.get("general"), {"text": "retained"})
         self.assertEqual(SummaryStore(path).get_all(), {"general": {"text": "retained"}})
@@ -81,8 +81,8 @@ class StateRecoveryTests(unittest.TestCase):
         original = b'{"general":'
         path.write_bytes(original)
         with (
-            patch("atomic_io.atomic_write_text", side_effect=PermissionError("locked")),
-            self.assertLogs("atomic_io", level="WARNING"),
+            patch("dchatroom.common.atomic_io.atomic_write_text", side_effect=PermissionError("locked")),
+            self.assertLogs("dchatroom.common.atomic_io", level="WARNING"),
         ):
             with self.assertRaises(PermissionError):
                 SummaryStore(path)

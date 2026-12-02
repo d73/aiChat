@@ -5,7 +5,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-import build_release
+from tools import build_release
 
 
 class BuildReleaseTests(unittest.TestCase):
@@ -45,8 +45,20 @@ class BuildReleaseTests(unittest.TestCase):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_only_launchers_are_packaged_as_root_python_files(self):
+        launchers = {"run.py", "wrapper.py", "wrapper_api.py"}
+        self.assertEqual({path.name for path in build_release.ROOT.glob("*.py")}, launchers)
+        self.assertEqual(
+            {path for path in build_release.DISTRIBUTION if path.endswith(".py") and "/" not in path},
+            launchers,
+        )
+
     def test_standalone_loop_guard_modules_are_release_entries(self):
-        modules = {"loop_guard_state.py", "loop_trip_journal.py", "atomic_io.py"}
+        modules = {
+            "dchatroom/common/atomic_io.py",
+            "dchatroom/common/loop_guard_state.py",
+            "dchatroom/server/loop_trip_journal.py",
+        }
         self.assertFalse(modules.difference(build_release.DISTRIBUTION))
 
     def test_packaged_python_modules_include_local_absolute_imports(self):
@@ -60,7 +72,7 @@ class DistributionTests(unittest.TestCase):
                 if isinstance(node, ast.Import):
                     modules = [alias.name for alias in node.names]
                 elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                    modules = [node.module]
+                    modules = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
                 else:
                     continue
                 for module in modules:

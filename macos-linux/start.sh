@@ -83,7 +83,7 @@ ensure_agent_server() {
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
-from config_loader import configured_port, load_config
+from dchatroom.common.config_loader import configured_port, load_config
 with redirect_stdout(sys.stderr):
     config = load_config()
 port = configured_port(config)

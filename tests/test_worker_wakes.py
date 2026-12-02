@@ -3,8 +3,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
-from agents import AgentTrigger, take_trigger
-import wrapper
+from dchatroom.server.agents import AgentTrigger, take_trigger
+from dchatroom.wrappers import wrapper
 
 
 class StopWatcher(BaseException):

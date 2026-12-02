@@ -14,9 +14,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-import app
-import atomic_io
-from registry import RuntimeRegistry
+from dchatroom.server import app
+from dchatroom.common import atomic_io
+from dchatroom.server.registry import RuntimeRegistry
 
 
 @contextmanager
@@ -43,8 +43,8 @@ def launcher_listener(*, ready):
 
 def copy_wrapper_readiness_launcher(source, root, windows):
     shutil.copyfile(source / 'start_team.py', windows / 'start_team.py')
-    for name in ('config_loader.py', 'subprocess_helpers.py', 'rotation.py', 'atomic_io.py'):
-        shutil.copyfile(source.parent / name, root / name)
+    shutil.copytree(source.parent / 'dchatroom', root / 'dchatroom',
+                    ignore=shutil.ignore_patterns('__pycache__'))
 
 
 class StartupNameTests(unittest.TestCase):
@@ -72,7 +72,7 @@ class StartupNameTests(unittest.TestCase):
             with (
                 patch.object(app, "registry", registry),
                 patch.object(atomic_io, "os", wraps=os) as writer_os,
-                self.assertLogs("app", level="ERROR"),
+                self.assertLogs("dchatroom.server.app", level="ERROR"),
             ):
                 writer_os.replace.side_effect = replace
                 result = asyncio.run(app.register_agent(request))

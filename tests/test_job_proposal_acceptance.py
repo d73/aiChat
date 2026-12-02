@@ -8,14 +8,14 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import AsyncMock, Mock, patch
 
-import app
-import archive
-import mcp_bridge
-from job_service import JobService
-from jobs import JobStore
-from registry import RuntimeRegistry
-from router import Router
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import archive
+from dchatroom.server import mcp_bridge
+from dchatroom.jobs.job_service import JobService
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.router import Router
+from dchatroom.server.store import MessageStore
 
 
 class BrowserRequest:

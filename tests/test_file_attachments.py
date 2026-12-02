@@ -9,10 +9,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import app
-import mcp_bridge
-from jobs import JobStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.store import MessageStore
 
 
 class FileAttachmentTests(unittest.TestCase):

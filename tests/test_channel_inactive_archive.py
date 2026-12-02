@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import app
-from jobs import JobStore
-from schedules import ScheduleStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.schedules import ScheduleStore
+from dchatroom.server.store import MessageStore
 
 
 class ChannelActivityTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class ChannelRenameTests(unittest.TestCase):
                             ("_on_job_change", MagicMock()), ("_on_schedule_change", MagicMock()),
                             ("room_settings", {"channels": ["general", "ops"], "archived_channels": ["ops"]})):
             self.enterContext(patch.object(app, name, value))
-        self.enterContext(patch("mcp_bridge.migrate_cursors_rename"))
+        self.enterContext(patch("dchatroom.server.mcp_bridge.migrate_cursors_rename"))
         self.job = self.jobs.create("Review", "job", "ops", "derek", status="archived")
         self.schedule = self.schedules.create("Review", ["reviewer"], channel="ops", interval_seconds=60)
         self.messages.add("derek", "Review", channel="ops")

@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import app
+from dchatroom.server import app
 
 
 class Socket:

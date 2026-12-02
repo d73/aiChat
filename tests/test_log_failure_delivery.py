@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import app
-import mcp_bridge
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.server.store import MessageStore
 
 
 class LogFailureDeliveryTests(unittest.TestCase):

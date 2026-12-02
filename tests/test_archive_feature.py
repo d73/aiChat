@@ -14,12 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import app
-import archive
-from jobs import JobStore
-from rules import RuleStore
-from store import MessageStore
-from summaries import SummaryStore
+from dchatroom.server import app
+from dchatroom.server import archive
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.rules import RuleStore
+from dchatroom.server.store import MessageStore
+from dchatroom.server.summaries import SummaryStore
 
 
 def make_stores(root: Path):

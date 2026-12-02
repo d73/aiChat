@@ -6,7 +6,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import app
+from dchatroom.server import app
 
 
 class SVGUploadIsolationTests(unittest.TestCase):

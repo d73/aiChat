@@ -3,11 +3,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from jobs import JobStore
-from rules import RuleStore
-from schedules import ScheduleStore
-from session_store import SessionStore
-from store import MessageStore
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.rules import RuleStore
+from dchatroom.server.schedules import ScheduleStore
+from dchatroom.sessions.session_store import SessionStore
+from dchatroom.server.store import MessageStore
 
 
 class ErrorHandlingTests(unittest.TestCase):
@@ -66,13 +66,13 @@ class ErrorHandlingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'jobs.json'
             jobs = JobStore(str(path))
-            with patch('jobs.atomic_write_text', side_effect=PermissionError(13, 'denied')):
+            with patch('dchatroom.jobs.jobs.atomic_write_text', side_effect=PermissionError(13, 'denied')):
                 with self.assertRaises(OSError) as caught:
                     jobs.create('a', 'job', 'general', 'user')
                 self.assertEqual(caught.exception.filename, str(path.resolve()))
                 self.assertEqual(jobs.list_all(), [])
             job = jobs.create('a', 'job', 'general', 'user')
-            with patch('jobs.atomic_write_text', side_effect=PermissionError(13, 'denied')):
+            with patch('dchatroom.jobs.jobs.atomic_write_text', side_effect=PermissionError(13, 'denied')):
                 with self.assertRaises(OSError):
                     jobs.add_message(job['id'], 'user', 'hello')
             self.assertEqual(jobs.get(job['id'])['messages'], [])

@@ -4,7 +4,7 @@ import sys
 from unittest.mock import patch
 
 if sys.platform == "win32":
-    import wrapper_windows as windows
+    import dchatroom.wrappers.wrapper_windows as windows
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows console only")

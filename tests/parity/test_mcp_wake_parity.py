@@ -19,13 +19,13 @@ from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
-import wrapper
-from agents import take_identity_trigger
+from dchatroom.wrappers import wrapper
+from dchatroom.server.agents import take_identity_trigger
 from tests.test_readiness import ROOT, LocalServerTestCase, base_url, reserve_ports
 
 _LOOPBACK_CONFIG = """
 from pathlib import Path
-import config_loader
+from dchatroom.common import config_loader
 
 load_config = config_loader.load_config
 

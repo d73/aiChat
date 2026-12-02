@@ -3,10 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import archive
-from jobs import JobStore
-from rotation import DAY, RotationLimits, job_expiry_journal
-from store import MessageStore
+from dchatroom.server import archive
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.common.rotation import DAY, RotationLimits, job_expiry_journal
+from dchatroom.server.store import MessageStore
 
 
 class JobAttachmentCleanupTests(unittest.TestCase):
@@ -90,7 +90,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         target = self.message(local, chat_shared.name, job_shared.name, unique.name)
         archived = self.job(status="archived")
         self.message(archived, job_shared.name)
-        with patch("store.time.time", return_value=1_800_000_000):
+        with patch("dchatroom.server.store.time.time", return_value=1_800_000_000):
             self.chat.add("tester", "old chat", timestamp=1_700_000_000,
                           attachments=[{"url": f"/uploads/{chat_shared.name}"}])
         now = self.jobs.get(archived)["updated_at"] + 8 * DAY
@@ -111,7 +111,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         archive_dir.mkdir()
         (archive_dir / "messages-20200101-20200101-000001.zip").write_bytes(b"broken")
 
-        with self.assertLogs("jobs", "WARNING"):
+        with self.assertLogs("dchatroom.jobs.jobs", "WARNING"):
             self.assertIsNotNone(self.jobs.delete_message(local, target["id"]))
 
         self.assertTrue(upload.exists())
@@ -137,7 +137,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         job_id = self.job(status="archived")
         self.message(job_id, "../outside.png", "../outside.png", "missing.png")
 
-        with self.assertLogs("jobs", "WARNING") as logs:
+        with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
             self.assertIsNotNone(self.jobs.delete(job_id))
 
         self.assertTrue(outside.exists())
@@ -150,7 +150,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         job_id = self.job(status="archived")
         self.message(job_id, blocked.name, blocked.name)
 
-        with self.assertLogs("jobs", "WARNING") as logs:
+        with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
             self.assertIsNotNone(self.jobs.delete(job_id))
 
         self.assertEqual(len(logs.output), 1)
@@ -166,7 +166,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         self.assertFalse(upload.exists())
 
     def rotate_closed(self, *paths, written_at=1_800_000_000):
-        with patch("jobs.time.time", return_value=written_at - 8 * DAY):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=written_at - 8 * DAY):
             self.message(self.job(status="archived"), *(path.name for path in paths))
         return self.jobs.rotate(RotationLimits(), written_at)
 
@@ -184,7 +184,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
                       attachments=[{"url": f"/uploads/{archived_chat.name}"}])
         chat_zip = self.chat.rotate(RotationLimits(), now)
 
-        with self.assertLogs("jobs", "WARNING") as logs:
+        with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
             self.jobs.expire_archives(now + 30 * DAY)
 
         self.assertFalse(expired.exists())
@@ -209,7 +209,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         self.message(self.job(), shared.name)
 
         reopened = JobStore(str(self.root / "data" / "jobs.json"), message_store=self.chat)
-        with self.assertLogs("jobs", "INFO") as logs:
+        with self.assertLogs("dchatroom.jobs.jobs", "INFO") as logs:
             reopened.expire_archives(now + 30 * DAY)
         self.assertIn("1 uploads removed", logs.output[-1])
         self.assertFalse(journal.exists())
@@ -224,7 +224,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         bad_chat_archive = archive.with_name("messages-20200101-20200101-000001.zip")
         bad_chat_archive.write_bytes(b"invalid")
 
-        with self.assertLogs("jobs", "WARNING"):
+        with self.assertLogs("dchatroom.jobs.jobs", "WARNING"):
             self.jobs.expire_archives(now + 30 * DAY)
         self.assertFalse(archive.exists())
         self.assertTrue(all(path.is_file() for path in (first, second, journal)))
@@ -236,7 +236,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
                 raise PermissionError("fixture")
             return unlink(path, *args, **kwargs)
 
-        with patch.object(Path, "unlink", autospec=True, side_effect=fail_second), self.assertLogs("jobs", "WARNING"):
+        with patch.object(Path, "unlink", autospec=True, side_effect=fail_second), self.assertLogs("dchatroom.jobs.jobs", "WARNING"):
             self.jobs.expire_archives(now + 30 * DAY)
         self.assertFalse(first.exists())
         self.assertTrue(second.is_file())
@@ -258,7 +258,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
                 raise PermissionError("fixture")
             return unlink(path, *args, **kwargs)
 
-        with patch.object(Path, "unlink", autospec=True, side_effect=fail_archive), self.assertLogs("jobs", "WARNING"):
+        with patch.object(Path, "unlink", autospec=True, side_effect=fail_archive), self.assertLogs("dchatroom.jobs.jobs", "WARNING"):
             self.jobs.expire_archives(now + 30 * DAY)
         self.assertTrue(all(path.is_file() for path in (upload, archive, journal)))
 

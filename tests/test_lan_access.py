@@ -1,5 +1,5 @@
 """Local-vs-LAN client rules used when server.allow_lan is on."""
-import app
+from dchatroom.server import app
 
 
 def test_local_clients(monkeypatch):

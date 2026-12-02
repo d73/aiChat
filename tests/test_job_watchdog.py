@@ -7,11 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import app
-from agents import AgentTrigger, take_trigger
-from job_watchdog import JobWatchdog, interval_seconds
-from jobs import JobStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server.agents import AgentTrigger, take_trigger
+from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.store import MessageStore
 
 
 class JobWatchdogTests(unittest.TestCase):
@@ -35,7 +35,7 @@ class JobWatchdogTests(unittest.TestCase):
         )
         self.agents = Mock()
         self.open_stores()
-        with patch("jobs.time.time", return_value=self.now):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=self.now):
             job = self.jobs.assign(
                 None, channel="ops", assigned_by="prime", assigned_by_identity_id="prime-id",
                 assignee_name="worker", assignee_identity_id="worker-id", instructions="Implement",
@@ -100,7 +100,7 @@ class JobWatchdogTests(unittest.TestCase):
 
     def test_unknown_waiting_on_uses_normal_timing_and_exact_registration(self):
         del self.presence["helper"]
-        with patch("jobs.time.time", return_value=self.start):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=self.start):
             self.jobs.update_waiting_on(self.job_id, "helper")
         self.tick(15)
         reminder, = self.job_alerts()
@@ -121,7 +121,7 @@ class JobWatchdogTests(unittest.TestCase):
             raise OSError("injected failure after durable publish")
 
         with patch.object(self.watchdog, "_publish", side_effect=fail_once_after_publish):
-            with self.assertLogs("job_watchdog", "ERROR"):
+            with self.assertLogs("dchatroom.jobs.job_watchdog", "ERROR"):
                 self.tick(70)
         self.open_stores()
         self.tick(70.1)
@@ -146,9 +146,9 @@ class JobWatchdogTests(unittest.TestCase):
             return save(job, changes)
 
         with patch.object(self.jobs, "_save_job_update_locked", side_effect=fail_ack):
-            with self.assertLogs("job_watchdog", "ERROR"):
+            with self.assertLogs("dchatroom.jobs.job_watchdog", "ERROR"):
                 self.tick(15)
-            with self.assertLogs("job_watchdog", "ERROR"):
+            with self.assertLogs("dchatroom.jobs.job_watchdog", "ERROR"):
                 self.tick(16)
             self.assertEqual(1, len(list(queue.glob("*.json"))))
             self.assertEqual(self.job_id, take_trigger(queue_file, "worker-id")["job_id"])
@@ -166,16 +166,16 @@ class JobWatchdogTests(unittest.TestCase):
 
     def test_activity_and_handoff_reset_but_system_messages_and_noops_do_not(self):
         self.tick(15)
-        with patch("jobs.time.time", return_value=self.start + 20 * 60):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=self.start + 20 * 60):
             self.jobs.add_message(self.job_id, "system", "Housekeeping", msg_type="system")
             self.jobs.update_assignee(self.job_id, "worker")
             self.jobs.update_waiting_on(self.job_id, None)
         self.tick(30)
         self.assertEqual(1, self.messages.count_channel("ops"))
-        with patch("jobs.time.time", return_value=self.start + 31 * 60):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=self.start + 31 * 60):
             self.jobs.add_message(self.job_id, "worker", "I have a PR.")
         self.assertFalse(self.jobs.get(self.job_id)["watchdog"]["stalled"])
-        with patch("jobs.time.time", return_value=self.start + 32 * 60):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=self.start + 32 * 60):
             self.jobs.update_waiting_on(self.job_id, "helper")
         self.tick(46)
         self.assertEqual(2, len(self.job_alerts()))
@@ -208,7 +208,7 @@ class JobWatchdogTests(unittest.TestCase):
         self.watchdog.action(self.job_id, "snooze", 30)
         deadline = self.start + 30 * 60
 
-        with patch("jobs.time.time", return_value=self.start + 10 * 60):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=self.start + 10 * 60):
             self.jobs.add_message(self.job_id, "worker", "Still working")
             self.assertEqual({"stalled": False, "snoozed_until": deadline},
                              self.jobs.get(self.job_id)["watchdog"])
@@ -216,7 +216,7 @@ class JobWatchdogTests(unittest.TestCase):
         self.open_stores()
         self.tick(29.99)
         self.assertEqual([], self.job_alerts())
-        with patch("jobs.time.time", return_value=deadline):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=deadline):
             self.assertEqual({"stalled": False, "snoozed_until": None},
                              self.jobs.get(self.job_id)["watchdog"])
         self.tick(30)

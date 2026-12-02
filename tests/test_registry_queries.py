@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from registry import RuntimeRegistry
+from dchatroom.server.registry import RuntimeRegistry
 
 
 class RegistryQueryTests(TestCase):

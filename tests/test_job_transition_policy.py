@@ -3,8 +3,8 @@
 from copy import deepcopy
 from unittest import TestCase
 
-from job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
-from job_reopen import create_request, record_decision
+from dchatroom.jobs.job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
+from dchatroom.jobs.job_reopen import create_request, record_decision
 
 
 class JobTransitionPolicyTests(TestCase):

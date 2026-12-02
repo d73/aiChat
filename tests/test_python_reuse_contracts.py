@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-import app
-import mcp_bridge
-import server_runtime
-import wrapper_unix
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.server import server_runtime
+from dchatroom.wrappers import wrapper_unix
 
 
 class OpenPathTests(unittest.IsolatedAsyncioTestCase):
@@ -53,7 +53,7 @@ class ProcessDispatchTests(unittest.TestCase):
             self.assertEqual(app._git_probe("remote", "get-url", "origin"), "sample")
         run.assert_called_once_with(
             ["git", "remote", "get-url", "origin"],
-            cwd=Path(app.__file__).parent, capture_output=True, text=True, timeout=5,
+            cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
 
@@ -88,7 +88,7 @@ class BackgroundLoopTests(unittest.TestCase):
             patch.object(app, "_install_security_middleware"),
             patch.object(app, "_load_settings"),
             patch.object(app, "_load_hats"),
-            patch("idle_shutdown.from_config", return_value=Mock(grace_seconds=30)) as idle_factory,
+            patch("dchatroom.server.idle_shutdown.from_config", return_value=Mock(grace_seconds=30)) as idle_factory,
             patch.object(server_runtime.threading, "Thread") as thread,
         ):
             app.configure({"server": {"data_dir": str(self.root)}})

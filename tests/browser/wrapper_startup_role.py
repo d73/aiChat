@@ -28,11 +28,14 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-import config_loader
-import wrapper
+from dchatroom.common import config_loader
+from dchatroom.wrappers import wrapper
 
 capture = Path(sys.argv.pop(1))
-platform = __import__("wrapper_windows" if sys.platform == "win32" else "wrapper_unix")
+if sys.platform == "win32":
+    from dchatroom.wrappers import wrapper_windows as platform
+else:
+    from dchatroom.wrappers import wrapper_unix as platform
 load_config = config_loader.load_config
 
 

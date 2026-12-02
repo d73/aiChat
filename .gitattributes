@@ -2,4 +2,4 @@
 *.sh text eol=lf
 
 # Force LF for Unix-specific Python wrapper
-wrapper_unix.py text eol=lf
+/dchatroom/wrappers/wrapper_unix.py text eol=lf

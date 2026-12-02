@@ -7,9 +7,9 @@ import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
 
-import archive
-from jobs import JobStore
-from store import MessageStore
+from dchatroom.server import archive
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.store import MessageStore
 
 
 class ArchiveClockTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class ArchiveClockTests(unittest.TestCase):
             messages = MessageStore(str(root / "messages.jsonl"))
             jobs = JobStore(str(root / "jobs.json"))
             strftime = time.strftime
-            with patch("store.time.strftime", side_effect=lambda fmt, *args: strftime(fmt, *args) if args else "12:34:56"):
+            with patch("dchatroom.server.store.time.strftime", side_effect=lambda fmt, *args: strftime(fmt, *args) if args else "12:34:56"):
                 result = archive.import_archive(data.getvalue(), messages, jobs, None, None, ["general"])
 
             self.assertTrue(result["ok"])

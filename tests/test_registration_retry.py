@@ -4,7 +4,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-import wrapper
+from dchatroom.wrappers import wrapper
 
 
 class RegistrationRetryTests(unittest.TestCase):
@@ -181,7 +181,7 @@ class RetirementRetryTests(unittest.TestCase):
 
         with (
             patch("urllib.request.urlopen", side_effect=error) as urlopen,
-            patch("wrapper.time.monotonic", side_effect=[10, 10, 15]),
+            patch("dchatroom.wrappers.wrapper.time.monotonic", side_effect=[10, 10, 15]),
             patch("builtins.print"),
         ):
             self.assertFalse(wrapper._retire_registration(8300, "fixture-agent", "fixture-token"))
@@ -190,7 +190,7 @@ class RetirementRetryTests(unittest.TestCase):
     def test_retry_uses_only_the_remaining_timeout(self):
         with (
             patch("urllib.request.urlopen", side_effect=[self.http_error(503, io.BytesIO()), io.BytesIO()]) as urlopen,
-            patch("wrapper.time.monotonic", side_effect=[10, 10, 14]),
+            patch("dchatroom.wrappers.wrapper.time.monotonic", side_effect=[10, 10, 14]),
             patch("builtins.print"),
         ):
             self.assertTrue(wrapper._retire_registration(8300, "fixture-agent", "fixture-token"))

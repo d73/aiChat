@@ -7,8 +7,8 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import patch
 
-import wrapper_pty
-from pty_bridge import receive_frame, send_frame
+from dchatroom.wrappers import wrapper_pty
+from dchatroom.common.pty_bridge import receive_frame, send_frame
 
 TOKEN = "synthetic-bridge-token"
 
@@ -142,7 +142,7 @@ class ControlRecoveryTests(unittest.TestCase):
             listener.close()
             self.assertTrue(finished.wait(3))
 
-        with self.assertLogs("wrapper_pty", "WARNING") as logs:
+        with self.assertLogs("dchatroom.wrappers.wrapper_pty", "WARNING") as logs:
             self.exercise(after_eof)
         self.assertIn("could not be recovered", logs.output[0])
 
@@ -161,7 +161,7 @@ class ControlRecoveryTests(unittest.TestCase):
                 attempts += 1
             self.assertGreater(attempts, 0)
 
-        with self.assertLogs("wrapper_pty", "WARNING"):
+        with self.assertLogs("dchatroom.wrappers.wrapper_pty", "WARNING"):
             self.exercise(after_eof)
 
     def test_normal_provider_exit_cancels_an_incomplete_reconnect(self):
@@ -172,7 +172,7 @@ class ControlRecoveryTests(unittest.TestCase):
             self.assertTrue(finished.wait(3))
             self.assertEqual(pending.recv(1), b"")
 
-        with self.assertNoLogs("wrapper_pty", "WARNING"):
+        with self.assertNoLogs("dchatroom.wrappers.wrapper_pty", "WARNING"):
             self.exercise(after_eof, normal_exit=True, expect_stop=False)
 
     def test_normal_exit_closes_a_recovered_subscription(self):
@@ -183,7 +183,7 @@ class ControlRecoveryTests(unittest.TestCase):
             self.assertTrue(finished.wait(3))
             self.assertEqual(recovered.recv(1), b"")
 
-        with self.assertNoLogs("wrapper_pty", "WARNING"):
+        with self.assertNoLogs("dchatroom.wrappers.wrapper_pty", "WARNING"):
             self.exercise(after_eof, normal_exit=True, expect_stop=False)
 
     def test_immediate_eof_after_reauth_does_not_extend_deadline(self):
@@ -200,5 +200,5 @@ class ControlRecoveryTests(unittest.TestCase):
                 attempts += 1
             self.assertGreater(attempts, 1)
 
-        with self.assertLogs("wrapper_pty", "WARNING"):
+        with self.assertLogs("dchatroom.wrappers.wrapper_pty", "WARNING"):
             self.exercise(after_eof)

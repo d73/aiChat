@@ -9,17 +9,17 @@ import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
-import app
-from job_service import JobService
-from jobs import JobStore
-import mcp_bridge
-import rotation
-import run
-from rotation import (
+from dchatroom.server import app
+from dchatroom.jobs.job_service import JobService
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server import mcp_bridge
+from dchatroom.common import rotation
+from dchatroom.server import run
+from dchatroom.common.rotation import (
     DAY, SERVER_OUTPUT, RotationLimits, ServerLogStream, eligible_job_archives,
     job_expiry_journal, maintain, maintain_logs,
 )
-from store import MessageStore
+from dchatroom.server.store import MessageStore
 
 
 NOW = 1_800_000_000
@@ -37,7 +37,7 @@ class RotationTests(unittest.TestCase):
         return self.chat.add("tester", text, timestamp=NOW - age * DAY, **fields)
 
     def job(self, status, age, body=""):
-        with patch("jobs.time.time", return_value=NOW - age * DAY):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=NOW - age * DAY):
             return self.jobs.create(status, "job", "general", "tester", status=status, body=body)
 
     def read_archive(self, path, member):
@@ -110,7 +110,7 @@ class RotationTests(unittest.TestCase):
 
     def test_age_uses_last_job_update_and_never_expires_operational_archives(self):
         recent = self.job("archived", 10)
-        with patch("jobs.time.time", return_value=NOW):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=NOW):
             self.jobs.add_message(recent["id"], "tester", "fresh update")
         self.assertIsNone(self.jobs.rotate(RotationLimits(), NOW))
         old = self.job("archived", 10)
@@ -132,7 +132,7 @@ class RotationTests(unittest.TestCase):
             path.write_bytes(b"partial")
             raise zipfile.BadZipFile("fixture")
 
-        with patch("rotation._verified_zip", side_effect=bad_zip):
+        with patch("dchatroom.common.rotation._verified_zip", side_effect=bad_zip):
             for store in (self.chat, self.jobs):
                 with self.assertRaises(zipfile.BadZipFile):
                     store.rotate(RotationLimits(), NOW)
@@ -168,7 +168,7 @@ class RotationTests(unittest.TestCase):
             write_chunks(stream, chunks)
             return "0" * 64
 
-        with patch("rotation._write_chunks", side_effect=write_with_wrong_digest):
+        with patch("dchatroom.common.rotation._write_chunks", side_effect=write_with_wrong_digest):
             with self.assertRaisesRegex(ValueError, "Rotation archive payload failed verification"):
                 self.chat.rotate(RotationLimits(), NOW)
 
@@ -209,13 +209,13 @@ class RotationTests(unittest.TestCase):
                 raise PermissionError("temporary lock")
             return unlink(path, *args, **kwargs)
 
-        with patch.object(Path, "unlink", fail_journal_unlink), self.assertLogs("rotation", level="WARNING"):
+        with patch.object(Path, "unlink", fail_journal_unlink), self.assertLogs("dchatroom.common.rotation", level="WARNING"):
             published = self.chat.rotate(RotationLimits(), NOW)
         self.assertTrue(pending.is_file())
         later = self.add_chat("later")
         live_before = self.chat_path.read_bytes()
         archive_before = published.read_bytes()
-        with self.assertLogs("rotation", level="INFO") as logged:
+        with self.assertLogs("dchatroom.common.rotation", level="INFO") as logged:
             rotation.recover_rotation(self.chat_path, published.parent)
         self.assertIn("Recovered committed rotation with later writes", logged.output[0])
         self.assertFalse(pending.exists())
@@ -253,8 +253,8 @@ class RotationTests(unittest.TestCase):
         pending.write_bytes(b'{"message":"private fixture data"')
         old_job = self.job("archived", 8)
         with (
-            patch("rotation.time.time", return_value=NOW),
-            self.assertLogs("rotation", level="WARNING") as logged,
+            patch("dchatroom.common.rotation.time.time", return_value=NOW),
+            self.assertLogs("dchatroom.common.rotation", level="WARNING") as logged,
         ):
             maintain(self.root, self.chat, self.jobs, RotationLimits())
         self.assertIn("MessageStore", logged.output[0])
@@ -279,7 +279,7 @@ class RotationTests(unittest.TestCase):
             zf.writestr("manifest.json", json.dumps({"kind": "server-log", "rotated_at": NOW - 31 * DAY}))
         original_archive = archive.read_bytes()
 
-        with self.assertLogs("rotation", level="WARNING"):
+        with self.assertLogs("dchatroom.common.rotation", level="WARNING"):
             maintain_logs(self.root, RotationLimits(), NOW)
 
         self.assertEqual(path.read_bytes(), b"live")
@@ -360,7 +360,7 @@ class RotationTests(unittest.TestCase):
                 RotationLimits.from_config({"rotation": {"job_zip_retention_days": invalid}})
 
     def test_local_config_can_enable_retention_without_overwriting_rotation_limits(self):
-        from config_loader import load_config
+        from dchatroom.common.config_loader import load_config
 
         (self.root / "config.toml").write_text("[rotation]\nmax_days = 5\n", encoding="utf-8")
         (self.root / "config.local.toml").write_text("[rotation]\njob_zip_retention_days = 30\n",
@@ -394,15 +394,15 @@ class RotationTests(unittest.TestCase):
         directory = self.root / "archive"
         self.assertEqual(list(eligible_job_archives(directory, cutoff - 0.001)), [])
         originals = {path: path.read_bytes() for path in directory.iterdir()}
-        with patch("rotation.time.time", return_value=cutoff):
+        with patch("dchatroom.common.rotation.time.time", return_value=cutoff):
             maintain(self.root, self.chat, self.jobs, RotationLimits())
-            with patch("config_loader.load_config", return_value={"server": {"data_dir": str(self.root)}}), \
+            with patch("dchatroom.common.config_loader.load_config", return_value={"server": {"data_dir": str(self.root)}}), \
                  patch.object(sys, "argv", ["run.py", "--preview-job-zip-expiry"]), patch("builtins.print") as output:
                 run.main()
             self.assertEqual(output.call_args_list[0].args, ("Closed Job ZIP retention is Off.",))
             self.assertEqual(output.call_args_list[1].args, (f"Eligible at 30 days: 1 ({directory})",))
             self.assertEqual({path: path.read_bytes() for path in directory.iterdir()}, originals)
-            with self.assertLogs("jobs", "WARNING") as logs:
+            with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
                 maintain(self.root, self.chat, self.jobs, RotationLimits(job_zip_retention_days=30))
         self.assertIn(f"Job IDs [{older['id']}, {newer['id']}], 0 uploads removed", logs.output[0])
         self.assertFalse(closed_zip.exists())
@@ -431,7 +431,7 @@ class RotationTests(unittest.TestCase):
         log_zip.write_bytes(valid.read_bytes())
         active = self.job("done", 90)
 
-        with self.assertLogs("rotation", "WARNING") as warnings, self.assertLogs("jobs", "WARNING"):
+        with self.assertLogs("dchatroom.common.rotation", "WARNING") as warnings, self.assertLogs("dchatroom.jobs.jobs", "WARNING"):
             self.jobs.expire_archives(NOW + 30 * DAY)
         self.assertEqual(len(warnings.output), 5)
         self.assertFalse(valid.exists())
@@ -448,7 +448,7 @@ class RotationTests(unittest.TestCase):
             archive.symlink_to(outside)
         except OSError as exc:
             self.skipTest(f"Cannot create test symlink: {exc}")
-        with self.assertLogs("rotation", "WARNING"):
+        with self.assertLogs("dchatroom.common.rotation", "WARNING"):
             self.assertEqual(list(eligible_job_archives(archive.parent, NOW + 30 * DAY)), [])
         self.assertTrue(archive.is_symlink())
         self.assertTrue(outside.is_file())

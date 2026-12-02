@@ -4,10 +4,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-import app
-import mcp_bridge
-import wrapper
-from agents import AgentTrigger
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.wrappers import wrapper
+from dchatroom.server.agents import AgentTrigger
 
 
 class ActivityStatusTests(unittest.TestCase):

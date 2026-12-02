@@ -4,9 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from agents import AgentTrigger
-from config_loader import load_config
-import wrapper
+from dchatroom.server.agents import AgentTrigger
+from dchatroom.common.config_loader import load_config
+from dchatroom.wrappers import wrapper
 
 
 class StopWatcher(BaseException):
@@ -48,7 +48,7 @@ class RuleDeliveryTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows console injector")
     def test_windows_injector_surfaces_an_incomplete_enter_write(self):
-        import wrapper_windows
+        from dchatroom.wrappers import wrapper_windows
 
         def write_input(handle, records, count, written):
             if count > 1:

@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import app
+from dchatroom.server import app
 
 
 class RoleWriteAccessTests(unittest.TestCase):
@@ -20,8 +20,8 @@ class RoleWriteAccessTests(unittest.TestCase):
             patch.object(app, "session_token", None),
             patch.object(app, "registry", registry),
             patch.object(app, "_assign_startup_role", return_value=False) as assign,
-            patch("mcp_bridge._presence", {}),
-            patch("mcp_bridge._activity_known", {}),
+            patch("dchatroom.server.mcp_bridge._presence", {}),
+            patch("dchatroom.server.mcp_bridge._activity_known", {}),
         ):
             app._install_security_middleware("role-fixture", {"server": {"port": 8345}})
             with TestClient(api, client=("127.0.0.1", 50001)) as local:
@@ -47,8 +47,8 @@ class RoleWriteAccessTests(unittest.TestCase):
             patch.object(app, "app", api),
             patch.object(app, "session_token", None),
             patch.object(app, "broadcast_status") as broadcast,
-            patch("mcp_bridge.get_all_roles", return_value={}),
-            patch("mcp_bridge.set_role") as set_role,
+            patch("dchatroom.server.mcp_bridge.get_all_roles", return_value={}),
+            patch("dchatroom.server.mcp_bridge.set_role") as set_role,
         ):
             app._install_security_middleware("role-fixture", {})
             headers = {"X-Session-Token": "role-fixture"}

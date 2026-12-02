@@ -16,17 +16,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-import app
-import mcp_bridge
-import mcp_proxy
-import wrapper
-import wrapper_unix
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.wrappers import mcp_proxy
+from dchatroom.wrappers import wrapper
+from dchatroom.wrappers import wrapper_unix
 if sys.platform == "win32":
-    import wrapper_windows
+    from dchatroom.wrappers import wrapper_windows
 from mcp.server.fastmcp import Context
-from registry import RuntimeRegistry
-from router import Router
-from store import MessageStore
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.router import Router
+from dchatroom.server.store import MessageStore
 
 
 class FakeRequest:
@@ -249,7 +249,7 @@ class AppAuthEndpointTests(unittest.TestCase):
             return deregister(*args, **kwargs)
 
         with (
-            mock.patch("registry.time.monotonic", return_value=now),
+            mock.patch("dchatroom.server.registry.time.monotonic", return_value=now),
             mock.patch.object(self.registry, "deregister", side_effect=heartbeat_then_remove),
         ):
             self.assertEqual(app._expire_crashed_agents(now), set())
@@ -272,8 +272,8 @@ class AppAuthEndpointTests(unittest.TestCase):
             return purge(*args, **kwargs)
 
         with (
-            mock.patch("registry.time.time", return_value=now),
-            mock.patch("registry.time.monotonic", return_value=now),
+            mock.patch("dchatroom.server.registry.time.time", return_value=now),
+            mock.patch("dchatroom.server.registry.time.monotonic", return_value=now),
             mock.patch.object(app, "session_engine", None),
             mock.patch.object(mcp_bridge, "purge_identity", side_effect=heartbeat_then_purge),
         ):
@@ -297,18 +297,18 @@ class AppAuthEndpointTests(unittest.TestCase):
 
     def test_presence_expires_on_elapsed_time_even_when_wall_clock_moves(self):
         with (
-            mock.patch("mcp_bridge.time.monotonic", return_value=100),
-            mock.patch("mcp_bridge.time.time", return_value=1_000),
+            mock.patch("dchatroom.server.mcp_bridge.time.monotonic", return_value=100),
+            mock.patch("dchatroom.server.mcp_bridge.time.time", return_value=1_000),
         ):
             mcp_bridge._touch_presence("claude")
         with (
-            mock.patch("mcp_bridge.time.monotonic", return_value=101),
-            mock.patch("mcp_bridge.time.time", return_value=2_000),
+            mock.patch("dchatroom.server.mcp_bridge.time.monotonic", return_value=101),
+            mock.patch("dchatroom.server.mcp_bridge.time.time", return_value=2_000),
         ):
             self.assertTrue(mcp_bridge.is_online("claude"))
         with (
-            mock.patch("mcp_bridge.time.monotonic", return_value=100 + mcp_bridge.PRESENCE_TIMEOUT),
-            mock.patch("mcp_bridge.time.time", return_value=500),
+            mock.patch("dchatroom.server.mcp_bridge.time.monotonic", return_value=100 + mcp_bridge.PRESENCE_TIMEOUT),
+            mock.patch("dchatroom.server.mcp_bridge.time.time", return_value=500),
         ):
             self.assertFalse(mcp_bridge.is_online("claude"))
 
@@ -334,9 +334,9 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.registry.on_change(changed)
 
         with (
-            mock.patch("registry.atomic_write_text", side_effect=OSError("fixture disk error")),
+            mock.patch("dchatroom.server.registry.atomic_write_text", side_effect=OSError("fixture disk error")),
             mock.patch.object(mcp_bridge, "purge_identity") as purge,
-            self.assertLogs("app", level="ERROR"),
+            self.assertLogs("dchatroom.server.app", level="ERROR"),
         ):
             response = asyncio.run(app.deregister_agent("claude", request))
             self.assertEqual(response.status_code, 503)
@@ -373,7 +373,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         since = self.registry._instances["claude"].last_seen
         with ThreadPoolExecutor(max_workers=1) as pool:
             def retire_after_replacement(token):
-                with mock.patch("registry.time.monotonic", return_value=since + 16):
+                with mock.patch("dchatroom.server.registry.time.monotonic", return_value=since + 16):
                     replacement = pool.submit(self.registry.register, "claude").result(timeout=5)
                 self.assertNotEqual(replacement["identity_id"], inst["identity_id"])
                 return original_retire(token)
@@ -404,7 +404,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         inst = self.registry.register("claude")
         mcp_bridge._activity["claude"] = True
         since = self.registry._instances[inst["name"]].last_seen
-        with mock.patch("registry.time.monotonic", return_value=since + 16):
+        with mock.patch("dchatroom.server.registry.time.monotonic", return_value=since + 16):
             response = asyncio.run(app.register_agent(FakeRequest(body={"base": "claude"})))
         fresh = json.loads(response.body)
         self.assertEqual(fresh["name"], "claude")
@@ -473,7 +473,7 @@ class WrapperLaunchTests(unittest.TestCase):
                     mock.patch.object(wrapper, "ROOT", root),
                     mock.patch.object(sys, "argv", ["wrapper.py", "codex", "--name", chat_id]),
                     mock.patch.dict(os.environ, {}, clear=True),
-                    mock.patch("config_loader.load_config", return_value=config),
+                    mock.patch("dchatroom.common.config_loader.load_config", return_value=config),
                     mock.patch.object(wrapper, "_register_at_startup", return_value={
                         "name": chat_id, "token": "test-token", "base": "codex", "slot": 1,
                     }),

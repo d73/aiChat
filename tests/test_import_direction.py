@@ -6,21 +6,33 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTES = sorted((ROOT / "web_routes").glob("*.py"))
-SERVICES = ("job_service", "job_watchdog", "router", "session_engine")
-STORAGE = ("attachment_storage", "jobs", "rules", "schedules", "session_store", "store", "summaries")
-TRANSPORT = {"app", "fastapi", "mcp", "mcp_bridge", "mcp_proxy", "readiness", "run", "starlette", "web_routes"}
+ROUTES = sorted((ROOT / "dchatroom/server/web_routes").glob("*.py"))
+SERVICES = {
+    "dchatroom.jobs.job_service", "dchatroom.jobs.job_watchdog", "dchatroom.server.router",
+    "dchatroom.sessions.session_engine",
+}
+STORAGE = {
+    "dchatroom.common.attachment_storage", "dchatroom.jobs.jobs", "dchatroom.server.rules",
+    "dchatroom.server.schedules", "dchatroom.sessions.session_store", "dchatroom.server.store",
+    "dchatroom.server.summaries",
+}
+TRANSPORT = {
+    "dchatroom.server.app", "dchatroom.server.mcp_bridge", "dchatroom.wrappers.mcp_proxy",
+    "dchatroom.server.readiness", "dchatroom.server.run", "dchatroom.server.web_routes",
+    "fastapi", "mcp", "starlette",
+}
 
 
 class ImportDirectionTests(unittest.TestCase):
     def test_imports_point_down_from_transport_to_services_to_storage(self):
-        checks = [(path, {"app", "run"}) for path in ROUTES]
+        self.assertTrue(ROUTES)
+        checks = [(path, {"dchatroom.server.app", "dchatroom.server.run"}) for path in ROUTES]
         checks.extend(
-            (ROOT / f"{module}.py", TRANSPORT | set(STORAGE))
+            (ROOT / f"{module.replace('.', '/')}.py", TRANSPORT | STORAGE)
             for module in SERVICES
         )
         checks.extend(
-            (ROOT / f"{module}.py", TRANSPORT | set(SERVICES))
+            (ROOT / f"{module.replace('.', '/')}.py", TRANSPORT | SERVICES)
             for module in STORAGE
         )
 
@@ -33,16 +45,16 @@ class ImportDirectionTests(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     # JobStore still consumes these pure persistence helpers from
                     # the legacy watchdog module until the Jobs storage slice.
-                    if path.stem == "jobs" and node.module == "job_watchdog" and {
+                    if path.stem == "jobs" and node.module == "dchatroom.jobs.job_watchdog" and {
                         alias.name for alias in node.names
                     } <= {"WatchdogConflict", "eligible", "public_state", "reset_state"}:
                         continue
-                    modules = [node.module]
+                    modules = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
                 else:
                     continue
 
                 for module in modules:
-                    if module.split(".", 1)[0] in forbidden:
+                    if any(module == name or module.startswith(name + ".") for name in forbidden):
                         violations.append(f"{path.relative_to(ROOT)}:{node.lineno} imports {module}")
 
         self.assertEqual(violations, [])

@@ -21,7 +21,7 @@ from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.requests import Request
 
-from readiness import McpReadiness
+from dchatroom.server.readiness import McpReadiness
 
 ROOT = Path(__file__).resolve().parents[1]
 NOT_READY = {"service": "agentchattr", "ready": False}
@@ -139,7 +139,7 @@ class ReadinessTests(LocalServerTestCase):
         with ExitStack() as stack:
             web, http, sse = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
         server = self.start_server(
-            "degraded", web, http, sse, before_run="import app\napp.CHECK_INTERVAL = 0.1",
+            "degraded", web, http, sse, before_run="from dchatroom.server import app\napp.CHECK_INTERVAL = 0.1",
         )
         self.wait_for_readiness(web, server, 200)
         journal = self.temp / "degraded" / ".plugins.log.rotation"
@@ -213,7 +213,7 @@ class LauncherReadinessTests(unittest.TestCase):
 
 class ReadinessPrecedenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maintenance_degradation_does_not_override_registration_or_mcp(self):
-        import app
+        from dchatroom.server import app
 
         mcp = Mock(pending_component=AsyncMock(return_value="mcp_http"))
         maintenance = Mock()

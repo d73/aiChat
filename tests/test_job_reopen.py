@@ -6,13 +6,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import app
-import mcp_bridge
-from config_loader import load_config
-from job_reopen import ReopenConflict, REOPEN_WAIT_SECONDS, create_request, delegate_role, record_decision
-from jobs import JobStore
-from registry import RuntimeRegistry
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.server import mcp_bridge
+from dchatroom.common.config_loader import load_config
+from dchatroom.jobs.job_reopen import ReopenConflict, REOPEN_WAIT_SECONDS, create_request, delegate_role, record_decision
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.store import MessageStore
 
 
 class JobReopenPolicyTests(unittest.TestCase):
@@ -106,13 +106,13 @@ class JobReopenIntegrationTests(unittest.TestCase):
                                        actor=f"verified-{role}", role=role, decision=decision)
 
     def test_approval_survives_restart_and_commits_exactly_once(self):
-        with patch("jobs.time.time", return_value=1000):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=1000):
             request = self.request()
         self.jobs = JobStore(self.path)
-        with patch("jobs.time.time", return_value=1000 + REOPEN_WAIT_SECONDS):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=1000 + REOPEN_WAIT_SECONDS):
             self.assertEqual(self.decide(request, role="claude")["request"]["status"], "pending")
         self.jobs = JobStore(self.path)
-        with patch("jobs.time.time", return_value=1001 + REOPEN_WAIT_SECONDS):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=1001 + REOPEN_WAIT_SECONDS):
             reopened = self.decide(request, role="agy")
         after_restart = JobStore(self.path).get(self.closed["id"])
         self.assertEqual(after_restart["lifecycle"]["core_id"], "core.active")
@@ -221,7 +221,7 @@ class JobReopenIntegrationTests(unittest.TestCase):
             patch.multiple(mcp_bridge, jobs=self.jobs, config=config, registry=registry,
                            _roles={"technical": "Leader"}, _ROLES_FILE=None),
             patch.object(mcp_bridge, "_touch_presence"),
-            patch("jobs.time.time", return_value=request["delegate_after"]),
+            patch("dchatroom.jobs.jobs.time.time", return_value=request["delegate_after"]),
         ):
             for registration in (creative, other):
                 mcp_bridge.set_role(registration["name"], "Leader",

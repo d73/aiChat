@@ -10,11 +10,11 @@ from unittest.mock import Mock, patch
 
 from websockets.sync.client import connect
 
-from server_runtime import start_background_runners
+from dchatroom.server.server_runtime import start_background_runners
 from tests.test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 _LOOPBACK_IDLE_CONFIG = """
-import config_loader
+from dchatroom.common import config_loader
 
 load_config = config_loader.load_config
 
@@ -56,9 +56,9 @@ class BackgroundMaintenanceTests(unittest.TestCase):
             return Mock()
 
         with (
-            patch("server_runtime.threading.Thread", side_effect=make_thread),
-            patch("server_runtime.time.monotonic", side_effect=lambda: now),
-            patch("server_runtime.time.sleep", side_effect=sleep),
+            patch("dchatroom.server.server_runtime.threading.Thread", side_effect=make_thread),
+            patch("dchatroom.server.server_runtime.time.monotonic", side_effect=lambda: now),
+            patch("dchatroom.server.server_runtime.time.sleep", side_effect=sleep),
         ):
             start_background_runners(
                 check_room=check_room, dispatch_schedules=Mock(), maintain_data=maintain_data,

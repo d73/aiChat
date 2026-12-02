@@ -9,12 +9,12 @@ from uuid import UUID
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import app
-from attachment_storage import copy_image_attachment
-import mcp_bridge
-from job_service import JobService
-from jobs import JobStore
-from store import MessageStore
+from dchatroom.server import app
+from dchatroom.common.attachment_storage import copy_image_attachment
+from dchatroom.server import mcp_bridge
+from dchatroom.jobs.job_service import JobService
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.store import MessageStore
 
 
 class MCPImageLimitTests(unittest.TestCase):
@@ -87,7 +87,7 @@ class MCPImageLimitTests(unittest.TestCase):
             existing = uploads / f"{fixed_id.hex}.PNG"
             existing.write_bytes(b"existing")
 
-            with patch("attachment_storage.uuid4", return_value=fixed_id):
+            with patch("dchatroom.common.attachment_storage.uuid4", return_value=fixed_id):
                 with self.assertRaises(FileExistsError):
                     copy_image_attachment(str(source), {"images": {"upload_dir": str(uploads)}})
 

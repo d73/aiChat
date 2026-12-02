@@ -6,7 +6,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-import wrapper_api
+from dchatroom.wrappers import wrapper_api
 
 
 class TranscriptTests(unittest.TestCase):
@@ -69,14 +69,14 @@ class TransportTests(unittest.TestCase):
             return io.BytesIO(json.dumps(response).encode())
 
         with (
-            patch("wrapper_api.ROOT", root),
-            patch("wrapper_api.sys.argv", ["wrapper_api.py", "fixture", "--label", "Run Label"]),
-            patch("config_loader.load_config", return_value=config),
-            patch("wrapper._register_instance", return_value=registration) as register,
-            patch("wrapper_api.threading.Thread"),
-            patch("wrapper_api.take_trigger", return_value={"channel": "ops"}) as take_trigger,
-            patch("wrapper_api.urllib.request.urlopen", side_effect=urlopen),
-            patch("wrapper_api.time.sleep", side_effect=KeyboardInterrupt),
+            patch("dchatroom.wrappers.wrapper_api.ROOT", root),
+            patch("dchatroom.wrappers.wrapper_api.sys.argv", ["wrapper_api.py", "fixture", "--label", "Run Label"]),
+            patch("dchatroom.common.config_loader.load_config", return_value=config),
+            patch("dchatroom.wrappers.wrapper._register_instance", return_value=registration) as register,
+            patch("dchatroom.wrappers.wrapper_api.threading.Thread"),
+            patch("dchatroom.wrappers.wrapper_api.take_trigger", return_value={"channel": "ops"}) as take_trigger,
+            patch("dchatroom.wrappers.wrapper_api.urllib.request.urlopen", side_effect=urlopen),
+            patch("dchatroom.wrappers.wrapper_api.time.sleep", side_effect=KeyboardInterrupt),
             patch("builtins.print"),
         ):
             wrapper_api.main()

@@ -5,8 +5,8 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from job_lifecycle import ACTIVE, TODO
-from jobs import MAX_JOB_BODY_LENGTH, AssignmentConflict, JobStore
+from dchatroom.jobs.job_lifecycle import ACTIVE, TODO
+from dchatroom.jobs.jobs import MAX_JOB_BODY_LENGTH, AssignmentConflict, JobStore
 
 
 class JobAssignmentStoreTests(unittest.TestCase):

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wrapper import _apply_mcp_inject, _build_provider_launch, _write_json_mcp_settings  # noqa: E402
+from dchatroom.wrappers.wrapper import _apply_mcp_inject, _build_provider_launch, _write_json_mcp_settings  # noqa: E402
 
 
 class JsonMcpSettingsTests(unittest.TestCase):

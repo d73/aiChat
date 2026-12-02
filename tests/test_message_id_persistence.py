@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from store import MessageStore
+from dchatroom.server.store import MessageStore
 
 
 class MessageIdPersistenceTests(unittest.TestCase):
@@ -47,7 +47,7 @@ class MessageIdPersistenceTests(unittest.TestCase):
     def test_failed_marker_write_does_not_rewrite_log(self):
         store = MessageStore(str(self.path))
         store.add('a', 'one')
-        with patch('store.atomic_write_text', side_effect=OSError('denied')):
+        with patch('dchatroom.server.store.atomic_write_text', side_effect=OSError('denied')):
             with self.assertRaises(OSError):
                 store.delete([0])
         self.assertEqual(MessageStore(str(self.path)).add('a', 'next')['id'], 1)

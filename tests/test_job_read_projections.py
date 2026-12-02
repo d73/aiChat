@@ -4,7 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
-from jobs import JobStore
+from dchatroom.jobs.jobs import JobStore
 
 
 class JobReadProjectionTests(unittest.TestCase):
@@ -65,7 +65,7 @@ class JobReadProjectionTests(unittest.TestCase):
             }
             stored["unpublished_field"] = "internal fixture"
 
-        with patch("jobs.time.time", return_value=100):
+        with patch("dchatroom.jobs.jobs.time.time", return_value=100):
             for project in (
                 lambda: self.store.get(job["id"]),
                 lambda: self.store.list_all("ops", "core.active")[0],

@@ -10,7 +10,7 @@ from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
-import app
+from dchatroom.server import app
 from windows import start_team as team
 
 COMMANDS = {"codex": "C:/bin/codex.exe", "claude": "C:/bin/claude.exe",
