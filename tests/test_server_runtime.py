@@ -1,17 +1,17 @@
 """Exercise graceful idle exit through the normal server entry point."""
 
-from contextlib import ExitStack
 import re
 import socket
 import time
 import unittest
+from contextlib import ExitStack
+from threading import Event
 from unittest.mock import Mock, patch
 
 from websockets.sync.client import connect
 
 from server_runtime import start_background_runners
 from tests.test_readiness import LocalServerTestCase, base_url, reserve_ports
-
 
 _LOOPBACK_IDLE_CONFIG = """
 import config_loader
@@ -33,6 +33,7 @@ class BackgroundMaintenanceTests(unittest.TestCase):
         targets = []
         calls = []
         logger = Mock()
+        maintenance_failed = Event()
         now = 0.0
 
         def sleep(seconds):
@@ -47,6 +48,7 @@ class BackgroundMaintenanceTests(unittest.TestCase):
         def check_room():
             if now >= 90:
                 calls.append(("room", now))
+                self.assertEqual(maintenance_failed.is_set(), now < 150)
             return now < 150
 
         def make_thread(*, target, daemon):
@@ -60,7 +62,7 @@ class BackgroundMaintenanceTests(unittest.TestCase):
         ):
             start_background_runners(
                 check_room=check_room, dispatch_schedules=Mock(), maintain_data=maintain_data,
-                maintenance_interval=90, logger=logger,
+                maintenance_interval=90, maintenance_failed=maintenance_failed, logger=logger,
             )
             targets[0]()
 

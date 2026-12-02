@@ -1,9 +1,9 @@
 """Exercise the web readiness route with isolated AgentChattr listeners."""
 
 import asyncio
-from contextlib import closing, ExitStack
+import io
+import json
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -11,17 +11,22 @@ import sysconfig
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack, closing, redirect_stderr
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from mcp import ClientSession
 from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
+from starlette.requests import Request
 
 from readiness import McpReadiness
 
-
 ROOT = Path(__file__).resolve().parents[1]
 NOT_READY = {"service": "agentchattr", "ready": False}
+READY = {"service": "agentchattr", "ready": True}
+DEGRADED = {**READY, "degraded": ["data_maintenance"]}
 
 
 def reserve_ports(stack, count):
@@ -82,7 +87,7 @@ class LocalServerTestCase(unittest.TestCase):
             process.kill()
             process.wait(timeout=5)
 
-    def wait_for_readiness(self, port, server, status_code, pending=None):
+    def wait_for_readiness(self, port, server, status_code, pending=None, *, degraded=None):
         process, log_path = server
         deadline = time.monotonic() + 15
         response = None
@@ -92,8 +97,10 @@ class LocalServerTestCase(unittest.TestCase):
             except httpx.ConnectError:
                 pass
             else:
-                if response.status_code == status_code and response.json().get("pending") == pending:
-                    return response
+                if response.status_code == status_code:
+                    payload = response.json()
+                    if payload.get("pending") == pending and payload.get("degraded") == degraded:
+                        return response
             time.sleep(0.05)
         self.fail(f"Expected readiness HTTP {status_code}, last response {response}.\n"
                   f"{log_path.read_text(encoding='utf-8', errors='replace')}")
@@ -128,6 +135,31 @@ class ReadinessTests(LocalServerTestCase):
 
         asyncio.run(check_with_deadline())
 
+    def test_rotation_journal_degrades_readiness_until_a_successful_retry(self):
+        with ExitStack() as stack:
+            web, http, sse = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
+        server = self.start_server(
+            "degraded", web, http, sse, before_run="import app\napp.CHECK_INTERVAL = 0.1",
+        )
+        self.wait_for_readiness(web, server, 200)
+        journal = self.temp / "degraded" / ".plugins.log.rotation"
+        evidence = "malformed journal with private fixture data"
+        journal.write_text(evidence, encoding="utf-8")
+
+        response = self.wait_for_readiness(web, server, 200, degraded=DEGRADED["degraded"])
+        self.assertEqual(response.json(), DEGRADED)
+        for _ in range(3):
+            response = self.client.get(f"{base_url(web)}/api/ready")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), DEGRADED)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(journal.read_text(encoding="utf-8"), evidence)
+
+        repaired = journal.rename(self.temp / "preserved-rotation-journal")
+        response = self.wait_for_readiness(web, server, 200)
+        self.assertEqual(response.json(), {"service": "agentchattr", "ready": True})
+        self.assertEqual(repaired.read_text(encoding="utf-8"), evidence)
+
     def test_wrong_instance_on_configured_sse_port(self):
         with ExitStack() as stack:
             web, http, sse, other_web, other_http = [sock.getsockname()[1] for sock in reserve_ports(stack, 5)]
@@ -149,6 +181,56 @@ class ReadinessTests(LocalServerTestCase):
             server = self.start_server("unresponsive", web_port, unresponsive_port, http_port)
             response = self.wait_for_readiness(web_port, server, 503, "mcp_http")
             self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_http"})
+
+
+class LauncherReadinessTests(unittest.TestCase):
+    def test_unix_probe_warns_and_allows_startup_only_when_service_is_ready(self):
+        unix_script = (ROOT / "macos-linux" / "start.sh").read_text(encoding="utf-8")
+        _, embedded_python = unix_script.split("<<'PYTHON'\n", 1)
+        unix_probe = compile(embedded_python.split("\nPYTHON\n", 1)[0], "start.sh probe", "exec")
+        for status, body, expected_exit in (
+            (200, DEGRADED, 0),
+            (200, READY, 0),
+            (503, {**NOT_READY, "pending": "mcp_http"}, 1),
+        ):
+            with (
+                self.subTest(body=body),
+                patch("http.client.HTTPConnection") as connection,
+                patch.object(sys, "argv", ["-", "8300"]),
+                redirect_stderr(io.StringIO()) as visible_output,
+                self.assertRaises(SystemExit) as exit_status,
+            ):
+                response = Mock(status=status)
+                response.read.return_value = json.dumps(body).encode()
+                connection.return_value.getresponse.return_value = response
+                exec(unix_probe, {})  # noqa: S102 - checked-in launcher probe
+            self.assertEqual(exit_status.exception.code, expected_exit)
+            if body == DEGRADED:
+                self.assertIn("Log and history cleanup is failing", visible_output.getvalue())
+            else:
+                self.assertEqual(visible_output.getvalue(), "")
+
+
+class ReadinessPrecedenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_maintenance_degradation_does_not_override_registration_or_mcp(self):
+        import app
+
+        mcp = Mock(pending_component=AsyncMock(return_value="mcp_http"))
+        maintenance = Mock()
+        maintenance.is_set.return_value = True
+        application = Mock()
+        application.state.mcp_readiness = mcp
+        application.state.maintenance_failed = maintenance
+        request = Request({"type": "http", "client": ("127.0.0.1", 8300), "app": application})
+        with patch.object(app, "registry", None):
+            response = await app.service_ready(request)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.body), {**NOT_READY, "pending": "registration"})
+        mcp.pending_component.assert_not_awaited()
+        with patch.object(app, "registry", Mock()):
+            response = await app.service_ready(request)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(json.loads(response.body), {**NOT_READY, "pending": "mcp_http"})
 
 
 class ProbeDeadlineTests(unittest.IsolatedAsyncioTestCase):

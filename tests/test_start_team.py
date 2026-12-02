@@ -2,16 +2,16 @@
 import asyncio
 import contextlib
 import io
-from pathlib import Path, PureWindowsPath
+import json
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path, PureWindowsPath
+from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
-from unittest.mock import call, patch, Mock
 
 import app
 from windows import start_team as team
-
 
 COMMANDS = {"codex": "C:/bin/codex.exe", "claude": "C:/bin/claude.exe",
             "antigravity": "C:/bin/agy.exe"}
@@ -258,9 +258,109 @@ class TeamLauncherTests(unittest.TestCase):
                  "--startup-error-log", str(data_dir / team.TEAM_OUTPUT)],
                 cwd=team.ROOT, env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             )
-        self.assertEqual(ready.call_args_list, [call(url), call(url)])
+        warning = ready.call_args.args[1]
+        self.assertEqual(ready.call_args_list, [call(url, warning), call(url, warning)])
         sleep.assert_called_once_with(0.5)
         browser.assert_called_once_with(url)
+
+    def test_team_launch_reports_only_serving_maintenance_degradation(self):
+        healthy = {"service": "agentchattr", "ready": True}
+        degraded = {**healthy, "degraded": ["data_maintenance"]}
+        not_ready = {"service": "agentchattr", "ready": False, "pending": "registration"}
+        url = "http://127.0.0.1:8300"
+        for status, payload in ((200, healthy), (200, degraded), (503, not_ready)):
+            with (
+                self.subTest(payload=payload),
+                patch.object(team, "AGENTS", ("codex",)),
+                patch.object(team, "inspect_agents"),
+                patch.object(team, "_server_listening", return_value=True),
+                patch.object(team, "find_conemu", return_value=None),
+                patch.object(team.http.client, "HTTPConnection") as connection,
+                patch.object(team.urllib.request, "urlopen") as page,
+                patch.object(team, "server_registrations", side_effect=[set(), {"codex"}]),
+                patch.object(team.subprocess, "Popen") as popen,
+                patch.object(team.webbrowser, "open"),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()) as visible_output,
+            ):
+                response = Mock(status=status)
+                response.read.return_value = json.dumps(payload).encode()
+                connection.return_value.getresponse.return_value = response
+                page.return_value.__enter__.return_value.read.return_value = (
+                    b'window.__SESSION_TOKEN__="' + b'a' * 64 + b'";'
+                )
+
+                def launch(*args, expected_degraded=payload == degraded, **kwargs):
+                    if expected_degraded:
+                        self.assertIn("Log and history cleanup is failing", visible_output.getvalue())
+                    else:
+                        self.assertEqual(visible_output.getvalue(), "")
+
+                popen.side_effect = launch
+                if status == 503:
+                    with self.assertRaisesRegex(RuntimeError, "not ready for team startup"):
+                        team.start_team(url, {}, COMMANDS)
+                    popen.assert_not_called()
+                    self.assertEqual(visible_output.getvalue(), "")
+                else:
+                    self.assertIs(team.start_team(url, {}, COMMANDS), payload == degraded)
+                    popen.assert_called_once()
+
+    def test_each_windows_launch_reports_repeated_degradation_once(self):
+        url = "http://127.0.0.1:8300"
+        response = Mock(status=200)
+        response.read.return_value = b'{"service":"agentchattr","ready":true,"degraded":["data_maintenance"]}'
+        with (
+            patch.object(team.http.client, "HTTPConnection") as connection,
+            contextlib.redirect_stderr(io.StringIO()) as visible_output,
+        ):
+            connection.return_value.getresponse.return_value = response
+            for _ in range(2):
+                warning = team.MaintenanceWarning()
+                self.assertTrue(team._server_ready(url, warning))
+                self.assertTrue(team._server_ready(url, warning))
+                self.assertTrue(warning.shown)
+        self.assertEqual(visible_output.getvalue().count("Log and history cleanup is failing"), 2)
+
+    def test_pause_only_for_a_degraded_interactive_explorer_launch(self):
+        for degraded, interactive, explorer, opt_out in (
+            (True, True, True, False),
+            (False, True, True, False),
+            (True, False, True, False),
+            (True, True, False, False),
+            (True, True, True, True),
+        ):
+            with (
+                self.subTest(degraded=degraded, interactive=interactive, explorer=explorer, opt_out=opt_out),
+                patch.dict(team.os.environ, {"AGENTCHATTR_NO_PAUSE": str(int(opt_out))}),
+                patch.object(team.sys, "stdin", Mock(isatty=Mock(return_value=interactive))),
+                patch.object(team.sys, "stdout", Mock(isatty=lambda: True)),
+                patch.object(team.sys, "stderr", Mock(isatty=lambda: True)),
+                patch.object(team, "_is_explorer_team_launch", return_value=explorer) as from_explorer,
+                patch("builtins.input") as acknowledge,
+            ):
+                team._pause_after_team_launch(degraded)
+            if degraded and interactive and explorer and not opt_out:
+                acknowledge.assert_called_once_with("Press Enter to close...")
+            else:
+                acknowledge.assert_not_called()
+            self.assertEqual(from_explorer.called, degraded and interactive and not opt_out)
+
+    def test_explorer_detection_requires_the_batch_as_its_direct_command(self):
+        launcher = team.ROOT / "windows" / "start_team.bat"
+        for command, result, expected in (
+            (f'cmd.exe /c ""{launcher}" "', 0, True),
+            (f'"C:\\Windows\\System32\\cmd.exe" /c "{launcher}"', 0, True),
+            (f'cmd.exe /k "{launcher}"', 0, False),
+            ('cmd.exe /c "C:\\Scripts\\automation.bat"', 0, False),
+            (f'cmd.exe /c "{launcher}"', 1, False),
+        ):
+            with (
+                self.subTest(command=command, result=result),
+                patch.object(team, "run_hidden", return_value=Mock(returncode=result, stdout=command)) as run,
+            ):
+                self.assertIs(team._is_explorer_team_launch(), expected)
+            self.assertIn("$parent.Name -ne 'explorer.exe'", run.call_args.args[0][-1])
 
     def test_team_refuses_existing_listener_without_app_readiness(self):
         url = "http://127.0.0.1:18400"
@@ -288,7 +388,8 @@ class TeamLauncherTests(unittest.TestCase):
         ):
             self.assertEqual(team._ensure_wrapper_server(["--port", "18401", "--", "--port", "18402"]), 0)
             self.assertEqual(team.os.environ["AGENTCHATTR_PORT"], "18401")
-        self.assertEqual(ready.call_args_list, [call(url), call(url), call(url)])
+        warning = ready.call_args.args[1]
+        self.assertEqual(ready.call_args_list, [call(url, warning)] * 3)
         listening.assert_called_once_with(url)
         self.assertEqual(control.call_args.args[0][-1], "start")
         sleep.assert_called_once_with(0.5)

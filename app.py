@@ -38,7 +38,10 @@ from session_engine import SessionEngine
 from plugin_host import ASSET_PREFIX
 from operator_auth import verify_operator
 from readiness import WEB_READY_PATH, is_loopback_request
-from rotation import CHECK_INTERVAL, TEAM_OUTPUT, RotationLimits, maintain, missing_record
+from rotation import (
+    CHECK_INTERVAL, SERVER_LOGS, TEAM_OUTPUT, RotationJournalError, RotationLimits,
+    maintain, missing_record, rotation_pending,
+)
 import idle_shutdown
 from subprocess_helpers import git_probe as _git_probe
 from config_loader import configured_port
@@ -658,6 +661,15 @@ def configure(cfg: dict, session_token: str = ""):
         maintain(data_path, message_store, job_store, limits, legacy_team_log=legacy_team_log)
 
     rotate_data()
+    rotation_sources = (log_path, jobs_path, legacy_team_log, *(data_path / name for name in SERVER_LOGS))
+
+    def rotation_journal_pending():
+        return any(rotation_pending(source) for source in rotation_sources)
+
+    maintenance_failed = threading.Event()
+    if rotation_journal_pending():
+        maintenance_failed.set()
+    app.state.maintenance_failed = maintenance_failed
 
     schedules = ScheduleStore(str(Path(data_dir) / "schedules.json"))
     schedules.on_change(_on_schedule_change)
@@ -714,6 +726,9 @@ def configure(cfg: dict, session_token: str = ""):
             job_watchdog.prune_receipts()
         except OSError:
             log.exception("Could not clean up acknowledged Job watchdog wakes")
+        # Rotation can retain a journal and continue maintaining other sources.
+        if rotation_journal_pending():
+            raise RotationJournalError("Pending rotation journal")
 
     idle = idle_shutdown.from_config(cfg)
     start_background_runners(
@@ -721,6 +736,7 @@ def configure(cfg: dict, session_token: str = ""):
         dispatch_schedules=_dispatch_due_schedules,
         maintain_data=maintain_background_data,
         maintenance_interval=CHECK_INTERVAL,
+        maintenance_failed=maintenance_failed,
         logger=log,
     )
 
@@ -2269,6 +2285,10 @@ async def service_ready(request: Request):
     result = {"service": "agentchattr", "ready": pending is None}
     if pending is not None:
         result["pending"] = pending
+    else:
+        maintenance_failed = getattr(request.app.state, "maintenance_failed", None)
+        if maintenance_failed is not None and maintenance_failed.is_set():
+            result["degraded"] = ["data_maintenance"]
     return JSONResponse(
         result, status_code=200 if pending is None else 503, headers={"Cache-Control": "no-store"},
     )

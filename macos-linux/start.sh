@@ -59,6 +59,11 @@ def probe(timeout):
         return 1
     ready = (isinstance(payload, dict) and payload.get("service") == "agentchattr"
              and payload.get("ready") is True)
+    if ready:
+        degraded = payload.get("degraded")
+        if isinstance(degraded, list) and "data_maintenance" in degraded:
+            print("dChatroom maintenance error: Log and history cleanup is failing. "
+                  "Check the server log for details.", file=sys.stderr)
     return 0 if ready else 1
 
 if len(sys.argv) > 2:

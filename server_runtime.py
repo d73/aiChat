@@ -10,7 +10,8 @@ from readiness import McpReadiness
 MAINTENANCE_RETRY_INTERVAL = 60.0
 
 
-def start_background_runners(*, check_room, dispatch_schedules, maintain_data, maintenance_interval, logger):
+def start_background_runners(*, check_room, dispatch_schedules, maintain_data, maintenance_interval,
+                             maintenance_failed, logger):
     """Run room checks and schedule dispatch on separate daemon threads.
 
     The room thread stops when check_room returns False. Schedule dispatch
@@ -18,7 +19,9 @@ def start_background_runners(*, check_room, dispatch_schedules, maintain_data, m
     """
 
     def run_room_checks():
-        next_maintenance = time.monotonic() + maintenance_interval
+        retry_interval = min(maintenance_interval, MAINTENANCE_RETRY_INTERVAL)
+        initial_delay = retry_interval if maintenance_failed.is_set() else maintenance_interval
+        next_maintenance = time.monotonic() + initial_delay
         while True:
             time.sleep(3)
             if time.monotonic() >= next_maintenance:
@@ -26,9 +29,12 @@ def start_background_runners(*, check_room, dispatch_schedules, maintain_data, m
                 try:
                     maintain_data()
                 except Exception as error:  # noqa: BLE001 - maintenance must not stop room checks
-                    delay = min(maintenance_interval, MAINTENANCE_RETRY_INTERVAL)
+                    maintenance_failed.set()
+                    delay = retry_interval
                     logger.error("Background data maintenance failed (%s); retry in %g s",
                                  type(error).__name__, delay)
+                else:
+                    maintenance_failed.clear()
                 next_maintenance = time.monotonic() + delay
             if not check_room():
                 return
