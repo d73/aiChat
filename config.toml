@@ -8,7 +8,7 @@ data_dir = "./data"
 # Stop the server once the browser tab is closed and no agents are connected
 # (waits idle_shutdown_seconds so a page refresh doesn't trigger it).
 auto_shutdown = true
-idle_shutdown_seconds = 30
+idle_shutdown_seconds = 60
 
 [job_watchdog]
 interval_minutes = 15

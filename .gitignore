@@ -19,6 +19,9 @@ build/
 .claude/
 agents_lineup.svg
 docs/
+!/docs/
+/docs/*
+!/docs/GUIDELINES.md
 goals.py
 pr-reviews/
 agentchattr-*.zip
