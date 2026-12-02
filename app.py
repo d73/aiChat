@@ -3092,35 +3092,23 @@ async def register_agent(request: Request):
 
 async def deregister_agent(name: str, request: Request):
     """Wrapper calls this on shutdown to remove its instance."""
-    auth_inst = _resolve_authenticated_agent(request)
-    presented_token = _extract_agent_token(request)
-    if presented_token and not auth_inst:
-        return JSONResponse({"error": "stale_session"}, status_code=409)
-    if auth_inst:
-        name = auth_inst["name"]
-    elif registry and registry.is_agent_family(name):
-        return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
-
-    result = registry.deregister(name)
-    if result is None:
+    token = _extract_agent_token(request)
+    if not token:
+        if registry and registry.is_agent_family(name):
+            return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
         return JSONResponse({"error": "not found"}, status_code=404)
-    # Clear connection state and rename chains after deregistration.
+
+    try:
+        retired_name = registry.retire_authenticated(token) if registry else None
+    except OSError:
+        log.exception("Could not persist agent retirement")
+        return JSONResponse({"error": "Agent retirement could not be saved. Retry when storage is available."},
+                            status_code=503)
+    if retired_name is None:
+        return JSONResponse({"error": "stale_session"}, status_code=409)
+
     import mcp_bridge
-    mcp_bridge.purge_identity(name)
-    registry.clean_renames_for(name)
-    # If the remaining instance was renamed back (e.g. "claude-1" → "claude"), migrate state
-    renamed = result.pop("_renamed_back", None)
-    if renamed:
-        mcp_bridge.migrate_identity(renamed["old"], renamed["new"])
-        store.rename_sender(renamed["old"], renamed["new"])
-        _migrate_agent_last_channel(renamed["old"], renamed["new"])
-        if _event_loop:
-            rename_event = json.dumps({
-                "type": "agent_renamed",
-                "old_name": renamed["old"],
-                "new_name": renamed["new"],
-            })
-            asyncio.run_coroutine_threadsafe(_broadcast(rename_event), _event_loop)
+    mcp_bridge.purge_identity(retired_name, require_unregistered=True)
     return JSONResponse({"ok": True})
 
 
