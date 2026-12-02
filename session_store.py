@@ -124,10 +124,17 @@ class SessionStore:
 
     def has_recoverable_template(self, session: dict) -> bool:
         """Check whether the persisted run can resume from a valid definition."""
-        try:
-            validate_inline_template(session.get("template_id", ""), self.get_run_template(session))
-        except InvalidInlineTemplate:
+        template = self.get_run_template(session)
+        if not isinstance(template, dict):
             return False
+        phases = template.get("phases")
+        roles = template.get("roles")
+        if not isinstance(phases, list) or not phases or not isinstance(roles, list) or not roles:
+            return False
+        try:
+            validate_inline_template(session.get("template_id", ""), template)
+        except InvalidInlineTemplate:
+            log.warning("Session %d uses an existing template outside current draft validation", session["id"])
         return True
 
     def save_custom_template(self, tmpl: dict) -> dict:

@@ -203,6 +203,24 @@ class InlineSessionTests(unittest.TestCase):
         self.assertFalse(runs.get(1).get("wake_pending"))
         self.assertEqual([m["type"] for m in messages.get_recent()], ["chat"])
 
+    def test_older_saved_template_with_long_prompt_keeps_its_run_after_restart(self):
+        older = deepcopy(TEMPLATE)
+        prompt = "x" * 201
+        older["phases"][0]["prompt"] = prompt
+        self.runs.save_custom_template(older)
+        self.write_legacy_run(template_id=older["id"], state="active")
+        runs, messages, engine = self.recreate_engine()
+
+        with self.assertLogs("session_store", "WARNING") as logs:
+            engine.resume_active_sessions()
+
+        self.assertIn("outside current draft validation", logs.output[0])
+        self.assertIsNotNone(runs.get_active("general"))
+        self.assertFalse(runs.pending_template_end_notices())
+        self.assertFalse(any(message["type"] == "session_end" for message in messages.get_recent()))
+        self.trigger.trigger_sync.assert_called_once()
+        self.assertIn(prompt, self.trigger.trigger_sync.call_args.kwargs["prompt"])
+
     def test_startup_leaves_orphan_untouched_when_the_end_write_fails(self):
         legacy = self.write_legacy_run()
         durable = self.run_path.read_bytes()
