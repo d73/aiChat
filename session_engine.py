@@ -121,12 +121,38 @@ class SessionEngine:
         return active
 
     def resume_active_sessions(self):
-        """Resume undispatched turns after restart and leave delivered turns alone."""
+        """Recover live runs after all template sources load at startup."""
         with self._lock:
             for session in self._store.list_all():
+                if session["state"] not in ("active", "waiting", "paused"):
+                    continue
+                if not self._store.has_recoverable_template(session):
+                    try:
+                        self._store.end_unrecoverable_run(session["id"])
+                    except OSError:
+                        log.exception("Session %d: could not persist end for unavailable template", session["id"])
+                    continue
                 if (session["state"] == "active"
                         or (session["state"] == "waiting" and session.get("wake_pending"))):
                     self._trigger_current(session)
+            self._post_pending_template_end_notices()
+
+    def _post_pending_template_end_notices(self):
+        for session_id, channel, notice_uid in self._store.pending_template_end_notices():
+            try:
+                self._messages.add(
+                    sender="system",
+                    text="Session ended: its template is unavailable.",
+                    msg_type="session_end",
+                    channel=channel,
+                    metadata={"session_id": session_id, "reason": "its template is unavailable"},
+                    uid=notice_uid,
+                    sender_kind="system",
+                    once=True,
+                )
+                self._store.mark_template_end_notice_sent(session_id, notice_uid)
+            except OSError:
+                log.exception("Session %d: could not finish recording its template-end notice", session_id)
 
     def retry_pending_wakes(self, agent: str, identity_id: str | None = None):
         """Retry unsent wakes when an authenticated wrapper reports it is ready."""

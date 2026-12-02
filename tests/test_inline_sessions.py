@@ -152,26 +152,95 @@ class InlineSessionTests(unittest.TestCase):
         self.assertFalse(self.run_path.exists())
         self.trigger.trigger_sync.assert_not_called()
 
-    def test_legacy_runs_use_the_catalog_and_missing_templates_keep_existing_disposition(self):
+    def write_legacy_run(self, *, template_id="missing", state="waiting"):
         legacy = {
-            "id": 1, "template_id": "missing", "channel": "general", "cast": {"author": "worker"},
-            "state": "waiting", "wake_pending": True, "current_phase": 0, "current_turn": 0,
+            "id": 1, "template_id": template_id, "channel": "general", "cast": {"author": "worker"},
+            "state": state, "wake_pending": True, "current_phase": 0, "current_turn": 0,
             "waiting_on": "worker",
         }
         self.run_path.write_text(json.dumps([legacy]), encoding="utf-8")
+        return legacy
+
+    def recreate_engine(self):
         runs = SessionStore(str(self.run_path))
-        engine = SessionEngine(runs, self.messages, self.trigger, self.registry)
-        engine.resume_active_sessions()
-        self.assertEqual(runs.get(1), legacy)
-        self.assertIsNone(runs.get_run_template(legacy))
+        messages = MessageStore(str(self.message_path))
+        engine = SessionEngine(runs, messages, self.trigger, self.registry)
+        return runs, messages, engine
+
+    def test_startup_ends_an_orphan_durably_before_one_notice_and_releases_channel(self):
+        for state in ("active", "waiting", "paused"):
+            with self.subTest(state=state):
+                self.write_legacy_run(state=state)
+                runs, messages, engine = self.recreate_engine()
+                observed = []
+
+                def notice_committed(message):
+                    if message["type"] == "session_end":
+                        saved, = json.loads(self.run_path.read_text(encoding="utf-8"))
+                        observed.append((saved["state"], runs.get_active("general"), message["text"]))
+
+                messages.on_message(notice_committed)
+                engine.resume_active_sessions()
+                self.assertEqual(observed, [("interrupted", None, "Session ended: its template is unavailable.")])
+                self.assertFalse(runs.pending_template_end_notices())
+                self.assertIsNone(runs.get_active("general"))
+                previous_ends = [m for m in messages.get_recent() if m["type"] == "session_end"]
+
+                runs, messages, engine = self.recreate_engine()
+                engine.resume_active_sessions()
+                self.assertEqual(runs.get(1)["state"], "interrupted")
+                self.assertEqual([m for m in messages.get_recent() if m["type"] == "session_end"], previous_ends)
         self.trigger.trigger_sync.assert_not_called()
 
-        runs.save_custom_template({**deepcopy(TEMPLATE), "id": "missing"})
+    def test_valid_saved_legacy_run_still_resumes(self):
+        self.runs.save_custom_template(TEMPLATE)
+        legacy = self.write_legacy_run(template_id=TEMPLATE["id"])
+        runs, messages, engine = self.recreate_engine()
         self.assertEqual(runs.get_run_template(legacy)["name"], TEMPLATE["name"])
         engine.resume_active_sessions()
         self.trigger.trigger_sync.assert_called_once()
-        persisted, = json.loads(self.run_path.read_text(encoding="utf-8"))
-        self.assertNotIn("inline_template", persisted)
+        self.assertEqual(runs.get(1)["state"], "waiting")
+        self.assertFalse(runs.get(1).get("wake_pending"))
+        self.assertEqual([m["type"] for m in messages.get_recent()], ["chat"])
+
+    def test_startup_leaves_orphan_untouched_when_the_end_write_fails(self):
+        legacy = self.write_legacy_run()
+        durable = self.run_path.read_bytes()
+        runs, messages, engine = self.recreate_engine()
+        with patch("session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
+            with self.assertLogs("session_engine", "ERROR") as logs:
+                engine.resume_active_sessions()
+        self.assertIn("could not persist end", logs.output[0])
+        self.assertEqual(self.run_path.read_bytes(), durable)
+        self.assertEqual(runs.get_active("general"), legacy)
+        self.assertEqual([m["type"] for m in messages.get_recent()], ["chat"])
+
+        runs, messages, engine = self.recreate_engine()
+        engine.resume_active_sessions()
+        self.assertIsNone(runs.get_active("general"))
+        self.assertEqual(sum(m["type"] == "session_end" for m in messages.get_recent()), 1)
+
+    def test_startup_retries_a_notice_write_and_deduplicates_after_ack_failure(self):
+        self.write_legacy_run()
+        runs, messages, engine = self.recreate_engine()
+        with patch.object(messages, "_persist_added_message", side_effect=OSError("fixture log busy")):
+            with self.assertLogs("session_engine", "ERROR"):
+                engine.resume_active_sessions()
+        self.assertEqual(runs.get(1)["state"], "interrupted")
+        pending, = runs.pending_template_end_notices()
+        self.assertEqual([m["type"] for m in messages.get_recent()], ["chat"])
+
+        runs, messages, engine = self.recreate_engine()
+        with patch.object(runs, "mark_template_end_notice_sent", side_effect=OSError("fixture ack busy")):
+            with self.assertLogs("session_engine", "ERROR"):
+                engine.resume_active_sessions()
+        notice, = [m for m in messages.get_recent() if m["type"] == "session_end"]
+        self.assertEqual(notice["uid"], pending[2])
+
+        runs, messages, engine = self.recreate_engine()
+        engine.resume_active_sessions()
+        self.assertFalse(runs.pending_template_end_notices())
+        self.assertEqual([m for m in messages.get_recent() if m["type"] == "session_end"], [notice])
 
     def test_saved_template_start_keeps_existing_response_and_disk_schema(self):
         self.runs.save_custom_template(TEMPLATE)
