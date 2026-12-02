@@ -177,26 +177,6 @@ class FramingTests(unittest.TestCase):
                     thread.return_value.join.assert_called_once_with(timeout=1)
                 self.assertEqual(popen.call_count, int(stage == 'spawn'))
 
-    def test_control_eof_does_not_prevent_provider_start(self):
-        env = {'TERMGRID_BRIDGE_PORT': '1234', 'TERMGRID_BRIDGE_TOKEN': 'fixture'}
-        injection, screen, control = Mock(), Mock(), Mock()
-        process = Mock()
-        process.poll.return_value = 0
-        with (
-            patch.dict('os.environ', env),
-            patch.object(wrapper_pty, 'BridgeClient', side_effect=[injection, screen, control]),
-            patch.object(wrapper_pty, 'receive_frame', side_effect=ConnectionError('bridge EOF')),
-            patch.object(wrapper_pty.threading, 'Thread') as thread,
-            patch.object(wrapper_pty.subprocess, 'Popen', return_value=process) as popen,
-        ):
-            thread.return_value.start.side_effect = lambda: thread.call_args.kwargs['target']()
-            wrapper_pty.run_agent('worker', [], '.', {}, None, 'worker', True, Mock())
-
-        popen.assert_called_once()
-        process.terminate.assert_not_called()
-        for client in (injection, screen, control):
-            client.close.assert_called_once()
-
     def test_screen_poll_rejects_invalid_or_oversized_snapshots(self):
         with patch.object(BridgeClient, '_connect'):
             client = BridgeClient(1234, 'secret')
@@ -216,6 +196,26 @@ class FramingTests(unittest.TestCase):
         with patch('pty_bridge.socket.create_connection', return_value=left), patch('pty_bridge.receive_frame', return_value={'type': 'denied'}):
             with self.assertRaises(ConnectionError):
                 BridgeClient(1234, 'secret')
+
+    def test_control_handshake_deadline_covers_partial_reads(self):
+        client = BridgeClient(1234, 'fixture', connect=False)
+        connection = Mock()
+        now = [0.0]
+
+        def read_part(_size):
+            now[0] += 0.1
+            return b'\x00'
+
+        connection.recv.side_effect = read_part
+        with (
+            patch('pty_bridge.socket.create_connection', return_value=connection),
+            patch('pty_bridge.time.monotonic', side_effect=lambda: now[0]),
+            self.assertRaisesRegex(TimeoutError, 'bridge handshake timed out'),
+        ):
+            client.reconnect_control(timeout=0.25)
+        self.assertEqual(connection.recv.call_count, 3)
+        self.assertIsNone(client.socket)
+        connection.close.assert_called_once()
 
     def test_disconnected_bridge_retry_is_bounded(self):
         with patch.object(BridgeClient, '_connect'):

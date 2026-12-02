@@ -12,6 +12,10 @@ from restart_policy import RestartPolicy
 
 log = logging.getLogger(__name__)
 
+_CONTROL_RECOVERY_SECONDS = 3.0
+_CONTROL_ATTEMPT_SECONDS = 0.25
+_CONTROL_RETRY_SECONDS = 0.15
+
 
 def stop_provider(process):
     """Bound provider shutdown so the wrapper can still deregister."""
@@ -26,6 +30,50 @@ def stop_provider(process):
             pass  # TermGrid's job-object fallback will close remaining processes.
 
 
+def _watch_control(control, lock, cancelled, stopping):
+    """Wait for shutdown, allowing a bounded outage on the original bridge."""
+    deadline = None
+    while not cancelled.is_set():
+        listening_since = None
+        try:
+            with lock:
+                if cancelled.is_set():
+                    return
+                if control.socket is None:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    control.reconnect_control(min(_CONTROL_ATTEMPT_SECONDS, remaining))
+                connection = control.socket
+            connection.settimeout(_CONTROL_ATTEMPT_SECONDS)
+            send_frame(connection, {'type': 'wait_shutdown'})
+            connection.settimeout(None)
+            listening_since = time.monotonic()
+            if receive_frame(connection) != {'type': 'shutdown'}:
+                raise ConnectionError('unexpected PTY control response')
+            if not cancelled.is_set():
+                stopping.set()
+            return
+        except (OSError, ValueError):
+            with lock:
+                if cancelled.is_set():
+                    return
+                control.close()
+            now = time.monotonic()
+            # A handshake immediately followed by EOF must not restart the clock.
+            if (deadline is None or (
+                listening_since is not None and now - listening_since >= _CONTROL_RECOVERY_SECONDS
+            )):
+                deadline = now + _CONTROL_RECOVERY_SECONDS
+            remaining = deadline - now
+            if remaining <= 0:
+                break
+            cancelled.wait(min(_CONTROL_RETRY_SECONDS, remaining))
+    if not cancelled.is_set():
+        log.warning("TermGrid PTY control could not be recovered; stopping the provider.")
+        stopping.set()
+
+
 def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, start_watcher,
               strip_env=None, pid_holder=None, session_name=None, inject_env=None,
               inject_delay=.3, enter_backend='console_input', set_activity_checker=None,
@@ -33,6 +81,8 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
     port = int(os.environ['TERMGRID_BRIDGE_PORT'])
     token = os.environ['TERMGRID_BRIDGE_TOKEN']
     stopping = threading.Event()
+    control_cancelled = threading.Event()
+    control_lock = threading.Lock()
     shutdown_thread = None
     cleanup = ExitStack()
     try:
@@ -43,28 +93,22 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
         control = BridgeClient(port, token)
 
         def close_control():
+            control_cancelled.set()
             try:
-                if control.socket is not None:
-                    with suppress(OSError):
-                        control.socket.shutdown(socket.SHUT_RDWR)
-                control.close()
+                with control_lock:
+                    if control.socket is not None:
+                        with suppress(OSError):
+                            control.socket.shutdown(socket.SHUT_RDWR)
+                    control.close()
             finally:
                 if shutdown_thread is not None:
                     shutdown_thread.join(timeout=1)
 
         cleanup.callback(close_control)
-        control_socket = control.socket
-
-        def watch_shutdown():
-            try:
-                control_socket.settimeout(None)
-                send_frame(control_socket, {'type': 'wait_shutdown'})
-                if receive_frame(control_socket) == {'type': 'shutdown'}:
-                    stopping.set()
-            except (OSError, ConnectionError, ValueError):
-                pass
-
-        watcher = threading.Thread(target=watch_shutdown, daemon=True)
+        watcher = threading.Thread(
+            target=_watch_control, args=(control, control_lock, control_cancelled, stopping),
+            name="termgrid-pty-control", daemon=True,
+        )
         watcher.start()
         shutdown_thread = watcher
         if set_activity_checker is not None:

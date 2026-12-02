@@ -9,9 +9,14 @@ import time
 MAX_FRAME = 1024 * 1024
 
 
-def _recv_exact(sock, size):
+def _recv_exact(sock, size, deadline=None):
     result = bytearray()
     while len(result) < size:
+        if deadline is not None:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError('bridge handshake timed out')
+            sock.settimeout(remaining)
         data = sock.recv(size - len(result))
         if not data:
             raise ConnectionError('bridge connection closed')
@@ -26,11 +31,11 @@ def send_frame(sock, value):
     sock.sendall(struct.pack('!I', len(data)) + data)
 
 
-def receive_frame(sock):
-    length = struct.unpack('!I', _recv_exact(sock, 4))[0]
+def receive_frame(sock, *, deadline=None):
+    length = struct.unpack('!I', _recv_exact(sock, 4, deadline))[0]
     if length > MAX_FRAME:
         raise ValueError('bridge frame exceeds limit')
-    result = json.loads(_recv_exact(sock, length))
+    result = json.loads(_recv_exact(sock, length, deadline))
     if not isinstance(result, dict):
         raise ValueError('bridge frame must be an object')
     return result
@@ -45,16 +50,25 @@ class BridgeClient:
         if connect:
             self._connect()
 
-    def _connect(self, timeout=5):
+    def _connect(self, timeout=5, *, deadline=None):
         sock = socket.create_connection(('127.0.0.1', self.port), timeout=timeout)
         try:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError('bridge handshake timed out')
+                sock.settimeout(remaining)
             send_frame(sock, {'type': 'hello', 'token': self.token})
-            if receive_frame(sock) != {'type': 'ready'}:
+            if receive_frame(sock, deadline=deadline) != {'type': 'ready'}:
                 raise ConnectionError('bridge authentication failed')
         except Exception:
             sock.close()
             raise
         self.socket = sock
+
+    def reconnect_control(self, timeout):
+        """Reauthenticate to the original loopback endpoint within one deadline."""
+        self._connect(timeout=timeout, deadline=time.monotonic() + timeout)
 
     def inject(self, text):
         if not isinstance(text, str) or len(text.encode('utf-8')) > MAX_FRAME // 2:
