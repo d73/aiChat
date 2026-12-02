@@ -54,6 +54,11 @@ _DETACHED_OPTIONAL_JOB_FIELDS = (
 
 _GUARD_HISTORY_KEY = "_loop_guard_reset_history"
 _GUARD_REVIEW_LIMIT = 3
+# Use digests of invalid UTF-8 so valid review cycle IDs can't match these receipts.
+_EXHAUSTED_GUARD_REVIEWS = tuple(
+    sha256(b"\xffexhausted-job-guard-review:" + bytes([index])).hexdigest()
+    for index in range(_GUARD_REVIEW_LIMIT)
+)
 
 
 @dataclass(frozen=True)
@@ -70,9 +75,7 @@ def _audit_core(event: dict, edge: str) -> str | None:
     return state.get("core_id") if isinstance(state, dict) else None
 
 
-def _guard_history(job: dict) -> JobResetHistory:
-    if _GUARD_HISTORY_KEY in job:
-        return JobResetHistory(**job[_GUARD_HISTORY_KEY])
+def _guard_history_from_audit(job: dict, *, reviews: tuple[str, ...] = ()) -> JobResetHistory:
     # Old Jobs require no rewrite. Only local committed events can establish
     # earlier activation. A closed record is already at the cleanup boundary.
     activated = False
@@ -84,7 +87,7 @@ def _guard_history(job: dict) -> JobResetHistory:
         after = _audit_core(event, "after")
         activated |= event.get("event") == "start" and (before, after) == (TODO, ACTIVE)
         closed |= before in (TODO, ACTIVE) and after == CLOSED
-    return JobResetHistory(activated=activated, closed=closed)
+    return JobResetHistory(activated=activated, closed=closed, reviews=reviews)
 
 
 def _guard_generation(job: dict) -> str | None:
@@ -140,6 +143,7 @@ class JobStore:
         recover_rotation(self._path, self._path.parent / "archive")
         self._id_path = self._path.with_name(self._path.name + ".next-id")
         self._jobs: list[dict] = []
+        self._warned_guard_history: set[int] = set()
         self._next_id = 1
         self._lock = threading.Lock()
         self._callbacks: list = []  # (action, job) on any change
@@ -448,6 +452,21 @@ class JobStore:
     def get_for_source(self, source_msg_id: int) -> dict | None:
         return self._find_snapshot(lambda job: job.get("source_msg_id") == source_msg_id)
 
+    def _guard_history_locked(self, job: dict) -> JobResetHistory:
+        if _GUARD_HISTORY_KEY not in job:
+            return _guard_history_from_audit(job)
+        raw = job[_GUARD_HISTORY_KEY]
+        try:
+            if not isinstance(raw, dict) or raw.keys() != {"activated", "closed", "reviews"}:
+                raise ValueError("invalid Job guard history fields")
+            return JobResetHistory(**raw)
+        except (TypeError, ValueError):
+            job_id = job["id"]
+            if job_id not in self._warned_guard_history:
+                self._warned_guard_history.add(job_id)
+                log.warning("Invalid loop guard reset history for Job %s; review budget exhausted", job_id)
+            return _guard_history_from_audit(job, reviews=_EXHAUSTED_GUARD_REVIEWS)
+
     def get_guard_context(self, job_id: int) -> JobGuardContext | None:
         """Read the committed Job identity, generation and guard history together."""
         with self._lock:
@@ -458,7 +477,7 @@ class JobStore:
                 uid=job["uid"],
                 is_open=job["lifecycle"]["core_id"] != CLOSED,
                 generation=_guard_generation(job),
-                history=_guard_history(job),
+                history=self._guard_history_locked(job),
             )
 
     def record_guard_review(
@@ -480,7 +499,7 @@ class JobStore:
             if (state["core_id"] != ACTIVE or type(expected_version) is not int
                     or state["version"] != expected_version):
                 return None
-            history = _guard_history(job)
+            history = self._guard_history_locked(job)
             if receipt in history.reviews:
                 return history
             if len(history.reviews) >= _GUARD_REVIEW_LIMIT:
@@ -955,8 +974,8 @@ class JobStore:
         changes.update(status=status, lifecycle=deepcopy(updated), updated_at=now,
                        lifecycle_events=[*job.get("lifecycle_events", []), record])
         before, after = job["lifecycle"]["core_id"], updated["core_id"]
-        if (before, after) == (TODO, ACTIVE) or CLOSED in (before, after):
-            history = _guard_history(job)
+        if _GUARD_HISTORY_KEY in job or (before, after) == (TODO, ACTIVE) or CLOSED in (before, after):
+            history = self._guard_history_locked(job)
             changes[_GUARD_HISTORY_KEY] = asdict(replace(
                 history,
                 activated=history.activated or (before, after) == (TODO, ACTIVE),

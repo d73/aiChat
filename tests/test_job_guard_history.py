@@ -56,6 +56,84 @@ class JobGuardHistoryTests(unittest.TestCase):
             decision="approve",
         )["job"]
 
+    def corrupt_history(self, raw):
+        records = json.loads(self.path.read_bytes())
+        records[0]["_loop_guard_reset_history"] = raw
+        original = json.dumps(records).encode()
+        self.path.write_bytes(original)
+        self.store = JobStore(self.path)
+        return original
+
+    def test_corrupt_guard_context_uses_audit_and_warns_once_without_saving(self):
+        job = self.store.create("Work", "job", "general", "operator")
+        active = self.transition(job, "start")
+        closed = self.transition(active, "complete")
+        request = self.request(closed)
+        self.approve(closed, request)
+        for raw in (
+            [],
+            {"activated": True, "closed": False},
+            {"activated": True, "closed": False, "reviews": ["bad-digest"]},
+            {
+                "activated": True,
+                "closed": False,
+                "reviews": [str(n) * 64 for n in range(4)],
+            },
+        ):
+            with self.subTest(raw=raw):
+                original = self.corrupt_history(raw)
+                with self.assertLogs("jobs", "WARNING") as logs:
+                    first = self.store.get_guard_context(job["id"])
+                    self.assertEqual(self.store.get_guard_context(job["id"]), first)
+                self.assertEqual(len(logs.output), 1)
+                self.assertNotIn("bad-digest", logs.output[0])
+                self.assertEqual(first.generation, request["id"])
+                self.assertTrue(first.history.activated)
+                self.assertTrue(first.history.closed)
+                self.assertEqual(len(first.history.reviews), 3)
+                self.assertEqual(self.path.read_bytes(), original)
+
+    def test_close_recovers_corrupt_history_and_persists_with_lifecycle(self):
+        job = self.store.create("Work", "job", "general", "operator")
+        active = self.transition(job, "start")
+        original = self.corrupt_history(None)
+        with self.assertLogs("jobs", "WARNING") as logs:
+            with (
+                patch.object(self.store, "_save", side_effect=OSError("write failed")),
+                self.assertRaisesRegex(OSError, "write failed"),
+            ):
+                self.transition(active, "complete")
+            self.assertEqual(self.path.read_bytes(), original)
+            self.transition(active, "complete")
+        self.assertEqual(len(logs.output), 1)
+        with self.assertNoLogs("jobs", "WARNING"):
+            context = JobStore(self.path).get_guard_context(job["id"])
+        self.assertFalse(context.is_open)
+        self.assertTrue(context.history.activated)
+        self.assertTrue(context.history.closed)
+        self.assertEqual(len(context.history.reviews), 3)
+
+    def test_corrupt_history_exhausts_review_budget_until_and_after_repair(self):
+        job = self.store.create("Work", "job", "general", "operator")
+        active = self.transition(job, "start")
+        original = self.corrupt_history(
+            {"activated": "yes", "closed": False, "reviews": []}
+        )
+        with self.assertLogs("jobs", "WARNING") as logs:
+            self.assertIsNone(self.review(active, "new-review"))
+            self.assertIsNone(self.review(active, "another-review"))
+        self.assertEqual(len(logs.output), 1)
+        self.assertEqual(self.path.read_bytes(), original)
+
+        updated = self.transition(active, "set_flags", flags=["attention"])
+        self.store = JobStore(self.path)
+        with self.assertNoLogs("jobs", "WARNING"):
+            self.assertIsNone(self.review(updated, "new-review"))
+        context = self.store.get_guard_context(job["id"])
+        self.assertTrue(context.history.activated)
+        self.assertFalse(context.history.closed)
+        self.assertEqual(len(context.history.reviews), 3)
+
     def test_close_is_atomic_and_persists_before_scope_cleanup(self):
         job = self.store.create("Work", "job", "general", "operator")
         scope = GuardScope("job", job["uid"])
