@@ -107,7 +107,7 @@ class WakeDelivery:
     def _empty(scope, cutoff=-1):
         return {"version": _VERSION, "scope": asdict(scope), "events": {}, "cutoff": cutoff}
 
-    def _read(self, path, scope=None):
+    def _read(self, path, scope=None, *, incoming_id=None):
         backup = path.with_suffix(".corrupt")
         data = None
         try:
@@ -115,7 +115,7 @@ class WakeDelivery:
                 raw = path.read_text(encoding="utf-8")
             except FileNotFoundError:
                 if backup.exists():
-                    return self._recover(path, scope, None)
+                    return self._recover(path, scope, None, incoming_id=incoming_id)
                 return self._empty(scope) if scope is not None else None
             wrapper = json.loads(raw)
             data = wrapper["data"]
@@ -135,7 +135,7 @@ class WakeDelivery:
             except OSError:
                 self._report_deferred(path)
                 return None
-            return self._recover(path, scope, self._pending_count(data))
+            return self._recover(path, scope, self._pending_count(data), incoming_id=incoming_id)
 
     @staticmethod
     def _pending_count(data):
@@ -150,16 +150,19 @@ class WakeDelivery:
             self._reported_deferred.add(path)
             log.warning("Wake delivery recovery deferred for %s; no safe replay boundary", path.name)
 
-    def _recover(self, path, scope, pending_count):
+    def _recover(self, path, scope, pending_count, *, incoming_id):
         if scope is not None:
             try:
                 with self._scope_lease(scope) as (status, _, high_water):
                     if status == "live" and type(high_water) is int and -1 <= high_water < 2**63:
-                        data = self._empty(scope, high_water)
+                        # Live delivery already allocated its source. Keep that
+                        # message eligible while excluding its older receipts.
+                        cutoff = min(high_water, incoming_id - 1) if incoming_id is not None else high_water
+                        data = self._empty(scope, cutoff)
                         self._save(path, data)
                         self._reported_deferred.discard(path)
                         log.warning("Rebuilt wake delivery ledger %s at source boundary %d; discarded pending events: %s",
-                                    path.name, high_water, pending_count if pending_count is not None else "unknown")
+                                    path.name, cutoff, pending_count if pending_count is not None else "unknown")
                         return data
             except OSError:
                 pass
@@ -189,7 +192,7 @@ class WakeDelivery:
         path = self._path(source.scope)
         key = source.key
         with self._lock:
-            data = self._read(path, source.scope)
+            data = self._read(path, source.scope, incoming_id=source.message_id)
             if data is None:
                 return DeliveryResult("deferred")
             if source.message_id <= data["cutoff"]:

@@ -350,6 +350,26 @@ class WakeDeliveryTests(unittest.TestCase):
         self.assertEqual(path.with_suffix(".corrupt").read_bytes(), raw)
         self.assertEqual(self.ledger()["cutoff"], fresh.message_id)
 
+    def test_live_delivery_can_recover_corruption_and_publish_the_triggering_wake_once(self):
+        old = self.source()
+        with patch.object(self.spool, "accept_guarded_wake", return_value=False):
+            self.assertEqual(self.delivery.deliver(old, [self.first], self.guard).status, "pending")
+        path = next(self.directory.glob("*.json"))
+        path.write_bytes(b"unreadable fixture")
+
+        incoming = self.source()
+        self.assertEqual(self.fresh_delivery().deliver(incoming, [self.first], self.guard).status, "accepted")
+        self.assertEqual(self.ledger()["cutoff"], incoming.message_id - 1)
+        self.assertEqual(list(self.ledger()["events"]), [incoming.key])
+        self.assertEqual(path.with_suffix(".corrupt").read_bytes(), b"unreadable fixture")
+        self.assertIsNotNone(self.take(FIRST))
+        retry_guard = Mock()
+        retry = self.fresh_delivery()
+        self.assertEqual(retry.deliver(incoming, [], retry_guard).status, "accepted")
+        self.assertEqual(retry.deliver(old, [self.first], retry_guard).status, "retired")
+        retry_guard.record_wake.assert_not_called()
+        self.assertIsNone(self.take(FIRST))
+
     def test_corrupt_ledger_defers_rebuilding_until_source_high_water_is_authoritative(self):
         source = self.source()
         self.delivery.deliver(source, [self.first], self.guard)
