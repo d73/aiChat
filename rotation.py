@@ -82,13 +82,21 @@ def _verified_zip(temp, member, write_payload, metadata):
 
 def _verify_written_zip(temp, member, manifest):
     with zipfile.ZipFile(temp) as archive:
-        if archive.namelist() != [member, "manifest.json"] or json.loads(
-            archive.read("manifest.json")
-        ) != manifest:
+        if _read_archive_manifest(archive, member) != manifest:
             raise ValueError("Rotation archive entries failed verification")
-        with archive.open(member) as stream:
-            if _digest(stream) != manifest["sha256"]:
-                raise ValueError("Rotation archive payload failed verification")
+        _verify_archive_payload(archive, member, manifest)
+
+
+def _read_archive_manifest(archive, member):
+    if archive.namelist() != [member, "manifest.json"]:
+        raise ValueError("Rotation archive entries failed verification")
+    return json.loads(archive.read("manifest.json"))
+
+
+def _verify_archive_payload(archive, member, manifest):
+    with archive.open(member) as stream:
+        if _digest(stream) != manifest["sha256"]:
+            raise ValueError("Rotation archive payload failed verification")
 
 
 def _write_chunks(stream, chunks):
@@ -143,7 +151,25 @@ def _read_rotation_journal(pending, source):
     return archive_name, temp_name, original, live
 
 
-def recover_rotation(source, directory):
+def _verify_published_archive(path, source, live_digest):
+    if live_digest is None:
+        kind, member = "server-log", source.name
+    elif path.name.startswith("messages-"):
+        kind, member = "messages", "messages.jsonl"
+    else:
+        kind, member = "jobs", "jobs.json"
+    with open_regular_file(path, regular_file(path)) as stream, zipfile.ZipFile(stream) as archive:
+        manifest = _read_archive_manifest(archive, member)
+        if not isinstance(manifest, dict) or any(
+            manifest.get(key) != value for key, value in {
+                "kind": kind, "member": member, "product": "agentchattr", "rotation_version": 1,
+            }.items()
+        ):
+            raise ValueError("Rotation archive manifest failed verification")
+        _verify_archive_payload(archive, member, manifest)
+
+
+def recover_rotation(source, directory, *, allow_live_changes=True):
     """Finish an interrupted archive publication before further writes."""
     pending = _pending_path(source)
     try:
@@ -158,14 +184,26 @@ def recover_rotation(source, directory):
             current = _digest(stream)
     else:
         current = None
+    archive = directory / archive_name
+    recovered_later_writes = False
     if current == original:
-        (directory / archive_name).unlink(missing_ok=True)
-    elif current != live:
+        archive.unlink(missing_ok=True)
+    elif current == live:
+        if not archive.is_file():
+            raise RotationJournalError("Missing committed rotation archive")
+    elif not allow_live_changes or current is None:
         raise RotationJournalError("Live file does not match either rotation journal digest")
-    elif not (directory / archive_name).is_file():
-        raise RotationJournalError("Missing committed rotation archive")
+    else:
+        # A failed journal unlink can leave a valid archive followed by more live writes.
+        try:
+            _verify_published_archive(archive, source, live)
+        except ARCHIVE_READ_ERRORS:
+            raise RotationJournalError("Changed live file without a verified rotation archive") from None
+        recovered_later_writes = True
     (directory / temp_name).unlink(missing_ok=True)
     pending.unlink()
+    if recovered_later_writes:
+        log.info("Recovered committed rotation with later writes for %s (%s)", source.name, archive.name)
 
 
 def _publish(source, destination, member, write_payload, metadata, live_digest, commit):
@@ -183,7 +221,7 @@ def _publish(source, destination, member, write_payload, metadata, live_digest, 
         os.replace(temp, destination)
         commit()
     except Exception:
-        recover_rotation(source, directory)
+        recover_rotation(source, directory, allow_live_changes=False)
         raise
     try:
         pending.unlink()

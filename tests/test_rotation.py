@@ -198,6 +198,32 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(rotation.rotation_pending(self.chat_path))
         self.assertEqual(list(published.parent.iterdir()), [published])
 
+    def test_committed_archive_recovers_after_cleanup_failure_and_later_write(self):
+        archived = self.add_chat("old", age=8)
+        retained = self.add_chat("retained")
+        pending = self.chat_path.with_name(f".{self.chat_path.name}.rotation")
+        unlink = Path.unlink
+
+        def fail_journal_unlink(path, *args, **kwargs):
+            if path == pending:
+                raise PermissionError("temporary lock")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", fail_journal_unlink), self.assertLogs("rotation", level="WARNING"):
+            published = self.chat.rotate(RotationLimits(), NOW)
+        self.assertTrue(pending.is_file())
+        later = self.add_chat("later")
+        live_before = self.chat_path.read_bytes()
+        archive_before = published.read_bytes()
+        with self.assertLogs("rotation", level="INFO") as logged:
+            rotation.recover_rotation(self.chat_path, published.parent)
+        self.assertIn("Recovered committed rotation with later writes", logged.output[0])
+        self.assertFalse(pending.exists())
+        self.assertEqual(self.chat_path.read_bytes(), live_before)
+        self.assertEqual(published.read_bytes(), archive_before)
+        self.assertEqual(MessageStore(str(self.chat_path)).get_recent(), [retained, later])
+        self.assertEqual(json.loads(self.read_archive(published, "messages.jsonl")), archived)
+
     def test_invalid_or_unresolved_journal_keeps_live_and_archive_evidence(self):
         self.add_chat("live")
         live = self.chat_path.read_bytes()
