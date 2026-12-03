@@ -6,9 +6,7 @@ from the agent's registered identity while forwarding the
 server-issued bearer token, so agents never need to know
 their own name or auth material.
 
-Supports both transports:
-  - streamable-http (Claude, Codex, Qwen): POST /mcp, GET /mcp, DELETE /mcp
-  - SSE (Gemini): GET /sse → event stream, POST /messages/ → tool calls
+Forwards Streamable HTTP requests (POST, GET, and DELETE) at /mcp.
 
 Usage (from wrapper.py):
     proxy = McpIdentityProxy(
@@ -24,7 +22,6 @@ Usage (from wrapper.py):
 """
 
 import json
-import re
 import threading
 import logging
 import sys
@@ -51,7 +48,7 @@ _SENDER_PARAMS = {
 
 class _ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
     """HTTPServer that handles each request in a new thread.
-    Required for SSE: GET holds the stream open while POSTs arrive concurrently."""
+    An event-stream GET can stay open while POSTs arrive concurrently."""
     daemon_threads = True
 
     def handle_error(self, request, client_address):
@@ -75,7 +72,7 @@ class McpIdentityProxy:
 
     Args:
         upstream_base: Base URL without path, e.g. "http://127.0.0.1:8200"
-        upstream_path: Path prefix for the transport, e.g. "/mcp" or "/sse"
+        upstream_path: MCP endpoint path, usually "/mcp"
         agent_name: Current canonical name for this instance
         instance_token: Server-issued token (forwarded as Authorization: Bearer)
     """
@@ -99,7 +96,7 @@ class McpIdentityProxy:
 
     @property
     def url(self) -> str:
-        """Base URL of the proxy (no path — clients add /mcp or /sse themselves)."""
+        """Base URL of the proxy, without the MCP endpoint path."""
         return f"http://127.0.0.1:{self.port}"
 
     @property
@@ -129,10 +126,8 @@ class McpIdentityProxy:
             def log_message(self, format, *args):
                 pass  # silence request logs
 
-            def _upstream_url(self, path: str | None = None) -> str:
-                """Build upstream URL, preserving the request path."""
-                p = path if path else self.path
-                return f"{proxy._upstream_base}{p}"
+            def _upstream_url(self) -> str:
+                return f"{proxy._upstream_base}{self.path}"
 
             def _send_response_headers(self, headers):
                 for key in (
@@ -186,7 +181,7 @@ class McpIdentityProxy:
                 self.wfile.write(resp_body)
 
             def do_GET(self):
-                """Forward GET — handles both streamable-http and SSE streams."""
+                """Forward the Streamable HTTP event stream without modifying events."""
                 try:
                     req = Request(self._upstream_url(), method="GET")
                     # Forward all headers from client
@@ -220,21 +215,17 @@ class McpIdentityProxy:
                 self.end_headers()
 
                 try:
-                    # Stream line-by-line for SSE (events are line-delimited)
-                    for line in resp:
-                        # Rewrite endpoint URLs in SSE events so the client
-                        # POSTs back through the proxy, not directly to upstream
-                        if line.startswith(b"data:"):
-                            line = self._rewrite_sse_endpoint(line)
-                        self.wfile.write(line)
-                        self.wfile.flush()
+                    with resp:
+                        for line in resp:
+                            self.wfile.write(line)
+                            self.wfile.flush()
                 except BrokenPipeError:
                     pass
 
             def do_DELETE(self):
                 try:
                     req = Request(self._upstream_url(), method="DELETE")
-                    for hdr in ("Mcp-Session-Id",):
+                    for hdr in ("Mcp-Session-Id", "Mcp-Protocol-Version"):
                         val = self.headers.get(hdr)
                         if val:
                             req.add_header(hdr, val)
@@ -258,25 +249,6 @@ class McpIdentityProxy:
                 self.end_headers()
                 if resp_body:
                     self.wfile.write(resp_body)
-
-            def _rewrite_sse_endpoint(self, line: bytes) -> bytes:
-                """Rewrite upstream endpoint URLs in SSE data lines.
-
-                FastMCP SSE sends: data: http://127.0.0.1:8201/messages/?session_id=xxx
-                We rewrite to:     data: http://127.0.0.1:{proxy_port}/messages/?session_id=xxx
-                so the client routes tool call POSTs through our proxy.
-                """
-                try:
-                    text = line.decode("utf-8")
-                    # Match "data: http://host:port/path..."
-                    rewritten = re.sub(
-                        r'data:\s*http://127\.0\.0\.1:\d+/',
-                        f'data: {proxy.url}/',
-                        text,
-                    )
-                    return rewritten.encode("utf-8")
-                except Exception:
-                    return line
 
             def _maybe_inject_sender(self, raw: bytes) -> bytes:
                 """Parse JSON-RPC, inject sender for tools/call if missing."""

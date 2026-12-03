@@ -515,7 +515,6 @@ def _parse_wrapper_args(agent_names, argv=None):
     parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
     parser.add_argument("--port",          default=None, help="Override server.port (int)")
     parser.add_argument("--mcp-http-port", default=None, help="Override mcp.http_port (int)")
-    parser.add_argument("--mcp-sse-port",  default=None, help="Override mcp.sse_port (int)")
     parser.add_argument("--upload-dir",    default=None, help="Override images.upload_dir (path)")
     argv = sys.argv[1:] if argv is None else argv
     if "--" in argv:
@@ -575,13 +574,16 @@ def main():
     import urllib.error
     import urllib.request
 
-    from dchatroom.common.config_loader import apply_cli_overrides, load_config
+    from dchatroom.common.config_loader import LegacyMcpSettingError, apply_cli_overrides, load_config
 
     # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
     # config so the wrapper connects to the same data_dir/ports as a server
     # launched with matching flags.
     apply_cli_overrides()
-    config = load_config(ROOT)
+    try:
+        config = load_config(ROOT)
+    except LegacyMcpSettingError as error:
+        raise SystemExit(str(error)) from error
     args, extra = _parse_wrapper_args(list(config.get("agents", {})))
 
     agent = args.agent
@@ -595,6 +597,8 @@ def main():
 
     try:
         inject_cfg = _resolve_mcp_inject(agent, agent_cfg)
+        transport = inject_cfg.get("mcp_transport", agent_cfg.get("mcp_transport", "http"))
+        server_url = _get_server_url(mcp_cfg, transport)
         activity_profile = _resolve_activity_profile(agent, agent_cfg)
     except ValueError as exc:
         print(f"  Error: {exc}")
@@ -656,8 +660,7 @@ def main():
         if needs_proxy:
             from dchatroom.wrappers.mcp_proxy import McpIdentityProxy
 
-            transport = inject_cfg.get("mcp_transport", "http")
-            upstream_base, _, path = _get_server_url(mcp_cfg, transport).rpartition("/")
+            upstream_base, _, path = server_url.rpartition("/")
             proxy_path = f"/{path}"
 
             pending_proxy = McpIdentityProxy(

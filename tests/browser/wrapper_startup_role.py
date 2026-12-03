@@ -65,13 +65,13 @@ with (
 
 @contextmanager
 def launch_wrapper(directory, ports, name):
-    web, http, sse = ports
+    web, http = ports
     output = directory / "prompts.jsonl"
     log_path = directory / "wrapper.log"
     args = [
         sys.executable, "-u", "-c", WRAPPER_BACKEND, str(output),
         "codex", "--port", str(web), "--mcp-http-port", str(http),
-        "--mcp-sse-port", str(sse), "--data-dir", str(directory / "data"),
+        "--data-dir", str(directory / "data"),
         "--role", ROLE,
     ]
     if name:

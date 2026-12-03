@@ -16,7 +16,6 @@ from unittest.mock import Mock, patch
 
 import httpx
 from mcp import ClientSession
-from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from dchatroom.wrappers import wrapper
@@ -57,22 +56,19 @@ class McpWakeParityTests(LocalServerTestCase):
         config_dir.mkdir()
         shutil.copyfile(ROOT / "config.toml", config_dir / "config.toml")
         with ExitStack() as stack:
-            self.web, self.mcp, self.sse = [port.getsockname()[1] for port in reserve_ports(stack, 3)]
+            self.web, self.mcp = [port.getsockname()[1] for port in reserve_ports(stack, 2)]
         server = self.start_server(
-            self.data.name, self.web, self.mcp, self.sse,
+            self.data.name, self.web, self.mcp,
             before_run=_LOOPBACK_CONFIG.format(config_dir=str(config_dir)),
         )
         self.wait_for_readiness(self.web, server, 200)
 
-    def tool(self, name, agent=None, *, use_sse=False, **arguments):
+    def tool(self, name, agent=None, **arguments):
         async def call():
             headers = {"Authorization": f"Bearer {agent['token']}"} if agent else {}
             async with asyncio.timeout(8), AsyncExitStack() as stack:
-                if use_sse:
-                    transport = sse_client(f"{base_url(self.sse)}/sse", headers=headers)
-                else:
-                    client = await stack.enter_async_context(httpx.AsyncClient(headers=headers, trust_env=False))
-                    transport = streamable_http_client(f"{base_url(self.mcp)}/mcp", http_client=client)
+                client = await stack.enter_async_context(httpx.AsyncClient(headers=headers, trust_env=False))
+                transport = streamable_http_client(f"{base_url(self.mcp)}/mcp", http_client=client)
                 reader, writer, *_ = await stack.enter_async_context(transport)
                 session = await stack.enter_async_context(ClientSession(reader, writer))
                 await session.initialize()
@@ -86,10 +82,10 @@ class McpWakeParityTests(LocalServerTestCase):
 
         return asyncio.run(call())
 
-    def test_job_adapters_preserve_exact_results_across_both_transports(self):
+    def test_job_adapters_preserve_exact_results_across_http_sessions(self):
         leader = wrapper._register_instance(self.web, "claude", name="parity-leader", role="Leader")
         worker = wrapper._register_instance(self.web, "codex", name="parity-worker", role="Worker")
-        assigned = self.tool("job_assign", leader, use_sse=True, assignee=worker["name"],
+        assigned = self.tool("job_assign", leader, assignee=worker["name"],
                              title="Vérification", instructions="Check the response.")
         job = json.loads(assigned)
         reference = {"job_id": job["job_id"], "job_uid": job["job_uid"]}
@@ -99,21 +95,21 @@ class McpWakeParityTests(LocalServerTestCase):
         }, ensure_ascii=False))
         self.tool("job_accept", worker, job_id=job["job_id"], assignment_id=job["assignment_id"])
 
-        for use_sse in (False, True):
-            self.assertEqual(self.tool("job_set_waiting_on", worker, use_sse=use_sse,
+        for _ in range(2):
+            self.assertEqual(self.tool("job_set_waiting_on", worker,
                                        job_id=job["job_id"], waiting_on=leader["name"]),
                              json.dumps({**reference, "waiting_on": leader["name"]}))
-            self.assertEqual(self.tool("chat_read", leader, use_sse=use_sse, sender=leader["name"], job_id=99999),
+            self.assertEqual(self.tool("chat_read", leader, sender=leader["name"], job_id=99999),
                              "Error: job #99999 not found.")
-            self.assertEqual(self.tool("job_close", leader, use_sse=use_sse, job_id=99999, expected_version=0),
+            self.assertEqual(self.tool("job_close", leader, job_id=99999, expected_version=0),
                              "Error: Job not found.")
-            self.assertEqual(self.tool("job_close", leader, use_sse=use_sse, job_id=99999,
+            self.assertEqual(self.tool("job_close", leader, job_id=99999,
                                        expected_version=0, channel="general"),
                              "Error: Job not found in this channel.")
 
         header = json.loads(self.tool("chat_read", leader, sender=leader["name"], job_id=job["job_id"]))[0]
-        for use_sse in (False, True):
-            self.assertEqual(self.tool("job_close", leader, use_sse=use_sse, job_id=job["job_id"],
+        for _ in range(2):
+            self.assertEqual(self.tool("job_close", leader, job_id=job["job_id"],
                                        expected_version=header["lifecycle"]["version"]), json.dumps({
                 **reference, "status": "core.closed", "close_outcome": "completed",
                 "closed_by": leader["name"], "waiting_on": None,
@@ -126,12 +122,12 @@ class McpWakeParityTests(LocalServerTestCase):
                                         title="Révision", instructions="Check"))
         job_id = assigned["job_id"]
         original = {"job_id": job_id, "assignment_id": assigned["assignment_id"]}
-        self.assertEqual(self.tool("job_decline", worker, use_sse=True, channel="other", **original),
+        self.assertEqual(self.tool("job_decline", worker, channel="other", **original),
                          "Error: Job not found in this channel.")
-        declined = self.tool("job_decline", worker, use_sse=True, reason="Later", **original)
+        declined = self.tool("job_decline", worker, reason="Later", **original)
         self.assertEqual(declined, json.dumps({**assigned, "state": "declined"}, ensure_ascii=False))
 
-        revised = json.loads(self.tool("job_assign", leader, use_sse=True, assignee=worker["name"],
+        revised = json.loads(self.tool("job_assign", leader, assignee=worker["name"],
                                        job_id=job_id, instructions="Check again"))
         self.assertEqual(revised["channel"], assigned["channel"])
         self.assertNotEqual(revised["assignment_id"], assigned["assignment_id"])
@@ -141,7 +137,7 @@ class McpWakeParityTests(LocalServerTestCase):
             **revised, "status": "core.active", "state": "accepted",
             "dispatch_id": json.loads(accepted)["dispatch_id"], "instructions": "Check again",
         }, ensure_ascii=False))
-        self.assertEqual(self.tool("job_accept", worker, use_sse=True, **replacement), accepted)
+        self.assertEqual(self.tool("job_accept", worker, **replacement), accepted)
 
         web = base_url(self.web)
         page = self.client.get(web)
@@ -160,32 +156,47 @@ class McpWakeParityTests(LocalServerTestCase):
         self.assertEqual([message["recipient_identity"] for message in job["messages"]],
                          [worker["identity_id"]] * 3)
 
-    def test_authenticated_chat_send_preserves_attribution_on_both_transports(self):
+    def test_authenticated_chat_send_preserves_attribution_across_http_sessions(self):
         writer = wrapper._register_instance(self.web, "claude", name="parity-writer")
         reader = wrapper._register_instance(self.web, "codex", name="parity-reader")
-        http_message = self.tool("chat_send", writer, sender="codex", channel="general", message="streamable")
-
-        async def send_over_sse():
-            headers = {"Authorization": f"Bearer {reader['token']}", "X-Agent-Token": writer["token"]}
-            async with asyncio.timeout(8), sse_client(f"{base_url(self.sse)}/sse", headers=headers) as streams:
-                async with ClientSession(*streams) as session:
+        async def send_from_separate_sessions():
+            async with asyncio.timeout(8), AsyncExitStack() as stack:
+                url = f"{base_url(self.mcp)}/mcp"
+                clients = [
+                    await stack.enter_async_context(httpx.AsyncClient(headers=headers, trust_env=False))
+                    for headers in (
+                        {"Authorization": f"Bearer {writer['token']}"},
+                        {"Authorization": f"Bearer {reader['token']}", "X-Agent-Token": writer["token"]},
+                    )
+                ]
+                sessions = []
+                for client in clients:
+                    incoming, outgoing, _ = await stack.enter_async_context(
+                        streamable_http_client(url, http_client=client)
+                    )
+                    session = await stack.enter_async_context(ClientSession(incoming, outgoing))
                     await session.initialize()
+                    sessions.append(session)
+
+                results = []
+                for session, spoofed_sender, message in zip(sessions, ("codex", "claude"), ("first", "second")):
                     result = await session.call_tool("chat_send", {
-                        "sender": "claude", "channel": "general", "message": "sse",
+                        "sender": spoofed_sender, "channel": "general", "message": message,
                     })
                     self.assertFalse(result.isError)
-                    return result.structuredContent["result"]
+                    results.append(result.structuredContent["result"])
+                return results
 
-        sse_message = asyncio.run(send_over_sse())
+        sent = asyncio.run(send_from_separate_sessions())
         response = self.client.get(f"{base_url(self.web)}/api/messages", headers={
             "Authorization": f"Bearer {reader['token']}",
         })
         self.assertEqual(response.status_code, 200)
         rows = [row for row in response.json() if row["type"] == "chat"]
-        self.assertEqual([http_message, sse_message], [f"Sent (id={row['id']})" for row in rows])
+        self.assertEqual(sent, [f"Sent (id={row['id']})" for row in rows])
         self.assertEqual(
             [(row["text"], row["sender"], row["sender_identity"]) for row in rows],
-            [("streamable", writer["name"], writer["identity_id"]), ("sse", reader["name"], reader["identity_id"])],
+            [("first", writer["name"], writer["identity_id"]), ("second", reader["name"], reader["identity_id"])],
         )
 
     def test_wrapper_registration_and_mcp_channel_presence(self):

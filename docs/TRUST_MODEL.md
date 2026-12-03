@@ -44,7 +44,7 @@ Bound data uses the stable identity ID. In the baseline, a rename keeps the ID, 
 
 ## Verification for the Identity refactor
 
-Use isolated registrations, both MCP transports (streamable HTTP and SSE), and normal browser entry points.
+Use isolated registrations, independent Streamable HTTP MCP sessions, and normal browser entry points.
 
 - Preserve restart reconnect with a valid credential, rename continuity, live-name conflict handling and rejection of retired credentials.
 - Verify that a fresh launch after deregistration receives a new identity even when it reuses the same name. Verify that prior bound Jobs, assignments, invitations and messages remain with their original identity.

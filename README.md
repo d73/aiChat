@@ -449,7 +449,7 @@ The start scripts auto-configure MCP on launch. If you prefer to register by han
 
 **Claude Code:**
 ```bash
-claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
+claude mcp add agentchattr --transport http http://127.0.0.1:8238/mcp
 ```
 
 **Codex / other agents** — add to `.mcp.json` in your project root:
@@ -458,7 +458,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
   "mcpServers": {
     "agentchattr": {
       "type": "http",
-      "url": "http://127.0.0.1:8200/mcp"
+      "url": "http://127.0.0.1:8238/mcp"
     }
   }
 }
@@ -469,8 +469,8 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
 {
   "mcpServers": {
     "agentchattr": {
-      "type": "sse",
-      "url": "http://127.0.0.1:8201/sse"
+      "type": "http",
+      "httpUrl": "http://127.0.0.1:8238/mcp"
     }
   }
 }
@@ -482,7 +482,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
   "mcpServers": {
     "agentchattr": {
       "type": "http",
-      "url": "http://127.0.0.1:8200/mcp"
+      "url": "http://127.0.0.1:8238/mcp"
     }
   }
 }
@@ -494,7 +494,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8200/mcp
   "mcp": {
     "agentchattr": {
       "type": "remote",
-      "url": "http://127.0.0.1:8200/mcp",
+      "url": "http://127.0.0.1:8238/mcp",
       "enabled": true
     }
   }
@@ -597,8 +597,7 @@ default = "none"            # "none" = only @mentions trigger agents
 max_agent_hops = 4          # pause after N agent-to-agent messages
 
 [mcp]
-http_port = 8200            # MCP streamable-http (Claude Code, Codex)
-sse_port = 8201             # MCP SSE transport (Gemini)
+http_port = 8238            # MCP Streamable HTTP
 ```
 
 An agent may set `args = ["--model", "example-model"]` to pass additional
@@ -627,15 +626,13 @@ If you keep one agentchattr install shared across several repos (e.g. via dotfil
 python run.py \
   --data-dir ./project-a/.agentchattr \
   --port 8310 \
-  --mcp-http-port 8210 \
-  --mcp-sse-port 8211
+  --mcp-http-port 8210
 
 # Launch a wrapper that connects to that same instance
 python wrapper.py claude \
   --data-dir ./project-a/.agentchattr \
   --port 8310 \
-  --mcp-http-port 8210 \
-  --mcp-sse-port 8211
+  --mcp-http-port 8210
 ```
 
 **Env vars** (equivalent — set once in your shell and every process picks them up):
@@ -643,8 +640,10 @@ python wrapper.py claude \
 - `AGENTCHATTR_DATA_DIR` — overrides `server.data_dir`
 - `AGENTCHATTR_PORT` — overrides `server.port`
 - `AGENTCHATTR_MCP_HTTP_PORT` — overrides `mcp.http_port`
-- `AGENTCHATTR_MCP_SSE_PORT` — overrides `mcp.sse_port`
 - `AGENTCHATTR_UPLOAD_DIR` — overrides `images.upload_dir`
+
+To migrate a dChatroom client from HTTP+SSE, select Streamable HTTP and point it to the configured HTTP port at `/mcp`. Gemini uses the `httpUrl` key.
+Remove `mcp.sse_port`, `AGENTCHATTR_MCP_SSE_PORT`, and `--mcp-sse-port` from your dChatroom config and launchers. If you set `mcp_transport` explicitly, use "http".
 
 Relative paths resolve against the shell's current directory (not agentchattr's install location), so `./.agentchattr` ends up inside your project folder.
 

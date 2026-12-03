@@ -13,15 +13,13 @@ SERVER_NAME = "agentchattr"
 # Per-instance provider config
 # ---------------------------------------------------------------------------
 
-def _write_json_mcp_settings(config_file: Path, url: str, transport: str = "http",
-                              *, token: str = "", http_key: str = "httpUrl") -> Path:
+def _write_json_mcp_settings(config_file: Path, url: str, *, token: str = "", http_key: str = "httpUrl") -> Path:
     """Write/merge a settings-style JSON file with nested mcpServers config.
 
     Preserves existing servers in the file — only updates the agentchattr entry.
 
-    Gemini CLI 0.32+ expects:
-      - "httpUrl" key (not "url") for streamable-http transport
-      - "url" key for SSE transport
+    Gemini CLI expects:
+      - "httpUrl" for Streamable HTTP
       - "trust": true to skip per-call approval prompts
 
     `http_key` controls which JSON key names the HTTP transport URL. Defaults
@@ -40,10 +38,7 @@ def _write_json_mcp_settings(config_file: Path, url: str, transport: str = "http
     servers = existing.get("mcpServers", {})
     # Default: Gemini-style "httpUrl" for HTTP. Override with http_key="url"
     # for providers that follow the standard MCP shape (e.g. CodeBuddy).
-    if transport in ("http", "streamable-http"):
-        entry: dict = {"type": "http", http_key: url, "trust": True}
-    else:
-        entry = {"type": transport, "url": url, "trust": True}
+    entry = {"type": "http", http_key: url, "trust": True}
     if token:
         entry["headers"] = {"Authorization": f"Bearer {token}"}
     servers[SERVER_NAME] = entry
@@ -116,7 +111,7 @@ _BUILTIN_DEFAULTS: dict[str, dict] = {
     "gemini": {
         "mcp_inject": "env",
         "mcp_env_var": "GEMINI_CLI_SYSTEM_SETTINGS_PATH",
-        "mcp_transport": "http",  # streamable-http; SSE has blocking issues in Gemini 0.32.x
+        "mcp_transport": "http",
         "mcp_merge_project": True,
     },
     "codex": {
@@ -156,11 +151,13 @@ def resolve_mcp_inject(agent: str, agent_cfg: dict) -> dict:
     return merged
 
 
-def get_server_url(mcp_cfg: dict, transport: str) -> str:
-    """Build the MCP server URL for the given transport."""
-    if transport == "sse":
-        port = configured_port({"mcp": mcp_cfg}, "mcp", "sse_port")
-        return f"http://127.0.0.1:{port}/sse"
+def get_server_url(mcp_cfg: dict, transport: str = "http") -> str:
+    """Build the Streamable HTTP URL, rejecting obsolete transport selections."""
+    if transport not in ("http", "streamable-http"):
+        raise ValueError(
+            f"Unsupported dChatroom mcp_transport {transport!r}. "
+            'Set mcp_transport = "http" and connect to /mcp with Streamable HTTP.'
+        )
     port = configured_port({"mcp": mcp_cfg}, "mcp", "http_port")
     return f"http://127.0.0.1:{port}/mcp"
 
@@ -205,9 +202,7 @@ def apply_mcp_inject(
         if not target.is_absolute():
             base = Path(project_dir) if project_dir else Path.cwd()
             target = base / target
-        settings_path = _write_json_mcp_settings(target, server_url,
-                                                  transport=transport, token=token,
-                                                  http_key=http_key)
+        settings_path = _write_json_mcp_settings(target, server_url, token=token, http_key=http_key)
         # Optionally set an env var pointing to the settings file
         env_var = inject_cfg.get("mcp_env_var")
         if env_var:
@@ -220,7 +215,7 @@ def apply_mcp_inject(
             raise ValueError(f"mcp_inject = 'env' requires mcp_env_var")
         settings_path = _write_json_mcp_settings(
             config_dir / f"{instance_name}-settings.json",
-            server_url, transport=transport, token=token, http_key=http_key,
+            server_url, token=token, http_key=http_key,
         )
         # Merge project .mcp.json servers into the settings file
         merge_project = inject_cfg.get("mcp_merge_project", False)
@@ -240,7 +235,8 @@ def apply_mcp_inject(
                             if srv_type in ("http", "streamable-http") and http_key != "url":
                                 if "url" in entry and http_key not in entry:
                                     entry[http_key] = entry.pop("url")
-                            entry.setdefault("trust", True)
+                            if srv_type != "sse":
+                                entry.setdefault("trust", True)
                             servers[name] = entry
                     data["mcpServers"] = servers
                     settings_path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")

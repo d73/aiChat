@@ -65,14 +65,17 @@ def _format_transcript(chat_msgs, *, my_name, online, my_role, system_prompt):
 
 
 def main():
-    from dchatroom.common.config_loader import apply_cli_overrides, configured_port, load_config
+    from dchatroom.common.config_loader import LegacyMcpSettingError, apply_cli_overrides, configured_port, load_config
     from dchatroom.wrappers.wrapper import _register_instance, _retire_registration
 
     # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
     # config so the API wrapper connects to the same data_dir/ports as a
     # server launched with matching flags.
     apply_cli_overrides()
-    config = load_config(ROOT)
+    try:
+        config = load_config(ROOT)
+    except LegacyMcpSettingError as error:
+        raise SystemExit(str(error)) from error
     agent_names = list(config.get("agents", {}).keys())
     api_agents = [n for n in agent_names if config["agents"][n].get("type") == "api"]
 
@@ -94,7 +97,6 @@ def main():
     parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
     parser.add_argument("--port",          default=None, help="Override server.port (int)")
     parser.add_argument("--mcp-http-port", default=None, help="Override mcp.http_port (int)")
-    parser.add_argument("--mcp-sse-port",  default=None, help="Override mcp.sse_port (int)")
     parser.add_argument("--upload-dir",    default=None, help="Override images.upload_dir (path)")
     args = parser.parse_args()
 

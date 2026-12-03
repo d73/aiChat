@@ -1,4 +1,4 @@
-"""Wire the web application to its MCP listeners and server lifecycle."""
+"""Wire the web application to its MCP listener and server lifecycle."""
 
 import asyncio
 import threading
@@ -51,28 +51,23 @@ def start_background_runners(*, check_room, dispatch_schedules, maintain_data, m
     threading.Thread(target=run_schedules, daemon=True).start()
 
 
-def start_mcp_listeners(app, config, plugins):
-    """Start both MCP transports with the same instance readiness proof."""
+def start_mcp_listener(app, config, plugins):
+    """Start Streamable HTTP with an instance-specific readiness proof."""
     from dchatroom.server import mcp_bridge
 
     http_port = configured_port(config, "mcp", "http_port")
-    sse_port = configured_port(config, "mcp", "sse_port")
     mcp_bridge.mcp_http.settings.port = http_port
-    mcp_bridge.mcp_sse.settings.port = sse_port
 
-    readiness = McpReadiness(http_port, sse_port)
+    readiness = McpReadiness(http_port)
     app.state.mcp_readiness = readiness
     plugin_tools = plugins.tools if plugins is not None else ()
     threading.Thread(
         target=mcp_bridge.run_http_server, args=(plugin_tools, readiness), daemon=True,
     ).start()
-    threading.Thread(
-        target=mcp_bridge.run_sse_server, args=(plugin_tools, readiness), daemon=True,
-    ).start()
     # Preserve the startup delay before serving web requests. Readiness still
-    # verifies that each MCP listener belongs to this instance.
+    # verifies that the MCP listener belongs to this instance.
     time.sleep(0.5)
-    return http_port, sse_port
+    return http_port
 
 
 def install_web_startup(app, set_event_loop, session_engine):

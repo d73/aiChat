@@ -17,11 +17,11 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 from mcp import ClientSession
-from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.requests import Request
 
 from dchatroom.server.readiness import McpReadiness
+from dchatroom.wrappers.mcp_proxy import McpIdentityProxy
 
 ROOT = Path(__file__).resolve().parents[1]
 NOT_READY = {"service": "agentchattr", "ready": False}
@@ -47,7 +47,7 @@ class LocalServerTestCase(unittest.TestCase):
         self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.client = self.enterContext(httpx.Client(trust_env=False, timeout=5))
 
-    def start_server(self, name, web, http, sse, *, before_run=""):
+    def start_server(self, name, web, http, *, before_run=""):
         log_path = self.temp / f"{name}.log"
         command = [sys.executable, "-u"]
         launcher = []
@@ -67,7 +67,7 @@ class LocalServerTestCase(unittest.TestCase):
             process = subprocess.Popen(
                 [
                     *command, str(ROOT / "run.py"),
-                    "--port", str(web), "--mcp-http-port", str(http), "--mcp-sse-port", str(sse),
+                    "--port", str(web), "--mcp-http-port", str(http),
                     "--data-dir", str(self.temp / name), "--upload-dir", str(self.temp / f"{name}-uploads"),
                 ],
                 cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
@@ -107,10 +107,10 @@ class LocalServerTestCase(unittest.TestCase):
 
 
 class ReadinessTests(LocalServerTestCase):
-    def test_ready_with_both_transports_and_loopback_only(self):
+    def test_streamable_http_ready_and_loopback_only(self):
         with ExitStack() as stack:
-            web, http, sse = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
-        server = self.start_server("ready", web, http, sse)
+            web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
+        server = self.start_server("ready", web, http)
         response = self.wait_for_readiness(web, server, 200)
         self.assertEqual(response.json(), {"service": "agentchattr", "ready": True})
         self.assertEqual(response.headers["cache-control"], "no-store")
@@ -118,28 +118,51 @@ class ReadinessTests(LocalServerTestCase):
         self.assertEqual(nonloopback.status_code, 403)
         self.assertEqual(self.client.get(f"{base_url(web)}/api/status").status_code, 403)
 
+        proxy = McpIdentityProxy(base_url(http), "/mcp", "codex", "")
+        self.assertTrue(proxy.start())
+        self.addCleanup(proxy.stop)
+
         async def check_mcp_sessions():
-            for transport in (
-                streamable_http_client(f"{base_url(http)}/mcp"),
-                sse_client(f"{base_url(sse)}/sse"),
-            ):
-                async with transport as (reader, writer, *_):
+            for url in (base_url(http), proxy.url):
+                async with asyncio.timeout(8), streamable_http_client(f"{url}/mcp") as (reader, writer, _):
                     async with ClientSession(reader, writer) as session:
                         await session.initialize()
                         tools = await session.list_tools()
                         self.assertIn("chat_read", {tool.name for tool in tools.tools})
 
-        async def check_with_deadline():
-            async with asyncio.timeout(8):
-                await check_mcp_sessions()
+        asyncio.run(check_mcp_sessions())
 
-        asyncio.run(check_with_deadline())
+    def test_only_web_and_streamable_http_listen(self):
+        with ExitStack() as stack:
+            web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
+        listeners = self.temp / "listeners.txt"
+        before_run = f"""
+from pathlib import Path
+from uvicorn import Server
+
+original_startup = Server.startup
+
+async def record_startup(server, *args, **kwargs):
+    await original_startup(server, *args, **kwargs)
+    with Path({str(listeners)!r}).open("a", encoding="utf-8") as log:
+        for listener in server.servers:
+            for sock in listener.sockets:
+                print(sock.getsockname()[1], file=log)
+
+Server.startup = record_startup
+"""
+        server = self.start_server("single-mcp", web, http, before_run=before_run)
+        self.wait_for_readiness(web, server, 200)
+        listening_ports = {int(port) for port in listeners.read_text(encoding="utf-8").splitlines()}
+        self.assertEqual(listening_ports, {web, http})
+        self.assertEqual(self.client.get(f"{base_url(http)}/sse").status_code, 404)
+        self.assertEqual(self.client.post(f"{base_url(http)}/messages/").status_code, 404)
 
     def test_rotation_journal_degrades_readiness_until_a_successful_retry(self):
         with ExitStack() as stack:
-            web, http, sse = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
+            web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
         server = self.start_server(
-            "degraded", web, http, sse, before_run="from dchatroom.server import app\napp.CHECK_INTERVAL = 0.1",
+            "degraded", web, http, before_run="from dchatroom.server import app\napp.CHECK_INTERVAL = 0.1",
         )
         self.wait_for_readiness(web, server, 200)
         journal = self.temp / "degraded" / ".plugins.log.rotation"
@@ -160,25 +183,32 @@ class ReadinessTests(LocalServerTestCase):
         self.assertEqual(response.json(), {"service": "agentchattr", "ready": True})
         self.assertEqual(repaired.read_text(encoding="utf-8"), evidence)
 
-    def test_wrong_instance_on_configured_sse_port(self):
+    def test_wrong_instance_on_configured_http_port(self):
         with ExitStack() as stack:
-            web, http, sse, other_web, other_http = [sock.getsockname()[1] for sock in reserve_ports(stack, 5)]
-        other = self.start_server("other", other_web, other_http, sse)
+            web, other_web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
+        other = self.start_server("other", other_web, http)
         self.wait_for_readiness(other_web, other, 200)
-        server = self.start_server("wrong-sse", web, http, sse)
-        response = self.wait_for_readiness(web, server, 503, "mcp_sse")
-        self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_sse"})
+        server = self.start_server("wrong-instance", web, http)
+        response = self.wait_for_readiness(web, server, 503, "mcp_http")
+        self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_http"})
+
+    def test_missing_listener_returns_503(self):
+        with ExitStack() as stack:
+            web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
+        server = self.start_server(
+            "missing", web, http,
+            before_run="from dchatroom.server import mcp_bridge\nmcp_bridge.run_http_server = lambda *args: None",
+        )
+        response = self.wait_for_readiness(web, server, 503, "mcp_http")
+        self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_http"})
 
     def test_unresponsive_listener_returns_503(self):
         with ExitStack() as stack:
-            web, http, unresponsive = reserve_ports(stack, 3)
-            web_port, http_port, unresponsive_port = [
-                listener.getsockname()[1] for listener in (web, http, unresponsive)
-            ]
+            web, unresponsive = reserve_ports(stack, 2)
+            web_port, unresponsive_port = [listener.getsockname()[1] for listener in (web, unresponsive)]
             web.close()
-            http.close()
             unresponsive.listen()
-            server = self.start_server("unresponsive", web_port, unresponsive_port, http_port)
+            server = self.start_server("unresponsive", web_port, unresponsive_port)
             response = self.wait_for_readiness(web_port, server, 503, "mcp_http")
             self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_http"})
 
@@ -244,4 +274,4 @@ class ProbeDeadlineTests(unittest.IsolatedAsyncioTestCase):
         async with await asyncio.start_server(stall, "127.0.0.1", 0) as listener:
             port = listener.sockets[0].getsockname()[1]
             async with asyncio.timeout(3):
-                self.assertEqual(await McpReadiness(port, port).pending_component(), "mcp_http")
+                self.assertEqual(await McpReadiness(port).pending_component(), "mcp_http")

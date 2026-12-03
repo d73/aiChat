@@ -43,6 +43,7 @@ class _StubUpstreamHandler(BaseHTTPRequestHandler):
         if response_body:
             self.wfile.write(response_body)
 
+    do_GET = _handle
     do_POST = _handle
     do_DELETE = _handle
 
@@ -121,6 +122,23 @@ class ProxyTransportTests(unittest.TestCase):
         _, upstream_headers, _ = self.upstream.requests[-1]
         self.assertEqual(upstream_headers.get("Mcp-Session-Id"), "session-123")
 
+    def test_get_forwards_event_stream_without_rewriting_events(self):
+        self.upstream.responses["GET"] = (
+            200,
+            [("Content-Type", "text/event-stream")],
+            b"event: message\r\ndata: http://127.0.0.1:8754/example\r\n\r\n",
+        )
+        status, headers, body = self._request(
+            "GET", headers={"Accept": "text/event-stream", "Mcp-Session-Id": "session-123"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(dict(headers)["Content-Type"], "text/event-stream")
+        self.assertEqual(body, self.upstream.responses["GET"][2])
+        _, upstream_headers, _ = self.upstream.requests[-1]
+        self.assertEqual(upstream_headers["Mcp-Session-Id"], "session-123")
+        self.assertEqual(upstream_headers["Authorization"], "Bearer nonsecret-test-token")
+        self.assertEqual(upstream_headers["X-Agent-Token"], "nonsecret-test-token")
+
     def test_delete_relays_upstream_success_body_and_session_header(self):
         self.upstream.responses["DELETE"] = (
             200,
@@ -133,7 +151,7 @@ class ProxyTransportTests(unittest.TestCase):
 
         status, headers, body = self._request(
             "DELETE",
-            headers={"Mcp-Session-Id": "session-123"},
+            headers={"Mcp-Session-Id": "session-123", "Mcp-Protocol-Version": "2025-11-25"},
         )
 
         self.assertEqual(status, 200)
@@ -144,6 +162,7 @@ class ProxyTransportTests(unittest.TestCase):
         )
         _, upstream_headers, _ = self.upstream.requests[-1]
         self.assertEqual(upstream_headers.get("Mcp-Session-Id"), "session-123")
+        self.assertEqual(upstream_headers.get("Mcp-Protocol-Version"), "2025-11-25")
         self.assertEqual(
             upstream_headers.get("Authorization"),
             "Bearer nonsecret-test-token",
@@ -217,6 +236,7 @@ class ProxyTransportTests(unittest.TestCase):
             raise AssertionError(f"Unexpected SDK request: {method}")
 
         self.upstream.responses["POST"] = respond_to_post
+        self.upstream.responses["GET"] = (405, [], b"")
         self.upstream.responses["DELETE"] = (200, [], b"")
 
         async def exercise_lifecycle():

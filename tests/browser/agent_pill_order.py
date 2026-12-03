@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def free_ports():
     with ExitStack() as stack:
-        listeners = [stack.enter_context(closing(socket.socket())) for _ in range(3)]
+        listeners = [stack.enter_context(closing(socket.socket())) for _ in range(2)]
         for listener in listeners:
             listener.bind(("127.0.0.1", 0))
         return [listener.getsockname()[1] for listener in listeners]
@@ -30,13 +30,13 @@ def free_ports():
 
 @contextmanager
 def server(directory, ports):
-    web, http, sse = ports
+    web, http = ports
     url = f"http://127.0.0.1:{web}"
     log_path = directory / "server.log"
     with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen([
             sys.executable, str(ROOT / "run.py"), "--port", str(web),
-            "--mcp-http-port", str(http), "--mcp-sse-port", str(sse),
+            "--mcp-http-port", str(http),
             "--data-dir", str(directory / "data"), "--upload-dir", str(directory / "uploads"),
         ], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

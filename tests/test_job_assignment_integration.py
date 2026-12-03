@@ -49,13 +49,13 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.config_root.mkdir()
         shutil.copyfile(Path(__file__).resolve().parents[1] / "config.toml", self.config_root / "config.toml")
         with ExitStack() as stack:
-            self.web, self.mcp, self.sse = [
-                sock.getsockname()[1] for sock in reserve_ports(stack, 3)
+            self.web, self.mcp = [
+                sock.getsockname()[1] for sock in reserve_ports(stack, 2)
             ]
 
     def start_assignment_server(self, *, fail_spool=False):
         bootstrap = _LOOPBACK_SERVER.format(config_root=str(self.config_root)) + (_FAIL_SPOOL if fail_spool else "")
-        server = self.start_server(self.data.name, self.web, self.mcp, self.sse, before_run=bootstrap)
+        server = self.start_server(self.data.name, self.web, self.mcp, before_run=bootstrap)
         self.wait_for_readiness(self.web, server, 200)
         return server[0]
 

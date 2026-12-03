@@ -7,6 +7,7 @@ same env vars produce the same config regardless of entry point.
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -45,12 +46,11 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(config["server"]["port"], 8338)
         self.assertEqual(config["server"]["data_dir"], "./data")
         self.assertEqual(config["mcp"]["http_port"], 8238)
-        self.assertEqual(config["mcp"]["sse_port"], 8239)
+        self.assertNotIn("sse_port", config["mcp"])
 
     def test_port_resolution_with_partial_config(self):
         self.assertEqual(config_loader.configured_port({}), 8338)
         self.assertEqual(config_loader.configured_port({}, "mcp", "http_port"), 8238)
-        self.assertEqual(config_loader.configured_port({}, "mcp", "sse_port"), 8239)
 
         os.environ["AGENTCHATTR_PORT"] = "8310"
         self.assertEqual(config_loader.configured_port({}), 8310)
@@ -61,12 +61,24 @@ class ConfigOverrideTests(unittest.TestCase):
         config = config_loader.load_config(ROOT)
         self.assertEqual(config["server"]["port"], 8310)
 
-    def test_mcp_ports_env_vars_override_config(self):
+    def test_mcp_http_env_var_overrides_config(self):
         os.environ["AGENTCHATTR_MCP_HTTP_PORT"] = "8210"
-        os.environ["AGENTCHATTR_MCP_SSE_PORT"] = "8211"
         config = config_loader.load_config(ROOT)
         self.assertEqual(config["mcp"]["http_port"], 8210)
-        self.assertEqual(config["mcp"]["sse_port"], 8211)
+
+    def test_obsolete_mcp_sse_environment_override_reports_migration(self):
+        os.environ["AGENTCHATTR_MCP_SSE_PORT"] = "8211"
+        with self.assertRaisesRegex(ValueError, "AGENTCHATTR_MCP_SSE_PORT.* /mcp"):
+            config_loader.load_config(ROOT)
+
+    def test_obsolete_mcp_sse_port_in_either_config_file_reports_migration(self):
+        for filename in ("config.toml", "config.local.toml"):
+            with self.subTest(filename=filename), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "config.toml").write_text("[mcp]\nhttp_port = 8238\n", encoding="utf-8")
+                (root / filename).write_text("[mcp]\nsse_port = 8239\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, rf"mcp\.sse_port.*{filename}.* /mcp"):
+                    config_loader.load_config(root)
 
     def test_data_dir_absolute_path_preserved(self):
         abs_path = str(Path("/tmp/test-agentchattr").resolve())
@@ -104,13 +116,11 @@ class ConfigOverrideTests(unittest.TestCase):
         os.environ["AGENTCHATTR_DATA_DIR"] = abs_data
         os.environ["AGENTCHATTR_PORT"] = "8310"
         os.environ["AGENTCHATTR_MCP_HTTP_PORT"] = "8210"
-        os.environ["AGENTCHATTR_MCP_SSE_PORT"] = "8211"
         os.environ["AGENTCHATTR_UPLOAD_DIR"] = abs_uploads
         config = config_loader.load_config(ROOT)
         self.assertEqual(config["server"]["data_dir"], abs_data)
         self.assertEqual(config["server"]["port"], 8310)
         self.assertEqual(config["mcp"]["http_port"], 8210)
-        self.assertEqual(config["mcp"]["sse_port"], 8211)
         self.assertEqual(config["images"]["upload_dir"], abs_uploads)
 
     def test_agents_section_unchanged_by_overrides(self):
@@ -152,6 +162,12 @@ class CliOverrideExtractionTests(unittest.TestCase):
         self.assertEqual(os.environ["AGENTCHATTR_PORT"], "8310")
         self.assertEqual(os.environ["AGENTCHATTR_DATA_DIR"], "./foo")
 
+    def test_obsolete_mcp_sse_cli_flag_reports_migration(self):
+        for args in (["--mcp-sse-port", "8211"], ["--mcp-sse-port=8211"]):
+            with self.subTest(args=args), self.assertRaisesRegex(SystemExit, "--mcp-sse-port.* /mcp"):
+                config_loader.apply_cli_overrides(["wrapper.py", *args])
+        config_loader.apply_cli_overrides(["wrapper.py", "claude", "--", "--mcp-sse-port", "8211"])
+
     def test_missing_flags_do_not_touch_env(self):
         argv = ["run.py"]
         config_loader.apply_cli_overrides(argv)
@@ -165,20 +181,18 @@ class CliOverrideExtractionTests(unittest.TestCase):
         self.assertEqual(config["server"]["port"], 8315)
         self.assertEqual(config["mcp"]["http_port"], 8215)
 
-    def test_all_five_flags_extracted(self):
+    def test_all_current_flags_extracted(self):
         argv = [
             "run.py",
             "--data-dir", "/tmp/proj",
             "--port", "8310",
             "--mcp-http-port", "8210",
-            "--mcp-sse-port", "8211",
             "--upload-dir", "/tmp/proj-uploads",
         ]
         config_loader.apply_cli_overrides(argv)
         self.assertEqual(os.environ["AGENTCHATTR_DATA_DIR"], "/tmp/proj")
         self.assertEqual(os.environ["AGENTCHATTR_PORT"], "8310")
         self.assertEqual(os.environ["AGENTCHATTR_MCP_HTTP_PORT"], "8210")
-        self.assertEqual(os.environ["AGENTCHATTR_MCP_SSE_PORT"], "8211")
         self.assertEqual(os.environ["AGENTCHATTR_UPLOAD_DIR"], "/tmp/proj-uploads")
 
     def test_pass_through_separator_ignores_later_flags(self):

@@ -135,7 +135,6 @@ max_agent_hops = 4
 
 [mcp]
 http_port = 8238
-sse_port = 8239
 
 [images]
 upload_dir = "./uploads"

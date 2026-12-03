@@ -1,7 +1,7 @@
 """Tests for wrapper.py MCP config writers.
 
 Focused on the shape of the JSON written to provider settings files — Gemini
-needs "httpUrl", CodeBuddy needs "url", legacy paths still work.
+needs "httpUrl" and CodeBuddy needs "url".
 """
 
 import json
@@ -28,8 +28,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
 
     def test_default_http_uses_httpUrl_key(self):
         # Backward compat: no http_key override → "httpUrl" (Gemini-style)
-        _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
-                                 transport="http")
+        _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp")
         data = self._read()
         entry = data["mcpServers"]["agentchattr"]
         self.assertEqual(entry["type"], "http")
@@ -38,26 +37,16 @@ class JsonMcpSettingsTests(unittest.TestCase):
 
     def test_http_key_override_writes_url_key(self):
         # CodeBuddy-style: http_key="url" → MCP-standard "url" key
-        _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
-                                 transport="http", http_key="url")
+        _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp", http_key="url")
         data = self._read()
         entry = data["mcpServers"]["agentchattr"]
         self.assertEqual(entry["type"], "http")
         self.assertEqual(entry["url"], "http://127.0.0.1:8200/mcp")
         self.assertNotIn("httpUrl", entry)
 
-    def test_sse_transport_always_uses_url(self):
-        # SSE doesn't use httpUrl regardless of http_key setting
-        _write_json_mcp_settings(self.target, "http://127.0.0.1:8201/sse",
-                                 transport="sse")
-        data = self._read()
-        entry = data["mcpServers"]["agentchattr"]
-        self.assertEqual(entry["type"], "sse")
-        self.assertEqual(entry["url"], "http://127.0.0.1:8201/sse")
-
     def test_bearer_token_written_as_authorization_header(self):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
-                                 transport="http", token="secret-token-123",
+                                 token="secret-token-123",
                                  http_key="url")
         entry = self._read()["mcpServers"]["agentchattr"]
         self.assertEqual(entry["headers"]["Authorization"], "Bearer secret-token-123")
@@ -68,14 +57,41 @@ class JsonMcpSettingsTests(unittest.TestCase):
         self.target.write_text(json.dumps({
             "mcpServers": {"some-other-server": {"type": "http", "url": "http://elsewhere"}}
         }))
-        _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
-                                 transport="http", http_key="url")
+        _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp", http_key="url")
         data = self._read()
         self.assertIn("some-other-server", data["mcpServers"])
         self.assertIn("agentchattr", data["mcpServers"])
 
 
 class ProviderMcpLaunchTests(unittest.TestCase):
+    def test_gemini_uses_http_url_and_keeps_third_party_sse_entries(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            third_party = {"type": "sse", "url": "http://example.invalid/sse"}
+            (root / ".mcp.json").write_text(json.dumps({
+                "mcpServers": {"third-party": third_party},
+            }), encoding="utf-8")
+            _, _, _, settings = _build_provider_launch(
+                "gemini", {"provider": "gemini"}, "gemini", root / "data", None, [], {},
+                token="fixture-token", mcp_cfg={"http_port": 18400}, project_dir=root,
+            )
+            servers = json.loads(settings.read_text(encoding="utf-8"))["mcpServers"]
+            self.assertEqual(servers["third-party"], third_party)
+            self.assertEqual(servers["agentchattr"], {
+                "type": "http", "httpUrl": "http://127.0.0.1:18400/mcp", "trust": True,
+                "headers": {"Authorization": "Bearer fixture-token"},
+            })
+
+    def test_explicit_legacy_transport_fails_before_writing_provider_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            data_dir = Path(directory)
+            with self.assertRaisesRegex(ValueError, "mcp_transport.*sse.* /mcp"):
+                _apply_mcp_inject(
+                    {"mcp_inject": "env", "mcp_transport": "sse", "mcp_env_var": "TEST_PROVIDER_SETTINGS"},
+                    "worker", data_dir, None,
+                )
+            self.assertEqual(list(data_dir.iterdir()), [])
+
     def test_relative_settings_file_preserves_other_settings_and_rebinds_the_token(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -92,20 +108,20 @@ class ProviderMcpLaunchTests(unittest.TestCase):
                 "mcp_inject": "settings_file",
                 "mcp_settings_path": ".provider/settings.json",
                 "mcp_env_var": "TEST_PROVIDER_SETTINGS",
-                "mcp_transport": "sse",
+                "mcp_transport": "http",
                 "mcp_http_key": "url",
             }
             for token in ("fixture-initial", "fixture-replacement"):
                 result = _apply_mcp_inject(
                     config, "worker", root / "data", None, token=token,
-                    mcp_cfg={"http_port": 18400, "sse_port": 18401}, project_dir=project,
+                    mcp_cfg={"http_port": 18400}, project_dir=project,
                 )
                 self.assertEqual(result, ([], {"TEST_PROVIDER_SETTINGS": str(settings)}, settings))
                 payload = json.loads(settings.read_text(encoding="utf-8"))
                 self.assertEqual(payload["mcpServers"], {
                     "other": unrelated,
                     "agentchattr": {
-                        "type": "sse", "url": "http://127.0.0.1:18401/sse", "trust": True,
+                        "type": "http", "url": "http://127.0.0.1:18400/mcp", "trust": True,
                         "headers": {"Authorization": f"Bearer {token}"},
                     },
                 })

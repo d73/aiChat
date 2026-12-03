@@ -1,8 +1,6 @@
 """MCP server for agent chat tools — runs alongside the web server.
 
-Serves two transports for compatibility:
-  - streamable-http on port 8200 (Claude Code, Codex, Qwen)
-  - SSE on port 8201 (Gemini)
+Serves Streamable HTTP at /mcp.
 """
 
 import json
@@ -1347,8 +1345,7 @@ def _create_server(port: int, plugin_tools=()) -> FastMCP:
     return server
 
 
-mcp_http = _create_server(8200)  # streamable-http for Claude/Codex/Qwen
-mcp_sse = _create_server(8201)   # SSE for Gemini
+mcp_http = _create_server(8200)
 
 # Keep backward compat — run.py references mcp_bridge.store
 # (store is set by run.py before starting)
@@ -1358,14 +1355,5 @@ def run_http_server(plugin_tools=(), readiness=None):
     """Block — run streamable-http MCP in a background thread."""
     server = _create_server(mcp_http.settings.port, plugin_tools) if plugin_tools else mcp_http
     if readiness is not None:
-        readiness.install_route(server, "mcp_http")
+        readiness.install_route(server)
     server.run(transport="streamable-http")
-
-
-def run_sse_server(plugin_tools=(), readiness=None):
-    """Block — run SSE MCP in a background thread."""
-    server = _create_server(mcp_sse.settings.port, plugin_tools) if plugin_tools else mcp_sse
-    if readiness is not None:
-        readiness.install_route(server, "mcp_sse")
-    server.run(transport="sse")
-

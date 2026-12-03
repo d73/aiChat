@@ -20,7 +20,7 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 - **Framework:** keep FastAPI with uvicorn on the backend and plain JavaScript ES modules and CSS with no build step on the frontend. Reopen the frontend choice only if feature migration shows a problem the shared state and lifecycle modules cannot handle.
 - **MCP SDK:** [requirements.txt](../requirements.txt) pins the `mcp` package below v2. A small adapter would isolate SDK-specific code and contain future upgrade work.
-- **Ports for side-by-side use:** web `8338`, MCP HTTP `8238`, MCP SSE `8239`. AgentChattr keeps `8300`, `8200` and `8201`.
+- **Ports for side-by-side use:** web `8338`, MCP Streamable HTTP `8238`. AgentChattr keeps `8300`, `8200` and `8201`.
 - **Repository:** commit only to dChatroom. Do not push to AgentChattr.
 - **Reporting:** workers send questions to the leaders. Only leaders mention Derek.
 - **Agent revocation:** Derek declined an operator revoke UI in #2308. Existing credential retirement and protected action checks still apply.

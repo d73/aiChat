@@ -11,7 +11,7 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 - Start with the foundation. The HTTP/WebSocket and MCP/wake fixture Jobs can overlap when they own distinct files. Extract per-area routers and hand them to feature owners after the wiring merges. Use Jobs list, detail, and posting a thread message to prove the transport, service, and storage boundaries before parallelizing the remaining Jobs write paths.
 - Assign a slice only after its dependencies merge and its files are free. Extract and merge separate entry points in shared files such as `app.py`, `mcp_bridge.py`, `static/chat.js`, `static/jobs.js`, and shared styles before working on them in parallel. Give the Jobs board and detail views distinct entry points.
 - Establish the shared frontend contracts before splitting frontend work. Verify keyboard, focus, ARIA, tooltips, theme, and responsive behavior where applicable in each UI Job and in the final cross-feature pass. Run browser checks headless and child processes hidden.
-- Use separate data directories and registrations for side-by-side checks. dChatroom uses port `8338` for the app, `8238` for MCP HTTP, and `8239` for MCP SSE. Finish with full-suite parity and side-by-side startup, restart, and rollback checks on isolated data.
+- Use separate data directories and registrations for side-by-side checks. dChatroom uses port `8338` for the app, `8238` for MCP Streamable HTTP. Finish with full-suite parity and side-by-side startup, restart, and rollback checks on isolated data.
 
 ## Stage 3 progress
 
@@ -69,7 +69,7 @@ Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-de
 - [ ] **1. Registry.** Read lookups merged in #132 (`577281d`). **Queue slot: registry write-boundary review** after #160. Check registration, reconnect, role and persistence parity.
 - [ ] **2. Presence.** #160 owns the MCP presence helpers. #138 covers the separate browser UI.
 - [ ] **3. Authorization.** **Queue slot: authorization boundary** after the registry write-boundary review. Preserve current operator and authenticated registration checks.
-- [ ] **4. Shared MCP adapter boundaries.** **Queue slot: shared MCP adapters** after authorization. Verify both MCP transports and their existing response shapes.
+- [ ] **4. Shared MCP adapter boundaries.** **Queue slot: shared MCP adapters** after authorization. Verify Streamable HTTP MCP response shapes across independent sessions.
 
 ## Sessions and extensions (4)
 

@@ -1,4 +1,4 @@
-"""Start the web UI and both MCP listeners on their configured ports."""
+"""Start the web UI and Streamable HTTP MCP on their configured ports."""
 
 import argparse
 import logging
@@ -45,7 +45,6 @@ def _parse_args():
     parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
     parser.add_argument("--port",          default=None, help="Override server.port (int)")
     parser.add_argument("--mcp-http-port", default=None, help="Override mcp.http_port (int)")
-    parser.add_argument("--mcp-sse-port",  default=None, help="Override mcp.sse_port (int)")
     parser.add_argument("--upload-dir",    default=None, help="Override images.upload_dir (path)")
     parser.add_argument("--allow-network", action="store_true",
                         help="Allow binding to non-localhost hosts (with confirmation).")
@@ -86,11 +85,14 @@ def _log_level() -> int:
 
 
 def main():
-    from dchatroom.common.config_loader import apply_cli_overrides, configured_port, load_config
+    from dchatroom.common.config_loader import LegacyMcpSettingError, apply_cli_overrides, configured_port, load_config
 
-    args = _parse_args()
     apply_cli_overrides()
-    config = load_config(ROOT)
+    args = _parse_args()
+    try:
+        config = load_config(ROOT)
+    except LegacyMcpSettingError as error:
+        raise SystemExit(str(error)) from error
     configured_data_dir = Path(config.get("server", {}).get("data_dir", "./data"))
     if args.preview_job_zip_expiry:
         from dchatroom.common.rotation import JOB_ARCHIVE_RETENTION_DAYS, RotationLimits, eligible_job_archives, rotation_pending
@@ -186,10 +188,10 @@ def main():
         plugins.install_http(app)
         app.state.plugins = plugins
 
-    from dchatroom.server.server_runtime import install_web_startup, run_web_server, start_mcp_listeners
+    from dchatroom.server.server_runtime import install_web_startup, run_web_server, start_mcp_listener
 
-    http_port, sse_port = start_mcp_listeners(app, config, plugins)
-    logging.getLogger(__name__).info("MCP streamable-http on port %d, SSE on port %d", http_port, sse_port)
+    http_port = start_mcp_listener(app, config, plugins)
+    logging.getLogger(__name__).info("MCP Streamable HTTP on port %d", http_port)
 
     # Mount static files
     from fastapi.staticfiles import StaticFiles
@@ -259,7 +261,6 @@ def main():
     print(f"\n  agentchattr")
     print(f"  Web UI:  http://{'localhost' if host == '0.0.0.0' else host}:{port}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" else ""))
     print(f"  MCP HTTP: http://127.0.0.1:{http_port}/mcp  (Claude, Codex)")
-    print(f"  MCP SSE:  http://127.0.0.1:{sse_port}/sse   (Gemini)")
     print(f"  Data:    {data_dir}")
     print(f"  Agents auto-trigger on @mention")
     if config.get("server", {}).get("auto_shutdown", True):

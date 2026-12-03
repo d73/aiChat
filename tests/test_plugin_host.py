@@ -258,7 +258,7 @@ class PluginHostTests(unittest.TestCase):
         self.assertEqual(local.get(url).status_code, 403)
         self.assertEqual(local.get(url, headers={"x-session-token": "browser-token"}).json(), {"name": "status"})
 
-    def test_no_plugins_leaves_html_and_transports_unchanged(self):
+    def test_no_plugins_leaves_html_and_tool_registration_unchanged(self):
         empty = self.host()
         empty.load({}, self.services)
         self.assertEqual(empty.render_assets(PAGE), PAGE)
@@ -266,16 +266,15 @@ class PluginHostTests(unittest.TestCase):
         self.assertEqual(empty.tools, ())
         self.assertFalse(any(route.path.startswith('/plugin-assets/') for route in self.web(empty).routes))
 
-    def test_mcp_tool_is_available_on_both_server_instances(self):
+    def test_mcp_tool_is_available_on_the_http_server(self):
         host = self.host()
         host.load({'fixture': self.plugin('fixture')}, self.services)
 
         async def exercise_tools():
-            for port in (8200, 8201):
-                server = mcp_bridge._create_server(port, host.tools)
-                self.assertIn('fixture_list_jobs', [tool.name for tool in await server.list_tools()])
-                result = await server.call_tool('fixture_list_jobs', {})
-                content = result[0] if isinstance(result, tuple) else result
-                self.assertEqual(content[0].text, '[42]')
+            server = mcp_bridge._create_server(8200, host.tools)
+            self.assertIn('fixture_list_jobs', [tool.name for tool in await server.list_tools()])
+            result = await server.call_tool('fixture_list_jobs', {})
+            content = result[0] if isinstance(result, tuple) else result
+            self.assertEqual(content[0].text, '[42]')
 
         asyncio.run(exercise_tools())

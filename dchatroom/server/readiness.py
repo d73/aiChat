@@ -1,4 +1,4 @@
-"""Read-only probes for the MCP listeners started by this AgentChattr instance."""
+"""Read-only probe for the MCP listener started by this AgentChattr instance."""
 
 import asyncio
 import hmac
@@ -13,6 +13,7 @@ from starlette.responses import Response
 
 WEB_READY_PATH = "/api/ready"
 _MCP_READY_PATH = "/_internal/ready"
+_MCP_COMPONENT = "mcp_http"
 _CHALLENGE_HEADER = "X-AgentChattr-Readiness-Challenge"
 _PROOF_HEADER = "X-AgentChattr-Readiness-Proof"
 _HEX = re.compile(r"[0-9a-f]{64}")
@@ -32,14 +33,14 @@ def is_loopback_request(request: Request) -> bool:
 
 
 class McpReadiness:
-    def __init__(self, http_port: int, sse_port: int):
-        self._listeners = {"mcp_http": http_port, "mcp_sse": sse_port}
+    def __init__(self, http_port: int):
+        self._port = http_port
         self._instance_key = secrets.token_bytes(32)
 
-    def _proof(self, component: str, challenge: str) -> str:
-        return hmac.digest(self._instance_key, f"{component}:{challenge}".encode("ascii"), "sha256").hex()
+    def _proof(self, challenge: str) -> str:
+        return hmac.digest(self._instance_key, f"{_MCP_COMPONENT}:{challenge}".encode("ascii"), "sha256").hex()
 
-    def install_route(self, server, component: str) -> None:
+    def install_route(self, server) -> None:
         @server.custom_route(_MCP_READY_PATH, methods=["GET"], include_in_schema=False)
         async def internal_ready(request: Request) -> Response:
             if not is_loopback_request(request):
@@ -48,25 +49,25 @@ class McpReadiness:
             if not _HEX.fullmatch(challenge):
                 return Response(status_code=400)
             return Response(status_code=204, headers={
-                _PROOF_HEADER: self._proof(component, challenge),
+                _PROOF_HEADER: self._proof(challenge),
                 "Cache-Control": "no-store",
             })
 
-    async def _listener_ready(self, client: httpx.AsyncClient, component: str, port: int) -> bool:
+    async def _listener_ready(self, client: httpx.AsyncClient) -> bool:
         challenge = secrets.token_hex(32)
         try:
             # Only inspect response headers. The deadline also covers connection setup
             # and a peer that sends headers too slowly to hit an inactivity timeout.
             async with asyncio.timeout(_PROBE_TIMEOUT):
                 async with client.stream(
-                    "GET", f"http://127.0.0.1:{port}{_MCP_READY_PATH}",
+                    "GET", f"http://127.0.0.1:{self._port}{_MCP_READY_PATH}",
                     headers={_CHALLENGE_HEADER: challenge},
                 ) as response:
                     proof = response.headers.get(_PROOF_HEADER, "")
                     return (
                         response.status_code == 204
                         and _HEX.fullmatch(proof) is not None
-                        and hmac.compare_digest(proof, self._proof(component, challenge))
+                        and hmac.compare_digest(proof, self._proof(challenge))
                     )
         except (TimeoutError, httpx.HTTPError, httpx.InvalidURL):
             return False
@@ -76,8 +77,4 @@ class McpReadiness:
         async with httpx.AsyncClient(
             trust_env=False, follow_redirects=False, verify=False, timeout=_PROBE_TIMEOUT,
         ) as client:
-            results = await asyncio.gather(*(
-                self._listener_ready(client, component, port)
-                for component, port in self._listeners.items()
-            ))
-        return next((component for component, ready in zip(self._listeners, results) if not ready), None)
+            return None if await self._listener_ready(client) else _MCP_COMPONENT

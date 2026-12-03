@@ -75,11 +75,11 @@ class BackgroundMaintenanceTests(unittest.TestCase):
 
 
 class ServerRuntimeTests(LocalServerTestCase):
-    def test_idle_exit_releases_web_and_both_mcp_listeners(self):
+    def test_idle_exit_releases_web_and_mcp_listeners(self):
         with ExitStack() as stack:
-            ports = [sock.getsockname()[1] for sock in reserve_ports(stack, 3)]
-        web, http, sse = ports
-        server = self.start_server("idle-exit", web, http, sse, before_run=_LOOPBACK_IDLE_CONFIG)
+            ports = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
+        web, http = ports
+        server = self.start_server("idle-exit", web, http, before_run=_LOOPBACK_IDLE_CONFIG)
         self.wait_for_readiness(web, server, 200)
         process, _ = server
 

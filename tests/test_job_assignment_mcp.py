@@ -204,11 +204,10 @@ class JobAssignmentMcpTests(unittest.TestCase):
 
 
 class JobAssignmentToolRegistrationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_both_transports_register_tools_without_caller_fields(self):
-        for server in (bridge.mcp_http, bridge.mcp_sse):
-            tools = {tool.name: tool.inputSchema for tool in await server.list_tools()}
-            for name in ("job_assign", "job_accept", "job_decline"):
-                self.assertIn(name, tools)
-                self.assertTrue({"sender", "ctx", "identity_id"}.isdisjoint(tools[name]["properties"]))
-            self.assertIn("spec", tools["job_assign"]["properties"])
-            self.assertNotIn("spec", tools["job_assign"]["required"])
+    async def test_streamable_http_registers_tools_without_caller_fields(self):
+        tools = {tool.name: tool.inputSchema for tool in await bridge.mcp_http.list_tools()}
+        for name in ("job_assign", "job_accept", "job_decline"):
+            self.assertIn(name, tools)
+            self.assertTrue({"sender", "ctx", "identity_id"}.isdisjoint(tools[name]["properties"]))
+        self.assertIn("spec", tools["job_assign"]["properties"])
+        self.assertNotIn("spec", tools["job_assign"]["required"])

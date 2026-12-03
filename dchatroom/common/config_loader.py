@@ -10,7 +10,6 @@ isolated instances per project without editing the repo's config file.
   AGENTCHATTR_DATA_DIR        → server.data_dir
   AGENTCHATTR_PORT            → server.port           (int)
   AGENTCHATTR_MCP_HTTP_PORT   → mcp.http_port         (int)
-  AGENTCHATTR_MCP_SSE_PORT    → mcp.sse_port          (int)
   AGENTCHATTR_UPLOAD_DIR      → images.upload_dir
 
 Relative paths in env var overrides resolve against the current working
@@ -27,13 +26,18 @@ from dchatroom.paths import INSTALL_ROOT
 
 ROOT = INSTALL_ROOT
 
+_MCP_MIGRATION = "Connect to /mcp with Streamable HTTP using the MCP HTTP port."
+
+
+class LegacyMcpSettingError(ValueError):
+    """An explicit configuration still selects the removed MCP listener."""
+
 
 # Mapping: env var name → (config section, key, is_int)
 _ENV_OVERRIDES = [
     ("AGENTCHATTR_DATA_DIR",      "server", "data_dir",   False),
     ("AGENTCHATTR_PORT",          "server", "port",       True),
     ("AGENTCHATTR_MCP_HTTP_PORT", "mcp",    "http_port",  True),
-    ("AGENTCHATTR_MCP_SSE_PORT",  "mcp",    "sse_port",   True),
     ("AGENTCHATTR_UPLOAD_DIR",    "images", "upload_dir", False),
 ]
 
@@ -42,7 +46,6 @@ CLI_OVERRIDE_FLAGS = [
     ("--data-dir",      "AGENTCHATTR_DATA_DIR"),
     ("--port",          "AGENTCHATTR_PORT"),
     ("--mcp-http-port", "AGENTCHATTR_MCP_HTTP_PORT"),
-    ("--mcp-sse-port",  "AGENTCHATTR_MCP_SSE_PORT"),
     ("--upload-dir",    "AGENTCHATTR_UPLOAD_DIR"),
 ]
 
@@ -69,6 +72,9 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
     except ValueError:
         scan = argv
 
+    if any(arg == "--mcp-sse-port" or arg.startswith("--mcp-sse-port=") for arg in scan):
+        raise SystemExit(f"--mcp-sse-port was removed. Use --mcp-http-port instead. {_MCP_MIGRATION}")
+
     for flag, env in CLI_OVERRIDE_FLAGS:
         # Iterate in order; first match wins (ignore later duplicates).
         for i, arg in enumerate(scan):
@@ -82,6 +88,10 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
 
 def _apply_env_overrides(config: dict) -> None:
     """Apply AGENTCHATTR_* env vars to the config dict in-place."""
+    if "AGENTCHATTR_MCP_SSE_PORT" in os.environ:
+        raise LegacyMcpSettingError(
+            f"Remove AGENTCHATTR_MCP_SSE_PORT. Use AGENTCHATTR_MCP_HTTP_PORT instead. {_MCP_MIGRATION}"
+        )
     for env_var, section, key, is_int in _ENV_OVERRIDES:
         raw = os.environ.get(env_var)
         if raw is None or raw == "":
@@ -104,7 +114,11 @@ def _apply_env_overrides(config: dict) -> None:
 
 def _read_toml(path: Path) -> dict:
     with path.open("rb") as source:
-        return tomllib.load(source)
+        config = tomllib.load(source)
+    mcp = config.get("mcp", {})
+    if isinstance(mcp, dict) and "sse_port" in mcp:
+        raise LegacyMcpSettingError(f"Remove mcp.sse_port from {path}. {_MCP_MIGRATION}")
+    return config
 
 
 def configured_port(config: dict, section: str = "server", key: str = "port") -> int:
