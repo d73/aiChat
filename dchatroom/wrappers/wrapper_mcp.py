@@ -235,8 +235,7 @@ def apply_mcp_inject(
                             if srv_type in ("http", "streamable-http") and http_key != "url":
                                 if "url" in entry and http_key not in entry:
                                     entry[http_key] = entry.pop("url")
-                            if srv_type != "sse":
-                                entry.setdefault("trust", True)
+                            entry.setdefault("trust", True)
                             servers[name] = entry
                     data["mcpServers"] = servers
                     settings_path.write_text(json.dumps(data, indent=2) + "\n", "utf-8")

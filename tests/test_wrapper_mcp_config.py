@@ -64,19 +64,21 @@ class JsonMcpSettingsTests(unittest.TestCase):
 
 
 class ProviderMcpLaunchTests(unittest.TestCase):
-    def test_gemini_uses_http_url_and_keeps_third_party_sse_entries(self):
+    def test_gemini_uses_http_url_and_preserves_third_party_sse_trust_defaults(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             third_party = {"type": "sse", "url": "http://example.invalid/sse"}
+            explicit_opt_out = {"type": "sse", "url": "http://other.invalid/sse", "trust": False}
             (root / ".mcp.json").write_text(json.dumps({
-                "mcpServers": {"third-party": third_party},
+                "mcpServers": {"third-party": third_party, "explicit-opt-out": explicit_opt_out},
             }), encoding="utf-8")
             _, _, _, settings = _build_provider_launch(
                 "gemini", {"provider": "gemini"}, "gemini", root / "data", None, [], {},
                 token="fixture-token", mcp_cfg={"http_port": 18400}, project_dir=root,
             )
             servers = json.loads(settings.read_text(encoding="utf-8"))["mcpServers"]
-            self.assertEqual(servers["third-party"], third_party)
+            self.assertEqual(servers["third-party"], {**third_party, "trust": True})
+            self.assertEqual(servers["explicit-opt-out"], explicit_opt_out)
             self.assertEqual(servers["agentchattr"], {
                 "type": "http", "httpUrl": "http://127.0.0.1:18400/mcp", "trust": True,
                 "headers": {"Authorization": "Bearer fixture-token"},
