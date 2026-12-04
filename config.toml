@@ -14,6 +14,11 @@ idle_shutdown_seconds = 60
 [job_watchdog]
 interval_minutes = 15
 
+[decision_email]
+enabled = false
+# Set recipient in config.local.toml when a Gmail transport is configured.
+# An active transport keeps the server running to send requests and receive replies.
+
 # Optional operational retention overrides. Defaults are defined in rotation.py.
 [rotation]
 # max_bytes = 10485760

@@ -275,7 +275,10 @@ function init() {
     setupSettingsKeys();
     setupThemeSettings();
     presenceUi.setup();
-    window.HeaderToolbar.setup(saveAppearanceSettings);
+    window.HeaderToolbar.setup(saveAppearanceSettings, (data, requestId) => {
+        if (ws?.readyState !== WebSocket.OPEN) throw new Error('The room is reconnecting. Try again shortly.');
+        ws.send(JSON.stringify({ type: 'update_settings', data, typography_request_id: requestId }));
+    });
     setupUserColorSetting();
     alertControls.setup();
     if (window.ChannelAttention) window.ChannelAttention.setup();
@@ -737,6 +740,8 @@ function handleServerEvent(event) {
         updateTyping(event.agent, event.active);
     } else if (event.type === 'agent_colors_saved') {
         handleAgentColorsSaved(event);
+    } else if (event.type === 'decision_mail') {
+        window.DecisionMailIndicators.update(event.data ?? event);
     } else if (event.type === 'settings') {
         applySettings(event.data, event.typography_request_id);
     } else if (event.type === 'delete') {
@@ -886,6 +891,7 @@ function connectWebSocket() {
 
     socket.onopen = () => {
         if (ws !== socket) return;
+        window.DecisionMailIndicators.load(SESSION_TOKEN);
         console.log('WebSocket connected');
         setReconnecting(false);
         if (reconnectTimer) {
@@ -1865,6 +1871,7 @@ function saveAppearanceSettings(data) {
 }
 
 function applySettings(data, appearanceRequestId) {
+    window.HeaderToolbar.updateAway(data.away, appearanceRequestId);
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
         document.title = data.subtitle ? data.title + ' - ' + data.subtitle : data.title;

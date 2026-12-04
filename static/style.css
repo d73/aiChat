@@ -435,6 +435,21 @@ header h1 {
 }
 #header-toolbar.is-reordering > [data-reorderable] { cursor: grabbing; }
 
+#away-toggle .away-dot { visibility: hidden; }
+#away-toggle[aria-pressed="true"] {
+    color: #fbbf24;
+    border-color: currentColor;
+    background: color-mix(in srgb, currentColor 10%, transparent);
+}
+#away-toggle[aria-pressed="true"] .away-dot { visibility: visible; }
+#away-toggle[aria-busy="true"] { cursor: progress; }
+:root[data-theme="light"] #away-toggle[aria-pressed="true"] { color: #92400e; }
+
+@media (max-width: 400px) {
+    #header-toolbar { gap: 4px; }
+    #header-toolbar > .settings-btn { padding-inline: 6px; }
+}
+
 /* --- Toast notifications --- */
 .toast {
     position: fixed;

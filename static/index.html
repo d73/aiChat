@@ -19,11 +19,11 @@
         } catch {}
     </script>
     <link rel="stylesheet" href="/static/channel-presence.css?v=3">
-    <link rel="stylesheet" href="/static/timeline.css?v=3">
+    <link rel="stylesheet" href="/static/timeline.css?v=4">
     <link rel="stylesheet" href="/static/composer.css?v=1">
     <link rel="stylesheet" href="/static/settings-panels.css?v=1">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
-    <link rel="stylesheet" href="/static/style.css?v=291">
+    <link rel="stylesheet" href="/static/style.css?v=292">
     <link rel="stylesheet" href="/static/help-guide.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
@@ -78,6 +78,15 @@
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                             <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.2"/>
                             <text x="8" y="11" text-anchor="middle" fill="currentColor" font-size="9" font-weight="700">?</text>
+                        </svg>
+                    </button>
+                    <button type="button" class="settings-btn" id="away-toggle" aria-pressed="false"
+                            title="Away mode: Off — Click to email new decisions immediately"
+                            aria-label="Away mode: Off — Click to email new decisions immediately">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path d="M13.8 10a6 6 0 0 1-7.8-7.8A6 6 0 1 0 13.8 10Z"
+                                  stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
+                            <circle class="away-dot" cx="12.5" cy="3.5" r="1.5" fill="currentColor"/>
                         </svg>
                     </button>
                 </div>
@@ -590,10 +599,10 @@
     <script src="/static/mention-alerts.js?v=4"></script>
     <script src="/static/channel-attention.js?v=3"></script>
     <script src="/static/horizontal-reorder.js?v=3"></script>
-    <script src="/static/header-toolbar.js?v=1"></script>
-    <script src="/static/timeline.js?v=3"></script>
+    <script src="/static/header-toolbar.js?v=2"></script>
+    <script src="/static/timeline.js?v=4"></script>
     <script type="module" src="/static/composer/index.js?v=5"></script>
     <script src="/static/presence-ui.js?v=1"></script>
-    <script src="/static/chat.js?v=317"></script>
+    <script src="/static/chat.js?v=318"></script>
 </body>
 </html>

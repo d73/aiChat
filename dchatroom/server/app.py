@@ -16,12 +16,12 @@ from pathlib import Path
 
 from dchatroom.paths import INSTALL_ROOT
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Form
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS, image_upload_limit
+from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS
 from dchatroom.jobs.job_lifecycle import ACTIVE
 from dchatroom.server import agent_status
 from dchatroom.server.store import MessageStore
@@ -30,6 +30,9 @@ from dchatroom.server.summaries import SummaryStore
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
+from dchatroom.mail import away
+from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner
+from dchatroom.mail.store import DecisionMailStore
 from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
@@ -47,10 +50,11 @@ from dchatroom.common.rotation import (
 from dchatroom.server import idle_shutdown
 from dchatroom.common.subprocess_helpers import git_probe as _git_probe
 from dchatroom.common.channel_names import match_channel_name, normalize_channel_name
-from dchatroom.common.config_loader import configured_port
+from dchatroom.common.config_loader import configured_port, web_ui_url
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
+from dchatroom.server.web_routes import decision_mail
 from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, schedules as schedule_routes, sessions
 
 log = logging.getLogger(__name__)
@@ -325,6 +329,7 @@ def _normalize_toolbar_order(value: object) -> list[str] | None:
 
 def _load_settings():
     global room_settings
+    room_settings["away"] = away.off()
     p = _settings_path()
     if p.exists():
         try:
@@ -380,6 +385,7 @@ def _load_settings():
     elif "general" not in room_settings["channels"]:
         room_settings["channels"].insert(0, "general")
     _normalise_channel_prefs()
+    room_settings["away"] = away.current(room_settings.get("away"), time.time())
 
 
 def _clean_inactive_hours(value) -> int | None:
@@ -421,7 +427,10 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "") -> bo
 
 def _settings_payload() -> dict:
     """Settings as sent to clients: persisted values plus live per-channel activity."""
-    return {**room_settings, "channel_activity": _channel_activity()}
+    return {
+        **room_settings, "away": away.current(room_settings.get("away"), time.time()),
+        "channel_activity": _channel_activity(),
+    }
 
 
 def _channel_activity() -> dict[str, float]:
@@ -612,7 +621,10 @@ def _install_security_middleware(token: str, cfg: dict):
     app.add_middleware(SecurityMiddleware)
 
 
-def configure(cfg: dict, session_token: str = ""):
+def configure(
+    cfg: dict, session_token: str = "", *, decision_mail_transport=None,
+    handle_decision_mail_reply=None, matches_decision_mail_reply=None,
+):
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global job_watchdog
     watchdog_interval = interval_seconds(cfg)
@@ -712,6 +724,9 @@ def configure(cfg: dict, session_token: str = ""):
 
     _load_settings()
     _load_hats()
+    _configure_decision_mail(
+        data_path, decision_mail_transport, handle_decision_mail_reply, matches_decision_mail_reply,
+    )
     from dchatroom.server.mcp_bridge import presence_state
     job_watchdog = JobWatchdog(jobs, store, registry, agents, _watchdog_operator,
                                watchdog_interval, presence_state)
@@ -789,6 +804,61 @@ def _watchdog_operator():
     return username or "user"
 
 
+def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
+    app.state.decision_mail_store = None
+    app.state.decision_mail_runner = None
+    settings = config.get("decision_email", {})
+    if settings.get("enabled") is not True:
+        return
+    mail_store = DecisionMailStore(data_path / "decision_mail.json")
+    app.state.decision_mail_store = mail_store
+    recipient = settings.get("recipient")
+    if not isinstance(recipient, str) or not _re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+", recipient) or transport is None:
+        log.warning("Decision email requires a transport and one configured recipient")
+        return
+    coordinator = DecisionMailCoordinator(
+        mail_store, store, jobs, transport, recipient=recipient, get_username=_watchdog_operator,
+        is_away=lambda: away.current(room_settings.get("away"), time.time())["on"],
+        notify=_notify_decision_mail, handle_reply=handle_reply, matches_reply=matches_reply,
+        desktop_origin=web_ui_url("127.0.0.1", configured_port(config)),
+    )
+    app.state.decision_mail_runner = DecisionMailRunner(coordinator)
+
+
+def _notify_decision_mail(state):
+    if _event_loop is not None and _event_loop.is_running():
+        event = json.dumps({"type": "decision_mail", "data": state})
+        asyncio.run_coroutine_threadsafe(_broadcast(event), _event_loop)
+
+
+@app.on_event("startup")
+async def _start_decision_mail():
+    runner = getattr(app.state, "decision_mail_runner", None)
+    if runner is not None:
+        runner.start()
+
+
+@app.on_event("shutdown")
+async def _stop_decision_mail():
+    runner = getattr(app.state, "decision_mail_runner", None)
+    if runner is not None:
+        await asyncio.to_thread(runner.stop)
+
+
+def _clear_away():
+    try:
+        changed = away.clear(room_settings, _save_settings)
+    except OSError:
+        log.exception("Could not save cleared Away state")
+        return False
+    return changed
+
+
+async def _expire_away():
+    if not away.current(room_settings.get("away"), time.time())["on"] and _clear_away():
+        await broadcast_settings()
+
+
 def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog):
     """Build one room maintenance pass with per-runner presence state."""
     from dchatroom.server import mcp_bridge
@@ -800,6 +870,8 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
     _known_needs: set[str] = set()
 
     def check_room() -> bool:
+        if room_settings.get("away", {}).get("on") and _event_loop is not None and _event_loop.is_running():
+            asyncio.run_coroutine_threadsafe(_expire_away(), _event_loop)
         # Recovery flags
         try:
             for flag in data_dir.glob("*_recovered"):
@@ -912,7 +984,10 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
             # Idle auto-shutdown: no browser tabs and no agents connected.
             if idle and _shutdown_hook:
                 agents_connected = len(set(registry.get_all_names()) | currently_online)
-                scheduled_work = schedules is not None and schedules.has_active()
+                scheduled_work = (
+                    (schedules is not None and schedules.has_active())
+                    or app.state.decision_mail_runner is not None
+                )
                 if idle.check(len(ws_clients), agents_connected, now, scheduled_work=scheduled_work):
                     log.info("Idle auto-shutdown: no browser or agents connected for %ss",
                              int(idle.grace_seconds))
@@ -1284,7 +1359,10 @@ async def _handle_new_message(msg: dict):
 
     # Track last active channel for leave/join messages (skip system messages)
     global _last_active_channel
-    if _unarchive_for_activity(channel, msg_type):
+    cleared_away = (
+        away.returned(room_settings.get("away"), msg, _watchdog_operator(), time.time()) and _clear_away()
+    )
+    if _unarchive_for_activity(channel, msg_type) or cleared_away:
         await broadcast_settings()
     if msg_type not in ("system", "leave", "join"):
         _last_active_channel = channel
@@ -1575,9 +1653,15 @@ async def broadcast_job(action: str, data: dict):
         # path (web UI, MCP, API) fires this callback, so un-archive the job's channel here.
         job = jobs.get(data.get("job_id"))
         message = data.get("message") or {}
-        if job and _unarchive_for_activity(
-            job.get("channel", ""), message.get("type", "chat"), message.get("sender", "")
-        ):
+        human_message = {**message, "sender_kind": "agent" if message.get("sender_identity") else "human"}
+        cleared_away = (
+            away.returned(room_settings.get("away"), human_message, _watchdog_operator(), time.time())
+            and _clear_away()
+        )
+        unarchived = job and _unarchive_for_activity(
+            job.get("channel", ""), message.get("type", "chat"), message.get("sender", ""),
+        )
+        if unarchived or cleared_away:
             await broadcast_settings()
     payload = json.dumps({"type": "job", "action": action, "data": data})
     await _broadcast(payload)
@@ -1634,6 +1718,8 @@ async def _initialize_websocket(websocket: WebSocket):
 
     # Send settings
     await _send_ws_frame(websocket, json.dumps({"type": "settings", "data": _settings_payload()}))
+    for event in decision_mail.delivery_events(getattr(app.state, "decision_mail_store", None)):
+        await _send_ws_frame(websocket, json.dumps(event))
 
     # Send registered instances (used for pills/mentions)
     agent_cfg = registry.get_agent_config() if registry else {}
@@ -1997,6 +2083,8 @@ async def websocket_endpoint(websocket: WebSocket):
 
             elif event.get("type") == "update_settings":
                 new = event.get("data", {})
+                if not isinstance(new, dict):
+                    continue
                 if "title" in new and isinstance(new["title"], str):
                     room_settings["title"] = new["title"].strip() or "dChatroom"
                 apply_room_subtitle(new)
@@ -2057,7 +2145,14 @@ async def websocket_endpoint(websocket: WebSocket):
                         str(r).strip()[:20] for r in new["custom_roles"]
                         if isinstance(r, str) and r.strip()
                     ][:20]
-                _save_settings()
+                previous_away = room_settings.get("away")
+                if "away" in new:
+                    room_settings["away"] = away.updated(previous_away, new["away"], time.time())
+                try:
+                    _save_settings()
+                except OSError:
+                    room_settings["away"] = previous_away or away.off()
+                    raise
                 await broadcast_settings(event.get("typography_request_id"))
 
             elif event.get("type") == "rename_agent":
@@ -2150,147 +2245,8 @@ ALLOWED_UPLOAD_EXTS = IMAGE_UPLOAD_EXTS  # backwards-compatible image policy
 MAX_UPLOAD_BYTES = DEFAULT_IMAGE_LIMIT_MB * 1024 * 1024
 
 
-async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None)):
-    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
-    # Uploaded names are display labels only; never use them as disk paths.
-    name = (display_name or file.filename or "file").replace("\\", "/").rsplit("/", 1)[-1]
-    ext = Path(name).suffix.lower()
-    file_cfg = config.get("attachments", {})
-    allowed_files = {str(value).lower() for value in file_cfg.get("allowed_extensions", ["*"])}
-    is_image = ext in IMAGE_UPLOAD_EXTS
-    if not is_image and "*" not in allowed_files and ext not in allowed_files:
-        return JSONResponse({"error": f"unsupported file type: {ext or '(no extension)'}"}, status_code=400)
-
-    if is_image:
-        max_mb, max_bytes = image_upload_limit(config)
-    else:
-        max_mb = file_cfg.get("max_size_mb", 25)
-        max_bytes = int(max_mb * 1024 * 1024)
-    # Keep storage URLs simple even for names with unusual suffixes (e.g. .c++).
-    storage_ext = ext if not ext or _re.fullmatch(r"\.[a-z0-9_-]{1,32}", ext) else ".bin"
-    filename = f"{uuid.uuid4().hex}{storage_ext}"
-    filepath = upload_dir / filename
-    size = 0
-    try:
-        with filepath.open("xb") as destination:
-            while chunk := await file.read(64 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    raise ValueError(f"file too large (max {max_mb} MB)")
-                destination.write(chunk)
-    except ValueError as exc:
-        filepath.unlink(missing_ok=True)
-        return JSONResponse({"error": str(exc)}, status_code=413)
-    except BaseException:
-        filepath.unlink(missing_ok=True)
-        raise
-
-    import mimetypes
-
-    return JSONResponse({
-        "name": name,
-        "url": f"/uploads/{filename}",
-        "size": size,
-        "media_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
-        "kind": "image" if is_image else "file",
-    })
-
-
-# --- Export / Import ---
-
-async def export_history():
-    """Download a zip archive of project history."""
-    import dchatroom.server.archive as _archive
-    try:
-        zip_bytes = _archive.build_export(
-            store, jobs, rules, summaries,
-            app_version=config.get("server", {}).get("version", ""),
-        )
-    except Exception as exc:
-        return JSONResponse({"error": f"export failed: {exc}"}, status_code=500)
-    filename = f"dchatroom-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-async def import_history(file: UploadFile = File(...)):
-    """Upload a zip archive and merge it into current stores."""
-    import dchatroom.server.archive as _archive
-    if not file.filename or not file.filename.lower().endswith(".zip"):
-        return JSONResponse({"error": "unsupported file type: expected .zip"}, status_code=400)
-    content = await file.read()
-    if len(content) > _archive.MAX_IMPORT_SIZE:
-        return JSONResponse(
-            {"error": f"file too large (max {_archive.MAX_IMPORT_SIZE // 1024 // 1024}MB)"},
-            status_code=400,
-        )
-    channel_list = list(room_settings.get("channels", ["general"]))
-    max_ch = room_settings.get("max_channels", 8)
-    report = _archive.import_archive(
-        content, store, jobs, rules, summaries,
-        channel_list, max_channels=max_ch,
-    )
-    if not report.get("ok"):
-        error = report.get("error", "import failed")
-        status = 409 if "already running" in error else 400
-        return JSONResponse({"error": error}, status_code=status)
-    # Update channel list if new channels were created
-    if report["channels"]["created"]:
-        room_settings["channels"] = channel_list
-        _save_settings()
-        await broadcast_settings()
-    # Tell all connected clients to reload (picks up imported messages)
-    data = json.dumps({"type": "reload"})
-    await _broadcast(data)
-    return JSONResponse(report)
-
-
-async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
-    ch = channel if channel else None
-    if since_id:
-        return store.get_since(since_id, channel=ch)
-    return store.get_recent(limit, channel=ch)
-
-
 def _missing_message(msg_id, fallback="message not found"):
     return JSONResponse({"error": missing_record(store, "Message", msg_id, fallback)}, status_code=404)
-
-
-async def get_message(msg_id: int):
-    message = store.get_by_id(msg_id)
-    return message if message is not None else _missing_message(msg_id)
-
-
-async def api_send(request: Request):
-    """REST endpoint for API agents to send messages without WebSocket.
-
-    Authenticated via Bearer registration token. Sender is resolved from
-    the token — the agent cannot impersonate another identity.
-    """
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        return JSONResponse({"error": "missing Authorization: Bearer <token>"}, status_code=401)
-    token = auth[7:].strip()
-    inst = registry.resolve_token(token) if registry else None
-    if not inst:
-        return JSONResponse({"error": "invalid or expired token"}, status_code=403)
-
-    sender = inst["name"]
-    body = await request.json()
-    text = body.get("text", "").strip()
-    if not text:
-        return JSONResponse({"error": "text is required"}, status_code=400)
-    channel = body.get("channel", "general")
-    channel = match_channel_name(channel, room_settings["channels"]) or channel
-
-    msg = store.add(sender, text, channel=channel, sender_kind="agent",
-                    sender_identity=inst["identity_id"], sender_base=inst["base"])
-    return JSONResponse(msg)
 
 
 async def get_launcher_registrations():
@@ -2819,26 +2775,12 @@ def _compute_build_version() -> str:
 BUILD_VERSION = _compute_build_version()
 
 
-async def serve_upload(filename: str):
-    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
-    filepath = (upload_dir / filename).resolve()
-    if not filepath.is_relative_to(upload_dir.resolve()):
-        return JSONResponse({"error": "invalid path"}, status_code=400)
-    if filepath.is_file():
-        extension = filepath.suffix.lower()
-        if extension == ".svg":
-            # A direct navigation opens SVG as a document rather than an image.
-            return FileResponse(filepath, media_type="image/svg+xml", headers={
-                "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-                "X-Content-Type-Options": "nosniff",
-            })
-        if extension in IMAGE_UPLOAD_EXTS:
-            return FileResponse(filepath)
-        # Documents are downloads, never executable same-origin pages.
-        return FileResponse(filepath, media_type="application/octet-stream",
-                            filename=filepath.name,
-                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
-    return JSONResponse({"error": "not found"}, status_code=404)
+async def _on_archive_imported(channels_changed: bool) -> None:
+    if channels_changed:
+        _save_settings()
+        await broadcast_settings()
+    # Tell all connected clients to reload (picks up imported messages).
+    await _broadcast(json.dumps({"type": "reload"}))
 
 
 # Bind the legacy handlers at the composition root while feature workers move
@@ -2859,8 +2801,18 @@ job_write_handlers = job_routes.JobWriteHandlers(
     broadcast=lambda payload: _broadcast(payload),
 )
 app.include_router(job_routes.build_router(job_write_handlers, missing_job=_missing_job))
-for route_area in (messaging, identity):
-    app.include_router(route_area.build_router(legacy_handlers))
+messaging_router = messaging.build_router(
+    websocket_endpoint,
+    get_config=lambda: config,
+    get_store=lambda: store,
+    get_archive_stores=lambda: (store, jobs, rules, summaries),
+    get_room_settings=lambda: room_settings,
+    resolve_agent_token=lambda token: registry.resolve_token(token) if registry else None,
+    missing_message=_missing_message,
+    archive_imported=_on_archive_imported,
+)
+app.include_router(messaging_router)
+app.include_router(identity.build_router(legacy_handlers))
 app.include_router(schedule_routes.router)
 app.include_router(sessions.build_router(
     legacy_handlers,
@@ -2884,3 +2836,4 @@ get_build = runtime_handlers.get_build
 open_path = runtime.open_path
 
 app.include_router(runtime.build_router(runtime_handlers))
+app.include_router(decision_mail.router)
