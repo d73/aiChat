@@ -497,7 +497,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(self.payload(http.get(f"{api}/active-all")), [active])
 
         with web_server(self.folder) as http, web_socket(http) as ws:
-            self.snapshot(ws, self.payload(http.get("/api/messages?channel=general")))
+            self.snapshot(ws, self.payload(http.get("/api/messages")))
             self.assertIn(custom_template, self.payload(http.get(f"{api}/templates")))
             self.assert_fields(self.payload(http.get(f"{api}/active")),
                                {"id": run["id"], "phase_name": "Review", "waiting_on": agent["name"]})
