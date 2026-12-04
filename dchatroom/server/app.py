@@ -32,6 +32,8 @@ from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.mail import away
 from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner
+from dchatroom.mail.relay import DecisionMailRelayCoordinator
+from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
 from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
@@ -813,9 +815,13 @@ def _decision_mail_asker(card):
 
 
 def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
+    from dchatroom.server import mcp_bridge
+
     app.state.decision_mail_store = None
     app.state.decision_mail_runner = None
-    app.state.decision_mail_transport = None
+    set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
+    if set_relay is not None:
+        set_relay()
     settings = config.get("decision_email", {})
     if not isinstance(settings, dict) or settings.get("enabled") is not True:
         return
@@ -824,45 +830,43 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         log.warning("Decision email disabled. One configured recipient is required")
         return
 
-    owns_transport = transport is None
-    if owns_transport:
-        from dchatroom.mail.gmail import CREDENTIALS_PATH, GmailTransport
-        from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver, matches_reply as matches_gmail_reply
+    options = {
+        "recipient": recipient, "get_username": _watchdog_operator,
+        "is_away": lambda: away.current(room_settings.get("away"), time.time())["on"],
+        "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
+    }
+    mail_store = DecisionMailStore(data_path / "decision_mail.json")
+    if transport is not None:
+        coordinator = DecisionMailCoordinator(
+            mail_store, store, jobs, transport, handle_reply=handle_reply, matches_reply=matches_reply, **options,
+        )
+    else:
+        identity_ids = settings.get("gmail_leader_identity_ids", [])
+        if (not isinstance(identity_ids, list) or not identity_ids
+                or not all(isinstance(identity, str) and _AGENT_IDENTITY_RE.fullmatch(identity) for identity in identity_ids)):
+            log.warning("Decision email disabled. Explicit Gmail leader identities are required")
+            return
+        if set_relay is None:
+            log.warning("Decision email disabled. The leader relay bridge is unavailable")
+            return
+        from dchatroom.mail.leader_relay import LeaderRelay
 
-        transport = GmailTransport.from_file(CREDENTIALS_PATH)
-        if transport is None:
-            return
-        if transport.address.casefold() != recipient.casefold():
-            transport.close()
-            log.warning("Decision email disabled. The configured recipient must match the Gmail account")
-            return
+        relay = LeaderRelay(registry, agents, identity_ids, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online)
         handler = ReplyHandler(
-            transport=transport, messages=store, address=transport.address, username=_watchdog_operator,
+            transport=None, messages=store, address=recipient, username=_watchdog_operator,
             resolve_choice=bind_decision_resolver(
                 job_write_handlers.resolve_decision_choice, lambda: _event_loop, store,
             ),
             scope_current=lambda entry: coordinator.scope_is_current(entry),
             resolve_asker=_decision_mail_asker,
         )
-        handle_reply = handler.handle_reply
-        matches_reply = matches_gmail_reply
-
-    try:
-        mail_store = DecisionMailStore(data_path / "decision_mail.json")
-        coordinator = DecisionMailCoordinator(
-            mail_store, store, jobs, transport, recipient=recipient, get_username=_watchdog_operator,
-            is_away=lambda: away.current(room_settings.get("away"), time.time())["on"],
-            notify=_notify_decision_mail, handle_reply=handle_reply, matches_reply=matches_reply,
-            desktop_origin=web_ui_url("127.0.0.1", configured_port(config)),
+        coordinator = DecisionMailRelayCoordinator(
+            mail_store, store, jobs, select_leader=relay.select_leader,
+            wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, **options,
         )
-    except Exception:
-        if owns_transport:
-            transport.close()
-        raise
+        set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store
     app.state.decision_mail_runner = DecisionMailRunner(coordinator)
-    if owns_transport:
-        app.state.decision_mail_transport = transport
 
 
 def _notify_decision_mail(state):
@@ -883,13 +887,14 @@ async def _start_decision_mail():
 
 @app.on_event("shutdown")
 async def _stop_decision_mail():
+    from dchatroom.server import mcp_bridge
+
     runner = getattr(app.state, "decision_mail_runner", None)
     if runner is not None:
         await asyncio.to_thread(runner.stop)
-    transport = getattr(app.state, "decision_mail_transport", None)
-    if transport is not None:
-        transport.close()
-        app.state.decision_mail_transport = None
+    set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
+    if set_relay is not None:
+        set_relay()
 
 
 def _clear_away():

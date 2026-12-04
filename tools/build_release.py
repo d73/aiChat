@@ -35,6 +35,7 @@ DISTRIBUTION = (
     "dchatroom/mail/__init__.py",
     "dchatroom/mail/away.py",
     "dchatroom/mail/coordinator.py",
+    "dchatroom/mail/relay.py",
     "dchatroom/mail/store.py",
     "dchatroom/mail/templates.py",
     "dchatroom/mail/transport.py",

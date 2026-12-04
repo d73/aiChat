@@ -1,0 +1,251 @@
+"""Exercise relay claims and reports without a Gmail account or real wakes."""
+
+import asyncio
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from starlette.responses import JSONResponse
+
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
+from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
+from dchatroom.mail.store import DecisionMailStore
+from dchatroom.server import app as chat_app, mcp_bridge
+from dchatroom.server.router import Router
+from dchatroom.server.store import MessageStore
+from dchatroom.server.web_routes.jobs import JobWriteHandlers
+
+OWNER = "owner@example.test"
+CHOICES = ["Wait", "Deploy"]
+
+
+class RelayTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.messages = MessageStore(self.root / "messages.jsonl")
+        self.jobs = JobStore(self.root / "jobs.json")
+        self.now = 10_000_000
+        self.leader = "first-leader"
+        self.wakes = []
+        self.events = []
+        self.away = True
+        self.browser = JobWriteHandlers(
+            get_store=lambda: self.messages, get_jobs=lambda: self.jobs, get_registry=lambda: None,
+            get_agents=lambda: None, get_watchdog=lambda: None, get_username=lambda: "Derek",
+            operator_for=lambda request: None, missing_job=lambda *_: JSONResponse({}, status_code=404),
+            missing_message=lambda *_: JSONResponse({}, status_code=404), broadcast=AsyncMock(),
+        )
+        self.coordinator = self.make_coordinator()
+
+    def make_coordinator(self):
+        resolver = bind_decision_resolver(
+            self.browser.resolve_decision_choice, lambda: self.loop, self.messages,
+        )
+        handler = ReplyHandler(
+            transport=None, messages=self.messages, address=OWNER, username=lambda: "Derek",
+            resolve_choice=resolver, scope_current=lambda entry: self.coordinator.scope_is_current(entry),
+            clock=lambda: self.now,
+        )
+        return DecisionMailRelayCoordinator(
+            DecisionMailStore(self.root / "decision_mail.json"), self.messages, self.jobs,
+            select_leader=lambda: self.leader, wake_leader=lambda identity, task: self.wakes.append((identity, task)),
+            apply_reply=handler.apply_reply, recipient=OWNER, get_username=lambda: "Derek",
+            is_away=lambda: self.away, notify=self.events.append, clock=lambda: self.now,
+        )
+
+    async def asyncSetUp(self):
+        self.loop = asyncio.get_running_loop()
+
+    def decision(self, text="@Derek Choose a deployment option"):
+        return self.messages.add(
+            "asker", text, msg_type="decision", timestamp=self.now, metadata={"choices": CHOICES},
+            sender_kind="agent", sender_identity="asker-id", channel="ops",
+        )
+
+    def activate(self):
+        self.coordinator.tick()
+        self.now += 1
+
+    def payload(self, kind):
+        tasks = self.coordinator.store.relay_tasks()
+        task = next(task for task in tasks if task.kind == kind)
+        return self.coordinator.claim(self.leader, task.task_id)
+
+    def report(self, task, kind, **payload):
+        return self.coordinator.report(self.leader, task["claim_id"], kind, payload)
+
+    def sent(self, task, message_id, thread_id):
+        self.assertTrue(self.report(task, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, task["claim_id"])["ok"])
+        self.assertTrue(self.report(task, "sent", message_id=message_id, thread_id=thread_id)["ok"])
+
+    @staticmethod
+    def reply(message_id, thread_id, plaintext, *, subject="Re: Decision", sender=OWNER):
+        return dict(message_id=message_id, thread_id=thread_id, sender=sender, subject=subject,
+                    label_ids=["SENT"], plaintext=plaintext)
+
+    def test_activation_and_unanswered_delay(self):
+        old = self.decision()
+        self.now += 60
+        self.away = False
+        self.activate()
+        fresh = self.decision()
+        self.now += 1799
+        self.coordinator.tick()
+        self.assertEqual(self.wakes, [])
+        self.now += 1
+        self.coordinator.tick()
+        self.assertIsNone(self.coordinator.store.get(old["id"]))
+        self.assertIsNotNone(self.coordinator.store.get(fresh["id"]))
+        task = self.payload("send")
+        self.assertEqual(task["kind"], "send")
+        self.assertIn("mailto:", task["html"])
+
+    def test_fence_survives_crash_and_stale_sent_search_cannot_authorize_resend(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        task = self.payload("send")
+        claim = task["claim_id"]
+        ids = {"message_id": "request", "thread_id": "thread-a"}
+        self.assertFalse(self.coordinator.claim("other", task["task_id"])["ok"])
+        self.assertFalse(self.coordinator.report("other", claim, "not_found", {})["ok"])
+        self.assertFalse(self.report(task, "sent", **ids)["ok"])
+        self.assertTrue(self.report(task, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, claim)["ok"])
+        self.assertFalse(self.coordinator.start_send(self.leader, claim)["ok"])
+
+        self.coordinator = self.make_coordinator()
+        self.now += LEASE_SECONDS
+        self.assertFalse(self.report(task, "sent", **ids)["ok"])
+        self.leader = "replacement"
+        self.coordinator.tick()
+        successor = self.payload("send")
+        self.assertEqual(successor["kind"], "reconcile")
+        self.assertFalse(self.coordinator.start_send(self.leader, successor["claim_id"])["ok"])
+        self.assertTrue(self.report(successor, "not_found")["ok"])
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        visible = self.payload("send")
+        evidence = dict(**ids, subject=task["subject"], plaintext=task["text"], label_ids=["SENT"], is_first=True)
+        self.assertFalse(self.report(visible, "found_sent", **{**evidence, "plaintext": "not its reference"})["ok"])
+        self.assertTrue(self.report(visible, "found_sent", **evidence)["ok"])
+        self.assertEqual(self.coordinator.store.get(card["id"]).sent_message_ids, ("request",))
+        self.assertEqual(self.events[-1]["status"], "emailed")
+
+    def test_batched_five_then_fifteen_minute_checks(self):
+        self.activate()
+        self.decision()
+        self.decision("@Derek Another question")
+        self.coordinator.tick()
+        for i in range(2):
+            self.sent(self.payload("send"), f"request-{i}", f"thread-{i}")
+        baseline = self.now
+        for minutes in (*range(5, 61, 5), 75):
+            self.now = baseline + minutes * 60 - 1
+            self.coordinator.tick()
+            self.assertFalse(self.coordinator.store.relay_tasks())
+            self.now += 1
+            self.coordinator.tick()
+            batch = self.payload("check")
+            self.assertEqual({target["thread_id"] for target in batch["targets"]}, {"thread-0", "thread-1"})
+            self.assertTrue(self.report(batch, "replies", replies=[])["ok"])
+        self.coordinator = self.make_coordinator()
+        self.now += 60
+        self.coordinator.tick()
+        self.assertFalse(self.coordinator.store.relay_tasks())
+
+    async def test_native_and_clickable_replies_dedup_and_wake_only_the_asker(self):
+        self.activate()
+        first = self.decision()
+        second = self.decision("@Derek Next deployment")
+        self.coordinator.tick()
+        first_task = self.payload("send")
+        self.sent(first_task, "request-a", "thread-a")
+        self.sent(self.payload("send"), "request-b", "thread-b")
+        token = self.coordinator.store.get(second["id"]).token
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        check = self.payload("check")
+        clicked = self.reply("clicked", "detached", f"2: Use the backup. @someone\n\nRef: {token}")
+        records = [
+            self.reply("request-a", "thread-a", "2"),
+            self.reply("unrecorded-self", "thread-a", first_task["text"], subject=first_task["subject"]),
+            self.reply("lost-confirm-id", "thread-a", f"Applied\n\ndChatroom-Confirm: D{first['id']}"),
+            self.reply("wrong-sender", "thread-a", "2", sender="other@example.test"),
+            self.reply("native", "thread-a", "1\n> quoted choice 2"),
+            clicked, clicked,
+        ]
+        identity = dict(name="asker", identity_id="asker-id", state="active")
+        registry, agents = Mock(), Mock()
+        registry.get_active_instance_by_identity.return_value = identity
+        registry.get_instance.return_value = identity
+        registry.resolve_to_instances.side_effect = lambda target: [target]
+        agents.is_available.return_value = True
+        woke = asyncio.Event()
+        agents.trigger = AsyncMock(side_effect=lambda *args, **kwargs: woke.set())
+        self.browser.get_registry = lambda: registry
+        self.messages.on_message(chat_app._on_store_message)
+        with patch.multiple(
+            chat_app, _event_loop=self.loop, store=self.messages, registry=registry,
+            agents=agents, router=Router(["asker", "someone"]), session_engine=None,
+            _unarchive_for_activity=Mock(return_value=False),
+        ), patch.object(mcp_bridge, "is_online", return_value=True):
+            result = await asyncio.to_thread(self.report, check, "replies", replies=records)
+            await asyncio.wait_for(woke.wait(), timeout=3)
+        self.assertTrue(result["ok"])
+        self.assertEqual(agents.trigger.await_count, 2)
+        self.assertEqual({call.args[0] for call in agents.trigger.await_args_list}, {"asker"})
+        self.assertEqual(self.messages.get_by_uid("decision-email-reply-clicked")["text"],
+                         "@asker Deploy\n\nUse the backup. @someone")
+        self.assertEqual(self.messages.get_by_id(first["id"])["metadata"]["chosen"], "Wait")
+        self.assertEqual(self.messages.get_by_id(second["id"])["metadata"]["chosen"], "Deploy")
+        self.assertTrue(self.coordinator.store.seen_mail("clicked"))
+        self.assertNotIn("Use the backup", self.coordinator.store.path.read_text(encoding="utf-8"))
+
+        self.coordinator.tick()
+        confirmations = [self.coordinator.claim(self.leader, task.task_id)
+                         for task in self.coordinator.store.relay_tasks() if task.kind == "confirm"]
+        detached = next(task for task in confirmations if task["reply_message_id"] == "clicked")
+        self.assertEqual((detached["thread_id"], detached["label_thread_id"]), ("detached", "thread-b"))
+        self.assertIn(detached["sent_marker"], detached["text"].splitlines())
+        self.assertEqual(detached["text"].splitlines()[-1], f"dChatroom-Confirm: D{second['id']}")
+        self.sent(detached, "confirmation-id", "detached")
+        self.coordinator = self.make_coordinator()
+        self.assertTrue(self.coordinator.store.seen_mail("confirmation-id"))
+
+    async def test_browser_click_wins_race_without_duplicate_answer(self):
+        self.activate()
+        decision = self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        check = self.payload("check")
+        entered, browser_finished = threading.Event(), threading.Event()
+        handler = self.coordinator.apply_reply.__self__
+        resolve = handler.resolve_choice
+
+        def delayed_resolve(msg_id, choice, **kwargs):
+            entered.set()
+            if not browser_finished.wait(5):
+                raise RuntimeError("Browser fixture did not finish")
+            return resolve(msg_id, choice, **kwargs)
+
+        handler.resolve_choice = delayed_resolve
+        report = asyncio.create_task(asyncio.to_thread(
+            self.report, check, "replies", replies=[self.reply("inbound", "thread", "2")],
+        ))
+        try:
+            self.assertTrue(await asyncio.to_thread(entered.wait, 5))
+            self.assertTrue((await self.browser.resolve_decision_choice(decision["id"], "Wait"))["ok"])
+        finally:
+            browser_finished.set()
+        self.assertTrue((await report)["ok"])
+        self.assertIsNone(self.messages.get_by_uid("decision-email-reply-inbound"))
+        self.assertEqual(self.messages.get_by_id(decision["id"])["metadata"]["chosen"], "Wait")
+        self.coordinator.tick()
+        self.assertIn("Already resolved", self.payload("confirm")["text"])

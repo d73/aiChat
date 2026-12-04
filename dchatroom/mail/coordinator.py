@@ -60,6 +60,11 @@ def _fallback_render(ctx):
     return ctx["subject"], text, f"<pre>{escape(text)}</pre>"
 
 
+def decision_subject(ref, question):
+    title = question.strip().splitlines()[0][:60].rstrip() if question.strip() else "dChatroom decision"
+    return f"[Decision Needed | {ref}] {title}"
+
+
 def render_email(ctx):
     try:
         from dchatroom.mail.templates import render_decision_email
@@ -243,16 +248,7 @@ class DecisionMailCoordinator:
                 if result is None:
                     return
             else:
-                question = message["text"]
-                title = question.strip().splitlines()[0][:60].rstrip() if question.strip() else "dChatroom decision"
-                context = {
-                    "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
-                    "channel": message.get("channel", "general"), "job_id": entry.job_id,
-                    "reply_to": self.recipient, "subject": f"[Decision Needed | {entry.ref}] {title}",
-                }
-                if self.desktop_origin and entry.job_id is not None:
-                    context["job_url"] = f"{self.desktop_origin}/?job={entry.job_id}"
-                subject, text, html = self.renderer(context)
+                subject, text, html = self._render_request(entry, message, choices)
                 entry = replace(entry, send_pending=True, updated_at=now)
                 self.store.put(entry)
                 try:
@@ -276,6 +272,17 @@ class DecisionMailCoordinator:
                 log.warning("Decision %s pending label update failed (%s)", entry.ref, type(error).__name__)
                 return
             self.store.put(replace(entry, pending_label=False))
+
+    def _render_request(self, entry, message, choices):
+        question = message["text"]
+        context = {
+            "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
+            "channel": message.get("channel", "general"), "job_id": entry.job_id,
+            "reply_to": self.recipient, "subject": decision_subject(entry.ref, question),
+        }
+        if self.desktop_origin and entry.job_id is not None:
+            context["job_url"] = f"{self.desktop_origin}/?job={entry.job_id}"
+        return self.renderer(context)
 
 
 class DecisionMailRunner:
