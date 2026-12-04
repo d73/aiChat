@@ -48,12 +48,12 @@
     // Read markers: the newest message id you have seen per channel, kept in this browser.
     // They let an unread mention survive a reload; they are never sent to the server.
     const SEEN_KEY = 'agentchattr-channel-seen';
-    let seen = {};
+    let seen = Object.create(null);
     let firstRun = true;
     const newestId = new Map();           // channel -> newest message id loaded this session
     try {
         const stored = localStorage.getItem(SEEN_KEY);
-        if (stored !== null) { seen = JSON.parse(stored) || {}; firstRun = false; }
+        if (stored !== null) { seen = Object.assign(Object.create(null), JSON.parse(stored)); firstRun = false; }
     } catch (_) { /* private storage or bad JSON: treat as first run */ }
 
     function markSeen(channel, id) {

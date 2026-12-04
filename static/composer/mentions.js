@@ -1,12 +1,12 @@
 export function createMentions({ state, orderedAgentEntries, updateSchedulePopoverState }) {
     let activeMentions = new Set();
-    const _channelMentions = {};
+    const _channelMentions = Object.create(null);
 
     // Sticky @-mention selection, remembered per channel in this browser only. Entries expire
     // after a day so a forgotten tag can't keep waking an agent.
     const MENTIONS_KEY = 'agentchattr-channel-mentions';
     const MENTIONS_TTL_MS = 24 * 60 * 60 * 1000;
-    const _mentionTs = {};  // channel -> last time its selection changed (ms)
+    const _mentionTs = Object.create(null);  // channel -> last time its selection changed (ms)
     function loadChannelMentions() {
         try {
             const raw = JSON.parse(localStorage.getItem(MENTIONS_KEY) || '{}') || {};
@@ -28,7 +28,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
             _mentionTs[changedChannel] = Date.now();
         }
         try {
-            const out = {};
+            const out = Object.create(null);
             for (const [ch, arr] of Object.entries(_channelMentions)) {
                 if (Array.isArray(arr) && arr.length) out[ch] = { agents: arr, ts: _mentionTs[ch] || Date.now() };
             }

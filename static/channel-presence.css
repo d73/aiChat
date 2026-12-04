@@ -256,14 +256,11 @@
     white-space: nowrap;
     transition: background 0.15s, color 0.15s;
     position: relative;
-    max-width: 160px;
-}
-
-.channel-tab.active {
-    max-width: none;
 }
 
 .channel-tab-label {
+    max-width: 180px;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -310,7 +307,7 @@
     margin-left: 0;
 }
 .channel-tab.editing .channel-tab-actions {
-    max-width: 40px;
+    max-width: 64px;
     opacity: 1;
     margin-left: 4px;
 }
@@ -367,12 +364,52 @@
     flex-shrink: 0;
 }
 
-#channel-bar:hover .channel-add { opacity: 1; }
+#channel-bar:hover .channel-add,
+.channel-add:focus-visible { opacity: 1; }
 .channel-add:hover { color: var(--accent-ink); }
 
 .channel-add.disabled {
     opacity: 0 !important;
     pointer-events: none;
+}
+
+.channel-tab[hidden],
+.channel-sidebar-row[hidden],
+.channel-popover[hidden],
+.channel-add[hidden],
+.channel-sidebar-header-add[hidden] {
+    display: none;
+}
+
+.channel-popover {
+    position: fixed;
+    box-sizing: border-box;
+    max-width: min(24rem, calc(100vw - 16px));
+    overflow-wrap: anywhere;
+    padding: 6px 9px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-header);
+    color: var(--text);
+    font-size: var(--fs-sm);
+    pointer-events: none;
+}
+
+.channel-name-tooltip {
+    z-index: var(--z-tooltip);
+    pointer-events: auto;
+    word-break: break-all;
+}
+
+.channel-input-error {
+    z-index: var(--z-menu);
+    border-color: var(--error-color);
+}
+
+.channel-input-count {
+    color: var(--text-dim);
+    font-size: var(--fs-2xs);
+    white-space: nowrap;
 }
 
 /* Inline channel input (replaces the + button when creating) */
@@ -403,6 +440,7 @@
 }
 
 .channel-inline-create input:focus { border-color: var(--accent); }
+.channel-inline-create input[aria-invalid="true"] { border-color: var(--error-color); }
 
 .channel-inline-create button {
     background: none;
@@ -589,7 +627,8 @@
     transition: opacity 0.12s;
 }
 
-.channel-sidebar-row:hover .channel-sidebar-row-actions {
+.channel-sidebar-row:hover .channel-sidebar-row-actions,
+.channel-sidebar-row:focus-within .channel-sidebar-row-actions {
     opacity: 1;
     pointer-events: auto;
 }

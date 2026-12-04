@@ -112,6 +112,36 @@ class ArchiveRoundTripTests(unittest.TestCase):
         self.source_store, self.source_jobs, self.source_rules, self.source_summaries = make_stores(self.root / "source")
         self.target_store, self.target_jobs, self.target_rules, self.target_summaries = make_stores(self.root / "target")
 
+    def test_round_trip_preserves_distinct_expanded_channel_names(self):
+        long_name = 'x' * 99 + 'z'
+        names = ['.config', 'release.v2', 'release_v2', 'release-v2', long_name, 'legacy-' + 'y' * 22]
+        for name in [*names, 'RELEASE.V2']:
+            self.source_store.add('Ben', f'Message on {name}', channel=name)
+            self.source_jobs.create(title='Review', job_type='job', channel=name, created_by='Ben')
+            self.source_summaries.write(name, f'Summary for {name}', 'Ben')
+
+        blob = archive.build_export(
+            self.source_store, self.source_jobs, self.source_rules, self.source_summaries, app_version='test',
+        )
+        channels = ['general']
+        report = archive.import_archive(
+            blob, self.target_store, self.target_jobs, self.target_rules, self.target_summaries,
+            channels, max_channels=10,
+        )
+
+        self.assertTrue(report['ok'])
+        self.assertEqual(channels, ['general', *names])
+        self.assertEqual(report['channels']['remapped'], [])
+        for name in names:
+            with self.subTest(name=name):
+                self.assertIn(f'Message on {name}', [
+                    record['text'] for record in self.target_store.get_recent(10, channel=name)
+                ])
+                self.assertIn(name, [job['channel'] for job in self.target_jobs.list_all()])
+                self.assertTrue(self.target_summaries.get(name)['text'].startswith('Summary for '))
+        self.assertEqual(len(self.target_store.get_recent(10, channel='release.v2')), 2)
+        self.assertIsNone(self.target_summaries.get('RELEASE.V2'))
+
     def test_round_trip_preserves_identity_status_and_dedup(self):
         seed_history(self.source_store, self.source_jobs, self.source_rules, self.source_summaries)
 

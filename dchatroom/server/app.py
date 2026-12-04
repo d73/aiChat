@@ -46,6 +46,7 @@ from dchatroom.common.rotation import (
 )
 from dchatroom.server import idle_shutdown
 from dchatroom.common.subprocess_helpers import git_probe as _git_probe
+from dchatroom.common.channel_names import match_channel_name, normalize_channel_name
 from dchatroom.common.config_loader import configured_port
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.common.loop_guard_state import GuardScope
@@ -156,7 +157,6 @@ def _clean_ui_prefs(raw: dict) -> dict:
 
 # Channel validation
 _HEX_COLOR_RE = _re.compile(r'#[0-9a-fA-F]{6}')  # module-level: a later local `import re as _re` shadows _re inside websocket_endpoint
-_CHANNEL_NAME_RE = _re.compile(r'^[a-z0-9][a-z0-9\-]{0,19}$')
 
 # Agent hats (persisted to data/hats.json)
 agent_hats: dict[str, str] = {}  # { agent_name: svg_string }
@@ -1734,9 +1734,10 @@ async def _handle_channel_event(event: dict):
     rename = None
 
     if event_type == "channel_rename":
-        old_name = (event.get("old_name") or "").strip().lower()
-        new_name = (event.get("new_name") or "").strip().lower()
-        if old_name == "general" or not new_name or not _CHANNEL_NAME_RE.match(new_name):
+        old_value = event.get("old_name")
+        old_name = old_value.strip().lower() if isinstance(old_value, str) else None
+        new_name = normalize_channel_name(event.get("new_name"))
+        if old_name == "general" or new_name is None:
             return
         if old_name not in channels or new_name in channels:
             return
@@ -1762,12 +1763,14 @@ async def _handle_channel_event(event: dict):
         }
 
     else:
-        name = (event.get("name") or "").strip().lower()
+        value = event.get("name")
         if event_type == "channel_create":
-            if not name or not _CHANNEL_NAME_RE.match(name) or name in channels:
+            name = normalize_channel_name(value)
+            if name is None or name in channels:
                 return
             channels.append(name)
         elif event_type in ("channel_delete", "channel_archive"):
+            name = value.strip().lower() if isinstance(value, str) else None
             if name == "general" or name not in channels:
                 return
             deleting = event_type == "channel_delete"
@@ -1821,6 +1824,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 attachments = event.get("attachments", [])
                 sender = event.get("sender") or room_settings.get("username", "user")
                 channel = event.get("channel", "general")
+                channel = match_channel_name(channel, room_settings["channels"]) or channel
 
                 if not text and not attachments:
                     continue
@@ -1992,13 +1996,13 @@ async def websocket_endpoint(websocket: WebSocket):
 
             elif event.get("type") == "load_earlier":
                 # Page older messages for one channel: {channel, before_id, limit}.
-                ch = event.get("channel")
+                ch = match_channel_name(event.get("channel"), room_settings["channels"])
                 try:
                     before_id = int(event.get("before_id"))
                     limit = max(1, min(int(event.get("limit") or 50), 200))
                 except (TypeError, ValueError):
                     continue
-                if ch not in room_settings["channels"]:
+                if ch is None:
                     continue
                 older, more = store.get_before(before_id, limit, channel=ch)
                 await _send_ws_frame(websocket, json.dumps({
@@ -2313,6 +2317,7 @@ async def api_send(request: Request):
     if not text:
         return JSONResponse({"error": "text is required"}, status_code=400)
     channel = body.get("channel", "general")
+    channel = match_channel_name(channel, room_settings["channels"]) or channel
 
     msg = store.add(sender, text, channel=channel, sender_kind="agent",
                     sender_identity=inst["identity_id"], sender_base=inst["base"])
