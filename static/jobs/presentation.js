@@ -1,3 +1,5 @@
+import { jobIsActive, typedWaitBadge } from './waiting.js';
+
 // Plugin workflow data is keyed by Job UID so stale rows cannot affect a reused ID.
 export const jobPipelineLabels = new Map([
     ['scoping', 'Scoping'],
@@ -104,9 +106,10 @@ export function jobAssignmentChips(job, presentation, normalizeRecipient) {
     return visible.join('');
 }
 
-export function jobWaitingOnChip(job, normalizeRecipient) {
-    const active = (job.lifecycle?.core_id ?? (job.status === 'done' ? 'core.active' : '')) === 'core.active';
-    if (!active || !job.waiting_on) return '';
+export function jobWaitingOnChip(job, normalizeRecipient, jobs = []) {
+    if (!jobIsActive(job)) return '';
+    if (job.wait_target) return typedWaitBadge(job.wait_target, jobs);
+    if (!job.waiting_on) return '';
     const human = job.waiting_on === 'Derek';
     const name = human ? 'Derek' : window.agentConfig?.[job.waiting_on]?.label || job.waiting_on;
     const classes = 'job-assignment job-waiting-on';

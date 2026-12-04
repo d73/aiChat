@@ -199,6 +199,7 @@ DISTRIBUTION = (
     "static/jobs/board.js",
     "static/jobs/detail.js",
     "static/jobs/presentation.js",
+    "static/jobs/waiting.js",
     "static/jobs/scroll.js",
     "static/jobs/thread.js",
     "static/logo.png",
