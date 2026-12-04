@@ -274,6 +274,7 @@ function init() {
     setupScroll();
     setupSidePanelGrips();
     setupSettingsKeys();
+    window.WebPortSettings?.setup();
     setupThemeSettings();
     window.VisibleControls.setup(saveAppearanceSettings, openSettingsFromRoomMenu, closeHiddenPanels);
     presenceUi.setup();
@@ -1884,6 +1885,7 @@ function applySettings(data, appearanceRequestId) {
     window.HeaderToolbar.updateAway(data.away, appearanceRequestId);
     window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes, appearanceRequestId);
     alertControls.applyAwayMute(data, appearanceRequestId);
+    window.WebPortSettings?.applyBroadcast(data.web_port);
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
         document.title = data.subtitle ? data.title + ' - ' + data.subtitle : data.title;

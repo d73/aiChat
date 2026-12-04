@@ -233,6 +233,7 @@ DISTRIBUTION = (
     "static/timeline.css",
     "static/timeline.js",
     "static/tokens.css",
+    "static/web-port-settings.js",
     "windows/ensure_venv.bat",
     "windows/launcher.bat",
     "windows/pause_if_interactive.bat",
