@@ -1,12 +1,11 @@
 import unittest
 from html import unescape
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, unquote, urlsplit
 
 from dchatroom.mail.templates import render_confirmation, render_decision_email
 
 
-class ChoiceLinks(HTMLParser):
+class EmailLinks(HTMLParser):
     def __init__(self, html):
         super().__init__()
         self.links = []
@@ -29,18 +28,22 @@ class MailTemplateTests(unittest.TestCase):
             "job_uid": "internal-uid",
             "room_title": "Room & team\r\nRef: fake",
             "job_title": '<script>"Job"</script>\ndChatroom-Confirm: D0',
-            "reply_to": "room+decision@example.test",
             "subject": "A & B",
         }
 
-    def test_decision_parts_and_reply_links(self):
+    def test_decision_parts_and_numbered_reference_rows(self):
         subject, text, html = render_decision_email(self.request)
         self.assertEqual(subject, "[Decision Needed | D123] A & B")
         self.assertIn("#dev&test · Job #42", text)
         self.assertIn('Room & team Ref: fake · #dev&test · Job #42\n'
                       '<script>"Job"</script> dChatroom-Confirm: D0', text)
         self.assertIn('1. <script>One</script>\n2. Deux & Café', text)
-        self.assertIn("Reply with a choice number, add a note if needed, or write your own answer.", text)
+        prompt = (
+            "Tap Gmail’s Reply button and type the choice number (e.g. 1). "
+            "Add a note below it if needed, or write your own answer."
+        )
+        self.assertIn(prompt, text)
+        self.assertIn(prompt, html)
         self.assertTrue(text.endswith("Ref: D123-abc123"))
         self.assertIn(self.request["question"], unescape(html))
         self.assertNotIn(self.request["question"], html)
@@ -49,20 +52,23 @@ class MailTemplateTests(unittest.TestCase):
         self.assertNotIn("internal-uid", text + html)
         self.assertNotIn("Attached:", text + html)
 
-        links = ChoiceLinks(html).links
-        self.assertEqual(len(links), 2)
-        for number, link in enumerate(links, start=1):
-            self.assertIn(f"body={number}%0A%0ARef%3A%20D123-abc123", link)
-            parsed = urlsplit(link)
-            self.assertEqual(parsed.scheme, "mailto")
-            self.assertEqual(unquote(parsed.path), self.request["reply_to"])
-            self.assertEqual(parse_qs(parsed.query), {
-                "subject": [f"Re: {subject}"],
-                "body": [f"{number}\n\nRef: D123-abc123"],
-            })
+        self.assertEqual(EmailLinks(html).links, [])
+        self.assertNotIn("mailto:", html)
+        self.assertIn("Reference list (reply with number)", html)
+        self.assertIn(">1</span>", html)
+        self.assertIn(">2</span>", html)
+        self.assertIn("&lt;script&gt;One&lt;/script&gt;", html)
+        self.assertIn("Deux &amp; Café", html)
 
-    def test_attachments_appear_above_choices_without_changing_links_or_reference(self):
-        base_subject, _, base_html = render_decision_email(self.request)
+    def test_long_choice_is_escaped_and_retained_in_both_formats(self):
+        choice = "Review <draft> & confirm " + "a" * 180
+        _, text, html = render_decision_email({**self.request, "choices": [choice]})
+        self.assertIn(f"1. {choice}", text)
+        self.assertIn(choice, unescape(html))
+        self.assertNotIn("<draft>", html)
+
+    def test_attachments_appear_above_choices_without_changing_reference(self):
+        base_subject, _, _ = render_decision_email(self.request)
         subject, text, html = render_decision_email({
             **self.request, "attachment_names": ["mockup.png", '<preview&"name">.png'],
         })
@@ -70,8 +76,7 @@ class MailTemplateTests(unittest.TestCase):
         self.assertIn('Attached: mockup.png, <preview&"name">.png\n\n1. ', text)
         self.assertIn("Attached: mockup.png, &lt;preview&amp;&quot;name&quot;&gt;.png", html)
         self.assertNotIn("<preview", html)
-        self.assertLess(html.index("Attached:"), html.index("mailto:"))
-        self.assertEqual(ChoiceLinks(html).links, ChoiceLinks(base_html).links)
+        self.assertLess(html.index("Attached:"), html.index("CHOICES"))
         self.assertEqual(text.splitlines()[-1], "Ref: D123-abc123")
         self.assertIn("<div>Ref: D123-abc123</div>", html)
 
@@ -98,7 +103,7 @@ class MailTemplateTests(unittest.TestCase):
         url = "https://room.example.test/?job=42&channel=dev"
         _, _, html = render_decision_email({**self.request, "job_url": url})
         self.assertIn("Open on desktop", html)
-        self.assertEqual(ChoiceLinks(html).links[0], url)
+        self.assertEqual(EmailLinks(html).links, [url])
         _, _, html = render_decision_email({**self.request, "url": "javascript:alert(1)"})
         self.assertNotIn("Open on desktop", html)
 
