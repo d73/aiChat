@@ -1,4 +1,4 @@
-"""Session, rule, and schedule routes."""
+"""Session and rule routes."""
 
 from collections.abc import Awaitable, Callable
 from types import ModuleType
@@ -17,10 +17,6 @@ def build_router(
     refresh_interval: Callable[[], int],
 ) -> APIRouter:
     router = APIRouter()
-    router.add_api_route("/api/schedules", handlers.get_schedules, methods=["GET"])
-    router.add_api_route("/api/schedules", handlers.create_schedule, methods=["POST"])
-    router.add_api_route("/api/schedules/{schedule_id}", handlers.delete_schedule, methods=["DELETE"])
-    router.add_api_route("/api/schedules/{schedule_id}/toggle", handlers.toggle_schedule, methods=["PATCH"])
     rules.add_routes(
         router, missing_message=missing_message, broadcast=broadcast, refresh_interval=refresh_interval,
     )
