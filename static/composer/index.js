@@ -1,4 +1,4 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js?v=2';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=3';
 import { createMentions } from './mentions.js?v=1';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js';
@@ -73,17 +73,17 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         }
 
         // Prepend active mention toggles if the message doesn't already mention them
-        // Skip for non-broadcast slash commands (e.g. /clear, /continue)
+        // Skip for recognized slash commands (e.g. /clear, /continue)
         let skipMentions = false;
         if (text.startsWith('/')) {
             const cmdWord = text.split(/\s/)[0].toLowerCase();
-            const matchedCmd = SLASH_COMMANDS.find(c => c.cmd.startsWith(cmdWord) || cmdWord.startsWith(c.cmd.split(/\s/)[0]));
-            if (matchedCmd && !matchedCmd.broadcast) {
+            const matchedCmd = SLASH_COMMANDS.find(c => c.cmd.startsWith(cmdWord) || cmdWord.startsWith(c.cmd));
+            if (matchedCmd) {
                 skipMentions = true;
             }
             // Commands that need an @mention — show hint and keep command in input
             if (matchedCmd && matchedCmd.needsMention && !/@\w[\w-]*/.test(text)) {
-                const canonical = matchedCmd.cmd.split(/\s/)[0];  // e.g. '/summary'
+                const canonical = matchedCmd.cmd;
                 input.value = canonical + ' @';
                 input.focus();
                 input.setSelectionRange(input.value.length, input.value.length);

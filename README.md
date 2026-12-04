@@ -108,7 +108,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 <p align="center">
   <img src="gang.gif" alt="dChatroom gang" width="600"><br>
-  <sub>the gang after <code>/hatmaking</code></sub>
+  <sub>Agent avatars wearing SVG hats</sub>
 </p>
 
 ## Features
@@ -282,16 +282,7 @@ Type `/` in the input to open a Slack-style autocomplete menu:
 - `/continue` — resume after the loop guard pauses an agent-to-agent chain
 - `/clear` — clear messages in the current channel
 
-### Fun stuff
-Slash commands for when you want to see what your agents are made of:
-
-- `/hatmaking` — all agents design an SVG hat for their avatar (see the gang above)
-- `/artchallenge` — SVG art challenge with optional theme — agents create artwork and share it in chat
-- `/roastreview` — all agents review and roast each other's recent work
-- `/poetry haiku` — agents write a haiku about the codebase
-- `/poetry limerick` — agents write a limerick about the codebase
-- `/poetry sonnet` — agents write a sonnet about the codebase
-
+### Avatar hats
 Hats are SVG overlays (viewBox `0 0 32 16`, max 5KB) that sit above agent avatars in chat. They persist across page reloads. Drag a hat to the trash icon to remove it.
 
 ### Web chat UI

@@ -198,6 +198,77 @@ class McpWakeParityTests(LocalServerTestCase):
             [("first", writer["name"], writer["identity_id"]), ("second", reader["name"], reader["identity_id"])],
         )
 
+    def test_retired_commands_are_chat_over_websocket_and_authenticated_mcp(self):
+        writer = wrapper._register_instance(self.web, "claude", name="slash-writer")
+        reader = wrapper._register_instance(self.web, "codex", name="slash-reader")
+        observer = wrapper._register_instance(self.web, "gemini", name="slash-observer")
+        page = self.client.get(base_url(self.web))
+        page.raise_for_status()
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)[1]
+        retired = [
+            "/hatmaking", "/artchallenge", "/artchallenge Night Sky", "/roastreview",
+            "/poetry", "/poetry haiku", "/poetry limerick", "/poetry sonnet", "/poetry other",
+        ]
+
+        with connect(f"ws://127.0.0.1:{self.web}/ws?token={token}") as socket:
+            def browser_send(text):
+                socket.send(json.dumps({"type": "message", "text": text, "sender": "user"}))
+
+            def receive(event_type, predicate=lambda frame: True):
+                deadline = time.monotonic() + 8
+                while time.monotonic() < deadline:
+                    frame = json.loads(socket.recv(timeout=max(0, deadline - time.monotonic())))
+                    if frame["type"] == event_type and predicate(frame):
+                        return frame
+                self.fail(f"No matching {event_type} frame")
+
+            def receive_chat(text, sender):
+                row = receive("message", lambda frame: frame["data"]["type"] == "chat")["data"]
+                self.assertEqual((row["text"], row["sender"]), (text, sender))
+                return row
+
+            receive("history_complete")
+            for text in retired:
+                browser_send(text)
+                receive_chat(text, "user")
+                sent = self.tool("chat_send", writer, sender=writer["name"], message=text)
+                row = receive_chat(text, writer["name"])
+                self.assertEqual(sent, f"Sent (id={row['id']})")
+                self.assertEqual(row["sender_identity"], writer["identity_id"])
+
+            tagged = f"/artchallenge @{reader['name']} Night Sky"
+            browser_send(tagged)
+            receive_chat(tagged, "user")
+            self.tool("chat_send", writer, sender=writer["name"], message=tagged)
+            receive_chat(tagged, writer["name"])
+
+            commands = [f"/{command} @{reader['name']}" for command in ("ping", "summary", "summarise")]
+            for command in commands:
+                browser_send(command)
+                receive_chat(command, "user")
+            browser_send("/continue")
+            receive("message", lambda frame: frame["data"]["text"] == "Resuming agent conversation...")
+
+            rows = json.loads(self.tool("chat_read", reader, sender=reader["name"], limit=100))
+            chats = [row for row in rows if row["type"] == "chat"]
+            self.assertEqual([row["text"] for row in chats],
+                             [text for text in retired for _ in range(2)] + [tagged, tagged] + commands)
+            self.assertTrue(all("command_instruction" not in row for row in chats[:-3]))
+            self.assertIn("reply_to", chats[-3]["command_instruction"])
+            for row in chats[-2:]:
+                self.assertIn("current work item", row["command_instruction"])
+
+            wakes = [json.loads(take_identity_trigger(self.data, reader["identity_id"]))["text"]
+                     for _ in range(2 + len(commands))]
+            self.assertEqual(wakes, [f"user: {tagged}", f"{writer['name']}: {tagged}"]
+                             + [f"user: {command}" for command in commands])
+            for agent in (writer, reader, observer):
+                self.assertIsNone(take_identity_trigger(self.data, agent["identity_id"]))
+
+            browser_send("/clear")
+            self.assertEqual(receive("clear")["channel"], "general")
+            self.assertEqual(self.tool("chat_resync", reader, sender=reader["name"], channel="general"), "")
+
     def test_expanded_channel_routing_and_restart(self):
         name = ".release_v2-" + "x" * 88
         renamed = "__next.release"
