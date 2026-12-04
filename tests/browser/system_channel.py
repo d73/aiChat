@@ -36,11 +36,11 @@ def verify(page, url, marked):
     legacy = message(11, '@user **older chat**', channel="system", metadata={"system_event": {"category": "agents"}})
     initial = [
         message(8, "General history"),
-        message(9, "A real decision", "decision", channel="ops", timestamp=int(time()), metadata={"choices": ["Yes", "No"]}),
+        message(0, "A real decision", "decision", channel="ops", timestamp=int(time()), metadata={"choices": ["Yes", "No"]}),
         activity(10, "server", "ready", "Server ready <literal>"),
         legacy,
         activity(12, "jobs", "watchdog_nudge", "Watchdog nudged a Job", job_id=42),
-        activity(13, "decision_mail", "emailed", "Decision emailed", decision_id=9, channel="ops"),
+        activity(13, "decision_mail", "sent", "Decision emailed", decision_id=0, channel="ops"),
     ]
     earlier = activity(7, "jobs", "watchdog_nudge", "Earlier Job activity", job_id=10)
     settings = {
@@ -135,8 +135,8 @@ def verify(page, url, marked):
     expect(filters.get_by_role("button", name="All", exact=True)).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#message-11")).to_contain_text("older chat")
 
-    page.get_by_role("button", name="Decision #9").press("Enter")
-    expect(page.locator("#message-9")).to_have_class(re.compile(r"\bhighlight\b"))
+    page.get_by_role("button", name="Decision #0").press("Enter")
+    expect(page.locator("#message-0")).to_have_class(re.compile(r"\bhighlight\b"))
     editor = page.get_by_role("textbox", name="Message", exact=True)
     expect(editor).to_be_visible()
     editor.fill("Ordinary channel still sends")

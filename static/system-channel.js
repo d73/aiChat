@@ -145,7 +145,7 @@ window.SystemChannel = (() => {
         if (Number.isSafeInteger(job) && job > 0) {
             addRelated(content, `Job #${job}`, () => window.openJobFromBreadcrumb(job), `/?job=${job}`);
         }
-        if (Number.isSafeInteger(decision) && decision > 0) {
+        if (Number.isSafeInteger(decision) && decision >= 0) {
             addRelated(content, `Decision #${decision}`, () => openDecision(decision));
         }
         if (typeof channel === 'string' && window.channelList.includes(channel) && channel !== 'system') {
