@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=3">
     <link rel="stylesheet" href="/static/timeline.css?v=6">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=2">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=3">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=2">
@@ -452,15 +452,16 @@
                     <details class="settings-section" name="settings-sections" data-section="away">
                         <summary>Away &amp; Email Notifications</summary>
                         <div class="settings-section-fields">
-                            <span id="idle-away-label" class="theme-field-label">Auto-away after dChatroom idle</span>
-                            <div class="idle-away-options" role="radiogroup" aria-labelledby="idle-away-label" aria-describedby="idle-away-help">
-                                <label class="theme-mode"><input type="radio" name="idle_away_minutes" value="0" checked><span>Off</span></label>
-                                <label class="theme-mode"><input type="radio" name="idle_away_minutes" value="5"><span>5 min</span></label>
-                                <label class="theme-mode"><input type="radio" name="idle_away_minutes" value="15"><span>15 min</span></label>
-                                <label class="theme-mode"><input type="radio" name="idle_away_minutes" value="30"><span>30 min</span></label>
-                                <label class="theme-mode"><input type="radio" name="idle_away_minutes" value="60"><span>60 min</span></label>
+                            <label for="idle-away-minutes" class="theme-field-label">Auto-away after dChatroom idle</label>
+                            <div class="idle-away-row">
+                                <input type="number" id="idle-away-minutes" name="idle_away_minutes" inputmode="numeric"
+                                       min="0" max="9007199254740991" step="1" value="0" disabled
+                                       aria-describedby="idle-away-help idle-away-error">
+                                <span aria-hidden="true">minutes</span>
+                                <span id="idle-away-status" role="status"></span>
                             </div>
-                            <p id="idle-away-help">Automatically sets Away when you haven’t interacted with dChatroom for this long. Away ends when you use dChatroom or click the moon. It stays on across restarts.</p>
+                            <p id="idle-away-error" role="alert" hidden></p>
+                            <p id="idle-away-help">Enter whole minutes (0 = disabled). Automatically turns on Away after idle time. Away ends when you use dChatroom or click the moon.</p>
                         </div>
                     </details>
                     <details class="settings-section" name="settings-sections" data-section="agents">
@@ -648,10 +649,10 @@
     <script src="/static/mention-alerts.js?v=4"></script>
     <script src="/static/channel-attention.js?v=3"></script>
     <script src="/static/horizontal-reorder.js?v=4"></script>
-    <script src="/static/header-toolbar.js?v=3"></script>
+    <script src="/static/header-toolbar.js?v=4"></script>
     <script src="/static/timeline.js?v=6"></script>
     <script type="module" src="/static/composer/index.js?v=5"></script>
     <script src="/static/presence-ui.js?v=1"></script>
-    <script src="/static/chat.js?v=319"></script>
+    <script src="/static/chat.js?v=320"></script>
 </body>
 </html>

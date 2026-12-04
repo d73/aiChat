@@ -6,8 +6,11 @@ import time
 import uuid
 
 
+MAX_IDLE_MINUTES = 2 ** 53 - 1  # Number.MAX_SAFE_INTEGER in the browser.
+
+
 def idle_minutes(value: object) -> int | None:
-    if type(value) is int and value in (0, 5, 15, 30, 60):
+    if type(value) is int and 0 <= value <= MAX_IDLE_MINUTES:
         return value
     return None
 
@@ -60,8 +63,8 @@ class AwayState:
 
     def update_settings(self, *, toggle=None, minutes=None) -> None:
         previous_minutes = self._settings.get("idle_away_minutes", 0)
-        preset = idle_minutes(minutes)
-        next_minutes = previous_minutes if preset is None else preset
+        validated = idle_minutes(minutes)
+        next_minutes = previous_minutes if validated is None else validated
         state = updated(self._settings.get("away"), toggle, self._wall_clock())
         self._commit(state, next_minutes)
         if next_minutes != previous_minutes or (isinstance(toggle, dict) and toggle.get("on") is False):

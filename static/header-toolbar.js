@@ -4,7 +4,9 @@
     const toolbar = document.getElementById('header-toolbar');
     const awayButton = document.getElementById('away-toggle');
     const awayBanner = document.getElementById('away-banner');
-    const idleOptions = [...document.querySelectorAll('input[name="idle_away_minutes"]')];
+    const idleInput = document.getElementById('idle-away-minutes');
+    const idleStatus = document.getElementById('idle-away-status');
+    const idleError = document.getElementById('idle-away-error');
     const awayOffLabel = awayButton.title;
     const modifierKeys = new Set(['Alt', 'AltGraph', 'CapsLock', 'Control', 'Meta', 'NumLock', 'ScrollLock', 'Shift']);
     let awayOn = null;
@@ -13,6 +15,10 @@
     let reportedAwayRevision = null;
     let lastActivityAt = -Infinity;
     let pendingAway = null;
+    let savedIdleMinutes = null;
+    let idleDraft = false;
+    let idleErrorMessage = '';
+    let pendingIdle = null;
 
     function reorderableButtons() {
         return Array.from(toolbar.querySelectorAll(':scope > [data-reorderable]'));
@@ -62,9 +68,75 @@
         }
     }
 
-    function updateIdleMinutes(minutes) {
-        const option = idleOptions.find(option => Number(option.value) === minutes);
-        if (option) option.checked = true;
+    function renderIdleMinutes() {
+        idleInput.disabled = savedIdleMinutes === null;
+        idleInput.readOnly = pendingIdle !== null;
+        if (!idleDraft) idleInput.value = String(pendingIdle?.minutes ?? savedIdleMinutes ?? 0);
+        idleInput.setAttribute('aria-invalid', String(idleDraft && Boolean(idleErrorMessage)));
+        idleStatus.textContent = pendingIdle ? 'Saving…' : idleErrorMessage ? 'Not saved'
+            : savedIdleMinutes > 0 ? 'Active' : 'Disabled';
+        idleStatus.dataset.active = String(idleStatus.textContent === 'Active');
+        idleError.hidden = !idleErrorMessage;
+        idleError.textContent = idleErrorMessage
+            ? `${idleErrorMessage}\nKeeping saved value: ${savedIdleMinutes} min.` : '';
+    }
+
+    function finishIdleRequest(message = '') {
+        clearTimeout(pendingIdle?.timeout);
+        pendingIdle = null;
+        idleErrorMessage = message;
+        renderIdleMinutes();
+    }
+
+    function updateIdleMinutes(minutes, requestId) {
+        const acknowledged = pendingIdle && pendingIdle.id === requestId;
+        if (Number.isSafeInteger(minutes) && minutes >= 0 && minutes !== savedIdleMinutes) {
+            savedIdleMinutes = minutes;
+            if (!acknowledged) renderIdleMinutes();
+        }
+        if (acknowledged) {
+            finishIdleRequest(minutes === pendingIdle.minutes ? '' : 'The room did not save the change.');
+        }
+    }
+
+    function setupIdleMinutes(sendSettings) {
+        function commit() {
+            if (!idleDraft || pendingIdle || savedIdleMinutes === null) return;
+            const minutes = idleInput.valueAsNumber;
+            const wholeMinutes = /^\d+$/.test(idleInput.value);
+            if (!wholeMinutes || !Number.isSafeInteger(minutes)) {
+                idleErrorMessage = wholeMinutes ? 'Enter no more than 9,007,199,254,740,991 minutes.'
+                    : 'Enter a whole number of minutes (0 or higher).';
+                renderIdleMinutes();
+                return;
+            }
+            idleDraft = false;
+            if (minutes === savedIdleMinutes) {
+                renderIdleMinutes();
+                return;
+            }
+
+            const id = crypto.getRandomValues(new Uint32Array(2)).join('-');
+            try {
+                sendSettings({ idle_away_minutes: minutes }, id);
+                const timeout = setTimeout(() => finishIdleRequest('The room did not confirm the change.'), 5000);
+                pendingIdle = { id, minutes, timeout };
+                renderIdleMinutes();
+            } catch (error) {
+                finishIdleRequest(error.message);
+            }
+        }
+        idleInput.addEventListener('input', () => {
+            idleDraft = true;
+            idleErrorMessage = '';
+            renderIdleMinutes();
+        });
+        idleInput.addEventListener('blur', commit);
+        idleInput.addEventListener('keydown', event => {
+            if (event.key !== 'Enter') return;
+            event.preventDefault();
+            commit();
+        });
     }
 
     function resetActivityRevision() {
@@ -96,10 +168,8 @@
         document.addEventListener('keydown', report, true);
     }
 
-    function setupAway(save, sendSettings) {
-        for (const option of idleOptions) {
-            option.addEventListener('change', () => save({ idle_away_minutes: Number(option.value) }));
-        }
+    function setupAway(sendSettings) {
+        setupIdleMinutes(sendSettings);
         fetch('/api/settings', { headers: { 'X-Session-Token': window.SESSION_TOKEN } })
             .then(response => response.ok ? response.json() : null)
             .then(settings => {
@@ -152,7 +222,7 @@
                 return true;
             },
         });
-        setupAway(save, sendSettings);
+        setupAway(sendSettings);
         setupActivity(sendActivity);
     }
 
