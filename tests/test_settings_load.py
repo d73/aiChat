@@ -35,6 +35,26 @@ class SettingsLoadTests(unittest.TestCase):
     def corrupt_copies(self):
         return sorted(p.name for p in Path(self._tmp.name).glob("settings.json.corrupt-*"))
 
+    def test_failed_reply_check_save_preserves_the_persisted_and_live_values(self):
+        with mock.patch.object(app, "config", {"decision_email": {"reply_check_seconds": 95}}):
+            app._save_reply_check_minutes(15)
+            saved = self.path.read_bytes()
+            with mock.patch.object(app, "atomic_write_text", side_effect=OSError("fixture write failure")):
+                with self.assertRaises(OSError):
+                    app._save_reply_check_minutes(1)
+            self.assertEqual(self.path.read_bytes(), saved)
+            self.assertEqual(app._reply_check_payload(operator=True), {
+                "effective_seconds": 900, "saved_minutes": 15, "can_edit": True,
+            })
+
+    def test_invalid_saved_reply_check_minutes_falls_back_to_legacy_seconds(self):
+        self.path.write_text(json.dumps({"decision_email_reply_check_minutes": False}), "utf-8")
+        with mock.patch.object(app, "config", {"decision_email": {"reply_check_seconds": 95}}):
+            app._load_settings()
+            self.assertEqual(app._reply_check_payload(operator=True), {
+                "effective_seconds": 95, "saved_minutes": None, "can_edit": True,
+            })
+
     def test_hidden_controls_loads_allowlisted_ids_and_resets_to_visible(self):
         self.path.write_text(json.dumps({
             "hidden_controls": ["jobs-toggle", "room-menu-button", {"id": "mic"}, "jobs-toggle", "add-channel"],

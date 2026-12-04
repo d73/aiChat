@@ -18,7 +18,7 @@ from starlette.responses import JSONResponse
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.mail import away
 from dchatroom.mail.attachments import MAX_BYTES, PNG_SIGNATURE
-from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
+from dchatroom.mail.relay import DEFAULT_REPLY_CHECK_SECONDS, DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
 from dchatroom.mail.store import CleanupRequest, DecisionMailStore, RETENTION_SECONDS
 from dchatroom.mail.transport import InboundMessage
@@ -64,7 +64,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         )
         self.coordinator = self.make_coordinator()
 
-    def make_coordinator(self, *, reply_check_seconds=None):
+    def make_coordinator(self, **options):
         resolver = bind_decision_resolver(
             self.browser.resolve_decision_choice, lambda: self.loop, self.messages,
         )
@@ -80,9 +80,9 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             is_away=lambda: self.away, notify=self.events.append, clock=lambda: self.now,
             notify_message=self.message_updates.append,
             get_room_title=lambda: 'Launch <room>\nFriday',
-            reply_check_seconds=reply_check_seconds,
             select_attachment_leader=lambda: self.attachment_leader,
             allows_attachments=lambda identity: identity == self.attachment_leader,
+            **options,
         )
 
     async def asyncSetUp(self):
@@ -283,7 +283,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.decision()
         self.coordinator.tick()
         self.sent(self.payload("send"), "request", "thread")
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         check = self.payload("check")
 
@@ -320,7 +320,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.tick()
         for index in range(len(cards)):
             self.sent(self.payload("send"), f"request-{index}", f"thread-{index}")
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         check = self.payload("check")
         replies = [
@@ -612,7 +612,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         )["ok"])
         self.assertEqual(self.coordinator.store.get(card["id"]).expected_subject, subject)
 
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         reply = self.reply("legacy-reply", "legacy-thread", "1", subject=f"Re: {subject}")
         check = self.payload("check")
@@ -688,7 +688,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         card = self.decision()
         self.coordinator.tick()
         self.sent(self.payload("send"), "request", "thread-html")
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         reply = self.reply("html-parent", "thread-html", "1")
         checked = await asyncio.to_thread(self.report, self.payload("check"), "replies", replies=[reply])
@@ -718,7 +718,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(header, request["text"])
         self.assertIn(f"Decision: {question}", request["text"])
         self.sent(request, "linked-request", "linked-thread")
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         reply = self.reply("linked-reply", "linked-thread", "1")
         report = await asyncio.to_thread(self.report, self.payload("check"), "replies", replies=[reply])
@@ -749,7 +749,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.sent(confirm, "linked-confirm", "linked-thread")
         self.assertIsNone(self.coordinator.store.confirmation_source(card["id"]))
 
-    def test_batched_five_then_fifteen_minute_checks(self):
+    def test_batched_default_fifteen_minute_checks(self):
         self.activate()
         self.decision()
         self.decision("@Derek Another question")
@@ -757,7 +757,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         for i in range(2):
             self.sent(self.payload("send"), f"request-{i}", f"thread-{i}")
         baseline = self.now
-        for minutes in (*range(5, 61, 5), 75):
+        for minutes in range(15, 76, 15):
             self.now = baseline + minutes * 60 - 1
             self.coordinator.tick()
             self.assertFalse(self.coordinator.store.relay_tasks())
@@ -771,8 +771,8 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.tick()
         self.assertFalse(self.coordinator.store.relay_tasks())
 
-    def test_fixed_minute_interval_before_and_after_an_hour_with_persisted_check_time(self):
-        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+    def test_fixed_second_interval_before_and_after_an_hour_with_persisted_check_time(self):
+        self.coordinator = self.make_coordinator(get_reply_check_seconds=lambda: 95)
         self.activate()
         self.decision()
         self.decision("@Derek Another question")
@@ -781,7 +781,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.sent(self.payload("send"), "request-2", "thread-2")
         sent_at = self.now
 
-        self.now = sent_at + 59
+        self.now = sent_at + 94
         self.coordinator.tick()
         self.assertEqual(self.coordinator.store.relay_tasks(), ())
         self.now += 1
@@ -793,8 +793,8 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.now = sent_at + 3601
         self.coordinator.tick()
         self.assertTrue(self.report(self.payload("check"), "replies", replies=[])["ok"])
-        self.coordinator = self.make_coordinator(reply_check_seconds=60)
-        self.now += 59
+        self.coordinator = self.make_coordinator(get_reply_check_seconds=lambda: 95)
+        self.now += 94
         self.coordinator.tick()
         self.assertEqual(self.coordinator.store.relay_tasks(), ())
         self.now += 1
@@ -802,28 +802,47 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.payload("check")["targets"]), 2)
 
     def test_fixed_interval_skips_checks_without_pending_mail(self):
-        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+        interval = Mock(return_value=60)
+        self.coordinator = self.make_coordinator(get_reply_check_seconds=interval)
         self.activate()
         self.now += 3601
         self.coordinator.tick()
         self.assertEqual(self.wakes, [])
         self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        interval.assert_not_called()
 
-    def test_fixed_interval_does_not_duplicate_an_in_flight_check(self):
-        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+    def test_interval_changes_use_last_completed_check_and_preserve_in_flight_check(self):
+        interval = Mock(return_value=60)
+        self.coordinator = self.make_coordinator(get_reply_check_seconds=interval)
         self.activate()
         self.decision()
         self.coordinator.tick()
         self.sent(self.payload("send"), "request", "thread")
         self.now += 60
         self.coordinator.tick()
+        self.assertTrue(self.report(self.payload("check"), "replies", replies=[])["ok"])
+        first_completed = self.now
+
+        interval.return_value = 900
+        self.now = first_completed + 120
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        interval.return_value = 120
+        self.coordinator.tick()
         active = self.payload("check")
         wakes = list(self.wakes)
-        self.now += 120
+        interval.return_value = 60
+        self.now += 60
         self.coordinator.tick()
         self.assertEqual(self.wakes, wakes)
         self.assertEqual([task.task_id for task in self.coordinator.store.relay_tasks()], [active["task_id"]])
         self.assertTrue(self.report(active, "replies", replies=[])["ok"])
+        self.now += 59
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.now += 1
+        self.coordinator.tick()
+        self.assertNotEqual(self.payload("check")["task_id"], active["task_id"])
 
     async def test_native_and_clickable_replies_dedup_and_wake_only_the_asker(self):
         self.activate()
@@ -834,7 +853,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.sent(first_task, "request-a", "thread-a")
         self.sent(self.payload("send"), "request-b", "thread-b")
         token = self.coordinator.store.get(second["id"]).token
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         check = self.payload("check")
         clicked = self.reply("clicked", "detached", f"2: Use the backup. @someone\n\nRef: {token}")
@@ -890,7 +909,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator.tick()
         self.sent(self.payload("send"), "request", "thread")
         token = self.coordinator.store.get(card["id"]).token
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         records = [
             {**self.reply("choice", "detached", f"2\n\nRef: {token}"), "label_ids": ["INBOX"]},
@@ -909,7 +928,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.sent(self.payload("send"), "request", "thread")
         records = [self.reply(str(i), "thread", f"A note numbered {i}") for i in range(25)]
         for expected_count in (20, 5):
-            self.now += LEASE_SECONDS
+            self.now += DEFAULT_REPLY_CHECK_SECONDS
             self.coordinator = self.make_coordinator()
             self.coordinator.tick()
             batch = self.payload("check")
@@ -928,7 +947,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         decision = self.decision()
         self.coordinator.tick()
         self.sent(self.payload("send"), "request", "thread")
-        self.now += LEASE_SECONDS
+        self.now += DEFAULT_REPLY_CHECK_SECONDS
         self.coordinator.tick()
         check = self.payload("check")
         entered, browser_finished = threading.Event(), threading.Event()

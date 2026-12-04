@@ -31,7 +31,7 @@ from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.mail import away
 from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
-from dchatroom.mail.relay import DecisionMailRelayCoordinator
+from dchatroom.mail.relay import DEFAULT_REPLY_CHECK_SECONDS, DecisionMailRelayCoordinator
 from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
 from dchatroom.mail.templates import DECISION_TEMPLATE_FILENAME, check_decision_template
@@ -106,6 +106,7 @@ THEME_MODES = (DEFAULT_THEME_MODE, "light", "auto")
 THEME_PALETTES = (DEFAULT_THEME_PALETTE, "green", "blue", "amber")
 _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
+_REPLY_CHECK_MINUTES = "decision_email_reply_check_minutes"
 DEFAULT_TOOLBAR_ORDER = (
     "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
     "pins-toggle", "away-toggle", "help-btn",
@@ -373,6 +374,7 @@ def _normalize_hidden_controls(value: object) -> list[str] | None:
 def _load_settings():
     global room_settings
     room_settings.pop("toolbar_order", None)
+    room_settings.pop(_REPLY_CHECK_MINUTES, None)
     room_settings["away"] = away.off()
     room_settings["idle_away_minutes"] = 0
     room_settings["hidden_controls"] = []
@@ -385,6 +387,8 @@ def _load_settings():
             room_settings.update(saved)
         except Exception as exc:
             _quarantine_corrupt(p, exc)
+    if not runtime.valid_reply_check_minutes(room_settings.get(_REPLY_CHECK_MINUTES)):
+        room_settings.pop(_REPLY_CHECK_MINUTES, None)
     # One-time move off the old default ("all"): loading every message per channel on
     # connect grows without bound. Users can still pick All in Settings afterwards.
     if not room_settings.get("history_default_v2"):
@@ -485,7 +489,9 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "", *, so
 
 
 def _room_settings_with_away() -> dict:
-    return {**room_settings, "away": _away_state.payload()}
+    settings = {**room_settings, "away": _away_state.payload()}
+    settings.pop(_REPLY_CHECK_MINUTES, None)
+    return settings
 
 
 def _settings_payload() -> dict:
@@ -508,10 +514,35 @@ def _channel_activity() -> dict[str, float]:
     return latest
 
 
-def _save_settings():
+def _save_settings(settings: dict | None = None):
     p = _settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(p, json.dumps(room_settings, indent=2))
+    atomic_write_text(p, json.dumps(room_settings if settings is None else settings, indent=2))
+
+
+def _save_reply_check_minutes(minutes: int):
+    # The relay runs in a background thread. Publish only after the atomic save.
+    _save_settings({**room_settings, _REPLY_CHECK_MINUTES: minutes})
+    room_settings[_REPLY_CHECK_MINUTES] = minutes
+
+
+def _legacy_reply_check_seconds() -> int:
+    settings = config.get("decision_email")
+    value = settings.get("reply_check_seconds") if isinstance(settings, dict) else None
+    return value if type(value) is int and value > 0 else DEFAULT_REPLY_CHECK_SECONDS
+
+
+def _effective_reply_check_seconds(minutes: int | None) -> int:
+    return minutes * 60 if minutes is not None else _legacy_reply_check_seconds()
+
+
+def _reply_check_payload(operator: bool) -> dict:
+    minutes = room_settings.get(_REPLY_CHECK_MINUTES)
+    return {
+        "effective_seconds": _effective_reply_check_seconds(minutes),
+        "saved_minutes": minutes,
+        "can_edit": operator,
+    }
 
 
 _away_state = away.AwayState(room_settings, lambda: _save_settings())
@@ -859,7 +890,8 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
             wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from,
             select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup,
             select_attachment_leader=relay.select_attachment_leader, allows_attachments=relay.allows_attachments,
-            reply_check_seconds=reply_check_seconds, **options,
+            get_reply_check_seconds=lambda: _effective_reply_check_seconds(room_settings.get(_REPLY_CHECK_MINUTES)),
+            **options,
         )
         set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store
@@ -2204,6 +2236,8 @@ runtime_handlers = runtime.RuntimeHandlers(
     get_web_ports=lambda: getattr(app.state, "web_ports", None),
     is_operator=_away_operator,
     publish_settings=broadcast_settings,
+    get_reply_check=_reply_check_payload,
+    save_reply_check_minutes=_save_reply_check_minutes,
 )
 
 # Keep direct Python entry points used by existing callers.

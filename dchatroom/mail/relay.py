@@ -1,5 +1,6 @@
 """Schedule identity-bound decision mail work without opening a mailbox."""
 
+from collections.abc import Callable
 from dataclasses import asdict, replace
 from hashlib import sha256
 import logging
@@ -17,9 +18,8 @@ from .transport import InboundMessage
 
 log = logging.getLogger(__name__)
 LEASE_SECONDS = 5 * 60
-FAST_CHECK_SECONDS = 5 * 60
-SLOW_CHECK_SECONDS = 15 * 60
-FIRST_HOUR = 60 * 60
+RECONCILE_RETRY_SECONDS = 5 * 60
+DEFAULT_REPLY_CHECK_SECONDS = 15 * 60
 MAX_RECONCILE_MISSES = 3
 KNOWN_IDS_LIMIT = 80
 _ID = re.compile(r"[a-zA-Z0-9._~-]{1,256}")
@@ -43,11 +43,12 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None,
         select_cleanup_leader=lambda: None, allows_cleanup=lambda _identity: False,
         select_attachment_leader=lambda: None, allows_attachments=lambda _identity: False,
-        reply_check_seconds: int | None = None, **kwargs,
+        get_reply_check_seconds: Callable[[], int] = lambda: DEFAULT_REPLY_CHECK_SECONDS,
+        **kwargs,
     ):
         super().__init__(store, messages, jobs, None, **kwargs)
         self.reply_from = self.recipient if reply_from is None else reply_from
-        self.reply_check_seconds = reply_check_seconds
+        self.get_reply_check_seconds = get_reply_check_seconds
         self.select_leader = select_leader
         self.wake_leader = wake_leader
         self.apply_reply = apply_reply
@@ -139,10 +140,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         oldest = min(entry.emailed_at for entry in entries)
         checked = self.store.relay_checked_at
         last = oldest if checked is None else max(oldest, checked)
-        delay = self.reply_check_seconds
-        if delay is None:
-            delay = FAST_CHECK_SECONDS if last - oldest < FIRST_HOUR else SLOW_CHECK_SECONDS
-        if now - last >= delay:
+        if now - last >= self.get_reply_check_seconds():
             self.store.put_relay_task(_new_task(
                 "check", max(entry.expires_at for entry in entries),
                 target_ids=tuple(entry.msg_id for entry in entries),
@@ -400,7 +398,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             # negative searches span at least fifteen minutes.
             self.store.put_relay_task(replace(
                 task, owner=None, claim_id=None, lease_until=0, searched=False,
-                retry_at=now + misses * FAST_CHECK_SECONDS, reconcile_misses=misses,
+                retry_at=now + misses * RECONCILE_RETRY_SECONDS, reconcile_misses=misses,
             ))
         return {"ok": True}
 
