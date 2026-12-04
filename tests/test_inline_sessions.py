@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from dchatroom.server import app
+from dchatroom.server.web_routes.sessions import SessionHandlers
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.sessions.session_engine import SessionEngine
@@ -45,10 +45,13 @@ class InlineSessionTests(unittest.TestCase):
         async def body():
             return {"channel": "general", "cast": {"author": "worker"}, **extra}
 
-        with patch.multiple(
-            app, store=self.messages, session_store=self.runs, session_engine=self.engine, registry=self.registry,
-        ):
-            return asyncio.run(app.start_session(SimpleNamespace(json=body)))
+        handlers = SessionHandlers(
+            get_store=lambda: self.messages,
+            get_session_store=lambda: self.runs,
+            get_session_engine=lambda: self.engine,
+            get_registry=lambda: self.registry,
+        )
+        return asyncio.run(handlers.start_session(SimpleNamespace(json=body)))
 
     def test_inline_snapshot_is_saved_before_wake_without_changing_catalog_or_public_session(self):
         self.assertEqual(self.draft["id"], 0)

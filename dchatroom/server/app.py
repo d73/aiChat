@@ -39,7 +39,8 @@ from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
 from dchatroom.common.role_labels import PRESET_ROLES, validate_role_label
-from dchatroom.sessions.session_store import InvalidInlineTemplate, SessionStore, validate_inline_template, validate_session_template
+from dchatroom.sessions.session_drafts import store_session_draft
+from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
 from dchatroom.server.plugin_host import ASSET_PREFIX
 from dchatroom.server.operator_auth import verify_operator
@@ -1259,44 +1260,6 @@ def _on_session_change(action: str, session: dict):
     asyncio.run_coroutine_threadsafe(broadcast_session(action, session), _event_loop)
 
 
-_draft_ref_re = _re.compile(r'\[([a-f0-9]{8})\]')
-
-def _resolve_draft_lineage(text: str, channel: str) -> tuple[str, int]:
-    """Check if a session draft block is a revision of an existing draft.
-
-    Looks at the agent's own message text for a [draft_id] reference, and also
-    scans recent channel messages for "revise session draft [XXXX]" requests.
-    Returns (draft_id, revision). New drafts get a fresh id and revision=1.
-    """
-    # Check the message text itself for a draft_id reference
-    ref_match = _draft_ref_re.search(text)
-    ref_id = ref_match.group(1) if ref_match else None
-
-    if not ref_id:
-        # Also check recent messages for a "revise session draft [XXXX]" request
-        recent = store.get_recent(count=20, channel=channel)
-        for m in reversed(recent):
-            m_text = m.get("text", "")
-            if "revise session draft" in m_text.lower():
-                ref_match = _draft_ref_re.search(m_text)
-                if ref_match:
-                    ref_id = ref_match.group(1)
-                    break
-
-    if ref_id:
-        # Find the highest revision for this draft_id in existing messages
-        max_rev = 0
-        recent = store.get_recent(count=100, channel=channel)
-        for m in recent:
-            meta = m.get("metadata") or {}
-            if meta.get("draft_id") == ref_id:
-                max_rev = max(max_rev, meta.get("revision", 1))
-        if max_rev > 0:
-            return ref_id, max_rev + 1
-
-    return str(uuid.uuid4())[:8], 1
-
-
 async def _record_chat_activity(msg, channel, msg_type, sender, sender_is_agent):
     # Track last active channel for leave/join messages (skip system messages)
     global _last_active_channel
@@ -1311,43 +1274,6 @@ async def _record_chat_activity(msg, channel, msg_type, sender, sender_is_agent)
         # disconnect message follows them to the right channel.
         if sender_is_agent:
             _agent_last_channel[sender] = channel
-
-
-def _store_session_draft(text, channel, sender, draft_source):
-    # Check if this is a revision of an existing draft
-    draft_id, revision = _resolve_draft_lineage(text, channel)
-
-    try:
-        draft_json = json.loads(draft_source)
-        errors = validate_session_template(draft_json)
-        if errors:
-            store.add(
-                "system",
-                f"Session draft from {sender} has errors:\n" + "\n".join(f"- {e}" for e in errors),
-                msg_type="session_draft",
-                channel=channel,
-                metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                          "template": draft_json, "errors": errors, "valid": False},
-            )
-        else:
-            draft_json.setdefault("id", f"draft-{draft_id}")
-            store.add(
-                "system",
-                f"Session draft from {sender}: **{draft_json.get('name', '?')}**",
-                msg_type="session_draft",
-                channel=channel,
-                metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                          "template": draft_json, "errors": [], "valid": True},
-            )
-    except json.JSONDecodeError:
-        store.add(
-            "system",
-            f"Session draft from {sender} contains invalid JSON.",
-            msg_type="session_draft",
-            channel=channel,
-            metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                       "errors": ["Invalid JSON in session block"], "valid": False},
-        )
 
 
 # --- broadcasting ---
@@ -2220,190 +2146,6 @@ async def heartbeat(agent_name: str, request: Request):
     return resp
 
 
-# Serve uploaded images
-# --- Sessions API ---
-
-async def get_session_templates():
-    if not session_store:
-        return JSONResponse({"error": "sessions not configured"}, status_code=500)
-    return JSONResponse(session_store.get_templates())
-
-
-async def get_active_session(channel: str = "general"):
-    if not session_engine:
-        return JSONResponse(None)
-    session = session_engine.get_active(channel)
-    return JSONResponse(session)
-
-
-async def get_all_active_sessions():
-    if not session_engine:
-        return JSONResponse([])
-    return JSONResponse(session_engine.list_active())
-
-
-async def start_session(request: Request):
-    if not session_engine or not session_store:
-        return JSONResponse({"error": "sessions not configured"}, status_code=500)
-    body = await request.json()
-    template_id = body.get("template_id", "")
-    draft_message_id = body.get("draft_message_id")
-    channel = body.get("channel", "general")
-    cast = body.get("cast", {})
-    goal = body.get("goal", "")
-    started_by = body.get("started_by", "user")
-
-    # Keep the draft definition on its run, leaving the saved catalog alone.
-    inline_template = None
-    if draft_message_id or type(draft_message_id) is int:
-        try:
-            draft_message_id = int(draft_message_id)
-        except (TypeError, ValueError, OverflowError):
-            return JSONResponse({"error": "invalid draft message ID"}, status_code=400)
-        draft_msg = store.get_by_id(draft_message_id)
-        if not draft_msg:
-            return JSONResponse({"error": "draft message not found"}, status_code=404)
-        meta = draft_msg.get("metadata", {})
-        if not meta.get("valid"):
-            return JSONResponse({"error": "draft is not valid"}, status_code=400)
-        inline_template = meta.get("template")
-        if not isinstance(inline_template, dict) or not inline_template:
-            return JSONResponse({"error": "draft has no template"}, status_code=400)
-        template_id = inline_template.get("id", f"draft-{draft_message_id}")
-        try:
-            validate_inline_template(template_id, inline_template)
-        except InvalidInlineTemplate as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-
-    tmpl = inline_template if inline_template is not None else session_store.get_template(template_id)
-    if not tmpl:
-        return JSONResponse({"error": f"unknown template: {template_id}"}, status_code=400)
-
-    # Auto-fill cast from available agents if not fully provided
-    if not cast:
-        online = registry.get_active_names() if registry else []
-        roles = tmpl.get("roles", [])
-        cast = _auto_cast(roles, online, started_by)
-        if not cast:
-            return JSONResponse(
-                {"error": "not enough agents online to fill all roles"},
-                status_code=400,
-            )
-
-    session = session_engine.start_session(
-        template_id, channel, cast, started_by, goal, inline_template=inline_template,
-    )
-    if not session:
-        return JSONResponse({"error": "could not start session (one may already be active)"}, status_code=409)
-
-    # Add start banner to chat (only after confirmed success)
-    store.add(
-        sender="system",
-        text=f"Session started: {tmpl.get('name', template_id)}",
-        msg_type="session_start",
-        channel=channel,
-        metadata={"template_id": template_id, "goal": goal, "session_id": session["id"]},
-    )
-    session_engine.emit_current_phase_banner(session)
-
-    return JSONResponse(session)
-
-
-async def end_session(session_id: int):
-    if not session_engine:
-        return JSONResponse({"error": "sessions not configured"}, status_code=500)
-    session = session_engine.end_session(session_id)
-    if not session:
-        return JSONResponse({"error": "session not found or already ended"}, status_code=404)
-
-    # Banner is added by _on_session_change("interrupt", ...) callback
-    return JSONResponse(session)
-
-
-async def request_session_draft(request: Request):
-    """Ask an agent to design a session template. Called by the 'Design a session' UI."""
-    body = await request.json()
-    agent_name = body.get("agent", "").strip()
-    description = body.get("description", "").strip()
-    channel = body.get("channel", "general")
-    sender = body.get("sender", "user")
-    if not agent_name or not description:
-        return JSONResponse({"error": "agent and description required"}, status_code=400)
-
-    mention_str = f"@{agent_name}"
-    store.add(
-        "system",
-        f"Requested session draft from {mention_str}. Wait for a proposal.",
-        channel=channel,
-    )
-    store.add(
-        sender,
-        f"{mention_str} Design a session workflow for: **{description}**\n\n"
-        "Respond with a single chat message containing a fenced JSON code block with this exact structure:\n"
-        "```session\n"
-        '{"name": "...", "description": "...", "roles": ["role1", "role2", ...], '
-        '"phases": [{"name": "...", "participants": ["role1"], "prompt": "...", "is_output": false}, ...]}\n'
-        "```\n"
-        "Rules: max 6 roles, max 6 phases, max 4 participants per phase, max 200 chars per prompt. "
-        "Mark exactly one phase as `is_output: true` (the final deliverable). "
-        f"Keep it focused and sequential. Use the chat_send tool to post your response in the #{channel} channel. "
-        "Do NOT respond only in your terminal.",
-        channel=channel,
-        msg_type="session_request",
-        metadata={"session_request": True, "mentions": [f"@{agent_name}"], "request": description},
-        sender_kind="human",
-    )
-    return JSONResponse({"ok": True})
-
-
-async def save_draft(request: Request):
-    if not session_store:
-        return JSONResponse({"error": "sessions not configured"}, status_code=500)
-    body = await request.json()
-    msg_id = body.get("message_id")
-    if not msg_id:
-        return JSONResponse({"error": "message_id required"}, status_code=400)
-    msg = store.get_by_id(int(msg_id))
-    if not msg:
-        return JSONResponse({"error": "message not found"}, status_code=404)
-    meta = msg.get("metadata", {})
-    if not meta.get("valid"):
-        return JSONResponse({"error": "draft is not valid"}, status_code=400)
-    tmpl = meta.get("template")
-    if not tmpl:
-        return JSONResponse({"error": "no template in draft"}, status_code=400)
-
-    tmpl.setdefault("id", f"custom-{msg_id}")
-    session_store.save_custom_template(tmpl)
-    return JSONResponse({"ok": True, "template_id": tmpl["id"]})
-
-
-async def delete_session_template(template_id: str):
-    if not session_store:
-        return JSONResponse({"error": "sessions not configured"}, status_code=500)
-    deleted = session_store.delete_custom_template(template_id)
-    if not deleted:
-        return JSONResponse({"error": "template not found or not custom"}, status_code=404)
-    return JSONResponse({"ok": True, "template_id": template_id})
-
-
-def _auto_cast(roles: list[str], online_agents: list[str], started_by: str) -> dict:
-    """Auto-assign roles to available agents. Returns empty dict if not enough agents."""
-    cast = {}
-    available = list(online_agents)
-
-    for role in roles:
-        if not available:
-            # Reuse agents if we run out (one agent, multiple roles)
-            available = list(online_agents)
-        if not available:
-            return {}
-        agent = available.pop(0)
-        cast[role] = agent
-
-    return cast
-
-
 # --- Local build information ---
 
 def _compute_build_version() -> str:
@@ -2448,7 +2190,9 @@ message_dispatcher = MessageDispatcher(
     broadcast_clear=lambda channel: broadcast_clear(channel=channel),
     broadcast_status=lambda: broadcast_status(),
     record_activity=_record_chat_activity,
-    store_session_draft=_store_session_draft,
+    store_session_draft=lambda text, channel, sender, draft_source: store_session_draft(
+        store, text, channel, sender, draft_source,
+    ),
     logger=log,
 )
 _on_store_message = message_dispatcher.on_store_message
@@ -2482,8 +2226,14 @@ messaging_router = messaging.build_router(
 app.include_router(messaging_router)
 app.include_router(identity.build_router(legacy_handlers))
 app.include_router(schedule_routes.router)
+session_handlers = sessions.SessionHandlers(
+    get_store=lambda: store,
+    get_session_store=lambda: session_store,
+    get_session_engine=lambda: session_engine,
+    get_registry=lambda: registry,
+)
 app.include_router(sessions.build_router(
-    legacy_handlers,
+    session_handlers,
     missing_message=_missing_message,
     broadcast=_broadcast,
     refresh_interval=lambda: room_settings.get("rules_refresh_interval", 10),

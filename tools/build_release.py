@@ -75,6 +75,7 @@ DISTRIBUTION = (
     "dchatroom/server/web_routes/sessions.py",
     "dchatroom/server/web_socket.py",
     "dchatroom/sessions/__init__.py",
+    "dchatroom/sessions/session_drafts.py",
     "dchatroom/sessions/session_engine.py",
     "dchatroom/sessions/session_store.py",
     "dchatroom/sessions/session_transitions.py",
