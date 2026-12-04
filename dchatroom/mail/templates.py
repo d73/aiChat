@@ -21,6 +21,8 @@ OPTIONAL_DECISION_HTML_FIELDS = ("room_context", "details", "attachments", "repl
 _REQUIRED_HTML_FIELDS = frozenset(REQUIRED_DECISION_HTML_FIELDS)
 _ALLOWED_HTML_FIELDS = _REQUIRED_HTML_FIELDS.union(OPTIONAL_DECISION_HTML_FIELDS)
 _HTML_FIELD = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+_STYLE_ELEMENT = re.compile(r"<style\b[^>]*>.*?</style\s*>", re.IGNORECASE | re.DOTALL)
+_DOCUMENT_MARKUP = re.compile(r"<!--.*?-->|<!doctype\s+html\b[^>]*>|<html(?:\s[^>]*|)>", re.IGNORECASE | re.DOTALL)
 log = logging.getLogger(__name__)
 
 
@@ -29,7 +31,8 @@ def validate_decision_html(source: str) -> str:
     if not isinstance(source, str):
         raise ValueError("Decision email HTML must be text")
     fields = set(_HTML_FIELD.findall(source))
-    remaining = _HTML_FIELD.sub("", source)
+    # Nested CSS rules can end with adjacent braces that aren't placeholders.
+    remaining = _HTML_FIELD.sub("", _STYLE_ELEMENT.sub("", source))
     if "{{" in remaining or "}}" in remaining or not _REQUIRED_HTML_FIELDS <= fields <= _ALLOWED_HTML_FIELDS:
         raise ValueError("Decision email HTML requires question, choices, and reference and accepts only documented placeholders")
     return source
@@ -67,15 +70,9 @@ def _reply_subject(subject: str) -> str:
 
 
 def _email_html(content: str) -> str:
-    return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        '</head><body style="margin:0;background:#eef2f6;color:#182230;'
-        'font:16px/1.5 Arial,sans-serif;overflow-wrap:anywhere">'
-        '<div style="max-width:560px;margin:0 auto;padding:20px">'
-        '<div style="padding:20px;background:#fff;border:1px solid #d6deea;border-radius:12px">'
-        f'{content}</div></div></body></html>'
-    )
+    """Wrap a legacy fragment or confirmation with the packaged email styles."""
+    head = _DECISION_TEMPLATE.read_text(encoding="utf-8").partition("</head>")[0]
+    return f'{head}</head><body><div class="dc-shell"><div class="dc-card">{content}</div></div></body></html>'
 
 
 def _context(ctx: dict) -> str:
@@ -91,11 +88,10 @@ def _context(ctx: dict) -> str:
 
 
 def _context_card(heading: str, *, link: str = "", recap: str = "") -> str:
-    link_row = f'<div style="margin-top:4px">{link}</div>' if link else ""
+    link_row = f'<div class="dc-context-link-row">{link}</div>' if link else ""
     return (
-        '<div style="margin:0 0 16px;padding:14px;background:#f6f8fa;'
-        'border:1px solid #dce4ee;border-radius:8px">'
-        f'<div style="font-size:14px;font-weight:bold;color:#4c3ddf">{escape(heading)}</div>'
+        '<div class="dc-context">'
+        f'<div class="dc-context-title">{escape(heading)}</div>'
         f'{link_row}{recap}</div>'
     )
 
@@ -105,10 +101,7 @@ def _desktop_link(ctx: dict) -> str:
     try:
         parsed_url = urlsplit(url)
         if parsed_url.scheme in {"http", "https"} and parsed_url.hostname:
-            return (
-                f'<a href="{escape(url)}" style="display:inline-block;'
-                'color:#17437d">Open on desktop</a>'
-            )
+            return f'<a href="{escape(url)}" class="dc-context-link">Open on desktop</a>'
     except ValueError:
         pass  # A malformed optional link must not prevent the message from rendering.
     return ""
@@ -116,10 +109,7 @@ def _desktop_link(ctx: dict) -> str:
 
 def _footer(*lines: str) -> str:
     body = "\n".join(f"<div>{escape(line)}</div>" for line in lines)
-    return (
-        '<div style="margin-top:16px;border-top:1px solid #d6deea;padding-top:12px;'
-        f'color:#475569;font-size:13px">{body}</div>'
-    )
+    return f'<div class="dc-footer">{body}</div>'
 
 
 def render_decision_email(ctx: dict, *, template_path: Path | None = None,
@@ -150,34 +140,22 @@ def render_decision_email(ctx: dict, *, template_path: Path | None = None,
     extra_details = (ctx.get("details") or "").strip()
     details = "\n\n".join(part for part in (body_details.strip(), extra_details) if part)
     context_html = "".join(
-        '<p style="margin:0 0 12px;font-size:15px;font-weight:normal;white-space:pre-wrap">'
-        f'{escape(paragraph)}</p>'
+        f'<p class="dc-details">{escape(paragraph)}</p>'
         for paragraph in re.split(r"\n[ \t]*\n", details) if paragraph.strip()
     )
     reference = f'Ref: {ctx["token"]}'
     names = ", ".join(_subject_line(name) for name in (ctx.get("attachment_names") or ()))
     attached = f"Attached: {names}" if names else ""
-    attached_html = (
-        '<div style="margin:0 0 8px;padding:8px 12px;background:#eff6ff;color:#17437d;'
-        'border:1px solid #93c5fd;border-left:4px solid #2563eb;border-radius:8px;'
-        f'font-weight:bold">{escape(attached)}</div>'
-        if attached else ""
-    )
+    attached_html = f'<div class="dc-attachments">{escape(attached)}</div>' if attached else ""
 
     text_choices = []
     html_choices = []
     for index, choice in enumerate(ctx["choices"], start=1):
         text_choices.append(f"{index}. {choice}")
         html_choices.append(
-            '<li style="margin:8px 0;padding:10px 12px;background:#f8fafc;'
-            'border:1px solid #d6deea;border-left:4px solid #2563eb;border-radius:8px">'
-            '<table role="presentation" style="width:100%;table-layout:fixed;border-collapse:collapse">'
-            '<tr><td style="width:36px;padding:0;vertical-align:top">'
-            '<span style="display:inline-block;min-width:26px;padding:2px 0;text-align:center;'
-            'background:#dbeafe;color:#17437d;border-radius:4px;font-size:14px;font-weight:bold">'
-            f'{index}</span></td>'
-            '<td style="padding:2px 0 0;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere">'
-            f'{escape(choice)}</td></tr></table></li>'
+            '<li class="dc-choice"><table role="presentation" class="dc-choice-table"><tr>'
+            f'<td class="dc-choice-index"><span class="dc-choice-num">{index}</span></td>'
+            f'<td class="dc-choice-text">{escape(choice)}</td></tr></table></li>'
         )
 
     text_blocks = [context, f"Decision: {question}"]
@@ -200,7 +178,9 @@ def render_decision_email(ctx: dict, *, template_path: Path | None = None,
         raise ValueError("Supply a decision email template path or source")
     template = (_decision_html_template(template_path) if template_source is None
                 else validate_decision_html(template_source))
-    html = _email_html(_HTML_FIELD.sub(lambda match: parts[match[1]], template))
+    html = _HTML_FIELD.sub(lambda match: parts[match[1]], template)
+    if not any(not match[0].startswith("<!--") for match in _DOCUMENT_MARKUP.finditer(template)):
+        html = _email_html(html)
     return subject, text, html
 
 
@@ -223,8 +203,7 @@ def render_confirmation(ctx: dict) -> tuple[str, str, str]:
     context = _context(ctx)
     question = ctx.get("question")
     recap = (
-        '<div style="margin-top:10px;border-top:1px solid #dce4ee;'
-        f'padding-top:10px;white-space:pre-wrap"><strong>Decision:</strong> {escape(question)}</div>'
+        f'<div class="dc-recap"><strong>Decision:</strong> {escape(question)}</div>'
         if question is not None else ""
     )
     text = f"{outcome_text}\n\n{context}"
@@ -234,8 +213,7 @@ def render_confirmation(ctx: dict) -> tuple[str, str, str]:
     if markers:
         text += "\n\n" + "\n".join(markers)
     html = _email_html(
-        '<div style="margin:0 0 16px;padding:14px;background:#edfbf2;color:#155d38;'
-        f'border:1px solid #86e7a4;border-radius:8px;font-weight:bold">{escape(outcome_text)}</div>'
+        f'<div class="dc-confirmation">{escape(outcome_text)}</div>'
         + _context_card(context, link=_desktop_link(ctx), recap=recap)
         + (_footer(*markers) if markers else "")
     )
