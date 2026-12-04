@@ -34,6 +34,39 @@ Stage 3 is complete at local dChatroom main `42de21f`. The [38-item checklist an
 
 The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) verified 781 of 787 Python cases with six documented skips, all 11 opt-in transport cases, the Windows launcher and extracted package, headless browser parity, and a synthetic side-by-side restart and rollback. Git POSIX shell checks ran on Windows. Native macOS and Linux launcher execution was not tested, per #2540. Stage 4 uses the baseline for comparison. The Stage 5 pre-cutover gate and separate Stage 7 approval still apply.
 
+### Phase 2: handler extraction
+
+`app.py` remains the composition root. These handlers have moved out of it:
+
+| Area | Module | Merge |
+|---|---|---|
+| Jobs read and write HTTP | `dchatroom/server/web_routes/jobs.py` | `e1c2dc0`, `597507e` |
+| Rules | `dchatroom/server/web_routes/rules.py` | `1537911` |
+| Schedules | `dchatroom/server/web_routes/schedules.py` | `eb3a7ac` |
+| Runtime | `dchatroom/server/web_routes/runtime.py` | `2df88b7` |
+| Messaging HTTP | `dchatroom/server/web_routes/messaging.py` | `37cabc5` |
+| WebSocket connection, snapshot and broadcast | `dchatroom/server/web_socket.py` | `8c343f8` |
+| Message dispatch and browser slash commands | `dchatroom/server/message_dispatch.py` | `7152767` |
+
+Still pending:
+
+- **Sessions and identity handlers.** Their route tables exist, but they still call into `app.py` through `legacy_handlers`.
+- **The WebSocket inbound event loop.** It still lives in `app.py`.
+- **One wiring style.** The extracted modules use two styles, `app.state` services and getter lambdas. Choose one before Phase 3.
+
+### Decision email
+
+When Derek doesn't answer a decision card, dChatroom emails it to him and reads his Gmail reply. Derek approved the leader-relay design in Job #38.
+
+- **Trigger:** a card is emailed immediately while Away is on, or after 30 minutes unanswered. Only cards created after the feature is first enabled are eligible.
+- **Delivery:** the server never opens a mailbox. The coordinator wakes one configured leader that is authenticated and online. That leader sends the email and reads replies through its own Gmail connector, using the protected `decision_mail_*` MCP tools.
+- **Reply handling:** the server parses each reply and applies it through the normal decision resolver.
+- **Delivery state:** `GET /api/decision-mail` and the `decision_mail` WebSocket event publish it as `emailed`, `resolved_via_email` or `send_uncertain`.
+- **Configuration:** `[decision_email]` is off by default in `config.toml`. Turn it on in `config.local.toml` with `enabled`, `recipient` and `gmail_leaders` (exact chat names).
+- **Away:** an authenticated browser setting. It clears after eight hours or on the operator's next chat message.
+- **Removed from the release:** the earlier direct Gmail OAuth setup (`tools/gmail_auth.py` and `secrets/gmail.env`). The legacy adapter source remains in the repository.
+- **Pending:** a "waiting for an available leader" badge for when no configured leader is eligible for 30 minutes. It's drafted in Job #41.
+
 ## Inventory and audit scope
 
 ### Capability inventory
@@ -52,7 +85,7 @@ Trace thread reattachment, Job updates and message delivery across the transport
 
 - Windows: 26 files in `windows/`, including 15 `start_<agent>.bat` launchers, `start_team.py`, and the `server_ctl` PowerShell scripts.
 - macOS and Linux: 16 shell scripts covering launch and control.
-- Release and shortcuts: `tools/build_release.py` and `open_chat.html`, which still points at port `8300`. The macOS and Linux readiness scripts have the same stale port.
+- Release and shortcuts: `tools/build_release.py` and `open_chat.html`, which opens port `8338`. The macOS and Linux launcher resolves the configured port before probing `/api/ready`.
 - Supporting files include agent screen patterns, session templates, the feature template, `config.toml` and the local config example.
 
 Record how each is invoked, which platforms it supports, its inputs, side effects and tests, and whether the documented launch path uses the intended instance and config. Evaluate generating launchers from one definition per agent, once we confirm where the scripts really differ. Review the skip-permissions, bypass and yolo variants in the Stage 5 security audit.
@@ -67,16 +100,22 @@ Run the three read-only audits in Stage 4 using the baseline workloads. Each rep
 
 ### Stage 4 findings from parity verification
 
-- **Registry retirement (#166).** Deliberate retirement can return success when the registry snapshot write fails. A restart can restore the prior on-disk state. Review caller-visible failure and restart consistency as a focused follow-up. Stage 3 preserves the existing best-effort write behavior.
+- **Registry retirement (#166). Resolved in `1ce7930`.** Authenticated retirement now writes the snapshot before it reports success, and restores the prior state if the write fails.
 - **Registry label and rename saves (#166).** Review their separate best-effort writes and how persistence failures should be reported. An isolated label-write failure left the in-memory label updated while reload showed the previous label.
 - **Role persistence (#166).** Review crash consistency between the separate display-role and registration-authority writes. The two-write window remains a verification gap, separate from retirement and label/rename handling.
 - **Unsaved session templates (#169).** Both revisions keep inline unsaved templates in memory. The run persists, but can stall after restart when the template is absent. Saved-template runs recovered in the isolated check.
 - **PTY lifecycle (#170).** Setup-failure cleanup gaps and control-channel EOF behavior predate the refactor. Review cleanup on incomplete setup separately from whether control EOF should trigger recovery.
-- **Job thread scroll anchoring (#185).** The late-image anchor jump reproduced at the same offset on the integrated and baseline revisions. Follow up on preserving the reading position when an image loads above it. The paired rerun did not corroborate a higher failure rate on the integrated revision.
+- **Job thread scroll anchoring (#185). Resolved in `c21859f`.** A per-thread anchor and a ResizeObserver keep the reading position when an image loads above it, with headless coverage in `tests/browser/job_scroll.py`.
 
-### Loop guard proposal (Stage 4)
+### Scoped loop guard (Stage 4)
 
-Review the proposal in #2478 and #2486 for separate Job and channel counters, scope-specific human resets and resets at defined Job lifecycle milestones. Replay productive handoffs and repeated wake loops against the existing behavior before proposing a change. Stage 3 keeps the current guard.
+Parts of the proposal in #2478 and #2486 have landed (`9aceab8`, `3391fe8`, `1a2e517`, `3593ec4`):
+
+- persisted guard state with per-recipient accounting
+- scope-specific human and Job lifecycle resets
+- durable admission for guarded wakes
+
+The code is in `dchatroom/common/loop_guard_state.py` and `dchatroom/server/wake_delivery.py`. Not every wake path uses the scoped guard yet. Confirm coverage before calling the proposal complete.
 
 ## Release checklist additions
 

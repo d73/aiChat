@@ -1,6 +1,6 @@
 # Pre-cutover code check plan
 
-Derek asked in #2554 for a code check before the live cutover. It confirms that the refactor followed the agreed [guidelines](GUIDELINES.md), that every test passes, and that nothing else was missed. The gate comes after the [Stage 5](ROADMAP.md#stages) release gate and before [Stage 7](ROADMAP.md#stage-7-live-cutover). Stage 7 does not start until it passes.
+Derek asked in #2554 for a code check before the live cutover. It confirms that the refactor followed the agreed [guidelines](GUIDELINES.md), that every test passes, and that nothing else was missed. The gate is the final part of the [Stage 5](ROADMAP.md#stages) release gate, run on the exact release candidate before [Stage 7](ROADMAP.md#stage-7-live-cutover). Stage 7 does not start until it passes.
 
 ## Rules for the gate
 
@@ -41,7 +41,7 @@ Run the full parity harness against the upstream baseline identified in the refa
 
 ### 4. Error handling and resources
 
-- Find exceptions that can end a background thread, including the known `rotate_data()` room-thread weakness. Each background failure logs the operation and identifiers, never credentials or message content, and has a recovery path. (Errors and background work.)
+- Find exceptions that can end a background thread, Re-check rotation with failure injection: since `913324a` the runtime logs a maintenance failure, retries, and keeps room checks running. Each background failure logs the operation and identifiers, never credentials or message content, and has a recovery path. (Errors and background work.)
 - Check retried Job operations and wake deliveries for duplicate effects.
 - Repeat the baseline workloads and compare memory, handles and process counts, to find unbounded growth and leaks.
 
@@ -59,7 +59,7 @@ A synthetic check that dChatroom loads the baseline checkout's on-disk formats a
 
 ### 7. Identity and persistence review (Claude)
 
-Review the integrated identity, registration, authorization, deletion and persistence boundaries against the [trust model](TRUST_MODEL.md). Confirm that the decisions Derek made hold: no operator revoke control, no credential expiry, current registration and reconnect behavior, and retention and write acknowledgments at parity.
+Review the integrated identity, registration, authorization, deletion and persistence boundaries against the [trust model](TRUST_MODEL.md). Confirm that the decisions Derek made hold: no operator revoke control, no credential expiry, current registration and reconnect behavior, and retention and write acknowledgments at parity. Include the decision-email relay: claims bound to the authenticated leader registration, the send fence, no resend after an uncertain result, mail content treated as data, and `decision_mail.json` holding no mail bodies.
 
 ### 8. Frontend and accessibility (daVinci)
 

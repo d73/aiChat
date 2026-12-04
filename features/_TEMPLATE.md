@@ -12,6 +12,8 @@ Describe the outcome and how to know it is complete.
 
 Link the approved spec or mockup and record important decisions and constraints.
 
+If the feature stores new data, name its owner, expiry, updater and remover, and its format version or migration plan.
+
 ## Work and review
 
 | Repository | Owner | Branch or worktree | PR | Status |
