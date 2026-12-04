@@ -496,7 +496,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             confirmation["sent_marker"], f"dChatroom-Confirm: D{card['id']}",
         )
         self.assertIn("Decision: @Derek Choose a deployment option", confirmation["text"])
-        self.assertNotIn("Job #", confirmation["text"] + confirmation["html"])
+        self.assertNotIn("#ops job ", confirmation["text"] + confirmation["html"])
 
     async def test_linked_confirmation_uses_original_source_after_restart(self):
         self.activate()
@@ -506,7 +506,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                                source_msg_id=card["id"])
         self.coordinator.tick()
         request = self.payload("send")
-        header = f'Launch <room> Friday · #ops · Job #{job["id"]}'
+        header = f'Launch <room> Friday · #ops job {job["id"]} - Release <script>"Friday"</script> next'
         self.assertIn(header, request["text"])
         self.assertIn(f"Decision: {question}", request["text"])
         self.sent(request, "linked-request", "linked-thread")
@@ -531,13 +531,13 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         replacement = {**job, "uid": "new-job", "title": "Wrong Job"}
         with patch.object(self.jobs, "get", return_value=replacement):
             stale = self.payload("confirm")
-        self.assertNotIn("Job #", stale["text"] + stale["html"])
+        self.assertNotIn("#ops job ", stale["text"] + stale["html"])
         self.assertNotIn("Wrong Job", stale["text"] + stale["html"])
         self.assertIn(f"Decision: {question}", stale["text"])
         with patch.object(self.messages, "get_by_id", return_value={**card, "uid": "different-card"}):
             stale = self.payload("confirm")
         self.assertNotIn(question, stale["text"])
-        self.assertNotIn("Job #", stale["text"] + stale["html"])
+        self.assertNotIn("#ops job ", stale["text"] + stale["html"])
         self.sent(confirm, "linked-confirm", "linked-thread")
         self.assertIsNone(self.coordinator.store.confirmation_source(card["id"]))
 

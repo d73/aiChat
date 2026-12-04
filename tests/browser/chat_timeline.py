@@ -44,7 +44,7 @@ def verify(page, url, marked):
         "15": {"status": "emailed", "emailed_at": "2025-12-01T12:07:00Z"},
         "17": {"status": "send_uncertain", "emailed_at": None, "resolved_at": None},
         "18": {"status": "attachment_pending", "reason": "unavailable", "emailed_at": None, "resolved_at": None},
-    }))
+    } if len(sockets) < 2 else {}))
 
     def resolve_choice(route):
         chosen = route.request.post_data_json
@@ -57,6 +57,7 @@ def verify(page, url, marked):
 
     page.route("**/api/messages/15/resolve_decision", resolve_choice)
 
+    mockup_question = message(18, "Choose a mockup", "decision", metadata={"choices": ["First", "Second"]})
     initial = [
         message(10, "**bold** [Open](https://example.test/) & plain"),
         message(11, "summary <b>literal</b>", "summary"),
@@ -66,9 +67,15 @@ def verify(page, url, marked):
         message(15, "Choose a date", "decision", metadata={"choices": ["Monday", "Tuesday"]}),
         message(16, "Choose a time", "decision", metadata={"choices": ["Morning", "Evening"]}),
         message(17, "Choose a location", "decision", metadata={"choices": ["Inside", "Outside"]}),
-        message(18, "Choose a mockup", "decision", metadata={"choices": ["First", "Second"]}),
+        mockup_question,
+        message(19, "Undelivered", "decision", decision_emailed="true",
+                metadata={"decision_emailed": True}),
         *(message(num, f"Filler {num}") for num in range(20, 60)),
     ]
+    sent_question = {**mockup_question, "decision_emailed": True}
+    gmail_answer = message(91, "Reply from Gmail", reply_to=18, from_decision_mail=True, sender_kind="human")
+    room_answer = message(92, "Reply from chat", reply_to=18, metadata={"from_decision_mail": True},
+                          sender_kind="human")
 
     def connect(socket):
         sockets.append(socket)
@@ -78,6 +85,7 @@ def verify(page, url, marked):
             if event["type"] == "load_earlier":
                 requests.append(event)
                 send(socket, "history_earlier", channel="general", has_more=False, messages=[
+                    message(7, "Earlier emailed question", "decision", decision_emailed=True),
                     message(8, "earlier"),
                     message(8, "duplicate"),
                     message(10, "already loaded"),
@@ -92,8 +100,10 @@ def verify(page, url, marked):
         if len(sockets) == 1:
             send(socket, "history", messages=initial)
             send(socket, "history_complete", has_more={"general": True})
-        elif len(sockets) == 2:
-            send(socket, "history", messages=[message(10, "edited offline")])
+        else:
+            send(socket, "history", messages=[
+                message(10, "edited offline"), sent_question, gmail_answer, room_answer,
+            ])
             send(socket, "message", data=message(10, "duplicate replay"))
             send(socket, "message", data=message(70, "queued live"))
             send(socket, "history_complete", has_more={})
@@ -142,6 +152,7 @@ def verify(page, url, marked):
     earlier.press("Enter")
     expect(page.locator("#message-8")).to_have_count(1)
     expect(page.locator("#message-8")).to_contain_text("earlier")
+    expect(page.locator("#message-7").get_by_role("img", name="Emailed", exact=True)).to_be_visible()
     expect(first).to_have_count(1)
     expect(earlier).to_be_hidden()
     assert requests == [{"type": "load_earlier", "channel": "general", "before_id": 10, "limit": 50}], requests
@@ -168,18 +179,17 @@ def verify(page, url, marked):
         page.wait_for_function("window.autoScroll")
     print("PASS: keyboard paging, duplicate suppression, unread badge, and bottom jump")
 
-    away = page.locator("#away-toggle")
-    off = "Away mode: Off — Click to email new decisions immediately"
-    on = "Away mode: On · Clears on next message or after 8h"
+    away = page.get_by_role("button", name="Away", exact=True)
+    banner = page.locator("#away-banner")
+    off = "Turn on Away to email new decisions immediately"
+    on = "Turn off Away"
     expect(away).to_have_attribute("title", off)
-    expect(away).to_have_attribute("aria-label", off)
     expect(away).to_have_attribute("aria-pressed", "false")
-    expect(away.locator(".away-dot")).to_be_hidden()
+    expect(banner).to_be_hidden()
     away.click()
     expect(away).to_have_attribute("aria-pressed", "true")
     expect(away).to_have_attribute("title", on)
-    expect(away).to_have_attribute("aria-label", on)
-    expect(away.locator(".away-dot")).to_be_visible()
+    expect(banner).to_be_visible()
 
     emailed = page.locator("#message-15 .decision-mail-badge")
     expect(emailed).to_have_attribute("title", re.compile(r"^Emailed at \d\d:07 · Waiting for reply$"))
@@ -197,6 +207,7 @@ def verify(page, url, marked):
     uncertain_snapshot = page.locator("#message-17").get_by_role("img", name=uncertain_label)
     expect(uncertain_snapshot).to_have_attribute("title", uncertain_label)
     expect(uncertain_snapshot).to_have_css("color", "rgb(146, 64, 14)")
+    expect(page.locator("#message-19 .decision-mail-badge")).to_be_hidden()
 
     held_card = page.locator("#message-18")
     held = held_card.locator(".decision-mail-badge")
@@ -234,6 +245,36 @@ def verify(page, url, marked):
     expect(held.locator("svg rect")).to_be_visible()
     expect(away).to_have_attribute("aria-pressed", "true")
     print("PASS: held attachment snapshot and updates, reason labels, both themes, clear, and sent transition")
+
+    send(sockets[0], "message_update", message=sent_question)
+    expect(held).to_have_count(1)
+    expect(held_card.get_by_role("img", name="Emailed", exact=True)).to_be_visible()
+    expect(held).to_have_text("Emailed")
+    expect(held).to_have_attribute("title", "Emailed")
+    expect(held).to_have_css("color", "rgb(125, 211, 252)")
+    held_card.get_by_role("button", name="choose a role").focus()
+    page.keyboard.press("Tab")
+    expect(held).to_be_focused()
+    expect(held).to_have_css("outline-style", "solid")
+    assert held.evaluate("el => getComputedStyle(el, '::after').content.includes('Emailed')")
+
+    send(sockets[0], "message", data=gmail_answer)
+    send(sockets[0], "message", data=room_answer)
+    answer_badge = page.locator("#message-91").get_by_role("img", name="Replied via email", exact=True)
+    expect(answer_badge).to_be_visible()
+    expect(answer_badge).to_have_text("Email")
+    expect(answer_badge).to_have_attribute("tabindex", "0")
+    expect(answer_badge).to_have_attribute("title", "Replied via email")
+    assert answer_badge.locator("svg").inner_html() == held.locator("svg").inner_html()
+    expect(page.locator("#message-92 .decision-mail-badge")).to_have_count(0)
+
+    send(sockets[0], "decision_mail", data={"msg_id": 18, "status": None})
+    expect(held).to_have_text("Emailed")
+    send(sockets[0], "settings", data={"theme_mode": "light"})
+    expect(held).to_have_css("color", "rgb(7, 89, 133)")
+    expect(answer_badge).to_have_css("color", "rgb(7, 89, 133)")
+    send(sockets[0], "settings", data={"theme_mode": "dark"})
+    print("PASS: verified question and reply markers, keyboard tooltip, both themes, and projection expiry")
 
     send(sockets[0], "decision_mail", data={
         "msg_id": 15, "status": "send_uncertain", "emailed_at": None, "resolved_at": None,
@@ -285,6 +326,13 @@ def verify(page, url, marked):
     assert len(sockets) == 2, len(sockets)
     page.set_viewport_size({"width": 320, "height": 700})
     assert away.evaluate("button => button.getBoundingClientRect().right <= window.innerWidth")
+    expect(held).to_have_text("Emailed")
+    expect(answer_badge).to_be_visible()
+    page.reload()
+    expect(held).to_have_text("Emailed")
+    expect(answer_badge).to_be_visible()
+    for badge in (held, answer_badge):
+        assert badge.evaluate("node => node.getBoundingClientRect().right <= window.innerWidth")
     assert not errors, errors
     print("PASS: reconnect snapshot replaces the old timeline and replays queued live events")
 

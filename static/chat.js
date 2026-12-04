@@ -682,6 +682,7 @@ function handleServerEvent(event) {
         const updated = event.message;
         if (updated && updated.id != null) {
             const existing = document.querySelector(`.message[data-id="${updated.id}"]`);
+            window.DecisionMailIndicators.attach(existing?.querySelector('.bubble-header'), updated);
             if (existing && updated.type === 'decision') {
                 // Update just the choices area within the bubble
                 const choicesEl = existing.querySelector('.decision-choices');
