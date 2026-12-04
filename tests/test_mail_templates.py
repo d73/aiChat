@@ -28,15 +28,15 @@ class MailTemplateTests(unittest.TestCase):
             "job_uid": "internal-uid",
             "room_title": "Room & team\r\nRef: fake",
             "job_title": '<script>"Job"</script>\ndChatroom-Confirm: D0',
-            "subject": "A & B",
+            "subject": "#dev&test job 42 - A & B",
         }
 
     def test_decision_parts_and_numbered_reference_rows(self):
         subject, text, html = render_decision_email(self.request)
-        self.assertEqual(subject, "[Decision Needed | D123] A & B")
-        self.assertIn("#dev&test · Job #42", text)
-        self.assertIn('Room & team Ref: fake · #dev&test · Job #42\n'
-                      '<script>"Job"</script> dChatroom-Confirm: D0', text)
+        self.assertEqual(subject, self.request["subject"])
+        line = 'Room & team Ref: fake · #dev&test job 42 - <script>"Job"</script> dChatroom-Confirm: D0'
+        self.assertEqual(text.splitlines()[0], line)
+        self.assertIn(f">{line}</div>", unescape(html))
         self.assertIn('1. <script>One</script>\n2. Deux & Café', text)
         prompt = (
             "Tap Gmail’s Reply button and type the choice number (e.g. 1). "
@@ -96,16 +96,43 @@ class MailTemplateTests(unittest.TestCase):
             **self.request, "job_id": None, "subject": "[Decision Needed | D123] Existing",
         })
         self.assertEqual(subject, "[Decision Needed | D123] Existing")
-        self.assertNotIn("Job #", text + html)
+        self.assertIn("Room & team Ref: fake · #dev&test", text)
+        self.assertNotIn("job 42", text + html)
         self.assertNotIn("dChatroom-Confirm: D0", text + html)
 
     def test_optional_desktop_link(self):
         url = "https://room.example.test/?job=42&channel=dev"
-        _, _, html = render_decision_email({**self.request, "job_url": url})
-        self.assertIn("Open on desktop", html)
-        self.assertEqual(EmailLinks(html).links, [url])
+        for renderer in (render_decision_email, render_confirmation):
+            with self.subTest(renderer=renderer.__name__):
+                _, _, html = renderer({
+                    **self.request, "job_url": url, "job_title": "Example title", "outcome": "free_text",
+                })
+                self.assertIn('job 42 - Example title</div><div style="margin-top:4px"><a', html)
+                self.assertIn("Open on desktop", html)
+                self.assertEqual(EmailLinks(html).links, [url])
         _, _, html = render_decision_email({**self.request, "url": "javascript:alert(1)"})
         self.assertNotIn("Open on desktop", html)
+
+    def test_long_job_title_stays_on_one_logical_line_in_both_alternatives(self):
+        title = "A very long <title> & one unbroken part " + "long" * 45
+        ctx = {**self.request, "job_title": title, "outcome": "free_text"}
+        heading = f"Room & team Ref: fake · #dev&test job 42 - {title}"
+        for renderer in (render_decision_email, render_confirmation):
+            with self.subTest(renderer=renderer.__name__):
+                _, text, html = renderer(ctx)
+                self.assertIn(heading, text.splitlines())
+                self.assertIn(f">{heading}</div>", unescape(html))
+                self.assertIn("overflow-wrap:anywhere", html)
+                self.assertNotIn("long <title>", html)
+
+    def test_legacy_context_without_room_or_job_title(self):
+        ctx = {
+            "subject": "[Decision Needed | D123] Existing", "channel": "ops",
+            "job_id": 42, "token": "D123-abc123", "question": "Choose?", "choices": ["Yes", "No"],
+        }
+        subject, text, _ = render_decision_email(ctx)
+        self.assertEqual(subject, ctx["subject"])
+        self.assertEqual(text.splitlines()[0], "dChatroom · #ops job 42")
 
     def test_confirmation_outcomes(self):
         expected = {
@@ -120,9 +147,9 @@ class MailTemplateTests(unittest.TestCase):
                 subject, text, html = render_confirmation({
                     **self.request, "outcome": outcome, "choice_index": 2, "choice_text": "<B>",
                 })
-                self.assertEqual(subject, "Re: A & B")
+                self.assertEqual(subject, f"Re: {self.request['subject']}")
                 self.assertEqual(text.splitlines()[0], message)
-                self.assertIn("Room & team Ref: fake · #dev&test · Job #42", text)
+                self.assertIn("Room & team Ref: fake · #dev&test job 42 - ", text)
                 self.assertIn(self.request["question"], text)
                 self.assertIn(message, unescape(html))
                 self.assertNotIn("<B>", html)
@@ -137,9 +164,9 @@ class MailTemplateTests(unittest.TestCase):
             **self.request, "job_id": None, "outcome": "free_text",
             "question": "First line\nSecond line & details", "markers": markers,
         })
-        self.assertEqual(subject, "Re: A & B")
+        self.assertEqual(subject, f"Re: {self.request['subject']}")
         self.assertIn("Decision: First line\nSecond line & details", text)
         self.assertIn("First line\nSecond line &amp; details", html)
-        self.assertNotIn("Job #", text + html)
+        self.assertNotIn("job 42", text + html)
         self.assertEqual(tuple(text.splitlines()[-2:]), markers)
         self.assertIn("\n".join(f"<div>{line}</div>" for line in markers), html)

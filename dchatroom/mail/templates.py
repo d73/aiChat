@@ -8,7 +8,6 @@ _PROMPT = (
     "Tap Gmail’s Reply button and type the choice number (e.g. 1). "
     "Add a note below it if needed, or write your own answer."
 )
-_SUBJECT_PREFIX = "[Decision Needed |"
 
 
 def _subject_line(value: str) -> str:
@@ -33,26 +32,25 @@ def _email_html(content: str) -> str:
     )
 
 
-def _context(ctx: dict) -> tuple[str, str]:
+def _context(ctx: dict) -> str:
     room = _subject_line(ctx.get("room_title") or "") or "dChatroom"
     heading = f'{room} · #{_subject_line(ctx.get("channel") or "general")}'
     job_id = str(ctx.get("job_id", ""))
     if job_id.isascii() and job_id.isdecimal():
-        return f"{heading} · Job #{job_id}", _subject_line(ctx.get("job_title") or "")
-    return heading, ""
+        heading += f" job {job_id}"
+        title = _subject_line(ctx.get("job_title") or "")
+        if title:
+            heading += f" - {title}"
+    return heading
 
 
-def _context_card(heading: str, title: str, *, link: str = "", recap: str = "") -> str:
-    heading_html = escape(heading)
-    if link:
-        heading_html = f'<span style="margin-right:8px">{heading_html}</span>{link}'
-    if title:
-        title = f'<div style="margin-top:4px;font-weight:bold">{escape(title)}</div>'
+def _context_card(heading: str, *, link: str = "", recap: str = "") -> str:
+    link_row = f'<div style="margin-top:4px">{link}</div>' if link else ""
     return (
         '<div style="margin:0 0 16px;padding:14px;background:#f6f8fa;'
         'border:1px solid #dce4ee;border-radius:8px">'
-        f'<div style="font-size:14px;font-weight:bold;color:#4c3ddf">{heading_html}</div>'
-        f'{title}{recap}</div>'
+        f'<div style="font-size:14px;font-weight:bold;color:#4c3ddf">{escape(heading)}</div>'
+        f'{link_row}{recap}</div>'
     )
 
 
@@ -80,10 +78,8 @@ def _footer(*lines: str) -> str:
 
 def render_decision_email(ctx: dict) -> tuple[str, str, str]:
     """Render a request with numbered choices and its public reply reference."""
-    title = _subject_line(ctx["subject"])
-    ref = _subject_line(ctx["ref"])
-    subject = title if title.startswith(_SUBJECT_PREFIX) else f"{_SUBJECT_PREFIX} {ref}] {title}"
-    heading, job_title = _context(ctx)
+    subject = ctx["subject"]
+    context = _context(ctx)
     question = ctx["question"]
     reference = f'Ref: {ctx["token"]}'
     names = ", ".join(_subject_line(name) for name in (ctx.get("attachment_names") or ()))
@@ -111,14 +107,13 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
             f'{escape(choice)}</td></tr></table></li>'
         )
 
-    context = "\n".join(filter(None, (heading, job_title)))
     text_blocks = [context, f"Decision: {question}"]
     if attached:
         text_blocks.append(attached)
     text_blocks.extend(("\n".join(text_choices), _PROMPT, reference))
     text = "\n\n".join(text_blocks)
     html = _email_html(
-        _context_card(heading, job_title, link=_desktop_link(ctx))
+        _context_card(context, link=_desktop_link(ctx))
         + '<div style="font-size:13px;font-weight:bold;color:#475569">Decision</div>'
         f'<p style="margin:4px 0 16px;font-size:18px;font-weight:bold;white-space:pre-wrap">{escape(question)}</p>'
         f'{attached_html}'
@@ -136,7 +131,7 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
 
 def render_confirmation(ctx: dict) -> tuple[str, str, str]:
     """Render the result of processing a reply in the same email thread."""
-    subject = _reply_subject(_subject_line(ctx["subject"]))
+    subject = _reply_subject(ctx["subject"])
     outcome = ctx["outcome"]
     if outcome in ("applied", "applied_with_note"):
         text = f'Applied: Option {ctx["choice_index"]} ("{ctx["choice_text"]}")'
@@ -150,14 +145,13 @@ def render_confirmation(ctx: dict) -> tuple[str, str, str]:
     else:
         raise ValueError(f"Unknown decision reply outcome: {outcome}")
     outcome_text = text
-    heading, job_title = _context(ctx)
+    context = _context(ctx)
     question = ctx.get("question")
     recap = (
         '<div style="margin-top:10px;border-top:1px solid #dce4ee;'
         f'padding-top:10px;white-space:pre-wrap"><strong>Decision:</strong> {escape(question)}</div>'
         if question is not None else ""
     )
-    context = "\n".join(filter(None, (heading, job_title)))
     text = f"{outcome_text}\n\n{context}"
     if question is not None:
         text += f"\n\nDecision: {question}"
@@ -167,7 +161,7 @@ def render_confirmation(ctx: dict) -> tuple[str, str, str]:
     html = _email_html(
         '<div style="margin:0 0 16px;padding:14px;background:#edfbf2;color:#155d38;'
         f'border:1px solid #86e7a4;border-radius:8px;font-weight:bold">{escape(outcome_text)}</div>'
-        + _context_card(heading, job_title, recap=recap)
+        + _context_card(context, link=_desktop_link(ctx), recap=recap)
         + (_footer(*markers) if markers else "")
     )
     return subject, text, html
