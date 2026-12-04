@@ -58,9 +58,10 @@ Still pending:
 
 When Derek doesn't answer a decision card, dChatroom emails it to him and reads his Gmail reply. Derek approved the leader-relay design in Job #38.
 
-- **Trigger:** a card is emailed immediately while Away is on, or after 30 minutes unanswered. Only cards created after the feature is first enabled are eligible.
+- **Eligibility:** an unresolved decision card that @mentions the operator, or belongs to an open linked Job waiting on the operator. Only cards created after the feature is first enabled are eligible.
+- **Trigger:** an eligible card is emailed immediately while Away is on, or after 30 minutes unanswered.
 - **Delivery:** the server never opens a mailbox. The coordinator wakes one configured leader that is authenticated and online. That leader sends the email and reads replies through its own Gmail connector, using the protected `decision_mail_*` MCP tools.
-- **Reply handling:** the server parses each reply and applies it through the normal decision resolver.
+- **Reply handling:** the server parses each reply. A recognized choice resolves the card through the normal decision resolver. Free text is posted as a follow-up and leaves the card open.
 - **Delivery state:** `GET /api/decision-mail` and the `decision_mail` WebSocket event publish it as `emailed`, `resolved_via_email` or `send_uncertain`.
 - **Configuration:** `[decision_email]` is off by default in `config.toml`. Turn it on in `config.local.toml` with `enabled`, `recipient` and `gmail_leaders` (exact chat names).
 - **Away:** an authenticated browser setting. It clears after eight hours or on the operator's next chat message.

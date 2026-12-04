@@ -34,7 +34,7 @@ The server never opens a mailbox. It relies on a leader's existing Gmail connect
 - **Stable identity:** each wake, claim and report is bound to that registration's `identity_id`, not to a name argument. A registration from before a relaunch can't use a newer claim.
 - **Leases:** the coordinator saves a five-minute lease and a send-start fence. After a fenced send, a later leader can only reconcile against Sent evidence. It never resends.
 - **Mail is data:** the leader sends only what the server rendered and reports Gmail IDs and plain text. It never interprets choices or acts on mail content.
-- **Server checks:** reports must carry the `SENT` label and come from the configured address. Size limits apply. The server re-checks the decision and Job scope, then applies replies through its own resolver.
+- **Server checks:** incoming reply records must carry the `SENT` label and come from the configured address. A `sent` report carries the provider's message and thread IDs. A `found_sent` report must show the `SENT` label, the exact marker and the expected subject or thread. Size limits apply to every report. The server re-checks the decision and Job scope, then applies replies through its own resolver.
 - **Stored data:** `data/decision_mail.json` holds tracking IDs and lease state, never mail bodies. The coordinator owns and prunes it.
 - **Authority:** per Derek, control of his own Gmail account is his authority. The relay adds correctness rules (right thread, still pending, no duplicates), not extra authorization tiers.
 

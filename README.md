@@ -171,9 +171,10 @@ Decision cards use the sender's agent color for button borders and tinting. Reso
 ### Decision email
 Optional. When a decision card addressed to you goes unanswered, dChatroom emails it to you and reads your Gmail reply, so you can decide away from the PC.
 
+- **Which cards:** unresolved decision cards that @mention you, or that belong to an open Job waiting on you.
 - **When it sends:** after 30 minutes unanswered, or immediately while **Away** is on (header toggle). Away ends after 8 hours or on your next chat message. Only cards created after the feature is first enabled are eligible.
 - **How it sends:** the server never opens a mailbox. It wakes one configured leader agent that is authenticated and online. That leader sends the email and checks for replies through its own Gmail connector.
-- **Replying:** reply with a choice number, add a note, or write your own answer. The reply resolves the same card as a click in the browser, and a short confirmation email follows.
+- **Replying:** reply with a choice number, add a note, or write your own answer. A recognized choice (with or without a note) resolves the card just as a click in the browser would. Any other text is posted as your reply to the asker and leaves the card open. A short confirmation email follows either way.
 - **Badges:** an envelope next to the card shows it was emailed or resolved by email. An amber badge (`send_uncertain`) means delivery couldn't be confirmed, so answer in dChatroom.
 - **Setup:** off by default. Add this to `config.local.toml`:
   ```toml

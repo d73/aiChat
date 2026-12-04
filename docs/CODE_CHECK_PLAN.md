@@ -41,7 +41,7 @@ Run the full parity harness against the upstream baseline identified in the refa
 
 ### 4. Error handling and resources
 
-- Find exceptions that can end a background thread, Re-check rotation with failure injection: since `913324a` the runtime logs a maintenance failure, retries, and keeps room checks running. Each background failure logs the operation and identifiers, never credentials or message content, and has a recovery path. (Errors and background work.)
+- Find exceptions that can end a background thread. Re-check rotation with failure injection: since `913324a` the runtime logs a maintenance failure, retries, and keeps room checks running. Each background failure logs the operation and identifiers, never credentials or message content, and has a recovery path. (Errors and background work.)
 - Check retried Job operations and wake deliveries for duplicate effects.
 - Repeat the baseline workloads and compare memory, handles and process counts, to find unbounded growth and leaks.
 
