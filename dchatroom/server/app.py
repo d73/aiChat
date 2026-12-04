@@ -7,7 +7,6 @@ from inspect import isawaitable
 import json
 import re as _re
 from dchatroom.common.atomic_io import atomic_write_text
-import sys
 import threading
 import uuid
 import logging
@@ -40,7 +39,7 @@ from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
-from dchatroom.common.role_labels import PRESET_ROLES, validate_role_label
+from dchatroom.common.role_labels import PRESET_ROLES
 from dchatroom.sessions.session_drafts import store_session_draft
 from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
@@ -1835,19 +1834,6 @@ def _missing_message(msg_id, fallback="message not found"):
     return JSONResponse({"error": missing_record(store, "Message", msg_id, fallback)}, status_code=404)
 
 
-async def get_launcher_registrations():
-    """Return configured agent types with active registrations on this server."""
-    return {"registered_bases": sorted({
-        inst["base"] for inst in registry.get_all().values() if inst["state"] == "active"
-    })}
-
-
-async def delete_hat(agent_name: str):
-    """Remove an agent's hat (called by the trash-can UI)."""
-    clear_agent_hat(agent_name)
-    return JSONResponse({"ok": True})
-
-
 async def trigger_agent_silent(request: Request):
     """Silently trigger an agent with a message (no chat message posted)."""
     body = await request.json()
@@ -1891,36 +1877,6 @@ def _missing_job(job_id, fallback="not found"):
     return JSONResponse({"error": missing_record(jobs, "Job", job_id, fallback)}, status_code=404)
 
 
-async def get_roles():
-    """Get all agent roles."""
-    from dchatroom.server import mcp_bridge
-    return mcp_bridge.get_all_roles()
-
-
-async def set_agent_role(agent_name: str, request: Request):
-    """Set or clear an agent's role."""
-    from dchatroom.server import mcp_bridge
-    target = registry.get_instance(agent_name, include_reclaimable=True) if registry else None
-    registration = (registry, target["identity_id"]) if target else None
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "invalid json"}, status_code=400)
-    role = body.get("role", "").strip()
-    try:
-        mcp_bridge.set_role(agent_name, role, registration=registration)
-    except ValueError as exc:
-        await broadcast_status()
-        return JSONResponse({"error": str(exc)}, status_code=409)
-    except OSError:
-        log.exception("Failed to save role for %s", agent_name)
-        # The browser updates the role optimistically; restore the saved value.
-        await broadcast_status()
-        return JSONResponse({"error": "Could not save agent role"}, status_code=500)
-    await broadcast_status()
-    return JSONResponse({"ok": True, "role": role})
-
-
 def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
     """Save the picker assignment and return whether its custom list changed."""
     from dchatroom.server import mcp_bridge
@@ -1948,213 +1904,6 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
             log.exception("Failed to restore custom roles after startup assignment failed")
         raise
     return True
-
-
-async def register_agent(request: Request):
-    """Wrapper calls this to register a new agent instance."""
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "invalid JSON"}, status_code=400)
-    base = body.get("base", "")
-    label = body.get("label")
-    if not base:
-        return JSONResponse({"error": "base is required"}, status_code=400)
-    role = None
-    if "role" in body:
-        try:
-            role = validate_role_label(body["role"])
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-    color = body.get("color")
-    if "color" in body:
-        if not isinstance(color, str) or not _HEX_COLOR_RE.fullmatch(color):
-            return JSONResponse({"error": "color must be # followed by six hex digits"}, status_code=400)
-        color = color.lower()
-    if isinstance(body.get("name"), str) and body["name"].lower() == room_settings.get("username", "user").lower():
-        return JSONResponse({"error": "That name is reserved for the human user"}, status_code=409)
-    try:
-        if color is not None:
-            result = registry.register(base, label, body.get("name"), startup_color=color)
-        else:
-            result = (registry.register(base, label, body["name"]) if "name" in body
-                      else registry.register(base, label))
-    except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=409)
-    except OSError:
-        log.exception("Could not persist a new agent registration")
-        return JSONResponse({"error": "Agent registration could not be saved. Retry when storage is available."},
-                            status_code=503)
-    if result is None:
-        return JSONResponse({"error": f"unknown base: {base}"}, status_code=400)
-    # Touch presence so the instance doesn't immediately time out
-    from dchatroom.server import mcp_bridge
-    for expired_name in result.pop("_expired", []):
-        mcp_bridge.purge_identity(expired_name)
-    custom_roles_changed = False
-    if role is not None:
-        try:
-            custom_roles_changed = _assign_startup_role(result["name"], role, result["identity_id"])
-        except (OSError, ValueError):
-            log.exception("Could not save startup role for %s", result["name"])
-            registry.deregister(result["name"], identity_id=result["identity_id"])
-            return JSONResponse({"error": "Could not save startup role. Retry when storage is available."},
-                                status_code=503)
-        result["role"] = role
-    mcp_bridge.start_registration_presence(result["name"], activity_known=body.get("activity_known") is not False)
-    # If slot 1 was renamed (e.g. "claude" → "claude-1"), migrate state
-    renamed = result.pop("_renamed_slot1", None)
-    if renamed:
-        mcp_bridge.migrate_identity(renamed["old"], renamed["new"])
-        store.rename_sender(renamed["old"], renamed["new"])
-        _migrate_agent_last_channel(renamed["old"], renamed["new"])
-        if _event_loop:
-            rename_event = json.dumps({
-                "type": "agent_renamed",
-                "old_name": renamed["old"],
-                "new_name": renamed["new"],
-            })
-            asyncio.run_coroutine_threadsafe(_broadcast(rename_event), _event_loop)
-    # Broadcast pending_instance event so UI can show naming lightbox
-    if result.get("state") == "pending" and _event_loop:
-        pending_event = json.dumps({
-            "type": "pending_instance",
-            "name": result["name"],
-            "base": base,
-            "label": result.get("label", result["name"]),
-            "color": result.get("color", "#888"),
-        })
-        asyncio.run_coroutine_threadsafe(_broadcast(pending_event), _event_loop)
-    if custom_roles_changed:
-        await broadcast_settings()
-    return JSONResponse(result)
-
-
-async def deregister_agent(name: str, request: Request):
-    """Wrapper calls this on shutdown to remove its instance."""
-    token = _extract_agent_token(request)
-    if not token:
-        if registry and registry.is_agent_family(name):
-            return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
-        return JSONResponse({"error": "not found"}, status_code=404)
-
-    try:
-        retired_name = registry.retire_authenticated(token) if registry else None
-    except OSError:
-        log.exception("Could not persist agent retirement")
-        return JSONResponse({"error": "Agent retirement could not be saved. Retry when storage is available."},
-                            status_code=503)
-    if retired_name is None:
-        return JSONResponse({"error": "stale_session"}, status_code=409)
-
-    from dchatroom.server import mcp_bridge
-    mcp_bridge.purge_identity(retired_name, require_unregistered=True)
-    return JSONResponse({"ok": True})
-
-
-async def rename_agent_label(name: str, request: Request):
-    """Rename an agent (human-initiated from UI). Changes identity + label."""
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "invalid JSON"}, status_code=400)
-    label = body.get("label", "").strip()
-    if not label:
-        return JSONResponse({"error": "label is required"}, status_code=400)
-
-    new_id = sanitize_chat_id(label) or name
-
-    if new_id == name:
-        # Same ID — label-only change
-        if registry.set_label(name, label):
-            return JSONResponse({"ok": True})
-        return JSONResponse({"error": "not found"}, status_code=404)
-
-    result = registry.rename(name, new_id, label)
-    if isinstance(result, str):
-        # Rename failed — try label-only as fallback
-        if registry.set_label(name, label):
-            return JSONResponse({"ok": True, "warning": result})
-        return JSONResponse({"error": result}, status_code=400)
-
-    from dchatroom.server import mcp_bridge
-    mcp_bridge.migrate_identity(name, new_id)
-    # Update sender on all historical messages
-    store.rename_sender(name, new_id, result["identity_id"])
-    _migrate_agent_last_channel(name, new_id)
-    return JSONResponse({"ok": True, "new_name": new_id})
-
-
-async def heartbeat(agent_name: str, request: Request):
-    """Wrapper calls this to keep presence alive and report activity.
-
-    Returns the canonical name from the registry so the wrapper can
-    detect renames (e.g. claim renamed 'claude-2' to 'claude-music').
-    """
-    from dchatroom.server import mcp_bridge
-    auth_inst = _resolve_authenticated_agent(request)
-    presented_token = _extract_agent_token(request)
-    if presented_token and not auth_inst:
-        return JSONResponse({"error": "stale_session"}, status_code=409)
-    if registry and registry.is_agent_family(agent_name) and not auth_inst:
-        return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
-
-    current_name = auth_inst["name"] if auth_inst else agent_name
-    mcp_bridge._touch_presence(current_name)
-    # Optional activity report from wrapper's terminal monitor
-    _activity_changed = False
-    recovery = None
-    try:
-        body = await request.json()
-        recovery = body.get("mention_recovery")
-        if isinstance(body.get("activity_known"), bool):
-            known = body["activity_known"]
-            if mcp_bridge.is_activity_known(current_name) != known:
-                _activity_changed = True
-            mcp_bridge.set_activity_known(current_name, known)
-        if isinstance(body.get("active"), bool):
-            active_val = bool(body["active"])
-            was_active = mcp_bridge._activity.get(current_name, False)
-            mcp_bridge.set_active(current_name, active_val)
-            _activity_changed = _activity_changed or was_active != active_val
-        if "needs_input" in body:
-            needs_val = bool(body["needs_input"])
-            if mcp_bridge.is_needs_input(current_name) != needs_val:
-                _activity_changed = True
-            mcp_bridge.set_needs_input(current_name, needs_val)
-    except Exception:
-        pass  # No body = plain heartbeat
-    # Immediately broadcast on activity state change (don't wait for background checker)
-    if _activity_changed:
-        await broadcast_status()
-    if auth_inst and session_engine:
-        session_engine.retry_pending_wakes(current_name, auth_inst.get("identity_id"))
-    # Return canonical name so wrapper can track renames
-    resp = {"ok": True, "name": current_name}
-    if auth_inst:
-        resp["pending"] = auth_inst["state"] == "pending"
-        if (not resp["pending"] and agents and isinstance(recovery, dict)
-                and recovery.get("identity_id") == auth_inst["identity_id"]):
-            try:
-                attempts = recovery.get("attempts")
-                if isinstance(attempts, list):
-                    for attempt in attempts:
-                        if (isinstance(attempt, dict) and type(attempt.get("message_id")) is int
-                                and type(attempt.get("accepted")) is bool):
-                            agents.mentions.terminal_attempt(
-                                auth_inst["identity_id"], attempt["message_id"], attempt["accepted"],
-                            )
-                if recovery.get("ready") is True:
-                    reserved_id = recovery.get("reserved_id")
-                    resp["mention_wake"] = agents.mentions.claim(
-                        auth_inst["identity_id"], store.get_by_id,
-                        reserved_id=reserved_id if type(reserved_id) is int else None,
-                    )
-                resp["mention_pending"] = agents.mentions.has_pending_followup(auth_inst["identity_id"])
-            except OSError:
-                log.exception("Could not update mention recovery state")
-                return JSONResponse({"error": "Mention recovery state could not be saved"}, status_code=503)
-    return resp
 
 
 # --- Local build information ---
@@ -2185,9 +1934,6 @@ async def _on_archive_imported(channels_changed: bool) -> None:
     await _broadcast(json.dumps({"type": "reload"}))
 
 
-# Bind the legacy handlers at the composition root while feature workers move
-# their implementations behind these routers. The routers never import app.
-legacy_handlers = sys.modules[__name__]
 message_dispatcher = MessageDispatcher(
     get_loop=lambda: _event_loop,
     get_store=lambda: store,
@@ -2235,7 +1981,37 @@ messaging_router = messaging.build_router(
     archive_imported=_on_archive_imported,
 )
 app.include_router(messaging_router)
-app.include_router(identity.build_router(legacy_handlers))
+identity_handlers = identity.IdentityHandlers(
+    get_registry=lambda: registry,
+    get_store=lambda: store,
+    get_agents=lambda: agents,
+    get_session_engine=lambda: session_engine,
+    get_event_loop=lambda: _event_loop,
+    get_username=lambda: room_settings.get("username", "user"),
+    extract_agent_token=lambda request: _extract_agent_token(request),
+    resolve_authenticated_agent=lambda request: _resolve_authenticated_agent(request),
+    assign_startup_role=lambda name, role, identity_id: _assign_startup_role(name, role, identity_id),
+    clear_agent_hat=lambda name: clear_agent_hat(name),
+    migrate_agent_last_channel=lambda old, new: _migrate_agent_last_channel(old, new),
+    broadcast=lambda payload: _broadcast(payload),
+    broadcast_status=lambda: broadcast_status(),
+    broadcast_settings=lambda: broadcast_settings(),
+    hex_color_pattern=_HEX_COLOR_RE,
+    logger=log,
+)
+
+# Keep direct Python entry points for existing callers.
+get_launcher_registrations = identity_handlers.get_launcher_registrations
+delete_hat = identity_handlers.delete_hat
+get_roles = identity_handlers.get_roles
+set_agent_role = identity_handlers.set_agent_role
+register_agent = identity_handlers.register_agent
+deregister_agent = identity_handlers.deregister_agent
+rename_agent_label = identity_handlers.rename_agent_label
+heartbeat = identity_handlers.heartbeat
+
+identity_router = identity.build_router(identity_handlers, trigger_agent_silent=trigger_agent_silent)
+app.include_router(identity_router)
 app.include_router(schedule_routes.router)
 session_handlers = sessions.SessionHandlers(
     get_store=lambda: store,

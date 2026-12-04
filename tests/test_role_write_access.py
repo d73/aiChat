@@ -10,7 +10,7 @@ from dchatroom.server import app
 class RoleWriteAccessTests(unittest.TestCase):
     def test_registration_accepts_native_wrapper_and_rejects_cross_origin_browser(self):
         api = FastAPI()
-        api.add_api_route("/api/register", app.register_agent, methods=["POST"])
+        api.include_router(app.identity_router)
         registry = Mock()
         registry.register.return_value = {"name": "codex", "identity_id": "registration-fixture"}
         body = {"base": "codex", "role": "Reviewer"}
@@ -40,8 +40,7 @@ class RoleWriteAccessTests(unittest.TestCase):
 
     def test_role_writes_require_a_local_client_and_browser_session(self):
         api = FastAPI()
-        api.add_api_route("/api/roles", app.get_roles, methods=["GET"])
-        api.add_api_route("/api/roles/{agent_name}", app.set_agent_role, methods=["POST"])
+        api.include_router(app.identity_router)
 
         with (
             patch.object(app, "app", api),
@@ -71,3 +70,29 @@ class RoleWriteAccessTests(unittest.TestCase):
 
             set_role.assert_called_once_with("fixture", "reviewer", registration=None)
             broadcast.assert_awaited_once()
+
+    def test_label_and_hat_writes_require_a_browser_session(self):
+        api = FastAPI()
+        api.include_router(app.identity_router)
+        registry = Mock()
+        with (
+            patch.object(app, "app", api),
+            patch.object(app, "session_token", None),
+            patch.object(app, "registry", registry),
+            patch.object(app, "clear_agent_hat") as clear_hat,
+        ):
+            app._install_security_middleware("identity-fixture", {})
+            headers = {"X-Session-Token": "identity-fixture"}
+            with TestClient(api, client=("127.0.0.1", 50001)) as local:
+                self.assertEqual(local.post("/api/label/fixture", json={"label": "Fixture"}).status_code, 403)
+                self.assertEqual(local.delete("/api/hat/fixture").status_code, 403)
+                registry.set_label.assert_not_called()
+                clear_hat.assert_not_called()
+
+                label = local.post("/api/label/fixture", json={"label": "Fixture"}, headers=headers)
+                hat = local.delete("/api/hat/fixture", headers=headers)
+                self.assertEqual((label.status_code, label.json()), (200, {"ok": True}))
+                self.assertEqual((hat.status_code, hat.json()), (200, {"ok": True}))
+
+            registry.set_label.assert_called_once_with("fixture", "Fixture")
+            clear_hat.assert_called_once_with("fixture")
