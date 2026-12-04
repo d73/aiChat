@@ -20,7 +20,6 @@ from dchatroom.mail.attachments import MAX_BYTES, PNG_SIGNATURE
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
-from dchatroom.mail.subjects import legacy_request_subject
 from dchatroom.mail.transport import InboundMessage
 from dchatroom.server import app as chat_app, mcp_bridge
 from dchatroom.server.router import Router
@@ -501,7 +500,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.report(request, "not_found")["ok"])
         self.assertTrue(self.coordinator.start_send(self.leader, request["claim_id"])["ok"])
         entry = self.coordinator.store.get(card["id"])
-        subject = legacy_request_subject(entry.ref, card["text"])
+        subject = f"[Decision Needed | {entry.ref}] @Derek Choose a deployment option"
         self.coordinator.store.put(replace(entry, expected_subject=None))
         self.coordinator = self.make_coordinator()
         self.now += LEASE_SECONDS
