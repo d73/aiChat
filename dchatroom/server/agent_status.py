@@ -30,17 +30,26 @@ def resolve_targets(text, roster, configured):
     return list(dict.fromkeys(targets))
 
 
-def _job_ref(job, channel):
+def _job_ref(job, channel, *, include_title=False):
     ref = f"#{job['id']}"
+    if include_title:
+        ref += " · " + " ".join(job["title"].split())
     if job.get("channel") and job["channel"] != channel:
         ref += f" · #{job['channel']}"
     return ref
 
 
-def _work_state(name, jobs, channel, needs_input):
+def _idle_label(idle_seconds):
+    if idle_seconds is None:
+        return "Idle"
+    minutes = int(idle_seconds // 60)
+    return f"Idle for {minutes} min" if minutes else "Idle for <1 min"
+
+
+def _work_state(name, jobs, channel, presence):
     owned = [job for job in jobs if (job.get("assignee") or "").casefold() == name]
     stalled = next((job for job in owned if job.get("watchdog", {}).get("stalled")), None)
-    if needs_input:
+    if presence.needs_input:
         if stalled:
             return f"Awaiting your input · Stalled · {_job_ref(stalled, channel)}"
         return "Awaiting your input"
@@ -58,11 +67,11 @@ def _work_state(name, jobs, channel, needs_input):
         return f"Stalled · {_job_ref(stalled, channel)}"
     if owned:
         job = owned[0]
-        title = " ".join(job["title"].split())
-        work = f"Working on #{job['id']} · {title}"
-        if job.get("channel") and job["channel"] != channel:
-            work += f" · #{job['channel']}"
-        return work
+        if presence.active is False:
+            return f"{_idle_label(presence.idle_seconds)} · {_job_ref(job, channel)}"
+        if presence.active is None:
+            return f"Status unavailable · {_job_ref(job, channel)}"
+        return f"Working on {_job_ref(job, channel, include_title=True)}"
     return None
 
 
@@ -78,17 +87,14 @@ def build_snapshot(targets, presence, visible_jobs, channel):
         state = presence[name]
         if not state.online:
             label = "Offline"
-        elif work := _work_state(name, jobs, channel, state.needs_input):
+        elif work := _work_state(name, jobs, channel, state):
             label = work
         elif state.active is None:
             label = "Status unavailable"
         elif state.active:
             label = DETAILS_PENDING
             followups.append(name)
-        elif state.idle_seconds is None:
-            label = "Idle"
         else:
-            minutes = int(state.idle_seconds // 60)
-            label = f"Idle for {minutes} min" if minutes else "Idle for <1 min"
+            label = _idle_label(state.idle_seconds)
         lines.append(f"{name} · {label}")
     return "\n".join(lines), followups

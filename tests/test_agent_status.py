@@ -63,10 +63,13 @@ class SnapshotTests(unittest.TestCase):
         states = {
             "offline": presence(False, active=True),
             "input": presence(True, True, needs_input=True),
-            "waiting": presence(True, True),
+            "waiting": presence(True, False, idle_seconds=2400),
             "incoming": presence(True, False),
             "stalled": presence(True),
-            "work": presence(True),
+            "working": presence(True, True),
+            "unknown-owned": presence(True),
+            "idle-owned": presence(True, False, idle_seconds=2400),
+            "idle-unknown-start": presence(True, False),
             "busy": presence(True, True),
             "unknown": presence(True),
             "idle": presence(True, False),
@@ -77,7 +80,8 @@ class SnapshotTests(unittest.TestCase):
         todo["lifecycle"]["core_id"] = TODO
         jobs = [job(1, "offline"), job(2, "input", stalled=True),
                 job(3, "waiting", waiting_on="incoming", channel="other"),
-                job(4, "stalled", stalled=True), job(5, "work"), todo]
+                job(4, "stalled", stalled=True), job(5, "working"), job(6, "unknown-owned"),
+                job(8, "idle-owned", channel="elsewhere"), job(9, "idle-unknown-start"), todo]
         text, wakes = build_snapshot(states, states, jobs, "ops")
         self.assertEqual(text.splitlines(), [
             "offline · Offline",
@@ -85,7 +89,10 @@ class SnapshotTests(unittest.TestCase):
             "waiting · Waiting on incoming · #3 · #other",
             "incoming · Action needed on #3 · #other",
             "stalled · Stalled · #4",
-            "work · Working on #5 · Work item",
+            "working · Working on #5 · Work item",
+            "unknown-owned · Status unavailable · #6",
+            "idle-owned · Idle for 40 min · #8 · #elsewhere",
+            "idle-unknown-start · Idle · #9",
             "busy · Working · details pending",
             "unknown · Status unavailable",
             "idle · Idle",
