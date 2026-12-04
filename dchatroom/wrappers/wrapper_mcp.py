@@ -6,7 +6,7 @@ from pathlib import Path
 from dchatroom.common.config_loader import configured_port
 
 
-SERVER_NAME = "agentchattr"
+SERVER_NAME = "dchatroom"
 
 
 # ---------------------------------------------------------------------------
@@ -16,7 +16,7 @@ SERVER_NAME = "agentchattr"
 def _write_json_mcp_settings(config_file: Path, url: str, *, token: str = "", http_key: str = "httpUrl") -> Path:
     """Write/merge a settings-style JSON file with nested mcpServers config.
 
-    Preserves existing servers in the file — only updates the agentchattr entry.
+    Preserves existing servers in the file — only updates the dchatroom entry.
 
     Gemini CLI expects:
       - "httpUrl" for Streamable HTTP
@@ -62,7 +62,7 @@ def _read_project_mcp_servers(project_dir: Path) -> dict:
         try:
             data = json.loads(mcp_file.read_text("utf-8"))
             servers = data.get("mcpServers", {})
-            # Remove agentchattr — we'll add our own authenticated version
+            # Remove dchatroom — we'll add our own authenticated version
             servers.pop(SERVER_NAME, None)
             return servers
         except Exception:
@@ -86,7 +86,7 @@ def _write_claude_mcp_config(
     # Start with other project servers (e.g. unity-mcp)
     servers = dict(project_servers or {})
 
-    # Add agentchattr with bearer token for direct server auth
+    # Add dchatroom with bearer token for direct server auth
     entry: dict = {"type": "http", "url": url}
     if token:
         entry["headers"] = {"Authorization": f"Bearer {token}"}

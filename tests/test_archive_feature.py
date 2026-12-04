@@ -161,6 +161,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
             manifest = json.loads(zf.read("manifest.json"))
 
         self.assertEqual(manifest["schema_version"], archive.SCHEMA_VERSION)
+        self.assertEqual(manifest["product"], "dchatroom")
         self.assertEqual(
             manifest["counts"],
             {"messages": 2, "jobs": 1, "rules": 2, "summaries": 2},
@@ -356,7 +357,7 @@ class ImportExportApiTests(unittest.TestCase):
         app.summaries = self.summaries
         app.config = {"server": {"data_dir": str(self.root / "appdata"), "version": "test"}}
         app.room_settings = {
-            "title": "agentchattr",
+            "title": "dChatroom",
             "username": "user",
             "font": "sans",
             "channels": ["general"],
@@ -381,7 +382,8 @@ class ImportExportApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.media_type, "application/zip")
-        self.assertIn("attachment; filename=", response.headers["Content-Disposition"])
+        self.assertRegex(response.headers["Content-Disposition"],
+                         r'^attachment; filename="dchatroom-export-\d{8}-\d{6}\.zip"$')
 
         with zipfile.ZipFile(io.BytesIO(response.body)) as zf:
             manifest = json.loads(zf.read("manifest.json"))

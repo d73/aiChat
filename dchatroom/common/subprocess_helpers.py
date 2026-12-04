@@ -10,7 +10,7 @@ def run_hidden(command, **options):
 
 
 def git_probe(*args: str) -> str:
-    """Read stripped Git output for the AgentChattr checkout."""
+    """Read stripped Git output for the dChatroom checkout."""
     return run_hidden(
         ["git", *args], cwd=INSTALL_ROOT,
         capture_output=True, text=True, timeout=5,

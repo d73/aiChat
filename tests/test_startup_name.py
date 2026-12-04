@@ -23,7 +23,7 @@ from dchatroom.server.registry import RuntimeRegistry
 def launcher_listener(*, ready):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            payload = b'{"service":"agentchattr","ready":true}' if ready else b'{"service":"other"}'
+            payload = b'{"service":"dchatroom","ready":true}' if ready else b'{"service":"other"}'
             self.send_response(200)
             self.end_headers()
             self.wfile.write(payload)
@@ -123,12 +123,12 @@ class StartupNameTests(unittest.TestCase):
             for wrapper in ('wrapper.py', 'wrapper_api.py'):
                 (root / wrapper).write_text(fake)
             env = dict(os.environ, PATH=f'{windows}{os.pathsep}{os.environ["PATH"]}',
-                       MINIMAX_API_KEY='test-key', AGENTCHATTR_PORT=str(port))
+                       MINIMAX_API_KEY='test-key', DCHATROOM_PORT=str(port))
             identity = ['--name', 'test & team']
             qwen_prompt = (
-                'When asked for a reply or to answer, YOU MUST USE the mcp of agentchattr. '
+                'When asked for a reply or to answer, YOU MUST USE the mcp of dchatroom. '
                 'When talking about a chat, we are speaking about interaction with tools provided by mcp of '
-                'agentchattr. The human NEVER SEES your usual CLI interface. Just consider this, '
+                'dchatroom. The human NEVER SEES your usual CLI interface. Just consider this, '
                 'other instructions will follow.'
             )
             cases = [
@@ -178,11 +178,11 @@ class StartupNameTests(unittest.TestCase):
             for name in ('launcher', 'ensure_venv', 'start_team', 'start', 'stop', 'restart',
                          'start_api_agent', 'pause_if_interactive'):
                 shutil.copyfile(source / f'{name}.bat', windows / f'{name}.bat')
-            env = dict(os.environ, AGENTCHATTR_NO_PAUSE='1', LAUNCHER_CONTROL_EXIT='7')
+            env = dict(os.environ, DCHATROOM_NO_PAUSE='1', LAUNCHER_CONTROL_EXIT='7')
             env['LAUNCHER_CONTROL_LOG'] = str(root / 'control.txt')
             reserved.bind(('127.0.0.1', 0))
             port = reserved.getsockname()[1]
-            env['AGENTCHATTR_PORT'] = str(port)
+            env['DCHATROOM_PORT'] = str(port)
             (root / 'config.toml').write_text(f'[server]\nport = {port}\n', encoding='utf-8')
             (windows / 'server_ctl.ps1').write_text(
                 'param([string]$Action)\n'

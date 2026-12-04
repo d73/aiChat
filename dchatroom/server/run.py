@@ -36,7 +36,7 @@ def _log_early_failure(exc_type, error, traceback):
 
 def _parse_args():
     parser = argparse.ArgumentParser(
-        description="Start agentchattr (web UI + MCP server).",
+        description="Start dChatroom (web UI + MCP server).",
         epilog="Flags override config.toml for this invocation. The same flags "
                "are also accepted by wrapper.py and wrapper_api.py so a launcher "
                "can isolate per-project instances by passing matching values to "
@@ -76,9 +76,9 @@ class _RedactTokenFilter(logging.Filter):
 
 
 def _log_level() -> int:
-    """Console log level. Quiet (WARNING) by default; set AGENTCHATTR_LOG_LEVEL=info|debug to see more."""
+    """Console log level. Quiet (WARNING) by default; set DCHATROOM_LOG_LEVEL=info|debug to see more."""
     import os
-    name = os.environ.get("AGENTCHATTR_LOG_LEVEL", "warning").strip().upper()
+    name = os.environ.get("DCHATROOM_LOG_LEVEL", "warning").strip().upper()
     levels = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARNING": logging.WARNING,
               "ERROR": logging.ERROR, "CRITICAL": logging.CRITICAL}
     return levels.get(name, logging.WARNING)
@@ -86,15 +86,12 @@ def _log_level() -> int:
 
 def main():
     from dchatroom.common.config_loader import (
-        LegacyMcpSettingError, apply_cli_overrides, configured_port, load_config, web_ui_url,
+        apply_cli_overrides, configured_port, load_config, web_ui_url,
     )
 
     apply_cli_overrides()
     args = _parse_args()
-    try:
-        config = load_config(ROOT)
-    except LegacyMcpSettingError as error:
-        raise SystemExit(str(error)) from error
+    config = load_config(ROOT)
     server_config = config.get("server", {})
     configured_data_dir = Path(server_config.get("data_dir", "./data"))
     if args.preview_job_zip_expiry:
@@ -237,7 +234,7 @@ def main():
     # --- Security: warn if binding to a non-localhost address ---
     if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or (host == "0.0.0.0" and not config.get("server", {}).get("allow_lan", False)):
         print(f"\n  !! SECURITY WARNING — binding to {host} !!")
-        print("  This exposes agentchattr to your local network.")
+        print("  This exposes dChatroom to your local network.")
         print()
         print("  Risks:")
         print("  - No TLS: traffic (including session token) is plaintext")
@@ -259,7 +256,7 @@ def main():
                 print("  Aborted.\n")
                 sys.exit(1)
 
-    print(f"\n  agentchattr")
+    print(f"\n  dChatroom")
     print(f"  Web UI:  {browser_url}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" else ""))
     print(f"  MCP HTTP: http://127.0.0.1:{http_port}/mcp  (Claude, Codex)")
     print(f"  Data:    {data_dir}")

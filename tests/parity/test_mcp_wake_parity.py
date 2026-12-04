@@ -1,6 +1,6 @@
 """Baseline contracts through the hidden loopback server and real MCP client.
 
-Run explicitly with AGENTCHATTR_RUN_PARITY=1:
+Run explicitly with DCHATROOM_RUN_PARITY=1:
     python -m unittest tests.parity.test_mcp_wake_parity
 """
 
@@ -48,7 +48,7 @@ class _StopWatcher(BaseException):
     """Exit the real watcher at the end of one poll."""
 
 
-@unittest.skipUnless(os.environ.get("AGENTCHATTR_RUN_PARITY") == "1", "opt-in loopback parity")
+@unittest.skipUnless(os.environ.get("DCHATROOM_RUN_PARITY") == "1", "opt-in loopback parity")
 class McpWakeParityTests(LocalServerTestCase):
     def setUp(self):
         super().setUp()

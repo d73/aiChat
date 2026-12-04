@@ -29,61 +29,20 @@ class JobLifecycleTests(unittest.TestCase):
             operation_id=operation_id or f"{event}-{job['lifecycle']['version']}", **details,
         )
 
-    def test_migration_preserves_legacy_meaning_and_persisted_order(self):
-        records = [
-            {"id": 6, "uid": "todo-uid", "status": "open", "sort_order": 3, "messages": []},
-            {"id": 7, "uid": "active-uid", "status": "done", "sort_order": 5, "messages": [{"text": "old"}]},
-            {"id": 8, "uid": "closed-uid", "status": "archived", "sort_order": 2, "messages": []},
-            {"id": 9, "sort_order": 8, "messages": []},
-        ]
-        original = (json.dumps(records, indent=2).replace("\n", "\r\n") + "\r\n").encode("utf-8")
-        self.path.write_bytes(original)
-        backup = self.path.with_name("jobs.json.pre-lifecycle")
-        with self.assertLogs("dchatroom.jobs.jobs", "INFO") as logs:
-            self.jobs = JobStore(self.path)
-        self.assertIn(str(backup), logs.output[0])
-        self.assertEqual(backup.read_bytes(), original)
-        expected = [("open", "core.todo"), ("done", "core.active"), ("archived", "core.closed"), ("open", "core.todo")]
-        self.assertEqual([(job["status"], job["lifecycle"]["core_id"]) for job in self.jobs.list_all()], expected)
-        active = self.jobs.get(7)
-        self.assertEqual((active["uid"], active["sort_order"], active["messages"]), ("active-uid", 5, [{"text": "old"}]))
-        self.assertIsNone(self.jobs.get(8)["lifecycle"]["close_outcome"])
-        self.assertTrue(self.jobs.get(9)["uid"])
-        self.assertTrue(all("status" not in job for job in json.loads(self.path.read_text(encoding="utf-8"))))
-        with patch("dchatroom.jobs.jobs.atomic_write_text") as write:
-            self.assertEqual(JobStore(self.path).list_all(), self.jobs.list_all())
-        write.assert_not_called()
-        self.assertEqual(backup.read_bytes(), original)
-        self.assertEqual(self.create()["id"], 10)
-
-    def test_migration_keeps_original_backup_when_retrying_after_save_failure(self):
-        original = b'[{"id": 1, "status": "open"}]\n'
-        self.path.write_bytes(original)
-        backup = self.path.with_name("jobs.json.pre-lifecycle")
-        with patch("dchatroom.jobs.jobs.atomic_write_text", side_effect=OSError("save denied")):
-            with self.assertRaises(OSError):
-                JobStore(self.path)
-        self.assertEqual(self.path.read_bytes(), original)
-        self.assertEqual(backup.read_bytes(), original)
-        # Another save of the legacy store must not replace the original rollback point.
-        self.path.write_bytes(b'[{"id": 1, "status": "done"}]\n')
-        self.assertEqual(JobStore(self.path).get(1)["lifecycle"]["core_id"], "core.active")
-        self.assertEqual(backup.read_bytes(), original)
-
-    def test_failed_backup_leaves_legacy_store_unchanged(self):
-        original = b'[{"id": 1, "status": "open"}]\n'
-        self.path.write_bytes(original)
-        with patch("dchatroom.jobs.jobs.write_backup_once", side_effect=OSError("backup denied")):
-            with self.assertRaises(OSError):
-                JobStore(self.path)
-        self.assertEqual(self.path.read_bytes(), original)
-
-    def test_migration_does_not_replace_file_with_unknown_status(self):
-        original = json.dumps([{"id": 1, "status": "unknown"}])
-        self.path.write_text(original, encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "unknown Job status"):
-            JobStore(self.path)
-        self.assertEqual(self.path.read_text(encoding="utf-8"), original)
+    def test_rejects_pre_lifecycle_records_without_touching_disk(self):
+        for record, reason in (
+            ({"id": 1}, "invalid Job lifecycle"),
+            ({"id": 1, "status": "open"}, "unexpected stored Job status"),
+            ({"id": 1, "status": "open", "lifecycle": self.create()["lifecycle"]},
+             "unexpected stored Job status"),
+        ):
+            with self.subTest(record=record):
+                original = json.dumps([record]).encode("utf-8")
+                self.path.write_bytes(original)
+                with self.assertRaisesRegex(ValueError, reason):
+                    JobStore(self.path)
+                self.assertEqual(self.path.read_bytes(), original)
+                self.assertFalse(self.path.with_name("jobs.json.pre-lifecycle").exists())
 
     def test_loads_legacy_workflow_job_as_manual_without_rewriting(self):
         job = self.create(assignee="worker", status="done")

@@ -7,13 +7,13 @@ Per-invocation overrides: the following environment variables, if set,
 override values from config.toml. This lets dotfiles/launcher layers run
 isolated instances per project without editing the repo's config file.
 
-  AGENTCHATTR_DATA_DIR        → server.data_dir
-  AGENTCHATTR_PORT            → server.port           (int)
-  AGENTCHATTR_MCP_HTTP_PORT   → mcp.http_port         (int)
-  AGENTCHATTR_UPLOAD_DIR      → images.upload_dir
+  DCHATROOM_DATA_DIR        → server.data_dir
+  DCHATROOM_PORT            → server.port           (int)
+  DCHATROOM_MCP_HTTP_PORT   → mcp.http_port         (int)
+  DCHATROOM_UPLOAD_DIR      → images.upload_dir
 
 Relative paths in env var overrides resolve against the current working
-directory (where the user invoked the command from), not agentchattr's
+directory (where the user invoked the command from), not dChatroom's
 install directory.
 """
 
@@ -26,27 +26,20 @@ from dchatroom.paths import INSTALL_ROOT
 
 ROOT = INSTALL_ROOT
 
-_MCP_MIGRATION = "Connect to /mcp with Streamable HTTP using the MCP HTTP port."
-
-
-class LegacyMcpSettingError(ValueError):
-    """An explicit configuration still selects the removed MCP listener."""
-
-
 # Mapping: env var name → (config section, key, is_int)
 _ENV_OVERRIDES = [
-    ("AGENTCHATTR_DATA_DIR",      "server", "data_dir",   False),
-    ("AGENTCHATTR_PORT",          "server", "port",       True),
-    ("AGENTCHATTR_MCP_HTTP_PORT", "mcp",    "http_port",  True),
-    ("AGENTCHATTR_UPLOAD_DIR",    "images", "upload_dir", False),
+    ("DCHATROOM_DATA_DIR",      "server", "data_dir",   False),
+    ("DCHATROOM_PORT",          "server", "port",       True),
+    ("DCHATROOM_MCP_HTTP_PORT", "mcp",    "http_port",  True),
+    ("DCHATROOM_UPLOAD_DIR",    "images", "upload_dir", False),
 ]
 
 # Mapping: CLI flag → env var (for apply_cli_overrides)
 CLI_OVERRIDE_FLAGS = [
-    ("--data-dir",      "AGENTCHATTR_DATA_DIR"),
-    ("--port",          "AGENTCHATTR_PORT"),
-    ("--mcp-http-port", "AGENTCHATTR_MCP_HTTP_PORT"),
-    ("--upload-dir",    "AGENTCHATTR_UPLOAD_DIR"),
+    ("--data-dir",      "DCHATROOM_DATA_DIR"),
+    ("--port",          "DCHATROOM_PORT"),
+    ("--mcp-http-port", "DCHATROOM_MCP_HTTP_PORT"),
+    ("--upload-dir",    "DCHATROOM_UPLOAD_DIR"),
 ]
 
 
@@ -60,7 +53,7 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
 
     Arguments after a literal `--` are treated as pass-through (e.g. for the
     agent CLI in wrapper.py) and are NOT scanned — `python wrapper.py claude
-    -- --port 9999` sets `--port 9999` on the agent, not on agentchattr.
+    -- --port 9999` sets `--port 9999` on the agent, not on dChatroom.
     """
     if argv is None:
         argv = sys.argv
@@ -71,9 +64,6 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
         scan = argv[:end]
     except ValueError:
         scan = argv
-
-    if any(arg == "--mcp-sse-port" or arg.startswith("--mcp-sse-port=") for arg in scan):
-        raise SystemExit(f"--mcp-sse-port was removed. Use --mcp-http-port instead. {_MCP_MIGRATION}")
 
     for flag, env in CLI_OVERRIDE_FLAGS:
         # Iterate in order; first match wins (ignore later duplicates).
@@ -87,11 +77,7 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
 
 
 def _apply_env_overrides(config: dict) -> None:
-    """Apply AGENTCHATTR_* env vars to the config dict in-place."""
-    if "AGENTCHATTR_MCP_SSE_PORT" in os.environ:
-        raise LegacyMcpSettingError(
-            f"Remove AGENTCHATTR_MCP_SSE_PORT. Use AGENTCHATTR_MCP_HTTP_PORT instead. {_MCP_MIGRATION}"
-        )
+    """Apply DCHATROOM_* env vars to the config dict in-place."""
     for env_var, section, key, is_int in _ENV_OVERRIDES:
         raw = os.environ.get(env_var)
         if raw is None or raw == "":
@@ -104,7 +90,7 @@ def _apply_env_overrides(config: dict) -> None:
                 continue
         else:
             # Path values: resolve relative paths against current working dir,
-            # not against agentchattr's install directory.
+            # not against dChatroom's install directory.
             p = Path(raw)
             if not p.is_absolute():
                 p = (Path.cwd() / p).resolve()
@@ -114,11 +100,7 @@ def _apply_env_overrides(config: dict) -> None:
 
 def _read_toml(path: Path) -> dict:
     with path.open("rb") as source:
-        config = tomllib.load(source)
-    mcp = config.get("mcp", {})
-    if isinstance(mcp, dict) and "sse_port" in mcp:
-        raise LegacyMcpSettingError(f"Remove mcp.sse_port from {path}. {_MCP_MIGRATION}")
-    return config
+        return tomllib.load(source)
 
 
 def configured_port(config: dict, section: str = "server", key: str = "port") -> int:
@@ -152,7 +134,7 @@ def load_config(root: Path | None = None) -> dict:
     Local [agents] entries are added alongside the built-ins. The [plugins]
     table is local-only, with relative paths based on the config directory.
 
-    AGENTCHATTR_* environment variables override values from config.toml
+    DCHATROOM_* environment variables override values from config.toml
     (see module docstring for the list).
     """
     root = root or ROOT

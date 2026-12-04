@@ -1,4 +1,4 @@
-"""agentchattr — FastAPI web UI + agent auto-trigger."""
+"""dChatroom — FastAPI web UI + agent auto-trigger."""
 
 import asyncio
 from collections import deque
@@ -41,7 +41,7 @@ from dchatroom.server.plugin_host import ASSET_PREFIX
 from dchatroom.server.operator_auth import verify_operator
 from dchatroom.server.readiness import WEB_READY_PATH, is_loopback_request
 from dchatroom.common.rotation import (
-    CHECK_INTERVAL, SERVER_LOGS, TEAM_OUTPUT, RotationJournalError, RotationLimits,
+    CHECK_INTERVAL, SERVER_LOGS, RotationJournalError, RotationLimits,
     maintain, missing_record, rotation_pending,
 )
 from dchatroom.server import idle_shutdown
@@ -55,7 +55,7 @@ from dchatroom.server.web_routes import identity, jobs as job_routes, messaging,
 
 log = logging.getLogger(__name__)
 
-app = FastAPI(title="agentchattr")
+app = FastAPI(title="dChatroom")
 
 
 @app.exception_handler(OSError)
@@ -99,7 +99,7 @@ DEFAULT_TOOLBAR_ORDER = (
 
 # Room settings (persisted to data/settings.json)
 room_settings: dict = {
-    "title": "agentchattr",
+    "title": "dChatroom",
     # Shown beside the title, so several servers can be told apart without
     # renaming the product itself. "" hides it.
     "subtitle": "",
@@ -627,12 +627,7 @@ def configure(cfg: dict, session_token: str = ""):
 
     data_dir = cfg.get("server", {}).get("data_dir", "./data")
     Path(data_dir).mkdir(parents=True, exist_ok=True)
-    log_path = Path(data_dir) / "agentchattr_log.jsonl"
-    legacy_log_path = Path(data_dir) / "room_log.jsonl"
-    if not log_path.exists() and legacy_log_path.exists():
-        # Backward compatibility for existing installs.
-        log_path = legacy_log_path
-
+    log_path = Path(data_dir) / "dchatroom_log.jsonl"
     store = MessageStore(str(log_path))
     # Initialize store upload dir from config
     raw_upload_dir = cfg.get("images", {}).get("upload_dir", "./uploads")
@@ -659,13 +654,12 @@ def configure(cfg: dict, session_token: str = ""):
     limits = RotationLimits.from_config(cfg)
     message_store, job_store = store, jobs
     data_path = Path(data_dir).resolve()
-    legacy_team_log = INSTALL_ROOT / TEAM_OUTPUT
 
     def rotate_data():
-        maintain(data_path, message_store, job_store, limits, legacy_team_log=legacy_team_log)
+        maintain(data_path, message_store, job_store, limits)
 
     rotate_data()
-    rotation_sources = (log_path, jobs_path, legacy_team_log, *(data_path / name for name in SERVER_LOGS))
+    rotation_sources = (log_path, jobs_path, *(data_path / name for name in SERVER_LOGS))
 
     def rotation_journal_pending():
         return any(rotation_pending(source) for source in rotation_sources)
@@ -1039,7 +1033,7 @@ def _post_scheduled_message(schedule: dict, sender: str, text: str, channel: str
     if schedule.get("one_shot"):
         delivery_uid = str(uuid.uuid5(
             uuid.NAMESPACE_URL,
-            f"agentchattr:one-shot:{schedule['id']}:{schedule.get('created_at')}",
+            f"dchatroom:one-shot:{schedule['id']}:{schedule.get('created_at')}",
         ))
         store.add(sender, text, channel=channel, sender_kind="human", uid=delivery_uid, once=True)
     else:
@@ -2029,7 +2023,7 @@ async def websocket_endpoint(websocket: WebSocket):
             elif event.get("type") == "update_settings":
                 new = event.get("data", {})
                 if "title" in new and isinstance(new["title"], str):
-                    room_settings["title"] = new["title"].strip() or "agentchattr"
+                    room_settings["title"] = new["title"].strip() or "dChatroom"
                 apply_room_subtitle(new)
                 if "username" in new and isinstance(new["username"], str):
                     room_settings["username"] = new["username"].strip() or "user"
@@ -2241,7 +2235,7 @@ async def export_history():
         )
     except Exception as exc:
         return JSONResponse({"error": f"export failed: {exc}"}, status_code=500)
-    filename = f"agentchattr-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+    filename = f"dchatroom-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
     return Response(
         content=zip_bytes,
         media_type="application/zip",
@@ -2330,7 +2324,7 @@ async def service_ready(request: Request):
 
     readiness = getattr(request.app.state, "mcp_readiness", None)
     pending = "registration" if registry is None or readiness is None else await readiness.pending_component()
-    result = {"service": "agentchattr", "ready": pending is None}
+    result = {"service": "dchatroom", "ready": pending is None}
     if pending is not None:
         result["pending"] = pending
     else:
@@ -3510,20 +3504,7 @@ def _auto_cast(roles: list[str], online_agents: list[str], started_by: str) -> d
     return cast
 
 
-# --- Version check (GitHub release notifier) ---
-
-_version_cache: dict = {"data": None, "fetched_at": 0.0}
-_VERSION_CACHE_TTL = 1800  # 30 minutes
-
-
-def _read_local_version() -> str:
-    """Read version from VERSION file in project root."""
-    vfile = INSTALL_ROOT / "VERSION"
-    try:
-        return vfile.read_text().strip()
-    except Exception:
-        return ""
-
+# --- Local build information ---
 
 def _compute_build_version() -> str:
     """Build string shown in Help: local date-time of the running code's last commit.
@@ -3545,93 +3526,6 @@ BUILD_VERSION = _compute_build_version()
 
 async def get_build():
     return {"build": BUILD_VERSION}
-
-
-def _detect_install_kind() -> str:
-    """Detect how this copy was installed: official_git, fork, or unknown."""
-    try:
-        url = _git_probe("remote", "get-url", "origin").lower()
-        if "bcurts/agentchattr" in url:
-            return "official_git"
-        elif url:
-            return "fork"
-    except Exception:
-        pass
-    return "unknown"
-
-
-def _fetch_latest_release() -> dict | None:
-    """Fetch latest release from GitHub API, with 30-min cache."""
-    import urllib.request
-
-    now = time.time()
-    if _version_cache["data"] and (now - _version_cache["fetched_at"]) < _VERSION_CACHE_TTL:
-        return _version_cache["data"]
-
-    try:
-        req = urllib.request.Request(
-            "https://api.github.com/repos/bcurts/agentchattr/releases/latest",
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "agentchattr"},
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.loads(resp.read())
-            result = {
-                "tag": data.get("tag_name", ""),
-                "url": data.get("html_url", ""),
-            }
-            _version_cache["data"] = result
-            _version_cache["fetched_at"] = now
-            return result
-    except Exception:
-        return _version_cache.get("data")
-
-
-def _compare_versions(current: str, latest_tag: str) -> str:
-    """Compare version strings. Returns 'behind', 'current', or 'unknown'."""
-    # Strip leading 'v' from tag
-    latest = latest_tag.lstrip("v")
-    if not current or not latest:
-        return "unknown"
-    try:
-        from packaging.version import Version
-        if Version(current) < Version(latest):
-            return "behind"
-        return "current"
-    except Exception:
-        return "unknown"
-
-
-async def version_check():
-    """Check for newer releases on GitHub."""
-    current = _read_local_version()
-    loop = asyncio.get_event_loop()
-    release = await loop.run_in_executor(None, _fetch_latest_release)
-
-    if not release or not release.get("tag"):
-        return JSONResponse({"current": current, "latest": "", "state": "unknown", "url": ""})
-
-    latest_tag = release["tag"]
-    install_kind = _detect_install_kind()
-    comparison = _compare_versions(current, latest_tag)
-
-    if comparison == "behind":
-        if install_kind == "official_git":
-            state = "update_available"
-        elif install_kind == "fork":
-            state = "upstream_update"
-        else:
-            state = "unknown"
-    elif comparison == "current":
-        state = "current"
-    else:
-        state = "unknown"
-
-    return JSONResponse({
-        "current": current,
-        "latest": latest_tag,
-        "state": state,
-        "url": release.get("url", ""),
-    })
 
 
 async def serve_upload(filename: str):

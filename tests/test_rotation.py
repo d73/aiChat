@@ -28,7 +28,7 @@ NOW = 1_800_000_000
 class RotationTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.chat_path = self.root / "agentchattr_log.jsonl"
+        self.chat_path = self.root / "dchatroom_log.jsonl"
         self.jobs_path = self.root / "jobs.json"
         self.chat = MessageStore(str(self.chat_path))
         self.jobs = JobStore(str(self.jobs_path), message_store=self.chat)
@@ -45,6 +45,7 @@ class RotationTests(unittest.TestCase):
             self.assertEqual(set(archive.namelist()), {member, "manifest.json"})
             manifest = json.loads(archive.read("manifest.json"))
             payload = archive.read(member)
+        self.assertEqual(manifest["product"], "dchatroom")
         self.assertEqual(manifest["sha256"], hashlib.sha256(payload).hexdigest())
         return payload
 

@@ -124,7 +124,6 @@ def _configure_room(room, mcp_bridge, folder: Path, port: int) -> None:
         "agents": {"codex": {"label": "Codex", "color": "#10a37f"}},
     }
     # Startup rotation also checks a legacy log beside app.py. Keep that lookup isolated.
-    room.TEAM_OUTPUT = str(folder / "legacy-team.log")
     room.configure(config, session_token=SESSION_TOKEN)
     mcp_bridge.initialize_registration_storage(data, room.registry, room.agents)
 

@@ -1,4 +1,4 @@
-"""Exercise the web readiness route with isolated AgentChattr listeners."""
+"""Exercise the web readiness route with isolated dChatroom listeners."""
 
 import asyncio
 import io
@@ -24,8 +24,8 @@ from dchatroom.server.readiness import McpReadiness
 from dchatroom.wrappers.mcp_proxy import McpIdentityProxy
 
 ROOT = Path(__file__).resolve().parents[1]
-NOT_READY = {"service": "agentchattr", "ready": False}
-READY = {"service": "agentchattr", "ready": True}
+NOT_READY = {"service": "dchatroom", "ready": False}
+READY = {"service": "dchatroom", "ready": True}
 DEGRADED = {**READY, "degraded": ["data_maintenance"]}
 
 
@@ -112,7 +112,7 @@ class ReadinessTests(LocalServerTestCase):
             web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
         server = self.start_server("ready", web, http)
         response = self.wait_for_readiness(web, server, 200)
-        self.assertEqual(response.json(), {"service": "agentchattr", "ready": True})
+        self.assertEqual(response.json(), {"service": "dchatroom", "ready": True})
         self.assertEqual(response.headers["cache-control"], "no-store")
         nonloopback = self.client.get(f"{base_url(web)}/api/ready", headers={"X-Forwarded-For": "192.0.2.1"})
         self.assertEqual(nonloopback.status_code, 403)
@@ -126,7 +126,8 @@ class ReadinessTests(LocalServerTestCase):
             for url in (base_url(http), proxy.url):
                 async with asyncio.timeout(8), streamable_http_client(f"{url}/mcp") as (reader, writer, _):
                     async with ClientSession(reader, writer) as session:
-                        await session.initialize()
+                        initialized = await session.initialize()
+                        self.assertEqual(initialized.serverInfo.name, "dchatroom")
                         tools = await session.list_tools()
                         self.assertIn("chat_read", {tool.name for tool in tools.tools})
 
@@ -180,7 +181,7 @@ Server.startup = record_startup
 
         repaired = journal.rename(self.temp / "preserved-rotation-journal")
         response = self.wait_for_readiness(web, server, 200)
-        self.assertEqual(response.json(), {"service": "agentchattr", "ready": True})
+        self.assertEqual(response.json(), {"service": "dchatroom", "ready": True})
         self.assertEqual(repaired.read_text(encoding="utf-8"), evidence)
 
     def test_wrong_instance_on_configured_http_port(self):
