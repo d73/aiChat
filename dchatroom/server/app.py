@@ -1,6 +1,7 @@
 """dChatroom — FastAPI web UI + agent auto-trigger."""
 
 import asyncio
+from datetime import datetime, timezone
 from email.errors import HeaderParseError
 from email.headerregistry import Address
 import json
@@ -33,6 +34,7 @@ from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunn
 from dchatroom.mail.relay import DecisionMailRelayCoordinator
 from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
+from dchatroom.mail.templates import DECISION_TEMPLATE_FILENAME, check_decision_template
 from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
@@ -610,6 +612,7 @@ def configure(
     limits = RotationLimits.from_config(cfg)
     job_store = jobs
     data_path = Path(data_dir).resolve()
+    app.state.decision_template_path = data_path / DECISION_TEMPLATE_FILENAME
 
     def rotate_data():
         maintain(data_path, message_store, job_store, limits)
@@ -887,6 +890,9 @@ def _notify_decision_message(message):
 
 @app.on_event("startup")
 async def _start_decision_mail():
+    path = getattr(app.state, "decision_template_path", None)
+    if path is not None:
+        await asyncio.to_thread(check_decision_template, path)
     runner = getattr(app.state, "decision_mail_runner", None)
     if runner is not None:
         loop = asyncio.get_running_loop()
@@ -916,6 +922,25 @@ def _away_operator(request: Request | WebSocket, *, browser_token: str | None = 
         room_username=_watchdog_operator(), is_host_interface=is_local_client,
         browser_token=browser_token,
     ) is not None
+
+
+@app.get("/api/settings/decision-email-template/verify")
+async def verify_decision_email_template(request: Request):
+    headers = {"Cache-Control": "no-store"}
+    if not _away_operator(request):
+        return JSONResponse({"error": "Operator authorization required"}, status_code=403, headers=headers)
+    path = getattr(request.app.state, "decision_template_path", None)
+    if path is None:
+        return JSONResponse({"error": "Server data directory unavailable"}, status_code=503, headers=headers)
+    result = await asyncio.to_thread(check_decision_template, path)
+    saved_at = datetime.fromtimestamp(result.saved_at, timezone.utc) if result.saved_at is not None else None
+    return JSONResponse({
+        "state": result.state,
+        "path": str(path),
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "saved_at": saved_at.isoformat() if saved_at else None,
+        "diagnostics": [{"line": result.line, "message": result.message}] if result.message else [],
+    }, headers=headers)
 
 
 async def _record_operator_activity(revision: str) -> None:

@@ -15,6 +15,7 @@ from dchatroom.jobs.job_lifecycle import CLOSED, core_status
 from dchatroom.mail.attachments import AttachmentHold, read_verified_pngs, resolve_decision_pngs
 from dchatroom.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
 from dchatroom.mail.subjects import legacy_request_subject, request_subject
+from dchatroom.mail.templates import DECISION_TEMPLATE_FILENAME
 from dchatroom.mail.transport import SendNotAttempted
 from dchatroom.server.router import without_code
 
@@ -122,7 +123,7 @@ class DecisionMailCoordinator:
         self.notify_message = notify_message
         self.record_event = record_event
         self.clock = clock
-        self.renderer = (partial(render_email, template_path=store.path.with_name("decision_email.html"))
+        self.renderer = (partial(render_email, template_path=store.path.with_name(DECISION_TEMPLATE_FILENAME))
                          if renderer is render_email else renderer)
         self.handle_reply = handle_reply or _unwired_reply
         self.matches_reply = matches_reply
