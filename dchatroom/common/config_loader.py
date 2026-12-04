@@ -174,6 +174,7 @@ def load_config(root: Path | None = None) -> dict:
                     "enabled", "recipient", "reply_from", "gmail_leaders",
                     "gmail_html_only_leaders", "gmail_cleanup_leaders", "gmail_attachment_leaders",
                     "reply_check_seconds",
+                    "reply_check_max_age_seconds",
                 )
                 if key in local_decision_email
             }

@@ -782,10 +782,14 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 log.warning("Could not repair decision mail markers from local history")
         return
-    reply_check_seconds = settings.get("reply_check_seconds")
-    if "reply_check_seconds" in settings and (type(reply_check_seconds) is not int or reply_check_seconds <= 0):
-        log.warning("Decision email disabled. reply_check_seconds must be a positive integer")
-        return
+    reply_check_options = {}
+    for key in ("reply_check_seconds", "reply_check_max_age_seconds"):
+        if key in settings:
+            value = settings[key]
+            if type(value) is not int or value <= 0:
+                log.warning(f"Decision email disabled. {key} must be a positive integer")
+                return
+            reply_check_options[key] = value
     recipient = settings.get("recipient")
     if not isinstance(recipient, str) or not _re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+", recipient):
         log.warning("Decision email disabled. One configured recipient is required")
@@ -862,7 +866,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
             wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from,
             select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup,
             select_attachment_leader=relay.select_attachment_leader, allows_attachments=relay.allows_attachments,
-            reply_check_seconds=reply_check_seconds, **options,
+            **reply_check_options, **options,
         )
         set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store
