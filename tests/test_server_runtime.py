@@ -8,6 +8,7 @@ from contextlib import ExitStack
 from threading import Event
 from unittest.mock import Mock, patch
 
+from httpx import ASGITransport, AsyncClient
 from websockets.sync.client import connect
 
 from dchatroom.server.server_runtime import start_background_runners
@@ -72,6 +73,31 @@ class BackgroundMaintenanceTests(unittest.TestCase):
         logger.error.assert_called_once_with(
             "Background data maintenance failed (%s); retry in %g s", "RuntimeError", 60.0,
         )
+
+
+class RuntimeRouteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_routes_read_replaced_runtime_state(self):
+        from dchatroom.server import app
+
+        transport = ASGITransport(app=app.app)
+        async with AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            for title, paused, count in (("First room", False, 0), ("Second room", True, 1)):
+                with self.subTest(title=title):
+                    settings = {"title": title, "channels": ["general", title]}
+                    agents = Mock()
+                    agents.get_status.return_value = {"agents": [title]}
+                    router = Mock()
+                    router.is_paused.side_effect = lambda channel: paused and channel == title
+                    with patch.multiple(
+                        app, room_settings=settings, ws_clients=set(range(count)), agents=agents, router=router,
+                    ):
+                        for path, expected in (
+                            ("/api/settings", settings),
+                            ("/api/status", {"agents": [title], "paused": paused}),
+                            ("/api/browser-clients", {"count": count}),
+                        ):
+                            response = await client.get(path, headers={"X-Session-Token": app.session_token})
+                            self.assertEqual((response.status_code, response.json()), (200, expected))
 
 
 class ServerRuntimeTests(LocalServerTestCase):
