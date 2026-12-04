@@ -13,7 +13,7 @@ from agent_pill_order import free_ports, heartbeat, register, server, wait_for_p
 
 DEFAULT_ORDER = [
     "jobs-toggle", "schedules-toggle", "rules-toggle",
-    "pins-toggle", "settings-toggle", "help-btn",
+    "pins-toggle", "away-toggle", "settings-toggle", "help-btn",
 ]
 
 
@@ -31,13 +31,14 @@ def drag_before(page, source, target, *, cancel=False, screenshot=None):
     assert start and end
     x, y = start["x"] + start["width"] / 2, start["y"] + start["height"] / 2
     target_x = end["x"] + 3
+    target_y = end["y"] + end["height"] / 2
     threshold_x = x + (8 if target_x > x else -8)
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(threshold_x, y)
     wait_for_preview_grip(page, start, (x, y), (threshold_x, y))
-    page.mouse.move(target_x, y, steps=12)
-    wait_for_preview_grip(page, start, (x, y), (target_x, y))
+    page.mouse.move(target_x, target_y, steps=12)
+    wait_for_preview_grip(page, start, (x, y), (target_x, target_y))
     expect(page.locator("#" + source)).to_have_class("settings-btn reorder-origin")
     expect(page.locator(".reorder-preview > svg")).to_be_visible()
     assert page.locator(".reorder-preview").evaluate("el => el.childNodes.length === 1")
@@ -101,7 +102,7 @@ def check_browser(page, directory, screenshot):
         expect(jobs).to_have_attribute("title", "Jobs")
         expect(jobs).to_have_attribute("aria-controls", "jobs-panel")
         expect(jobs.locator("#jobs-badge")).to_have_count(1)
-        expect(page.locator("#header-toolbar-order-status")).to_have_text("Jobs moved to position 1 of 6.")
+        expect(page.locator("#header-toolbar-order-status")).to_have_text("Jobs moved to position 1 of 7.")
         page.wait_for_function("!pendingAppearanceSettings.has('toolbar_order')")
 
         # Hold one outgoing update to exercise a stale snapshot and reconnect retry.

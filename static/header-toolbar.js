@@ -3,10 +3,15 @@
 
     const toolbar = document.getElementById('header-toolbar');
     const awayButton = document.getElementById('away-toggle');
+    const awayBanner = document.getElementById('away-banner');
+    const idleOptions = [...document.querySelectorAll('input[name="idle_away_minutes"]')];
     const awayOffLabel = awayButton.title;
-    const awayOnLabel = 'Away mode: On · Clears on next message or after 8h';
+    const modifierKeys = new Set(['Alt', 'AltGraph', 'CapsLock', 'Control', 'Meta', 'NumLock', 'ScrollLock', 'Shift']);
     let awayOn = null;
     let awaySettingsReceived = false;
+    let awayRevision = null;
+    let reportedAwayRevision = null;
+    let lastActivityAt = -Infinity;
     let pendingAway = null;
 
     function reorderableButtons() {
@@ -15,6 +20,9 @@
 
     function apply(order) {
         const buttons = new Map(reorderableButtons().map(button => [button.id, button]));
+        if (Array.isArray(order) && order.length === buttons.size - 1 && !order.includes(awayButton.id)) {
+            order = [...order, awayButton.id];
+        }
         if (!Array.isArray(order) || order.length !== buttons.size
             || new Set(order).size !== buttons.size || !order.every(id => buttons.has(id))) return;
 
@@ -39,21 +47,65 @@
     function updateAway(away, requestId) {
         if (typeof away?.on === 'boolean') {
             awaySettingsReceived = true;
+            const revision = typeof away.revision === 'string' && away.revision ? away.revision : null;
+            if (awayRevision !== revision) {
+                resetActivityRevision();
+                awayRevision = revision;
+            }
             awayOn = away.on;
             awayButton.setAttribute('aria-pressed', String(awayOn));
-            awayButton.title = awayOn ? awayOnLabel : awayOffLabel;
-            awayButton.setAttribute('aria-label', awayButton.title);
+            awayButton.title = awayOn ? 'Turn off Away' : awayOffLabel;
+            awayBanner.hidden = !awayOn;
         }
         if (pendingAway && pendingAway.id === requestId) {
             finishAwayRequest(away?.on === pendingAway.on ? null : 'The server did not apply the requested setting.');
         }
     }
 
-    function setupAway(sendSettings) {
-        fetch('/api/settings')
+    function updateIdleMinutes(minutes) {
+        const option = idleOptions.find(option => Number(option.value) === minutes);
+        if (option) option.checked = true;
+    }
+
+    function resetActivityRevision() {
+        awayRevision = null;
+        reportedAwayRevision = null;
+        lastActivityAt = -Infinity;
+    }
+
+    function setupActivity(sendActivity) {
+        function report(event) {
+            if (!event.isTrusted || document.visibilityState !== 'visible' || !awayRevision) return;
+            const onMoon = event.composedPath().includes(awayButton);
+            if (event.type === 'keydown') {
+                if (event.repeat || modifierKeys.has(event.key) || !event.key || event.key === 'Unidentified') return;
+                if (onMoon && (event.key === 'Enter' || event.key === ' ')) return;
+            } else if (onMoon || event.button !== 0) {
+                return;
+            }
+            if (awayOn ? reportedAwayRevision === awayRevision : performance.now() - lastActivityAt < 1000) return;
+            if (!sendActivity(awayRevision)) return;
+            if (awayOn) reportedAwayRevision = awayRevision;
+            lastActivityAt = performance.now();
+        }
+        document.addEventListener('click', event => {
+            if (!toolbar.contains(event.target)) report(event);
+        }, true);
+        // Reorder's earlier capture listener suppresses pointer-drop clicks here.
+        toolbar.addEventListener('click', report, true);
+        document.addEventListener('keydown', report, true);
+    }
+
+    function setupAway(save, sendSettings) {
+        for (const option of idleOptions) {
+            option.addEventListener('change', () => save({ idle_away_minutes: Number(option.value) }));
+        }
+        fetch('/api/settings', { headers: { 'X-Session-Token': window.SESSION_TOKEN } })
             .then(response => response.ok ? response.json() : null)
             .then(settings => {
-                if (!awaySettingsReceived) updateAway(settings?.away);
+                if (awaySettingsReceived) return;
+                updateAway(settings?.away);
+                updateIdleMinutes(settings?.idle_away_minutes);
             })
             .catch(() => {}); // The WebSocket also sends a settings snapshot.
 
@@ -76,14 +128,15 @@
         });
     }
 
-    function setup(save, sendSettings) {
+    function setup(save, sendSettings, sendActivity) {
         const status = document.getElementById('header-toolbar-order-status');
         for (const button of reorderableButtons()) {
             button.setAttribute('aria-keyshortcuts', 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
         }
         window.setupHorizontalReorder(toolbar, {
-            label: button => button.title,
+            label: button => button === awayButton ? 'Away' : button.title,
             previewLabel: false,
+            wrap: true,
             status,
             move(button, anchor, after) {
                 const buttons = reorderableButtons();
@@ -99,8 +152,9 @@
                 return true;
             },
         });
-        setupAway(sendSettings);
+        setupAway(save, sendSettings);
+        setupActivity(sendActivity);
     }
 
-    window.HeaderToolbar = { apply, setup, updateAway };
+    window.HeaderToolbar = { apply, setup, updateAway, updateIdleMinutes, resetActivityRevision };
 })();

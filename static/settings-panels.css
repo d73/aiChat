@@ -137,6 +137,13 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
 }
+.idle-away-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(46px, 1fr));
+    gap: 4px;
+}
+.idle-away-options > .theme-mode > span { border-color: var(--border-strong); padding-inline: 2px; }
+#idle-away-help { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); }
 .theme-mode, .theme-palette {
     position: relative;
     min-width: 0;

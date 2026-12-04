@@ -278,6 +278,10 @@ function init() {
     window.HeaderToolbar.setup(saveAppearanceSettings, (data, requestId) => {
         if (ws?.readyState !== WebSocket.OPEN) throw new Error('The room is reconnecting. Try again shortly.');
         ws.send(JSON.stringify({ type: 'update_settings', data, typography_request_id: requestId }));
+    }, revision => {
+        if (ws?.readyState !== WebSocket.OPEN) return false;
+        ws.send(JSON.stringify({ type: 'operator_activity', revision }));
+        return true;
     });
     setupUserColorSetting();
     alertControls.setup();
@@ -911,6 +915,7 @@ function connectWebSocket() {
 
     socket.onclose = (e) => {
         if (ws !== socket) return;
+        window.HeaderToolbar.resetActivityRevision();
         receivedColorSettings = false;
         latestAgentColorRevision = -1;
         colorRequest = null;
@@ -1895,6 +1900,9 @@ function applySettings(data, appearanceRequestId) {
     // Older settings snapshots must not roll back newer local edits.
     for (const [key, pending] of pendingAppearanceSettings) {
         if (pending.requestId === appearanceRequestId) pendingAppearanceSettings.delete(key);
+    }
+    if (!pendingAppearanceSettings.has('idle_away_minutes')) {
+        window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes);
     }
     if (Array.isArray(data.agent_pill_order) && !pendingAppearanceSettings.has('agent_pill_order')) {
         presenceUi.applyOrder(data.agent_pill_order);
