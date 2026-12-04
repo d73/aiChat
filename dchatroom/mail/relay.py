@@ -9,6 +9,7 @@ import threading
 from uuid import uuid4
 
 from .coordinator import DecisionMailCoordinator, _choices, decision_subject
+from .request_cleanup import CLEANUP_KINDS, MAX_CLEANUP_ATTEMPTS, DecisionRequestCleanup
 from .replies import DECISION_PENDING, DECISION_RESOLVED, _new_lines, _render_confirmation, matches_reply
 from .store import RETENTION_SECONDS, RelayTask
 from .transport import InboundMessage
@@ -38,7 +39,8 @@ def _new_task(kind, until, **fields):
 
 class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def __init__(
-        self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None, **kwargs,
+        self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None,
+        select_cleanup_leader=lambda: None, allows_cleanup=lambda _identity: False, **kwargs,
     ):
         super().__init__(store, messages, jobs, None, **kwargs)
         self.reply_from = self.recipient if reply_from is None else reply_from
@@ -46,6 +48,9 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         self.wake_leader = wake_leader
         self.apply_reply = apply_reply
         self._relay_lock = threading.Lock()
+        self.select_cleanup_leader = select_cleanup_leader
+        self.allows_cleanup = allows_cleanup
+        self.cleanup = DecisionRequestCleanup(store, jobs, messages, self.reply_from, self.clock)
 
     def tick(self, *, should_stop=lambda: False):
         with self._relay_lock:
@@ -54,13 +59,17 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             self._prune(now)
             self._deliver(now, enabled_at, should_stop)
             self._schedule_check(now)
+            self.cleanup.schedule(now)
             for task in self.store.relay_tasks():
                 if should_stop():
                     break
                 if not self._task_current(task, now):
                     self.store.finish_relay_task(task.task_id)
                 elif task.lease_until <= now and task.retry_at <= now:
-                    self._dispatch(task, now)
+                    if task.kind in CLEANUP_KINDS and task.cleanup_attempts >= MAX_CLEANUP_ATTEMPTS:
+                        self.cleanup.finish(task, self.cleanup.current(task, now))
+                    else:
+                        self._dispatch(task, now)
 
     def _send(self, entry, message, choices, now):
         if entry.emailed_at is not None or entry.outcome == "send_uncertain":
@@ -103,6 +112,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def _task_current(self, task, now):
         if now >= task.until:
             return False
+        if task.kind in CLEANUP_KINDS:
+            return self.cleanup.current(task, now) is not None
         if task.kind == "confirm":
             return True
         if task.kind == "check":
@@ -112,11 +123,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         return entry is not None and self.scope_is_current(entry, now)
 
     def _dispatch(self, task, now):
-        owner = self.select_leader()
-        if owner is None:
+        cleanup = task.kind in CLEANUP_KINDS
+        owner = self.select_cleanup_leader() if cleanup else self.select_leader()
+        if owner is None or (cleanup and not self.allows_cleanup(owner)):
             return
         task = replace(
             task, owner=owner, claim_id=uuid4().hex, lease_until=now + LEASE_SECONDS, searched=False,
+            cleanup_attempts=task.cleanup_attempts + int(cleanup),
         )
         self.store.put_relay_task(task)
         # The lease is durable before the wake. Exceptions leave it in place
@@ -133,7 +146,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         for task in self.store.relay_tasks():
             key = task.claim_id if claim else task.task_id
             if key == value and task.owner == identity and now < task.lease_until and self._task_current(task, now):
-                return task
+                if task.kind not in CLEANUP_KINDS or self.allows_cleanup(identity):
+                    return task
         return None
 
     def claim(self, identity_id, task_id):
@@ -155,6 +169,11 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     ),
                 } for entry in targets]
                 return result
+            if task.kind in CLEANUP_KINDS:
+                request = self.cleanup.current(task, self.clock())
+                if request is None:
+                    return _error("Gmail cleanup is no longer current")
+                return {**result, **self.cleanup.claim(task, request)}
             marker = self._marker(task)
             thread_id = task.reply_thread_id
             labels = {"add": [], "remove": []}
@@ -212,7 +231,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def start_send(self, identity_id, claim_id):
         with self._relay_lock:
             task = self._lookup(identity_id, claim_id, claim=True)
-            if task is None or task.kind == "check" or not task.searched or task.attempted_claim is not None:
+            if task is None or task.kind not in ("send", "confirm") or not task.searched or task.attempted_claim is not None:
                 return _error("Send is unavailable for this claim")
             entry = None
             if task.kind == "send":
@@ -227,6 +246,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             task = self._lookup(identity_id, claim_id, claim=True)
             if task is None:
                 return _error("Claim is unavailable for this leader")
+            if task.kind in CLEANUP_KINDS:
+                if kind not in ("cleanup_evidence", "cleanup_result"):
+                    return _error("Report kind does not match this cleanup claim")
+                request = self.cleanup.current(task, self.clock())
+                if request is None:
+                    return _error("Gmail cleanup is no longer current")
+                return self.cleanup.report(task, request, kind, payload, LEASE_SECONDS)
             if kind == "not_found" and task.kind != "check":
                 return self._not_found(task)
             if kind in ("sent", "found_sent") and task.kind != "check":
@@ -283,8 +309,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             active = self.store.get(task.msg_id)
             if active is not None:
                 entry = replace(active, sent_message_ids=(*active.sent_message_ids, message_id), updated_at=now)
+        request = (
+            self.cleanup.track(entry, message_id, thread_id) if task.kind == "send"
+            else self.cleanup.acknowledgement(task, now)
+        )
         self.store.finish_relay_task(
             task.task_id, entry=entry, sent_id=message_id, expires_at=now + RETENTION_SECONDS,
+            cleanup_request=request,
         )
         if task.kind == "send":
             self._notify(entry.msg_id)
@@ -371,6 +402,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             subject=decision_subject(entry.ref, card.get("text", "") if card else ""),
             channel=outcome.channel, choice=outcome.choice, choice_index=outcome.choice_index,
         )
-        self.store.settle_relay_reply(entry, confirmation, resolved_at=now if outcome.resolved else None)
+        request = self.cleanup.for_entry(entry)
+        if request is not None:
+            confirmation = replace(confirmation, cleanup_message_id=request.message_id)
+            if outcome.resolved:
+                request = replace(request, resolved=True)
+        self.store.settle_relay_reply(
+            entry, confirmation, resolved_at=now if outcome.resolved else None, cleanup_request=request,
+        )
         if outcome.resolved:
             self._notify(entry.msg_id)

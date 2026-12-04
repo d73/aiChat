@@ -26,6 +26,8 @@
 # gmail_leaders = ["claude", "prime"]
 # Optional subset of gmail_leaders verified for single-part HTML sends. Omit for multipart.
 # gmail_html_only_leaders = []
+# Only list leaders verified for message-level archive and Trash.
+# gmail_cleanup_leaders = []
 
 # --- Example: Qwen via llama-server ---
 # [agents.qwen]

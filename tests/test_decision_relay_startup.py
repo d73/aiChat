@@ -36,6 +36,12 @@ class FakeLeaderRelay:
     def select_leader(self):
         return leader
 
+    def select_cleanup_leader(self):
+        return None
+
+    def allows_cleanup(self, identity):
+        return False
+
     def wake_leader(self, identity, task_id):
         threading.Thread(target=self.work, args=(identity, task_id), daemon=True).start()
 
@@ -58,7 +64,7 @@ class FakeLeaderRelay:
                 "message_id": task["kind"] + "-provider-id", "thread_id": "request-thread",
             }})["ok"]
 
-if mode not in ("unavailable", "invalid_html_only", "unlisted_html_only"):
+if mode not in ("unavailable", "invalid_html_only", "unlisted_html_only", "invalid_cleanup", "unlisted_cleanup"):
     mcp_bridge.set_decision_mail_relay = install
     leader_relay.LeaderRelay = FakeLeaderRelay
 elif mode == "unavailable":
@@ -113,6 +119,10 @@ class RelayStartupTests(LocalServerTestCase):
             local.append('gmail_html_only_leaders = "relay-leader"')
         if mode == "unlisted_html_only":
             local.append('gmail_html_only_leaders = ["different-leader"]')
+        if mode == "invalid_cleanup":
+            local.append('gmail_cleanup_leaders = "relay-leader"')
+        if mode == "unlisted_cleanup":
+            local.append('gmail_cleanup_leaders = ["different-leader"]')
         (config_root / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
         before_run = _SERVER.format(mode=mode, config_root=str(config_root))
         server = self.start_server("gmail", web, mcp, before_run=before_run)
@@ -158,6 +168,14 @@ class RelayStartupTests(LocalServerTestCase):
         self.start("unlisted_html_only")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
+
+    def test_invalid_local_cleanup_leaders_leave_decision_email_off(self):
+        self.start("invalid_cleanup")
+        self.assertEqual(self.get("/api/decision-mail"), {})
+
+    def test_unlisted_cleanup_leaders_leave_decision_email_off(self):
+        self.start("unlisted_cleanup")
+        self.assertEqual(self.get("/api/decision-mail"), {})
 
     def test_production_wiring_receives_and_resolves_fake_leader_reply(self):
         self.start("fake")

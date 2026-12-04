@@ -861,10 +861,16 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         if not isinstance(leader_names, list) or not leader_names or not all(map(valid_leader_name, leader_names)):
             log.warning("Decision email disabled. Exact Gmail leader chat names are required")
             return
+        cleanup_names = settings.get("gmail_cleanup_leaders", [])
+        if not isinstance(cleanup_names, list) or not all(
+            valid_leader_name(name) and name in leader_names for name in cleanup_names
+        ):
+            log.warning("Decision email disabled. gmail_cleanup_leaders must be a list of names in gmail_leaders")
+            return
         try:
             relay = LeaderRelay(
                 registry, agents, leader_names, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online,
-                html_only_leaders=settings.get("gmail_html_only_leaders", ()),
+                html_only_leaders=settings.get("gmail_html_only_leaders", ()), cleanup_leaders=cleanup_names,
             )
         except ValueError:
             log.warning("Decision email disabled. gmail_html_only_leaders must be a list of names in gmail_leaders")
@@ -879,7 +885,8 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         )
         coordinator = DecisionMailRelayCoordinator(
             mail_store, store, jobs, select_leader=relay.select_leader,
-            wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from, **options,
+            wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from,
+            select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup, **options,
         )
         set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store

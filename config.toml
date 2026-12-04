@@ -20,6 +20,8 @@ enabled = false
 # Set reply_from there only if replies use a different From address.
 # Use exact chat names for leaders with access to the configured Gmail account.
 # gmail_leaders = ["claude", "prime"]
+# Only list leaders verified for message-level archive and Trash.
+# gmail_cleanup_leaders = []
 # Each dispatched claim still belongs to one active, authorized registration.
 # An active relay keeps the server running to dispatch requests and check replies.
 # Each check reads up to 80 recent Gmail messages per tracked thread or reference.

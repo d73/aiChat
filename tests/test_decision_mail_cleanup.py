@@ -1,0 +1,335 @@
+"""Fake-mail coverage for exact-request cleanup and durable claim ownership."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from dchatroom.mail.leader_relay import LeaderRelay, claim_instructions, validate_report
+from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
+from dchatroom.mail.store import DecisionMailStore, RETENTION_SECONDS
+from dchatroom.server import mcp_bridge
+from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.store import MessageStore
+
+OWNER = "owner@example.test"
+
+
+class FakeMailbox:
+    def __init__(self):
+        self.labels = {
+            "request": {"SENT", "INBOX", "UNREAD"}, "reply": {"SENT", "INBOX", "UNREAD"},
+            "confirmation": {"SENT", "INBOX", "UNREAD"}, "unrelated": {"INBOX"},
+        }
+
+    def apply(self, authorization):
+        labels = self.labels[authorization["message_id"]]
+        if authorization["action"] == "archive_request":
+            labels.difference_update({"INBOX", "UNREAD"})
+        else:
+            labels.add("TRASH")
+
+
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.messages = MessageStore(self.root / "messages.jsonl")
+        self.now = 10_000
+        self.leader = "leader-identity"
+        self.capable = self.leader
+        self.email_outcome = "posted_reply"
+        self.jobs = {
+            21: {"id": 21, "uid": "original-job", "channel": "ops", "waiting_on": "Derek",
+                 "lifecycle": {"core_id": "core.active", "version": 1}, "lifecycle_events": []},
+        }
+        self.coordinator = self.make_coordinator()
+        self.tick()
+        self.now += 1
+
+    def make_coordinator(self):
+        return DecisionMailRelayCoordinator(
+            DecisionMailStore(self.root / "decision_mail.json"), self.messages,
+            SimpleNamespace(get=self.jobs.get, list_all=lambda: list(self.jobs.values())),
+            select_leader=lambda: self.leader, select_cleanup_leader=lambda: self.capable,
+            allows_cleanup=lambda identity: identity == self.capable,
+            wake_leader=lambda *_: None,
+            apply_reply=lambda *_: SimpleNamespace(
+                kind=self.email_outcome, resolved=self.email_outcome == "resolved",
+                channel="ops", choice=None, choice_index=None,
+            ),
+            recipient=OWNER, get_username=lambda: "Derek", is_away=lambda: True,
+            notify=lambda _: None, clock=lambda: self.now,
+        )
+
+    def tick(self, elapsed=0):
+        self.now += elapsed
+        self.coordinator.tick()
+
+    def card(self, *, linked=True, key="source_msg_id"):
+        card = self.messages.add(
+            "asker", "@Derek Choose", msg_type="decision", metadata={"choices": ["yes"]},
+            channel="ops", timestamp=self.now,
+        )
+        if linked:
+            self.jobs[21][key] = card["id"]
+        return card
+
+    def task(self, kind):
+        return next(task for task in self.coordinator.store.relay_tasks() if task.kind == kind)
+
+    def claim(self, kind):
+        task = self.task(kind)
+        claim = self.coordinator.claim(task.owner, task.task_id)
+        self.assertTrue(claim["ok"], claim)
+        return claim
+
+    def report(self, claim, kind, *, actor=None, **payload):
+        return self.coordinator.report(actor or self.leader, claim["claim_id"], kind, payload)
+
+    def send(self, kind, message_id="request", thread_id="shared"):
+        claim = self.claim(kind)
+        self.assertTrue(self.report(claim, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, claim["claim_id"])["ok"])
+        self.assertTrue(self.report(claim, "sent", message_id=message_id, thread_id=thread_id)["ok"])
+        return claim
+
+    def reply(self):
+        self.tick(300)
+        check = self.claim("check")
+        reply = {
+            "message_id": "reply", "thread_id": "shared", "sender": OWNER, "subject": "Re: Choice",
+            "label_ids": ["SENT"], "plaintext": "Reply text",
+        }
+        self.assertTrue(self.report(check, "replies", replies=[reply])["ok"])
+        self.tick()
+
+    def close(self):
+        job = self.jobs[21]
+        old = job["lifecycle"]
+        job["lifecycle"] = {"core_id": "core.closed", "version": old["version"] + 1}
+        job["lifecycle_events"].append({"before": old, "after": job["lifecycle"], "time": self.now})
+
+    def evidence(self, claim, **changes):
+        return {
+            "message_id": claim["message_id"], "thread_id": claim["thread_id"], "action": claim["action"],
+            "sender": OWNER, "subject": claim["subject_prefix"] + "Choose", "plaintext": claim["request_ref_line"],
+            "label_ids": ["SENT", "INBOX", "UNREAD"], **changes,
+        }
+
+    def apply(self, mailbox, claim):
+        verified = self.report(claim, "cleanup_evidence", **self.evidence(claim))
+        self.assertEqual(verified["status"], "authorized")
+        mailbox.apply(verified)
+        return self.report(claim, "cleanup_result", message_id=claim["message_id"], action=claim["action"],
+                           status="applied")
+
+    def test_free_text_archives_only_request_after_reconciled_acknowledgement(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.reply()
+        confirmation = self.claim("confirm")
+        self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
+        self.assertTrue(self.report(confirmation, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, confirmation["claim_id"])["ok"])
+        self.coordinator = self.make_coordinator()
+        self.tick(LEASE_SECONDS)
+        reconciled = self.claim("confirm")
+        self.assertEqual(reconciled["kind"], "reconcile")
+        self.assertFalse(self.report(reconciled, "found_sent", message_id="confirmation", thread_id="shared",
+                                     subject="Re: Choice", label_ids=["SENT"], plaintext="wrong")["ok"])
+        self.tick()
+        self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
+        self.assertTrue(self.report(
+            reconciled, "found_sent", message_id="confirmation", thread_id="shared", subject="Re: Choice",
+            label_ids=["SENT"], plaintext=f"{reconciled['sent_marker']}\ndChatroom-Confirm: D{card['id']}",
+        )["ok"])
+        self.tick()
+        archive = self.claim("archive_request")
+        self.assertFalse(self.coordinator.start_send(self.leader, archive["claim_id"])["ok"])
+        self.assertFalse(self.report(archive, "sent", message_id="unrelated", thread_id="shared")["ok"])
+        self.assertFalse(self.report(archive, "cleanup_result", message_id="request",
+                                     action="archive_request", status="applied")["ok"])
+        for mismatched in ({"message_id": "reply"}, {"thread_id": "another-thread"}, {"sender": "else@example.test"},
+                           {"label_ids": ["INBOX"]}, {"subject": "Re: Choice"},
+                           {"plaintext": "> " + archive["request_ref_line"]}):
+            self.assertFalse(self.report(archive, "cleanup_evidence", **self.evidence(archive, **mismatched))["ok"])
+        mailbox = FakeMailbox()
+        self.assertTrue(self.apply(mailbox, archive)["ok"])
+        self.assertEqual(mailbox.labels["request"], {"SENT"})
+        for key in ("reply", "confirmation", "unrelated"):
+            self.assertEqual(mailbox.labels[key], FakeMailbox().labels[key])
+        self.assertIsNotNone(self.coordinator.store.get(card["id"]))
+        self.tick()
+        self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
+
+    def test_unconfirmed_ack_never_archives(self):
+        self.card()
+        self.tick()
+        self.send("send")
+        self.reply()
+        ack = self.claim("confirm")
+        self.assertTrue(self.report(ack, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, ack["claim_id"])["ok"])
+        for elapsed in (LEASE_SECONDS, LEASE_SECONDS, 2 * LEASE_SECONDS):
+            self.tick(elapsed)
+            uncertain = self.claim("confirm")
+            self.assertEqual(uncertain["kind"], "reconcile")
+            self.assertTrue(self.report(uncertain, "not_found")["ok"])
+        self.tick()
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request").archive_at)
+        self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
+
+    def test_closed_job_trashes_resolved_only_then_reopen_never_restores(self):
+        resolved = self.card()
+        self.tick()
+        self.send("send")
+        self.email_outcome = "resolved"
+        self.reply()
+        self.send("confirm", message_id="confirmation")
+        self.card(key="anchor_msg_id")
+        self.tick()
+        self.send("send", "pending", "another-thread")
+        self.card(linked=False)
+        self.tick()
+        self.send("send", "standalone", "standalone-thread")
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("standalone"))
+
+        self.close()
+        self.tick()
+        trash = self.claim("trash_request")
+        self.assertEqual(trash["message_id"], "request")
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("pending"))
+        mailbox = FakeMailbox()
+        self.assertTrue(self.apply(mailbox, trash)["ok"])
+        self.assertIn("TRASH", mailbox.labels["request"])
+        self.assertNotIn("TRASH", mailbox.labels["reply"])
+        self.assertNotIn("TRASH", mailbox.labels["confirmation"])
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+        self.jobs[21]["lifecycle"] = {"core_id": "core.active", "version": 3}
+        self.tick()
+        self.assertFalse(any(task.kind == "trash_request" for task in self.coordinator.store.relay_tasks()))
+        self.assertIn("TRASH", mailbox.labels["request"])
+        self.assertIn(str(resolved["id"]), self.coordinator.store.delivery_state())
+
+    def test_retry_is_bounded_and_expired_or_relaunched_leaders_cannot_report(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.close()
+        self.capable = None
+        self.tick()
+        self.assertIsNone(self.task("trash_request").owner)
+        self.capable = self.leader
+        self.tick()
+        old = self.claim("trash_request")
+        self.assertFalse(self.report(old, "cleanup_evidence", actor="wrong", **self.evidence(old))["ok"])
+        self.coordinator = self.make_coordinator()
+        self.capable = self.leader = "replacement"
+        self.tick(LEASE_SECONDS)
+        new = self.claim("trash_request")
+        self.assertFalse(self.report(old, "cleanup_evidence", **self.evidence(old))["ok"])
+        self.assertNotEqual(new["claim_id"], old["claim_id"])
+        self.assertTrue(self.report(new, "cleanup_result", message_id="request", action="trash_request", status="retry")["ok"])
+        self.tick(LEASE_SECONDS)
+        last = self.claim("trash_request")
+        self.assertTrue(self.report(last, "cleanup_result", message_id="request", action="trash_request", status="retry")["ok"])
+        self.tick(LEASE_SECONDS)
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+        self.assertFalse(any(task.kind == "trash_request" for task in self.coordinator.store.relay_tasks()))
+
+    def test_not_found_and_already_applied_are_terminal_and_close_scope_rechecked(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.reply()
+        self.send("confirm", "confirmation")
+        self.tick()
+        archive = self.claim("archive_request")
+        evidence = self.evidence(archive, label_ids=["SENT"])
+        self.assertEqual(self.report(archive, "cleanup_evidence", **evidence)["status"], "already_applied")
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.close()
+        self.tick()
+        trash = self.claim("trash_request")
+        self.jobs[21]["lifecycle"] = {"core_id": "core.active", "version": 3}
+        self.assertFalse(self.report(trash, "cleanup_evidence", **self.evidence(trash))["ok"])
+        self.tick()
+        self.close()
+        self.tick()
+        trash = self.claim("trash_request")
+        self.assertTrue(self.report(trash, "cleanup_result", action="trash_request",
+                                    message_id="request", status="not_found")["ok"])
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+
+    def test_report_rejects_reused_job_id_even_if_the_replacement_is_closed(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.close()
+        self.tick()
+        trash = self.claim("trash_request")
+        self.jobs[21]["uid"] = "replacement-job"
+        self.assertFalse(self.report(trash, "cleanup_evidence", **self.evidence(trash))["ok"])
+        self.tick()
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+
+    def test_mcp_requires_current_cleanup_capability_even_for_a_configured_gmail_leader(self):
+        registry = RuntimeRegistry(data_dir=str(self.root))
+        registry.seed({"codex": {}})
+        ordinary = registry.register("codex", requested_name="ordinary")
+        capable = registry.register("codex", requested_name="capable")
+        for instance in (ordinary, capable):
+            registry.set_leader_authority(instance["name"], instance["identity_id"], True)
+        relay = LeaderRelay(
+            registry, Mock(), ["ordinary", "capable"], cleanup_leaders=["capable"],
+            get_role=lambda _: "leader", is_online=lambda _: True,
+        )
+        self.assertEqual(relay.select_cleanup_leader(), capable["identity_id"])
+        service = Mock()
+        service.report.return_value = {"ok": True}
+        payload = {"message_id": "request", "action": "archive_request", "status": "retry"}
+
+        def call(instance):
+            headers = {"x-agent-token": instance["token"]}
+            ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
+            return json.loads(mcp_bridge._mail_call(ctx, "report", "claim", "cleanup_result", payload))
+
+        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(service, relay), _presence={}):
+            self.assertFalse(call(ordinary)["ok"])
+            service.report.assert_not_called()
+            self.assertTrue(call(capable)["ok"])
+            service.report.assert_called_once_with(capable["identity_id"], "claim", "cleanup_result", payload)
+            registry.deregister("capable")
+            replacement = registry.register("codex", requested_name="capable")
+            self.assertFalse(call(capable)["ok"])
+            self.assertFalse(call(replacement)["ok"])
+            self.assertIsNone(relay.select_cleanup_leader())
+
+    def test_no_eligible_leader_expires_without_touching_gmail(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.close()
+        self.capable = None
+        self.tick()
+        self.assertIsNone(self.task("trash_request").owner)
+        self.tick(RETENTION_SECONDS)
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+        self.assertFalse(any(task.kind == "trash_request" for task in self.coordinator.store.relay_tasks()))
+
+    def test_protected_schema_and_message_level_instruction(self):
+        with self.assertRaises(ValueError):
+            validate_report("cleanup_result", {
+                "action": "trash_request", "status": "applied", "message_id": "request", "thread_id": "shared",
+            })
+        for kind in ("trash_request", "archive_request"):
+            instructions = claim_instructions(kind)
+            self.assertIn("Never send mail", instructions)
+            self.assertIn("modify a thread", instructions)
+            self.assertIn("status=authorized", instructions)
