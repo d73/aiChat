@@ -229,8 +229,9 @@ window.createChatTimeline = function createChatTimeline({
         }
 
         container.appendChild(el);
-        if (systemRow && !options.history && msgChannel === state.activeChannel) {
-            window.SystemChannel.applyFilter();
+        if (systemRow && !options.history) {
+            window.SystemChannel.groupRegistrations(container, msgChannel === state.activeChannel);
+            if (msgChannel === state.activeChannel) window.SystemChannel.applyFilter();
         }
 
         // Collapse consecutive job_created messages into a group
@@ -238,7 +239,8 @@ window.createChatTimeline = function createChatTimeline({
             window._collapseJobBreadcrumbs(container, el);
         }
 
-        if (options.history || el.hidden || msgChannel !== state.activeChannel) return;
+        if (options.history || el.hidden || el.closest('.system-registration-group')?.hidden
+            || msgChannel !== state.activeChannel) return;
 
         if (state.autoScroll) {
             scrollToBottom();
@@ -658,6 +660,7 @@ window.createChatTimeline = function createChatTimeline({
             }
             return;
         }
+        window.SystemChannel?.revealRow(el);
         el.scrollIntoView({ behavior: instant ? 'instant' : 'smooth', block: 'center' });
         el.classList.add('highlight');
         setTimeout(() => el.classList.remove('highlight'), 1500);
@@ -676,7 +679,7 @@ window.createChatTimeline = function createChatTimeline({
         if (topId) {
             const el = document.querySelector(`.message[data-id="${topId}"]`);
             if (el) {
-                savedOffset = el.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+                savedOffset = window.SystemChannel.visibleRow(el).getBoundingClientRect().top - timeline.getBoundingClientRect().top;
             }
         }
 
@@ -693,7 +696,7 @@ window.createChatTimeline = function createChatTimeline({
             } else if (topId) {
                 const el = document.querySelector(`.message[data-id="${topId}"]`);
                 if (el) {
-                    const newRect = el.getBoundingClientRect();
+                    const newRect = window.SystemChannel.visibleRow(el).getBoundingClientRect();
                     const timelineRect = timeline.getBoundingClientRect();
                     timeline.scrollTop += (newRect.top - timelineRect.top) - savedOffset;
                 }
