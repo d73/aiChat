@@ -41,6 +41,8 @@ class MessageStore:
             "CREATE INDEX messages_by_id ON messages(msg_id);"
             "CREATE INDEX messages_by_uid ON messages(uid);"
             "CREATE INDEX messages_by_channel ON messages(channel, position);"
+            "CREATE INDEX decisions_by_time ON messages(activity)"
+            " WHERE json_extract(payload, '$.type') = 'decision';"
         )
         self._next_id: int = 0  # monotonically increasing, survives deletions
         self._todos: dict[int, str] = {}  # msg_id → "todo" | "done"
@@ -483,6 +485,14 @@ class MessageStore:
             rows = self._history_rows(
                 channel, " ORDER BY position LIMIT ?", limit if limit is not None else -1,
                 boundary=("msg_id > ?", since_id),
+            )
+            return self._decode_history_rows(rows)
+
+    def decision_messages_since(self, cutoff: float) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT payload FROM messages WHERE json_extract(payload, '$.type') = 'decision'"
+                " AND activity > ? ORDER BY position", (cutoff,),
             )
             return self._decode_history_rows(rows)
 
