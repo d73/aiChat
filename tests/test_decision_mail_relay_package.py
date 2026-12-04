@@ -178,6 +178,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             self.assertIn(claim["sent_marker"], claim["text"].splitlines())
             self.assertIn("dChatroom-Confirm: D", claim["html"])
             self.assertIn("dChatroom-Confirm: D", claim["text"].splitlines()[-1])
+            if claim["reply_message_id"] == "detached-reply":
+                self.assertEqual(claim["label_thread_id"], sent["thread_id"])
             confirmations[claim["reply_message_id"]] = self.fake_send(connector, claim)
         self.assertEqual(confirmations["native-reply"]["thread_id"], sent["thread_id"])
         self.assertEqual(confirmations["detached-reply"]["thread_id"], "detached-thread")

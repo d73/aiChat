@@ -62,6 +62,8 @@ class LeaseFixture:
         self.kind = "send"
         self.state = "assigned"
         self.started = False
+        self.now = 10_000
+        self.lease_until = self.now + 300
         self.reports = []
 
     @property
@@ -73,14 +75,16 @@ class LeaseFixture:
         self.serial += 1
         self.kind = kind
         self.state = "assigned"
+        self.lease_until = self.now + 300
 
     def claim(self, identity_id, task_id):
-        if identity_id != self.owner or task_id != "task-1" or self.state != "assigned":
+        if (identity_id != self.owner or task_id != "task-1"
+                or self.state != "assigned" or self.now >= self.lease_until):
             return {"ok": False, "error": "Invalid assignment"}
         self.state = "claimed"
         claim = {
             "ok": True, "task_id": task_id, "claim_id": self.claim_id, "kind": self.kind,
-            "expires_at": 10_300, "sent_marker": MARKER,
+            "expires_at": self.lease_until, "sent_marker": MARKER,
         }
         if self.kind in {"send", "confirm"}:
             claim.update(to=TO, subject="Example decision", text=f"Question\n\nRef: {REF}\n{MARKER}",
@@ -91,19 +95,20 @@ class LeaseFixture:
 
     def start_send(self, identity_id, claim_id):
         if (identity_id != self.owner or claim_id != self.claim_id or self.state != "searched"
-                or self.started or self.kind not in {"send", "confirm"}):
+                or self.now >= self.lease_until or self.started or self.kind not in {"send", "confirm"}):
             return {"ok": False, "error": "Send is not available"}
         self.started = True
         self.state = "started"
         return {"ok": True}
 
     def report(self, identity_id, claim_id, kind, payload):
-        if identity_id != self.owner or claim_id != self.claim_id or self.state in {"assigned", "completed"}:
+        if (identity_id != self.owner or claim_id != self.claim_id or self.now >= self.lease_until
+                or self.state in {"assigned", "completed", "deferred"}):
             return {"ok": False, "error": "Invalid lease"}
         self.reports.append((kind, payload))
-        if kind == "not_found" and self.kind in {"send", "confirm"}:
-            self.state = "searched"
-        elif kind != "not_found":
+        if kind == "not_found":
+            self.state = "deferred" if self.kind == "reconcile" else "searched"
+        else:
             self.state = "completed"
         return {"ok": True}
 
@@ -214,6 +219,7 @@ class DecisionMailMcpTests(unittest.TestCase):
 
     def test_fenced_multipart_send_and_relaunch_only_reconciles_delayed_visibility(self):
         connector = FakeConnector()
+        self.assertFalse(self.call("claim", self.successor, "task-1")["ok"])
         claim = self.call("claim", self.leader, "task-1")
         self.assertIn("multipart/alternative", claim["instructions"])
         self.assertFalse(self.call("claim", self.leader, "task-1")["ok"])
@@ -228,9 +234,10 @@ class DecisionMailMcpTests(unittest.TestCase):
                 {"mime_type": "text/html", "body": {"content": claim["html"]}},
             ]},
         )
-        self.fixture.reassign(self.successor["identity_id"], kind="reconcile")
+        self.fixture.now = self.fixture.lease_until
         late = {"message_id": response["id"], "thread_id": response["thread_id"]}
         self.assertFalse(self.call("report", self.leader, claim["claim_id"], "sent", late)["ok"])
+        self.fixture.reassign(self.successor["identity_id"], kind="reconcile")
         takeover = self.call("claim", self.successor, "task-1")
         self.assertIn("Never send", takeover["instructions"])
         self.assertEqual(connector.search_sent(takeover["sent_marker"], limit=20), [])
@@ -238,7 +245,11 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertFalse(self.call("start_send", self.successor, takeover["claim_id"])["ok"])
         connector.visible.extend(connector.outbox)
         found, = connector.search_sent(takeover["sent_marker"], limit=20)
-        self.assertTrue(self.call("report", self.successor, takeover["claim_id"], "found_sent",
+        self.assertFalse(self.call("report", self.successor, takeover["claim_id"], "found_sent",
+                                   {**found, "is_first": True})["ok"])
+        self.fixture.reassign(self.successor["identity_id"], kind="reconcile")
+        retried = self.call("claim", self.successor, "task-1")
+        self.assertTrue(self.call("report", self.successor, retried["claim_id"], "found_sent",
                                   {**found, "is_first": True})["ok"])
         self.assertEqual(len(connector.outbox), 1)
         self.assertTrue(all(limit == 20 for _, limit in connector.searches))

@@ -171,6 +171,11 @@ _SEARCH = (
     "If the search fails, is truncated or ambiguous, or you cannot verify evidence, stop without reporting absence. "
 )
 
+_LABELS = (
+    "After an accepted sent or found_sent report, apply any specified label changes only to label_thread_id "
+    "when supplied, or to the confirmed thread_id for an initial request. A label failure never permits resending."
+)
+
 _SEND = (
     _SEARCH
     + "If a complete successful search finds no match, report not_found with {}. "
@@ -180,8 +185,7 @@ _SEND = (
     "For a confirmation set reply_message_id to the supplied Gmail parent ID to stay in its thread. "
     "Request response_fields=['id','thread_id']; report sent with those exact values as message_id and thread_id. "
     "If the send times out, fails ambiguously or returns incomplete IDs, stop. Do not resend. "
-    "If the claim specifies labels, apply only those changes to label_thread_id when supplied, "
-    "or the returned thread_id for the initial request. Keep label errors separate from the send result."
+    + _LABELS
 )
 
 _CHECK = (
@@ -202,7 +206,10 @@ def claim_instructions(kind: str) -> str:
     workflows = {
         "send": _SEND,
         "confirm": _SEND,
-        "reconcile": _SEARCH + "If none are found after a complete search, report not_found with {}. Never send in this claim.",
+        "reconcile": (
+            _SEARCH + "If none are found after a complete search, report not_found with {}. Never send in this claim. "
+            + _LABELS
+        ),
         "check": _CHECK,
     }
     return _EVIDENCE + " " + workflows[kind]
