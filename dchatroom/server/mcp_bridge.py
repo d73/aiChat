@@ -802,6 +802,7 @@ def chat_read(
             "assignee": job.get("assignee", ""),
             "waiting_on": job.get("waiting_on"),
             "anchor_msg_id": job.get("anchor_msg_id"),
+            "decision_cards": job.get("decision_cards", []),
         }]
         caller_identity = authenticated["identity_id"] if authenticated else None
         if wait := job.get("wait_target"):
@@ -1384,6 +1385,30 @@ def job_decline(job_id: int, assignment_id: str, reason: str | None = None,
     return _decide_assignment(job_id, assignment_id, channel, ctx, accept=False, reason=reason)
 
 
+def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict],
+                           ctx: Context | None = None) -> str:
+    """Replace a To Do Job's ordinary decision-card links as an active Leader.
+
+    Each card must be in the Job's channel. Pass its message_id and message_uid
+    from chat_read. Pass an empty list to clear the links before closing the Job.
+    """
+    actor = _assignment_actor(ctx)
+    if not actor or not _active_job_leader(actor):
+        return "Error: an active registration with the Leader role is required."
+    if jobs is None:
+        return "Error: the Job store is unavailable."
+    try:
+        job = jobs.set_decision_cards(job_id, job_uid, decision_cards, is_leader=True)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except OSError:
+        log.exception("Could not persist Job decision links")
+        return "Error: the decision links could not be saved."
+    if job is None:
+        return "Error: the Job ID and UID do not identify a current Job."
+    return json.dumps({**_job_reference(job), "decision_cards": job.get("decision_cards", [])})
+
+
 def job_close(job_id: int, expected_version: int, note: str | None = None,
               channel: str | None = None, ctx: Context | None = None) -> str:
     """Complete an Active Job in any channel with an active Leader registration.
@@ -1521,6 +1546,7 @@ _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
+    job_set_decision_cards,
     decision_mail_claim, decision_mail_start_send, decision_mail_report,
 ]
 

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Callable
 
 from dchatroom.common.attachment_storage import upload_references
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+from dchatroom.common.decision_cards import ordinary_decision
 from dchatroom.jobs.job_lifecycle import ACTIVE, AGENT_CLOSE_KINDS, CLOSED, LEGACY_STATUS, TODO, core_status
 from dchatroom.jobs.job_lifecycle import new_lifecycle, next_lifecycle, read_lifecycle, validate_lifecycle
 from dchatroom.jobs.job_reopen import ReopenConflict, create_request, record_decision
@@ -46,10 +47,11 @@ _PUBLIC_JOB_FIELDS = frozenset({
     "created_by", "assignee", "waiting_on", "anchor_msg_id", "source_msg_id", "messages",
     "created_at", "updated_at", "sort_order", "proposal_writer", "proposal_author",
     "proposal_author_identity", "lifecycle_events", "imported_lifecycle_events", "reopen_requests", "assignment",
-    "waiting_on_events",
+    "waiting_on_events", "decision_cards",
 })
 
 _DETACHED_OPTIONAL_JOB_FIELDS = (
+    "decision_cards",
     "lifecycle_events",
     "waiting_on_events",
     "reopen_requests",
@@ -160,12 +162,14 @@ class JobStore:
     def __init__(self, path: str, *, history_next_id: Callable[[], int] | None = None,
                  message_store: "MessageStore | None" = None, boot_id: str | None = None,
                  wait_identity: Callable[[str], str | None] | None = None,
-                 record_event=lambda *_args, **_fields: None):
+                 record_event=lambda *_args, **_fields: None,
+                 notify_decision_closed=lambda _card: None):
         self._path = Path(path)
         self._message_store = message_store
         self._boot_id = boot_id or uuid.uuid4().hex
         self._wait_identity = wait_identity
         self._record_event = record_event
+        self._notify_decision_closed = notify_decision_closed
         self._path.parent.mkdir(parents=True, exist_ok=True)
         recover_rotation(self._path, self._path.parent / "archive")
         self._id_path = self._path.with_name(self._path.name + ".next-id")
@@ -178,6 +182,9 @@ class JobStore:
         if marker is not None:
             self._next_id = max(self._next_id, marker)
         self._load()
+        self._pending_decision_closures = {
+            job["id"] for job in self._jobs if self._closed_decision_owner(job)
+        }
         if marker is None and history_next_id is not None:
             self._next_id = max(self._next_id, history_next_id())
             atomic_write_text(self._id_path, str(self._next_id))
@@ -257,7 +264,8 @@ class JobStore:
                 return None
             cutoff = now - limits.max_days * DAY
             eligible = sorted(
-                (job for job in self._jobs if job["lifecycle"]["core_id"] == CLOSED),
+                (job for job in self._jobs if job["lifecycle"]["core_id"] == CLOSED
+                 and job["id"] not in self._pending_decision_closures),
                 key=lambda job: (self._last_update(job) or 0, job["id"]),
             )
             archived = [job for job in eligible
@@ -626,7 +634,8 @@ class JobStore:
                proposal_author: str | None = None,
                proposal_author_identity: str | None = None,
                archived_lifecycle: dict | None = None,
-               archived_lifecycle_events: list[dict] | None = None) -> dict:
+               archived_lifecycle_events: list[dict] | None = None,
+               decision_cards: list[dict] | None = None) -> dict:
         """Create a new job. Returns the job dict."""
         if is_system_channel(channel):
             raise ValueError(SYSTEM_READ_ONLY)
@@ -668,10 +677,112 @@ class JobStore:
                 a["proposal_author_identity"] = proposal_author_identity
             if archived_lifecycle_events:
                 a["imported_lifecycle_events"] = deepcopy(archived_lifecycle_events)
+            if decision_cards:
+                a["decision_cards"] = self._validate_decision_cards_locked(a, decision_cards)
             self._save_new_job_locked(a)
             result = self._snapshot(a)
         self._fire("create", result)
         return result
+
+    def _validate_decision_cards_locked(self, job, links):
+        if not isinstance(links, list):
+            raise ValueError("decision_cards must be a list")
+        checked = []
+        seen = set()
+        for link in links:
+            if (not isinstance(link, dict) or link.keys() != {"message_id", "message_uid"}
+                    or type(link["message_id"]) is not int or link["message_id"] < 0
+                    or not isinstance(link["message_uid"], str) or not link["message_uid"]):
+                raise ValueError("Each decision card requires a message_id and message_uid")
+            card = self._message_store.get_by_id(link["message_id"]) if self._message_store else None
+            if (not ordinary_decision(card) or card["uid"] != link["message_uid"]
+                    or card.get("channel", "general") != job["channel"]):
+                raise AssignmentConflict("Decision card is stale, unsupported, or in another channel")
+            if card["id"] in seen or any(
+                link in other.get("decision_cards", ()) for other in self._jobs if other is not job
+            ):
+                raise AssignmentConflict("Decision card belongs to another Job or is listed twice")
+            seen.add(card["id"])
+            checked.append(dict(link))
+        return checked
+
+    def set_decision_cards(self, job_id, job_uid, links, *, is_leader):
+        """Replace a To Do Job's decision-card links, including clearing them."""
+        if not is_leader:
+            raise AssignmentConflict("An active registration with the Leader role is required")
+        if type(job_id) is not int or job_id <= 0 or not isinstance(job_uid, str) or not job_uid:
+            raise ValueError("A current Job ID and UID are required")
+        with self._lock:
+            job = next((item for item in self._jobs
+                        if item["id"] == job_id and item["uid"] == job_uid), None)
+            if job is None:
+                return None
+            if job["lifecycle"]["core_id"] != TODO or self._closed_decision_owner(job):
+                raise AssignmentConflict("Decision card links can only be edited during Job setup")
+            checked = self._validate_decision_cards_locked(job, links)
+            if checked == job.get("decision_cards", []):
+                return self._snapshot(job)
+            self._save_job_update_locked(job, {"decision_cards": checked, "updated_at": time.time()})
+            result = self._snapshot(job)
+        self._fire("update", result)
+        return result
+
+    @staticmethod
+    def _closed_decision_owner(job):
+        if job.get("decision_cards") and any(
+            (event.get("after") or {}).get("core_id") == CLOSED
+            for event in job.get("lifecycle_events", ()) if isinstance(event, dict)
+        ):
+            return {"job_id": job["id"], "job_uid": job["uid"]}
+        return None
+
+    @contextmanager
+    def decision_answer_guard(self, message_id):
+        """Serialize choices with the Job close. Acquire the Job lock before the message lock."""
+        with self._lock:
+            owners = [
+                job for job in self._jobs if job["id"] in self._pending_decision_closures
+                and any(link["message_id"] == message_id for link in job["decision_cards"])
+            ]
+            for job in owners:
+                self._reconcile_decision_cards_locked(job)
+            yield lambda card: self._pending_decision_owner(card, owners)
+
+    def _pending_decision_owner(self, card, owners):
+        if (ordinary_decision(card) and not card["metadata"].get("resolved")
+                and not card["metadata"].get("chosen")):
+            link = {"message_id": card["id"], "message_uid": card["uid"]}
+            for job in owners:
+                if card.get("channel", "general") == job["channel"] and link in job["decision_cards"]:
+                    return self._closed_decision_owner(job)
+        return None
+
+    def is_decision_closed_by_job(self, message_id, message_uid):
+        with self.decision_answer_guard(message_id) as pending_owner:
+            card = self._message_store.get_by_id(message_id) if self._message_store else None
+            if not card or card["uid"] != message_uid:
+                return False
+            metadata = card.get("metadata")
+            return bool(isinstance(metadata, dict) and (metadata.get("closed_by_job") or pending_owner(card)))
+
+    def reconcile_decision_cards(self):
+        with self._lock:
+            for job in self._jobs:
+                self._reconcile_decision_cards_locked(job)
+
+    def _reconcile_decision_cards_locked(self, job):
+        if job["id"] not in self._pending_decision_closures or self._message_store is None:
+            return
+        try:
+            cards = self._message_store.close_job_decisions(
+                job["channel"], job["decision_cards"], self._closed_decision_owner(job),
+            )
+        except OSError:
+            log.exception("Could not settle decision cards for Job %s; will retry", job["id"])
+            return
+        self._pending_decision_closures.remove(job["id"])
+        for card in cards:
+            self._notify_decision_closed(card)
 
     def _new_job_locked(self, title, job_type, channel, created_by, lifecycle, *, uid=None, body=None,
                         assignee=None, anchor_msg_id=None, created_at=None, updated_at=None):
@@ -911,6 +1022,8 @@ class JobStore:
                 return None
             current = job["lifecycle"]["core_id"]
             if target == current or (expected_status is not None and core_status(expected_status) != current):
+                if target == current == CLOSED:
+                    self._reconcile_decision_cards_locked(job)
                 return self._snapshot(job)
             events = {TODO: "return_to_backlog", ACTIVE: "start",
                       CLOSED: "cancel" if current == TODO or cancel else "complete"}
@@ -999,6 +1112,7 @@ class JobStore:
                 if (last_event.get("operation_id") == operation_id and last_event.get("event") == "complete"
                         and last_event.get("actor_kind") in AGENT_CLOSE_KINDS and last_event.get("actor") == identity_id
                         and last_event.get("before", {}).get("version") == expected_version):
+                    self._reconcile_decision_cards_locked(job)
                     return self._snapshot(job)
                 raise AssignmentConflict("already closed")
             if lifecycle["version"] != expected_version:
@@ -1078,6 +1192,9 @@ class JobStore:
                 "job", lambda wait: wait["target_uid"] == job["uid"], updated["close_outcome"], now,
             )
         self._save_job_update_locked(job, changes, related)
+        if after == CLOSED and before != CLOSED and job.get("decision_cards"):
+            self._pending_decision_closures.add(job["id"])
+            self._reconcile_decision_cards_locked(job)
         if wait_events is not None:
             wait_events.extend(self._wait_events_locked(related, messages, updated.get("close_outcome")))
         return self._snapshot(job)
@@ -1715,6 +1832,9 @@ class JobStore:
                 if a["id"] == job_id:
                     if a["lifecycle"]["core_id"] != CLOSED:
                         return None
+                    self._reconcile_decision_cards_locked(a)
+                    if job_id in self._pending_decision_closures:
+                        raise OSError("Linked decision cards have not been saved")
                     # Save the allocation floor before removing its evidence from jobs.json.
                     atomic_write_text(self._id_path, str(self._next_id))
                     removed = self._jobs.pop(i)
