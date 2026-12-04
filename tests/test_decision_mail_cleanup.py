@@ -99,7 +99,8 @@ class CleanupTests(unittest.TestCase):
         self.tick(300)
         check = self.claim("check")
         reply = {
-            "message_id": "reply", "thread_id": "shared", "sender": OWNER, "subject": "Re: Choice",
+            "message_id": "reply", "thread_id": "shared", "sender": OWNER,
+            "subject": f"Re: {check['targets'][0]['expected_subject']}",
             "label_ids": ["SENT"], "plaintext": "Reply text",
         }
         self.assertTrue(self.report(check, "replies", replies=[reply])["ok"])
@@ -115,7 +116,7 @@ class CleanupTests(unittest.TestCase):
     def evidence(self, claim, **changes):
         return {
             "message_id": claim["message_id"], "thread_id": claim["thread_id"], "action": claim["action"],
-            "sender": OWNER, "subject": claim["subject_prefix"] + "Choose", "plaintext": claim["request_ref_line"],
+            "sender": OWNER, "subject": claim["expected_subject"], "plaintext": claim["request_ref_line"],
             "label_ids": ["SENT", "INBOX", "UNREAD"], **changes,
         }
 
@@ -140,11 +141,13 @@ class CleanupTests(unittest.TestCase):
         reconciled = self.claim("confirm")
         self.assertEqual(reconciled["kind"], "reconcile")
         self.assertFalse(self.report(reconciled, "found_sent", message_id="confirmation", thread_id="shared",
-                                     subject="Re: Choice", label_ids=["SENT"], plaintext="wrong")["ok"])
+                                     subject=confirmation["subject"], label_ids=["SENT"], plaintext="wrong",
+                                     sender=OWNER)["ok"])
         self.tick()
         self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
         self.assertTrue(self.report(
-            reconciled, "found_sent", message_id="confirmation", thread_id="shared", subject="Re: Choice",
+            reconciled, "found_sent", message_id="confirmation", thread_id="shared",
+            subject=confirmation["subject"], sender=OWNER,
             label_ids=["SENT"], plaintext=f"{reconciled['sent_marker']}\ndChatroom-Confirm: D{card['id']}",
         )["ok"])
         self.tick()
@@ -189,6 +192,44 @@ class CleanupTests(unittest.TestCase):
         self.assertEqual(mailbox.labels["request"], {"SENT"})
         self.tick()
         self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+
+    def test_legacy_tracking_without_exact_subject_cannot_authorize_cleanup(self):
+        self.card()
+        self.tick()
+        self.send("send")
+        self.reply()
+        self.send("confirm", "confirmation")
+        self.tick()
+        old_claim = self.claim("archive_request")
+        path = self.coordinator.store.path
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        del saved["cleanup_requests"][0]["expected_subject"]
+        path.write_text(json.dumps(saved), encoding="utf-8")
+        self.coordinator = self.make_coordinator()
+        self.assertFalse(self.report(old_claim, "cleanup_evidence", **self.evidence(old_claim))["ok"])
+        self.tick()
+        self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
+
+    def test_equal_subjects_do_not_authorize_cleanup_for_another_request(self):
+        self.card()
+        self.tick()
+        first = self.send("send")
+        self.card(key="anchor_msg_id")
+        self.tick()
+        second = self.send("send", "other-request", "other-thread")
+        self.assertEqual(first["subject"], second["subject"])
+        self.assertNotEqual(first["sent_marker"], second["sent_marker"])
+        self.reply()
+        self.send("confirm", "confirmation")
+        self.tick()
+        archive = self.claim("archive_request")
+        mismatches = (
+            {"message_id": "other-request", "thread_id": "other-thread", "plaintext": second["sent_marker"]},
+            {"plaintext": second["sent_marker"]},
+        )
+        for mismatch in mismatches:
+            self.assertFalse(self.report(archive, "cleanup_evidence", **self.evidence(archive, **mismatch))["ok"])
+        self.assertTrue(self.apply(FakeMailbox(), archive)["ok"])
 
     def test_closure_during_inflight_ack_schedules_archive_only_after_confirmation(self):
         card = self.card()

@@ -56,10 +56,12 @@ def configure(config, session_token=""):
         (room.store.upload_dir / upload_name).write_bytes(attachment_png)
         attachments = [{"url": "/uploads/" + upload_name, "name": "Review preview.png",
                         "size": len(attachment_png), "kind": "image", "media_type": "image/png"}]
-    room.store.add(
+    card = room.store.add(
         "asker", "@Derek Pick a deployment window", msg_type="decision", sender_kind="agent",
         timestamp=now - 2_000, metadata={"choices": ["Wait", "Deploy"]}, attachments=attachments,
     )
+    if attachment_png:
+        room.jobs.create("Deployment review", "", "general", "Derek", source_msg_id=card["id"], status="done")
 
 config_loader.load_config = load_config
 room.configure = configure
@@ -109,6 +111,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
                 )
                 self.assertFalse(any(name.endswith(obsolete) for name in names))
                 self.assertEqual(sum(name.endswith("/dchatroom/mail/attachments.py") for name in names), 1)
+                self.assertEqual(sum(name.endswith("/dchatroom/mail/subjects.py") for name in names), 1)
                 archive.extractall(self.temp)
             checkout = self.temp / output.stem
         finally:
@@ -131,7 +134,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         if reply_from is not None:
             local.append(f"reply_from = {json.dumps(reply_from)}")
         if attached:
-            local.append(f"gmail_attachment_leaders = [{json.dumps(self.leader['name'])}]")
+            local.extend(f"gmail_{role}_leaders = [{json.dumps(self.leader['name'])}]"
+                         for role in ("attachment", "cleanup"))
         (checkout / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
         with ExitStack() as stack:
             self.web, self.mcp = (listener.getsockname()[1] for listener in reserve_ports(stack, 2))
@@ -199,6 +203,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertIn("Attached: Review_preview.png", request["text"])
         self.assertIn("Attached: Review_preview.png", request["html"])
         self.assertNotIn("mailto:", request["html"])
+        self.assertRegex(request["subject"], r"^#general job \d+ - Pick a deployment window$")
         connector = FakeConnector()
         sent = self.fake_send(connector, request)
         self.assertEqual(len(connector.outbox), 1)
@@ -222,6 +227,23 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertIn('Applied: Option 2 ("Deploy") + posted your note', confirmation["text"])
         acknowledged = self.fake_send(connector, confirmation)
         self.assertEqual(acknowledged["thread_id"], sent["thread_id"])
+        cleanup = self.tool("claim", self.leader, task_id=self.take_wake())
+        self.assertEqual(cleanup["kind"], "archive_request")
+        self.assertEqual(cleanup["expected_subject"], request["subject"])
+        self.assertEqual(cleanup["message_id"], sent["id"])
+        evidence = {
+            "message_id": sent["id"], "thread_id": sent["thread_id"], "sender": TO,
+            "subject": request["subject"], "plaintext": request["text"], "label_ids": ["SENT", "INBOX"],
+            "action": "archive_request",
+        }
+        self.assertFalse(self.tool("report", self.leader, claim_id=cleanup["claim_id"], kind="cleanup_evidence",
+                                   payload={**evidence, "subject": confirmation["subject"]})["ok"])
+        authorized = self.tool("report", self.leader, claim_id=cleanup["claim_id"], kind="cleanup_evidence",
+                               payload=evidence)
+        self.assertEqual(authorized["status"], "authorized")
+        self.assertTrue(self.tool("report", self.leader, claim_id=cleanup["claim_id"], kind="cleanup_result",
+                                  payload={"message_id": sent["id"], "action": "archive_request",
+                                           "status": "applied"})["ok"])
         state = self.client.get(self.origin + "/api/decision-mail", headers=self.headers).json()
         card_id, = state
         self.assertEqual(state[card_id]["status"], "resolved_via_email")
@@ -288,8 +310,10 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             self.assertIn("dChatroom-Confirm: D", claim["text"].splitlines()[-1])
             if claim["reply_message_id"] == "detached-reply":
                 self.assertEqual(claim["label_thread_id"], sent["thread_id"])
+                self.assertEqual(claim["subject"], "Re: Edited draft subject")
             else:
                 self.assertIn("Posted your reply to #general", claim["text"])
+                self.assertEqual(claim["subject"], f"Re: {request['subject']}")
             confirmations[claim["reply_message_id"]] = self.fake_send(connector, claim)
         self.assertEqual(confirmations["native-reply"]["thread_id"], sent["thread_id"])
         self.assertEqual(confirmations["detached-reply"]["thread_id"], "detached-thread")

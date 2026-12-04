@@ -51,6 +51,7 @@ class MailEvidence(SentReport):
 
 class FoundSentReport(MailEvidence):
     is_first: bool
+    sender: Sender
 
 
 class ReplyRecord(MailEvidence):
@@ -221,12 +222,14 @@ _SEARCH = (
     "even when your own connector sends multipart. Preserve block line breaks. Exclude blockquotes, "
     "Gmail quote containers (such as div.gmail_quote), scripts, styles, and the head. "
     "Inspect only those candidate IDs. Check exact marker equality in the newly written plain text, "
-    "outside quotes, and verify the SENT label. Match the supplied thread_id when present. "
-    "For a request, verify it is the first message of its thread and the subject is the decision subject. "
+    "outside quotes, verify the SENT label and exact expected_sender, and match the supplied thread_id and "
+    "expected_message_id when present. Match expected_subject exactly. Use legacy_subject_prefix only for a "
+    "pre-upgrade request whose exact subject was not recorded. For a request, verify it is the first message of its thread. "
     "For a confirmation, require both the exact dChatroom-Receipt line and the matching dChatroom-Confirm line. "
-    "For one proven match report found_sent with message_id, thread_id, subject, plaintext, label_ids, and is_first. "
+    "For one proven match report found_sent with message_id, thread_id, sender (the From address alone), subject, "
+    "plaintext, label_ids, and is_first. "
     "Use only the verified plain-text excerpt containing the required marker lines for Sent evidence. "
-    "If the search cannot include Trash, fails, is truncated or ambiguous, or you cannot verify evidence, "
+    "If the search cannot include Trash, fails, is truncated or ambiguous, the subject conflicts, or you cannot verify evidence, "
     "stop without reporting absence or starting a send. "
 )
 
@@ -284,6 +287,7 @@ _CHECK = (
     "Skip the initial outgoing request and any exact dChatroom-Confirm marker in newly written text, even if "
     "the outgoing message was not reported. An active Ref line alone is not an outgoing marker. "
     "Require the exact active Ref token in new text, outside quotations, for a detached reply. "
+    "In a known thread, match the target's expected_subject or its corresponding Re: subject when it is available. "
     f"Skip reply text larger than {MAX_MAIL_BYTES} UTF-8 bytes. Deduplicate by Gmail message ID and order unseen "
     "candidates by Gmail internal_date (oldest first), using Gmail message ID to break ties. "
     f"Report at most {MAX_REPLY_RECORDS} replies and {MAX_REPORT_BYTES} UTF-8 bytes of combined plaintext, "
@@ -297,7 +301,7 @@ _CHECK = (
 _CLEANUP = (
     "This claim is message-level cleanup only. Never send mail, search Gmail, modify a thread even if it "
     "has one message, or permanently delete anything. Read only the exact Gmail message_id. Before mutation, "
-    "check its returned message ID, thread ID, SENT label, From address against expected_sender, subject prefix, "
+    "check its returned message ID, thread ID, SENT label, From address against expected_sender, exact expected_subject, "
     "and exact standalone request_ref_line in visible, unquoted text. Do not open links or attachments. "
     "Report cleanup_evidence with action, message_id, thread_id, sender, subject, label_ids and plaintext "
     "containing the verified Ref line. Proceed only if the server returns status=authorized for the same ID/action. "

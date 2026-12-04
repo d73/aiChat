@@ -86,7 +86,7 @@ class DecisionMailTests(unittest.TestCase):
 
     def test_sent_id_survives_restart_and_body_is_never_persisted(self):
         self.away = True
-        message = self.decision("@Derek Private test question")
+        message = self.decision("@Derek Private test question\nBody-only details")
         coordinator = self.coordinator()
         coordinator.tick()
         coordinator = self.coordinator()
@@ -96,7 +96,8 @@ class DecisionMailTests(unittest.TestCase):
         self.assertEqual(entry.sent_message_ids, ("1",))
         self.assertEqual(len(self.transport.sent), 1)
         self.assertEqual(self.transport.labels[entry.thread_id], {"dChatroom/Decision-Pending"})
-        self.assertNotIn("Private test question", self.mail_path.read_text(encoding="utf-8"))
+        self.assertEqual(entry.expected_subject, "#general - Private test question")
+        self.assertNotIn("Body-only details", self.mail_path.read_text(encoding="utf-8"))
 
     def test_uncertain_send_reconciles_before_any_retry(self):
         self.away = True
@@ -192,7 +193,7 @@ class DecisionMailTests(unittest.TestCase):
         self.coordinator(renderer=render, desktop_origin="http://127.0.0.1:8338").tick()
         self.assertEqual(
             self.transport.sent[0][2],
-            f"[Decision Needed | D{message['id']}] {first_line[:60].rstrip()}",
+            f"#general job {job['id']} - {'long question ' * 3}long question long",
         )
         self.assertEqual(contexts[0]["job_url"], f"http://127.0.0.1:8338/?job={job['id']}")
 

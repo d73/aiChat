@@ -60,7 +60,7 @@ class FakeLeaderRelay:
         if task["kind"] == "check":
             reply = {{
                 "message_id": "fake-inbound", "thread_id": "request-thread", "sender": mailbox,
-                "subject": "Re: [Decision Needed | D0] Fake decision", "label_ids": ["SENT"],
+                "subject": "Re: " + task["targets"][0]["expected_subject"], "label_ids": ["SENT"],
                 "plaintext": "2: Keep the worker running.",
             }}
             assert coordinator.report(identity, claim, "replies", {{"replies": [reply]}})["ok"]
