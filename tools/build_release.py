@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Use exact paths so local files in runtime directories never become release
-# inputs. Add new runtime modules, launchers, and assets here when they ship.
+# inputs. Add new runtime modules, launchers, assets, and linked docs here when they ship.
 DISTRIBUTION = (
     "LICENSE",
     "README.md",
@@ -90,6 +90,14 @@ DISTRIBUTION = (
     "dchatroom/wrappers/wrapper_pty.py",
     "dchatroom/wrappers/wrapper_unix.py",
     "dchatroom/wrappers/wrapper_windows.py",
+    "docs/CODE_CHECK_PLAN.md",
+    "docs/GUIDELINES.md",
+    "docs/REFACTOR_PLAN.md",
+    "docs/ROADMAP.md",
+    "docs/TRUST_MODEL.md",
+    "docs/architecture.svg",
+    "docs/how-it-works.svg",
+    "features/_TEMPLATE.md",
     "gang.gif",
     "macos-linux/start.sh",
     "macos-linux/start_antigravity.sh",
