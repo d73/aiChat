@@ -52,6 +52,10 @@ def check_channels(page, url, mode, screenshots=None):
         send({"type": "history_complete", "has_more": {}})
 
     mock_chat_routes(page, connect)
+    marked = Path(__file__).resolve().parents[1] / "fixtures" / "marked-12.0.2.min.js"
+    page.route("https://cdn.jsdelivr.net/npm/marked/marked.min.js", lambda route: route.fulfill(
+        path=marked, content_type="application/javascript",
+    ))
     page.route("**/api/sessions/active?*", lambda route: route.fulfill(body="null", content_type="application/json"))
     page.route("**/api/sessions/active-all", lambda route: route.fulfill(json=[]))
     page.goto(url)
@@ -168,8 +172,9 @@ def check_channels(page, url, mode, screenshots=None):
     editor.fill(".Config")
     editor.press("Enter")
     expect(container.locator(f'{entry}[data-channel=".config"]')).to_have_class(re.compile(r"\bactive\b"))
-    styled = page.evaluate("styleHashtags('See #.CONFIG. #123 #.config-extra')")
-    assert styled == 'See <span class="msg-hashtag">#.CONFIG</span>. #123 #.config-extra'
+    styled = page.evaluate("styleHashtags(renderMarkdown('See #.CONFIG. #__proto__ #123 #.config-extra'))")
+    assert styled == ('See <span class="msg-hashtag">#.CONFIG</span>. '
+                      '<span class="msg-hashtag">#__proto__</span> #123 #.config-extra')
     assert not errors, errors
 
 

@@ -365,6 +365,13 @@ function renderMarkdown(text) {
     // Markdown consumes backslashes before punctuation, including the ampersand
     // in &lt;. Escape every path backslash so it survives parsing literally.
     text = text.replace(/\x00P(\d+)\x00/g, (_, i) => pathSlots[parseInt(i)].replace(/\\/g, '\\\\'));
+    // Preserve underscores in known channel references before Markdown reads them as emphasis.
+    text = text.replace(/^(?: {4}| {0,3}\t)[^\n]*|(^|[^\S\n])#([A-Za-z0-9._-]+)/gm,
+        (match, prefix, candidate) => {
+            if (!candidate?.includes('_')) return match;
+            const name = knownChannelHashtag(candidate);
+            return name ? prefix + '#' + name.replace(/_/g, '\\_') + candidate.slice(name.length) : match;
+        });
     // Code has its own Markdown escaping rules; restore it without changes.
     text = text.replace(/\x00C(\d+)\x00/g, (_, i) => codeSlots[parseInt(i)]);
     // Parse markdown, then color @mentions, URLs, and file paths in the output
@@ -2848,20 +2855,25 @@ function closeImageModal() {
     if (modal) modal.classList.add('hidden');
 }
 
+function knownChannelHashtag(candidate) {
+    const lower = candidate.toLowerCase();
+    let length = 0;
+    for (const channel of channelList) {
+        if (channel.length <= length || !lower.startsWith(channel) || /^[0-9]+$/.test(channel)) continue;
+        if (/^\.*$/.test(lower.slice(channel.length))) length = channel.length;
+    }
+    return candidate.slice(0, length);
+}
+
 // Style #hashtags in rendered message text
 function styleHashtags(html) {
     // Visible text only: attributes (hex colors in style="..."), links and code are left alone.
     return mapTextOutsideSkipped(html, (text) => text.replace(/(^|\s)#([A-Za-z0-9._-]+)/g,
         (match, prefix, candidate) => {
-            let tag = candidate;
-            let lower = tag.toLowerCase();
-            if (!channelList.includes(lower)) {
-                tag = candidate.replace(/\.+$/, '');
-                lower = tag.toLowerCase();
-                if (!channelList.includes(lower) && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(tag)) return match;
-            }
-            if (/^[0-9]+$/.test(tag)) return match;
-            const dim = ['clear', 'off', 'none', 'end'].includes(lower) ? ' style="opacity:0.5"' : '';
+            const known = knownChannelHashtag(candidate);
+            const tag = known || candidate.replace(/\.+$/, '');
+            if (!known && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(tag)) return match;
+            const dim = ['clear', 'off', 'none', 'end'].includes(tag.toLowerCase()) ? ' style="opacity:0.5"' : '';
             return `${prefix}<span class="msg-hashtag"${dim}>#${tag}</span>${candidate.slice(tag.length)}`;
         }));
 }

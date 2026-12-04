@@ -12,7 +12,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8').replace(/\r\n/g, '\n');
 const FUNCTIONS = ['isSafeLinkHref', 'sanitizeLinkHrefs', 'renderMarkdown', 'mapTextOutsideSkipped', 'linkifyUrls',
     'pathSpaceSource', 'windowsPathSource', 'unixPathSource', 'drivePathProtectSource', 'uncPathSource', 'protectedPathSource',
-    'linkifyPaths', 'colorMentions', 'styleHashtags'];
+    'linkifyPaths', 'colorMentions', 'knownChannelHashtag', 'styleHashtags'];
 const pick = (re, label) => { const m = source.match(re); assert.ok(m, `${label} not found in chat.js`); return m[0]; };
 const code = [pick(/const SAFE_LINK_SCHEMES[^\n]*/, 'SAFE_LINK_SCHEMES'), pick(/const TEXT_SKIP_TAGS[^\n]*/, 'TEXT_SKIP_TAGS'),
     pick(/const PATH_WORD[^\n]*/, 'PATH_WORD'), pick(/const PATH_END[^\n]*/, 'PATH_END'),
@@ -26,6 +26,7 @@ function makeRenderer(platform) {
         resolveAgent: (name) => (name === 'codex' ? 'codex' : null),
         getColor: () => '#abc',
         serverPlatform: platform,
+        channelList: ['general', '.config', '_release_', '__proto__', '123', 'release.'],
     });
     vm.runInContext(fs.readFileSync(path.join(__dirname, '../fixtures/marked-12.0.2.min.js'), 'utf8'), ctx);
     vm.runInContext('marked.setOptions({ breaks: true, gfm: true });', ctx);
@@ -123,4 +124,13 @@ test('markdown links keep their text and open in a new tab; emails are not menti
     const out = render.win32('[C:\\q\\r](https://example.com) mail a@b.com');
     assert.match(out, /<a href="https:\/\/example\.com" target="_blank" rel="noopener noreferrer">C:\\q\\r<\/a>/);
     assert.doesNotMatch(out, /class="mention"/);
+});
+
+test('expanded channel references survive Markdown without styling numeric references or prefixes', () => {
+    const markup = render.win32('See #.CONFIG. #_release_ #__proto__ #release.. #123 #.config-extra');
+    assert.equal(markup,
+        'See <span class="msg-hashtag">#.CONFIG</span>. <span class="msg-hashtag">#_release_</span> '
+        + '<span class="msg-hashtag">#__proto__</span> <span class="msg-hashtag">#release.</span>. #123 #.config-extra');
+    assert.equal(render.win32('`#__proto__`'), '<code>#__proto__</code>');
+    assert.match(render.win32('    #__proto__'), /<pre><code>#__proto__\n<\/code><\/pre>/);
 });
