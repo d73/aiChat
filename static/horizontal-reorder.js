@@ -1,5 +1,5 @@
 // Mark direct children with data-reorderable, including items used only as drop anchors.
-function setupHorizontalReorder(row, { move, status, label, canDrag = () => true, previewLabel = true }) {
+function setupHorizontalReorder(row, { move, status, label, canDrag = () => true, previewLabel = true, wrap = false }) {
     const selector = '[data-reorderable]';
     const horizontalDirection = getComputedStyle(row).direction === 'rtl' ? -1 : 1;
     let drag = null;
@@ -16,8 +16,17 @@ function setupHorizontalReorder(row, { move, status, label, canDrag = () => true
         status.textContent = `${label(item)} moved to position ${ordered.indexOf(item) + 1} of ${ordered.length}.`;
     }
 
-    function targetAt(x, source) {
-        const candidates = items().filter(pill => pill !== source);
+    function targetAt(x, y, source) {
+        let candidates = items();
+        if (wrap) {
+            const rects = candidates.map(pill => ({ pill, rect: pill.getBoundingClientRect() }));
+            const center = rect => rect.top + rect.height / 2;
+            const nearest = rects.reduce((best, next) =>
+                Math.abs(y - center(next.rect)) < Math.abs(y - center(best.rect)) ? next : best);
+            const line = center(nearest.rect);
+            candidates = rects.filter(({ rect }) => rect.top <= line && rect.bottom >= line).map(({ pill }) => pill);
+        }
+        candidates = candidates.filter(pill => pill !== source);
         const before = candidates.find(pill => {
             const rect = pill.getBoundingClientRect();
             return horizontalDirection * (x - rect.left - rect.width / 2) < 0;
@@ -65,7 +74,7 @@ function setupHorizontalReorder(row, { move, status, label, canDrag = () => true
 
         preview.style.left = `${x - drag.grabX}px`;
         preview.style.top = `${y - drag.grabY}px`;
-        const target = inside ? targetAt(x, pill) : null;
+        const target = inside ? targetAt(x, y, pill) : null;
         drag.target = target;
         indicator.hidden = !target?.pill;
         if (!target?.pill) return;
