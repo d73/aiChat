@@ -66,7 +66,7 @@ def assert_restored(page, name):
     assert page.evaluate("!document.activeElement.closest('.side-panel')")
     panel = page.locator(f"#{PANELS[name]}")
     if name == "settings":
-        profile = panel.get_by_text("Profile & Server", exact=True)
+        profile = panel.get_by_text("Profile", exact=True)
         expect(profile).to_be_visible()
         profile.click()
         expect(panel.locator("#setting-username")).to_have_value("user")

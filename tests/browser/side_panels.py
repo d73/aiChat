@@ -106,9 +106,36 @@ def check_panels(page, url, screenshots):
     profile = settings.locator('[data-section="profile"]')
     appearance = settings.locator('[data-section="appearance"]')
     alerts = settings.locator('[data-section="alerts"]')
-    agents = settings.locator('[data-section="agents"]')
-    sections = (profile, appearance, alerts, agents)
-    assert all(not section.evaluate("section => section.open") for section in sections)
+    sections = settings.locator(".settings-section")
+    expect(sections.locator("summary")).to_have_text([
+        "Profile", "Appearance", "Layout & Controls", "Alerts & Sounds", "Away & Email", "Server & Data",
+    ])
+    assert sections.evaluate_all("sections => sections.map(section => section.dataset.section)") == [
+        "profile", "appearance", "layout", "alerts", "away", "server",
+    ]
+    expect(settings.locator(".settings-section[open]")).to_have_count(0)
+    assert alerts.locator(".settings-subgroup-heading").all_text_contents() == ["Visual alerts", "Sounds"]
+    server = sections.last
+    assert server.locator(".settings-subgroup-heading").all_text_contents() == ["Room & Server", "Agents", "Chat history"]
+    for width in (360, page.viewport_size["width"]):
+        page.set_viewport_size({"width": width, "height": page.viewport_size["height"]})
+        for theme in ("light", "dark"):
+            page.evaluate("theme => document.documentElement.dataset.theme = theme", theme)
+            sections.first.locator("summary").focus()
+            for section in sections.all():
+                summary = section.locator("summary")
+                expect(summary).to_be_focused()
+                page.keyboard.press("Space")
+                expect(section).to_have_js_property("open", True)
+                assert section.evaluate("""section => {
+                    const fields = section.querySelector('.settings-section-fields');
+                    return fields.scrollWidth <= fields.clientWidth && section.scrollWidth <= section.clientWidth;
+                }"""), (width, theme, summary.inner_text())
+                page.keyboard.press("Space")
+                expect(section).to_have_js_property("open", False)
+                page.keyboard.press("Tab")
+
+    sections = sections.all()
     for section in sections:
         assert "▾" in section.locator("summary").evaluate("el => getComputedStyle(el, '::after').content")
         section.locator("summary").press("Enter")
@@ -170,7 +197,7 @@ def check_panels(page, url, screenshots):
     profile.locator("summary").click()
     expect(settings.get_by_role("button", name="Reset color")).to_be_visible()
     appearance.locator("summary").click()
-    font_size = appearance.get_by_role("spinbutton", name="Font Size")
+    font_size = appearance.get_by_role("spinbutton", name="Font size")
     expect(font_size).to_have_value("13")
     assert font_size.evaluate("el => el.closest('.settings-field').previousElementSibling.querySelector('label').textContent") == "Font"
     assert sockets
@@ -370,7 +397,7 @@ def check_font_scale(page, url, screenshots):
     page.locator("#settings-toggle").click()
     appearance = page.locator('[data-section="appearance"]')
     appearance.locator("summary").click()
-    font_size = appearance.get_by_role("spinbutton", name="Font Size")
+    font_size = appearance.get_by_role("spinbutton", name="Font size")
     expect(font_size).to_have_value("13")
 
     reading = (
@@ -638,6 +665,8 @@ def check_themes(page, url, screenshots):
     expect(root).to_have_attribute("data-theme", "light")
     expect(root).to_have_attribute("data-palette", "green")
     expect(body).to_have_css("background-color", "rgb(241, 246, 242)")
+    # Side-panel restoration waits for the server's control visibility settings.
+    sockets[-1].send(json.dumps({"type": "settings", "data": {"hidden_controls": []}}))
     expect(page.locator("#settings-toggle")).to_have_attribute("aria-expanded", "true")
     appearance.locator("summary").click()
     expect(mode.get_by_role("radio", name="Auto")).to_be_checked()

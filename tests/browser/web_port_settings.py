@@ -73,10 +73,10 @@ def open_port_settings(page):
     panel = page.locator("#settings-bar")
     if panel.evaluate("element => element.inert"):
         page.get_by_role("button", name="Settings", exact=True).press("Enter")
-    profile = panel.locator('details[data-section="profile"]')
-    if profile.get_attribute("open") is None:
-        profile.locator("summary").click()
-    return profile, profile.get_by_role("spinbutton", name="Port number")
+    server_section = panel.locator('details[data-section="server"]')
+    if server_section.get_attribute("open") is None:
+        server_section.locator("summary").click()
+    return server_section, server_section.get_by_role("spinbutton", name="Port number")
 
 
 def check(browser, root, screenshots):
@@ -96,9 +96,9 @@ def check(browser, root, screenshots):
     with server(root, ports) as url:
         for page in (first, second, viewer):
             page.goto(url)
-        profile, field = open_port_settings(first)
-        small_profile, small_field = open_port_settings(second)
-        view_profile, view_field = open_port_settings(viewer)
+        server_section, field = open_port_settings(first)
+        small_server, small_field = open_port_settings(second)
+        view_server, view_field = open_port_settings(viewer)
         def expect_running(control):
             expect(control).to_have_value(str(active))
 
@@ -106,48 +106,50 @@ def check(browser, root, screenshots):
             expect_running(control)
         expect(field).to_be_editable()
         expect(view_field).to_have_js_property("readOnly", True)
-        expect(profile.locator("label")).to_have_text(["Name", "Server name", "Your color", "Port number"])
-        expect(profile.locator("#web-port-pending")).to_be_hidden()
-        expect(profile.locator("#web-port-help")).to_contain_text(f"Running on {active}.")
+        expect(server_section.locator("label")).to_have_text([
+            "Server name", "Port number", "Loop guard", "Rule refresh", "History load count", "Chat history",
+        ])
+        expect(server_section.locator("#web-port-pending")).to_be_hidden()
+        expect(server_section.locator("#web-port-help")).to_contain_text(f"Running on {active}.")
 
         for invalid in ("", "80", "-1", "1024.5", "9e3", "65536"):
             field.fill(invalid)
             field.press("Enter")
             expect(field).to_have_attribute("aria-invalid", "true")
-            expect(profile.get_by_role("alert")).to_contain_text(f"Keeping {active}.")
+            expect(server_section.get_by_role("alert")).to_contain_text(f"Keeping {active}.")
             assert not fixture.requests
         if screenshots:
-            profile.screenshot(path=screenshots / "job82-port-invalid-dark.png")
+            server_section.screenshot(path=screenshots / "job82-port-invalid-dark.png")
 
         next_port = 9000 if active != 9000 else 9001
         field.fill(str(next_port))
         field.press("Enter")
-        expect(profile.locator("#web-port-pending-title")).to_have_text(
+        expect(server_section.locator("#web-port-pending-title")).to_have_text(
             f"Port {next_port} takes effect at the next restart.",
         )
         expect(small_field).to_have_value(str(next_port))
         expect(view_field).to_have_value(str(next_port))
-        expect(view_profile.get_by_role("button", name="Undo", exact=False)).to_be_hidden()
-        expect(profile.locator("#web-port-active")).to_contain_text(f"running on {active}")
+        expect(view_server.get_by_role("button", name="Undo", exact=False)).to_be_hidden()
+        expect(server_section.locator("#web-port-active")).to_contain_text(f"running on {active}")
         new_url = f"http://127.0.0.1:{next_port}/"
-        expect(profile.locator("#web-port-new-url")).to_have_text(new_url)
-        profile.get_by_role("button", name="Copy new URL").press("Enter")
-        expect(profile.get_by_role("status")).to_have_text("Copied")
+        expect(server_section.locator("#web-port-new-url")).to_have_text(new_url)
+        server_section.get_by_role("button", name="Copy new URL").press("Enter")
+        expect(server_section.get_by_role("status")).to_have_text("Copied")
         assert first.evaluate("navigator.clipboard.readText()") == new_url
 
         second.locator('[data-section="appearance"] summary').click()
         second.locator('[data-section="appearance"]').get_by_text("Light", exact=True).click()
         expect(second.locator("html")).to_have_attribute("data-theme", "light")
-        small_profile.locator("summary").click()
-        assert small_profile.locator("#web-port-settings").evaluate("el => el.scrollWidth <= el.clientWidth")
+        small_server.locator("summary").click()
+        assert small_server.locator("#web-port-settings").evaluate("el => el.scrollWidth <= el.clientWidth")
         if screenshots:
-            small_profile.screenshot(path=screenshots / "job82-port-pending-light.png")
+            small_server.screenshot(path=screenshots / "job82-port-pending-light.png")
 
-        small_profile.get_by_role("button", name=f"Undo (keep {active})").press("Enter")
+        small_server.get_by_role("button", name=f"Undo (keep {active})").press("Enter")
         expect_running(field)
         expect_running(small_field)
         expect(small_field).to_be_focused()
-        expect(profile.locator("#web-port-pending")).to_be_hidden()
+        expect(server_section.locator("#web-port-pending")).to_be_hidden()
         assert fixture.requests[-1] is None
 
         field.fill(str(next_port))
@@ -160,13 +162,13 @@ def check(browser, root, screenshots):
 
         field.fill("56666")
         field.press("Enter")
-        expect(profile.get_by_role("alert")).to_have_text("That port is in use.")
+        expect(server_section.get_by_role("alert")).to_have_text("That port is in use.")
         expect_running(field)
         expect_running(small_field)
 
         field.fill("57777")
         field.press("Enter")
-        expect(profile.get_by_role("alert")).to_have_text("Only the operator can edit the port.")
+        expect(server_section.get_by_role("alert")).to_have_text("Only the operator can edit the port.")
         expect(field).to_have_js_property("readOnly", True)
         expect_running(small_field)
 
@@ -175,17 +177,17 @@ def check(browser, root, screenshots):
         expect(view_field).to_have_value(str(next_port))
         fixture.state.update(pending_port=None, error={"code": "port_in_use", "attempted_port": next_port})
         fixture.broadcast()
-        expect(small_profile.get_by_role("alert")).to_have_text(
+        expect(small_server.get_by_role("alert")).to_have_text(
             f"Port {next_port} couldn’t start (in use). Still running on {active}. The pending change was cleared.",
         )
         expect_running(small_field)
-        expect(small_profile.locator("#web-port-pending")).to_be_hidden()
+        expect(small_server.locator("#web-port-pending")).to_be_hidden()
         if screenshots:
-            small_profile.screenshot(path=screenshots / "job82-port-rollback-light.png")
+            small_server.screenshot(path=screenshots / "job82-port-rollback-light.png")
         viewer.reload()
-        view_profile, view_field = open_port_settings(viewer)
+        view_server, view_field = open_port_settings(viewer)
         expect_running(view_field)
-        expect(view_profile.get_by_role("alert")).to_contain_text(f"Still running on {active}.")
+        expect(view_server.get_by_role("alert")).to_contain_text(f"Still running on {active}.")
         assert first.url == second.url == viewer.url == url + "/"
         assert not faults, faults
 
