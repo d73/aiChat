@@ -23,6 +23,9 @@
 # [decision_email]
 # recipient = "alias@example.test"
 # reply_from = "owner@example.test"
+# gmail_leaders = ["claude", "prime"]
+# Optional subset of gmail_leaders verified for single-part HTML sends. Omit for multipart.
+# gmail_html_only_leaders = []
 
 # --- Example: Qwen via llama-server ---
 # [agents.qwen]

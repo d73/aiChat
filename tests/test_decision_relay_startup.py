@@ -58,10 +58,10 @@ class FakeLeaderRelay:
                 "message_id": task["kind"] + "-provider-id", "thread_id": "request-thread",
             }})["ok"]
 
-if mode != "unavailable":
+if mode not in ("unavailable", "invalid_html_only", "unlisted_html_only"):
     mcp_bridge.set_decision_mail_relay = install
     leader_relay.LeaderRelay = FakeLeaderRelay
-else:
+elif mode == "unavailable":
     mcp_bridge.set_decision_mail_relay = None
 
 def load_config(root):
@@ -109,6 +109,10 @@ class RelayStartupTests(LocalServerTestCase):
             local.append('gmail_leaders = ["relay-leader"]')
         if mode == "invalid_reply_from":
             local.append('reply_from = "irrelevant-private@example.test,second@example.test"')
+        if mode == "invalid_html_only":
+            local.append('gmail_html_only_leaders = "relay-leader"')
+        if mode == "unlisted_html_only":
+            local.append('gmail_html_only_leaders = ["different-leader"]')
         (config_root / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
         before_run = _SERVER.format(mode=mode, config_root=str(config_root))
         server = self.start_server("gmail", web, mcp, before_run=before_run)
@@ -142,6 +146,16 @@ class RelayStartupTests(LocalServerTestCase):
 
     def test_invalid_local_reply_from_leaves_decision_email_off(self):
         self.start("invalid_reply_from")
+        self.assertEqual(self.get("/api/decision-mail"), {})
+        self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
+
+    def test_html_only_setting_requires_a_list(self):
+        self.start("invalid_html_only")
+        self.assertEqual(self.get("/api/decision-mail"), {})
+        self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
+
+    def test_html_only_setting_requires_allowlisted_names(self):
+        self.start("unlisted_html_only")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 

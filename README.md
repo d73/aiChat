@@ -183,6 +183,7 @@ Optional. When a decision card addressed to you goes unanswered, dChatroom email
   recipient = "you@example.com"
   gmail_leaders = ["claude", "prime"]  # exact chat names of leaders with Gmail access
   # reply_from = "you@example.com"  # optional exact From address for replies
+  # gmail_html_only_leaders = []  # optional subset of gmail_leaders verified for single-part HTML
   ```
 
   `recipient` receives requests and confirmations and is the destination for clickable reply drafts. Set `reply_from` to the exact From address if you reply from a different address. If omitted, replies must come from `recipient`.

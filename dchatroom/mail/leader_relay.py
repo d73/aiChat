@@ -103,7 +103,7 @@ def valid_leader_name(value: str) -> bool:
 class LeaderRelay:
     """Select and wake one currently authorized Gmail-enabled registration."""
 
-    def __init__(self, registry, agents, leader_names, *, get_role, is_online):
+    def __init__(self, registry, agents, leader_names, *, get_role, is_online, html_only_leaders=()):
         self.registry = registry
         self.agents = agents
         self.get_role = get_role
@@ -111,6 +111,11 @@ class LeaderRelay:
         if not isinstance(leader_names, (tuple, list)) or not all(map(valid_leader_name, leader_names)):
             leader_names = ()
         self.leader_names = tuple(dict.fromkeys(leader_names))
+        if not isinstance(html_only_leaders, (tuple, list)) or not all(
+            valid_leader_name(name) and name in self.leader_names for name in html_only_leaders
+        ):
+            raise ValueError("HTML-only Gmail leaders must be listed in gmail_leaders")
+        self.html_only_leaders = frozenset(html_only_leaders)
 
     def _authorized(self, instance) -> bool:
         if instance is None or instance["state"] != "active":
@@ -166,6 +171,9 @@ _EVIDENCE = (
 _SEARCH = (
     "Search Gmail with in:anywhere, the quoted exact sent_marker from this claim, and max_results=20. "
     "Include Trash in this outbound search so a deleted send can still be reconciled. "
+    "If the message has no text/plain part, extract visible text from its text/html body without executing markup, "
+    "even when your own connector sends multipart. Preserve block line breaks. Exclude blockquotes, "
+    "Gmail quote containers (such as div.gmail_quote), scripts, styles, and the head. "
     "Inspect only those candidate IDs. Check exact marker equality in the newly written plain text, "
     "outside quotes, and verify the SENT label. Match the supplied thread_id when present. "
     "For a request, verify it is the first message of its thread and the subject is the decision subject. "
@@ -181,12 +189,24 @@ _LABELS = (
     "when supplied, or to the confirmed thread_id for an initial request. A label failure never permits resending."
 )
 
-_SEND = (
+_START_SEND = (
     _SEARCH
     + "If a complete successful search finds no match, report not_found with {}. "
     "Then call decision_mail_start_send(claim_id=...) and wait for success before any send. "
+)
+
+_MULTIPART = (
     "Send only the supplied to, subject, and text/HTML, as multipart/alternative "
-    "with text/plain and text/html parts. Preserve the exact sent_marker. "
+    "with text/plain and text/html parts. "
+)
+
+_HTML_ONLY = (
+    "Send only the supplied to, subject, and html as a single text/html part. "
+    "Use the HTML alternative verbatim. "
+)
+
+_FINISH_SEND = (
+    "Preserve the exact sent_marker. "
     "For a confirmation set reply_message_id to the supplied Gmail parent ID to stay in its thread. "
     "Request response_fields=['id','thread_id']; report sent with those exact values as message_id and thread_id. "
     "If the send times out, fails ambiguously or returns incomplete IDs, stop. Do not resend. "
@@ -212,10 +232,11 @@ _CHECK = (
 )
 
 
-def claim_instructions(kind: str) -> str:
+def claim_instructions(kind: str, *, html_only: bool = False) -> str:
+    send = _START_SEND + (_HTML_ONLY if html_only else _MULTIPART) + _FINISH_SEND
     workflows = {
-        "send": _SEND,
-        "confirm": _SEND,
+        "send": send,
+        "confirm": send,
         "reconcile": (
             _SEARCH + "If none are found after a complete search, report not_found with {}. Never send in this claim. "
             + _LABELS

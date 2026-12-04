@@ -1,6 +1,7 @@
 """Exercise relay claims and reports without a Gmail account or real wakes."""
 
 import asyncio
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from pathlib import Path
 import tempfile
 import threading
@@ -11,8 +12,9 @@ from starlette.responses import JSONResponse
 
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
-from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
+from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
+from dchatroom.mail.transport import InboundMessage
 from dchatroom.server import app as chat_app, mcp_bridge
 from dchatroom.server.router import Router
 from dchatroom.server.store import MessageStore
@@ -20,6 +22,17 @@ from dchatroom.server.web_routes.jobs import JobWriteHandlers
 
 OWNER = "owner@example.test"
 CHOICES = ["Wait", "Deploy"]
+
+
+def extracted_sent_text(html, message_id, thread_id, subject):
+    """Model a single-part Gmail response and extract only its visible new text."""
+    payload = {
+        "mimeType": "text/html",
+        "body": {"data": urlsafe_b64encode(html.encode("utf-8")).decode("ascii")},
+    }
+    body = urlsafe_b64decode(payload["body"]["data"]).decode("utf-8")
+    message = InboundMessage(message_id, thread_id, OWNER, subject, "", html=body)
+    return "\n".join(_message_lines(message))
 
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
@@ -163,6 +176,86 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator = self.make_coordinator()
         self.coordinator.tick()
         self.assertEqual(len(self.wakes), expected_wakes)
+
+    def reconcile_html_only_send(self, task, kind, message_id, thread_id, *markers):
+        original_leader = self.leader
+        self.assertTrue(self.report(task, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, task["claim_id"])["ok"])
+        self.assertFalse(self.report(task, "sent", message_id="", thread_id=thread_id)["ok"])
+        self.now += LEASE_SECONDS
+        self.leader = "multipart-leader"
+        self.coordinator = self.make_coordinator()
+        self.coordinator.tick()
+        self.assertFalse(self.coordinator.claim(original_leader, task["task_id"])["ok"])
+        self.assertFalse(self.coordinator.report(original_leader, task["claim_id"], "sent", {
+            "message_id": message_id, "thread_id": thread_id,
+        })["ok"])
+        successor = self.payload(kind)
+        self.assertEqual(successor["kind"], "reconcile")
+        self.assertFalse(self.coordinator.start_send(self.leader, successor["claim_id"])["ok"])
+
+        bare = task["html"]
+        wrapped = f'<div class="gmail_default">{bare}</div>'
+        for html in (bare, wrapped):
+            plaintext = extracted_sent_text(html, message_id, thread_id, task["subject"])
+            for marker in markers:
+                self.assertIn(marker, plaintext.splitlines())
+
+        evidence = dict(message_id=message_id, thread_id=thread_id, subject=task["subject"],
+                        label_ids=["SENT"], plaintext=plaintext, is_first=kind == "send")
+        marker = task["sent_marker"]
+        quarantined_html = (
+            f'<head><style>{marker}</style></head><blockquote>{marker}</blockquote>'
+            f'<div class="gmail_quote">{marker}</div><script>{marker}</script>'
+            + "".join(f"<div>{other}</div>" for other in markers[1:])
+        )
+        for invalid in (
+            {"plaintext": plaintext.replace(marker, f"> {marker}")},
+            {"plaintext": plaintext.replace(marker, f"{marker} ")},
+            {"plaintext": plaintext.replace(marker, f"{marker}-different")},
+            {"plaintext": extracted_sent_text(quarantined_html, message_id, thread_id, task["subject"])},
+            {"label_ids": ["TRASH"]},
+            {"message_id": "not an identifier"},
+        ):
+            self.assertFalse(self.report(successor, "found_sent", **{**evidence, **invalid})["ok"], invalid)
+        if kind == "confirm":
+            for invalid in (
+                {"thread_id": "wrong-thread"},
+                {"plaintext": plaintext.replace(markers[-1], f"> {markers[-1]}")},
+            ):
+                self.assertFalse(self.report(successor, "found_sent", **{**evidence, **invalid})["ok"])
+        self.assertTrue(self.report(successor, "found_sent", **evidence)["ok"])
+        self.assertTrue(self.coordinator.store.seen_mail(message_id))
+
+    def test_html_only_request_recovers_after_lost_report(self):
+        self.leader = "html-only-leader"
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        request = self.payload("send")
+        self.reconcile_html_only_send(request, "send", "html-request", "thread-html", request["sent_marker"])
+        self.assertEqual(self.coordinator.store.get(card["id"]).sent_message_ids, ("html-request",))
+
+    async def test_html_only_confirmation_recovers_after_lost_report(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread-html")
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        reply = self.reply("html-parent", "thread-html", "1")
+        checked = await asyncio.to_thread(self.report, self.payload("check"), "replies", replies=[reply])
+        self.assertTrue(checked["ok"])
+        self.assertEqual(self.messages.get_by_id(card["id"])["metadata"]["chosen"], "Wait")
+
+        self.leader = "html-only-leader"
+        self.coordinator.tick()
+        confirmation = self.payload("confirm")
+        self.assertEqual(confirmation["reply_message_id"], "html-parent")
+        self.reconcile_html_only_send(
+            confirmation, "confirm", "html-confirm", "thread-html",
+            confirmation["sent_marker"], f"dChatroom-Confirm: D{card['id']}",
+        )
 
     def test_batched_five_then_fifteen_minute_checks(self):
         self.activate()

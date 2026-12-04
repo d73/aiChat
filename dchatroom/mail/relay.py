@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from hashlib import sha256
+from html import escape
 import logging
 import re
 import threading
@@ -201,7 +202,11 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         confirmation = f"dChatroom-Confirm: D{task.msg_id}"
         text = f"{text.rstrip()}\n\n{marker}\n{confirmation}"
         if html:
-            html = html.replace("</body>", f"<p>{marker}<br>{confirmation}</p></body>")
+            html = html.replace(
+                "</body>",
+                f'<div style="margin:1em 0"><div>{escape(marker)}</div>\n'
+                f'<div>{escape(confirmation)}</div></div></body>',
+            )
         return subject, text, html
 
     def start_send(self, identity_id, claim_id):
