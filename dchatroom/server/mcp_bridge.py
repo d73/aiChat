@@ -14,6 +14,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import Context, FastMCP
 from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import TODO
 from dchatroom.jobs.job_reopen import ReopenConflict, delegate_role
 from dchatroom.jobs.job_service import JobAssignmentService, JobPostContext, JobService
@@ -326,12 +327,22 @@ def chat_send(
     job_send = bool(job_id and jobs)
     reply_id = None
     if job_send:
-        if jobs.get(job_id) is None:
+        selected_job = jobs.get(job_id)
+        if selected_job is None:
             return f"Error: {_missing_job_message(job_id)}"
-    elif reply_to >= 0:
-        if store.get_by_id(reply_to) is None:
-            return missing_record(store, "Message", reply_to)
-        reply_id = reply_to
+        if is_system_channel(selected_job.get("channel")):
+            return f"Error: {SYSTEM_READ_ONLY}"
+    else:
+        channel = _canonical_channel_reference(channel)
+        if is_system_channel(channel):
+            return f"Error: {SYSTEM_READ_ONLY}"
+        if reply_to >= 0:
+            parent = store.get_by_id(reply_to)
+            if parent is None:
+                return missing_record(store, "Message", reply_to)
+            if is_system_channel(parent.get("channel")):
+                return f"Error: {SYSTEM_READ_ONLY}"
+            reply_id = reply_to
 
     attachments = []
     attachment_path = None
@@ -369,7 +380,6 @@ def chat_send(
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
             " [suggestion]" if msg_type == "suggestion" else "")
 
-    channel = _canonical_channel_reference(channel)
     # Determine message type and metadata based on choices
     msg_type = "chat"
     metadata = None
@@ -417,6 +427,9 @@ def chat_propose_job(
         return "Error: title is required."
     title = title.strip()[:80]
     body = (body or "").strip()[:1000]
+
+    if is_system_channel(channel):
+        return f"Error: {SYSTEM_READ_ONLY}"
 
     metadata = {"title": title, "body": body, "status": "pending"}
     if source_msg_id is not None:
@@ -470,6 +483,9 @@ def _serialize_messages(msgs: list[dict], *, has_more: bool = False) -> str:
             "time": m["time"],
             "channel": m.get("channel", "general"),
         }
+        if is_system_channel(entry["channel"]) and isinstance(m.get("system_event"), dict):
+            entry["uid"] = m["uid"]
+            entry["system_event"] = m["system_event"]
         words = m["text"].strip().split(maxsplit=1)
         if m.get("type") == "chat" and words and words[0].lower() in ("/summary", "/summarise"):
             entry["command_instruction"] = (
@@ -725,9 +741,10 @@ def _update_cursor(sender: str, msgs: list[dict], channel: str | None, authentic
 
 
 def _record_mention_delivery(authenticated: dict | None, messages: list[dict]):
-    if authenticated and agents and messages:
+    relevant = [message for message in messages if not is_system_channel(message.get("channel"))]
+    if authenticated and agents and relevant:
         try:
-            agents.mentions.delivered(authenticated["identity_id"], messages)
+            agents.mentions.delivered(authenticated["identity_id"], relevant)
         except OSError:
             log.exception("Could not persist mention delivery receipts")
 
@@ -1095,6 +1112,8 @@ def chat_rules(
         return "\n".join(lines)
 
     if action == "propose":
+        if is_system_channel(channel):
+            return f"Error: {SYSTEM_READ_ONLY}"
         if not rule.strip():
             return "Error: rule text is required."
         if not sender.strip():
@@ -1210,6 +1229,8 @@ def chat_summary(
         return json.dumps(entry, ensure_ascii=False)
 
     if action == "write":
+        if is_system_channel(channel):
+            return f"Error: {SYSTEM_READ_ONLY}"
         if not text.strip():
             return "Error: text is required."
         if len(text.strip()) > 1000:

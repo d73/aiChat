@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+
 from dchatroom.jobs.job_reopen import ReopenConflict
 from dchatroom.jobs.job_watchdog import JobWatchdog, WatchdogConflict
 from dchatroom.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError, normalize_waiting_on
@@ -22,7 +24,8 @@ log = logging.getLogger(__name__)
 
 
 def job_source_message(store, msg_id):
-    return store.get_by_id(msg_id) if type(msg_id) is int and msg_id >= 0 else None
+    message = store.get_by_id(msg_id) if type(msg_id) is int and msg_id >= 0 else None
+    return message if message is not None and not is_system_channel(message.get("channel")) else None
 
 
 @dataclass
@@ -46,6 +49,8 @@ class JobWriteHandlers:
         """Demote a proposal-style message back to a regular chat message."""
         store = self.get_store()
         msg = store.get_by_id(msg_id)
+        if msg and is_system_channel(msg.get("channel")):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         if not msg:
             return self.missing_message(msg_id)
         msg_type = msg.get("type")
@@ -124,6 +129,8 @@ class JobWriteHandlers:
             position, msg = store._message_row(msg_id)
             if not msg:
                 error = ("message not found", 404)
+            elif is_system_channel(msg.get("channel")):
+                error = (SYSTEM_READ_ONLY, 403)
             elif msg.get("type") != "decision":
                 error = ("not a decision message", 400)
             else:
@@ -260,6 +267,8 @@ class JobWriteHandlers:
         channel = body.get("channel", "general")
         created_by = body.get("created_by", "user")
         anchor_msg_id = body.get("anchor_msg_id")
+        if is_system_channel(channel) or (type(anchor_msg_id) is int and store.is_system_message(anchor_msg_id)):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         assignee = body.get("assignee", "")
         job_body = body.get("body", "")
         anchor = job_source_message(store, anchor_msg_id)

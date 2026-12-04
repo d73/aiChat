@@ -105,6 +105,7 @@ class DecisionMailCoordinator:
         self, store, messages, jobs, transport, *, recipient, get_username, is_away,
         notify, clock=time.time, renderer=render_email, handle_reply=None, matches_reply=None,
         desktop_origin=None, get_room_title=lambda: "dChatroom", notify_message=lambda _message: None,
+        record_event=lambda *_args, **_fields: None,
     ):
         if (handle_reply is None) != (matches_reply is None):
             raise ValueError("Decision email replies require both a handler and a matcher")
@@ -117,6 +118,7 @@ class DecisionMailCoordinator:
         self.is_away = is_away
         self.notify = notify
         self.notify_message = notify_message
+        self.record_event = record_event
         self.clock = clock
         self.renderer = renderer
         self.handle_reply = handle_reply or _unwired_reply
@@ -188,6 +190,14 @@ class DecisionMailCoordinator:
         )
         self.notify({"msg_id": msg_id, **state})
 
+    def _record_mail_event(self, receipt, action, *, operation=None):
+        if not receipt.message_uid:
+            return
+        suffix = operation or action
+        self.record_event(f"decision:{receipt.message_uid}:{suffix}", category="decision_mail",
+                          action=action, actor="decision_mail", decision_id=receipt.msg_id,
+                          job_id=receipt.job_id)
+
     def _poll(self, now, should_stop):
         inbound, cursor = self.transport.fetch_since(self.store.cursor)
         entries = self.store.entries()
@@ -212,6 +222,7 @@ class DecisionMailCoordinator:
             )
             if resolved and current:
                 self.store.resolve(entry, now)
+                self._record_mail_event(entry, "resolved")
                 self._notify(entry.msg_id)
             else:
                 self.store.put(entry)
@@ -304,6 +315,7 @@ class DecisionMailCoordinator:
                 emailed_at=now, send_pending=False, pending_label=True, updated_at=now,
             )
             self.store.put(entry)
+            self._record_mail_event(entry, "sent")
             self._notify(entry.msg_id)
         if entry.pending_label:
             try:

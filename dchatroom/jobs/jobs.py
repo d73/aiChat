@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from dchatroom.common.attachment_storage import upload_references
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import ACTIVE, AGENT_CLOSE_KINDS, CLOSED, LEGACY_STATUS, TODO, core_status
 from dchatroom.jobs.job_lifecycle import new_lifecycle, next_lifecycle, read_lifecycle, validate_lifecycle
 from dchatroom.jobs.job_reopen import ReopenConflict, create_request, record_decision
@@ -158,11 +159,13 @@ def _waiting_on_history(job, waiting_on, actor, role, now):
 class JobStore:
     def __init__(self, path: str, *, history_next_id: Callable[[], int] | None = None,
                  message_store: "MessageStore | None" = None, boot_id: str | None = None,
-                 wait_identity: Callable[[str], str | None] | None = None):
+                 wait_identity: Callable[[str], str | None] | None = None,
+                 record_event=lambda *_args, **_fields: None):
         self._path = Path(path)
         self._message_store = message_store
         self._boot_id = boot_id or uuid.uuid4().hex
         self._wait_identity = wait_identity
+        self._record_event = record_event
         self._path.parent.mkdir(parents=True, exist_ok=True)
         recover_rotation(self._path, self._path.parent / "archive")
         self._id_path = self._path.with_name(self._path.name + ".next-id")
@@ -625,6 +628,8 @@ class JobStore:
                archived_lifecycle: dict | None = None,
                archived_lifecycle_events: list[dict] | None = None) -> dict:
         """Create a new job. Returns the job dict."""
+        if is_system_channel(channel):
+            raise ValueError(SYSTEM_READ_ONLY)
         core = core_status("open" if status is None else status)
         if core is None:
             raise ValueError(f"unknown Job status: {status!r}")
@@ -704,6 +709,8 @@ class JobStore:
                assignee_identity_id: str, assignee_name: str, instructions: str,
                title: str | None = None, spec: str | None = None) -> dict | None:
         """Create or reassign a creator-owned To Do Job with one bound invitation."""
+        if is_system_channel(channel):
+            raise ValueError(SYSTEM_READ_ONLY)
         if not all(isinstance(value, str) and value.strip() for value in
                    (channel, assigned_by, assigned_by_identity_id, assignee_identity_id, assignee_name, instructions)):
             raise ValueError("Job assignment fields must be nonempty text")
@@ -1072,7 +1079,7 @@ class JobStore:
             )
         self._save_job_update_locked(job, changes, related)
         if wait_events is not None:
-            wait_events.extend(self._wait_events_locked(related, messages))
+            wait_events.extend(self._wait_events_locked(related, messages, updated.get("close_outcome")))
         return self._snapshot(job)
 
     def request_reopen(self, job_id, *, expected_uid, expected_version, requester, reason):
@@ -1353,13 +1360,29 @@ class JobStore:
                         messages.append(message)
         return updates, messages
 
-    def _wait_events_locked(self, updates, messages):
-        return ([('update', self._snapshot(job)) for job, _ in updates]
-                + [('message', {"job_id": msg["job_id"], "message": msg}) for msg in messages])
+    def _wait_events_locked(self, updates, messages, outcome):
+        events = [("update", self._snapshot(job)) for job, _ in updates]
+        events.extend(("message", {"job_id": msg["job_id"], "message": msg}) for msg in messages)
+        if not updates:
+            return events
+        action = {
+            "completed": "wait_completed", "cancelled": "wait_cancelled",
+            "deleted": "wait_deleted", "ready": "wait_restart",
+        }[outcome]
+        notices = {msg["job_id"]: msg["uid"] for msg in messages}
+        for job, changes in updates:
+            wait = changes.get(_WAIT_TARGET)
+            uid = notices[job["id"]] if job["id"] in notices else f"job-wait-{wait['wait_id']}"
+            events.append(("system_event", {"key": f"{uid}:{action}", "action": action, "job_id": job["id"]}))
+        return events
 
     def _fire_wait_events(self, events):
         for action, payload in events:
-            self._fire(action, payload)
+            if action == "system_event":
+                self._record_event(payload["key"], category="jobs", action=payload["action"],
+                                   job_id=payload["job_id"])
+            else:
+                self._fire(action, payload)
 
     def resolve_restart_waits(self):
         with self._lock:
@@ -1368,7 +1391,7 @@ class JobStore:
             )
             if updates:
                 self._save_job_updates_locked(updates)
-            events = self._wait_events_locked(updates, messages)
+            events = self._wait_events_locked(updates, messages, "ready")
         self._fire_wait_events(events)
 
     def pending_wait_wakes(self):
@@ -1417,6 +1440,8 @@ class JobStore:
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
+                    if is_system_channel(a.get("channel")):
+                        return None
                     if expected_scope and any(a.get(key) != value for key, value in expected_scope.items()):
                         return None
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
@@ -1495,6 +1520,11 @@ class JobStore:
         if message is not None:
             self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
         self._fire("update", result)
+        if alert is not None:
+            action = "watchdog_exhausted" if alert["stage"] == "operator" else "watchdog_nudge"
+            cycle_key = alert["uid"].rsplit("-", 1)[0]
+            self._record_event(f"{cycle_key}:{action}", category="jobs", action=action,
+                               actor="watchdog", job_id=job_id)
         return alert is not None
 
     def deliver_watchdog_wake(self, job_id, operator, wake):
@@ -1528,9 +1558,12 @@ class JobStore:
                 raise WatchdogConflict("Watchdog actions require an Active Job that is not waiting on the operator.")
             state = job.get("_watchdog") or reset_state(job, job["updated_at"])
             if action == "snooze":
-                self._save_job_update_locked(job, {"_watchdog": dict(state, snoozed_until=now + 60 * minutes)})
+                snoozed_until = now + 60 * minutes
+                key = f"watchdog:{job['uid']}:{state.get('cycle', 'legacy')}:snooze:{snoozed_until}"
+                self._save_job_update_locked(job, {"_watchdog": dict(state, snoozed_until=snoozed_until)})
             else:
                 alert = reping(self._snapshot(job))
+                key = alert["uid"]
                 message = self._watchdog_job_message_locked(job, alert, now)
                 changes = {"_watchdog": dict(state, wake=alert), "messages": [*job["messages"], message]}
                 self._save_job_update_locked(job, changes)
@@ -1538,6 +1571,7 @@ class JobStore:
         if message is not None:
             self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
         self._fire("update", result)
+        self._record_event(key, category="jobs", action=f"watchdog_{action}", actor="operator", job_id=job_id)
         return result
 
     def _watchdog_job_message_locked(self, job, alert, now):
@@ -1694,7 +1728,7 @@ class JobStore:
                         raise
                     self._remove_unreferenced_uploads_locked(removed.get("messages", ()))
                     result = self._snapshot(removed)
-                    wait_events = self._wait_events_locked(related, messages)
+                    wait_events = self._wait_events_locked(related, messages, "deleted")
                     break
             else:
                 return None

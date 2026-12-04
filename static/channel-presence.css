@@ -288,6 +288,27 @@
     display: none;
 }
 
+.system-lock {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    color: var(--text-dim);
+}
+
+#channel-tabs .system-channel-divider {
+    flex: 0 0 1px;
+    align-self: stretch;
+    margin: 5px 6px;
+    background: var(--border);
+}
+
+#channel-sidebar-list .system-channel-divider {
+    display: block;
+    height: 1px;
+    margin: 5px 8px;
+    background: var(--border);
+}
+
 .channel-popover {
     position: fixed;
     box-sizing: border-box;

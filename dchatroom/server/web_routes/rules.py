@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.rules import RuleStore
 
 
@@ -28,6 +29,8 @@ def add_routes(
         msg = store.get_by_id(msg_id)
         if not msg:
             return missing_message(msg_id)
+        if is_system_channel(msg.get("channel")):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         if msg.get("type") != "rule_proposal":
             return JSONResponse({"error": "not a rule proposal"}, status_code=400)
         body = await request.json()
@@ -63,6 +66,8 @@ def add_routes(
         msg = store.get_by_id(msg_id)
         if not msg:
             return missing_message(msg_id)
+        if is_system_channel(msg.get("channel")):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         if msg.get("type") != "rule_proposal":
             return JSONResponse({"error": "not a rule proposal"}, status_code=400)
         meta = msg.get("metadata", {})

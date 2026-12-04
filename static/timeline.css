@@ -1,5 +1,121 @@
 /* Timeline and message styles. Shared layout and cross-surface overrides load after these rules. */
 
+/* System activity */
+#system-activity-filters {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    padding: 6px 0 10px;
+    background: var(--bg);
+}
+
+#system-activity-filters button {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    background: transparent;
+    color: var(--text-dim);
+    font: inherit;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+}
+
+#system-activity-filters button[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--text);
+}
+
+#system-readonly-note {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-shrink: 0;
+    margin: 0 16px 12px;
+    padding: 9px 12px;
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-dim);
+    font-size: var(--fs-sm);
+}
+
+#system-activity-filters[hidden],
+#system-readonly-note[hidden],
+#messages [data-channel="system"][hidden],
+.viewing-system #chat-composer,
+.viewing-system #dropzone,
+.viewing-system #day-float,
+.viewing-system #typing-indicator { display: none; }
+
+.viewing-system .message.system-activity-row {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 12px;
+    align-items: baseline;
+    justify-content: start;
+    padding: 5px 0;
+    color: var(--text);
+    font-style: normal;
+    text-align: start;
+}
+
+.system-event-time {
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    font-variant-numeric: tabular-nums;
+}
+
+.system-event-content {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 3px 7px;
+    min-width: 0;
+}
+
+.system-event-content .msg-text { overflow-wrap: anywhere; }
+.system-event-outcome { font-weight: 600; }
+.system-event-sender { color: var(--text-dim); }
+
+.system-event-category {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    text-transform: uppercase;
+}
+
+.system-event-category svg {
+    box-sizing: content-box;
+    padding: 2px;
+    border-radius: 4px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+}
+
+.system-event-link {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--accent-ink);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+#system-activity-filters button:focus-visible,
+.system-event-link:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
 /* --- Timeline --- */
 
 main#timeline {
