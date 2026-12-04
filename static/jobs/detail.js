@@ -1,5 +1,7 @@
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js';
+import { jobWaitingOnChip } from './presentation.js?v=1';
+import { createWaitingPicker } from './waiting.js';
 
 // The shell owns the Job records and list. This controller owns the selected
 // Job, conversation, draft state and the transition back to the board.
@@ -7,7 +9,7 @@ export function createJobDetail({
     getJob, onActiveJobChange, markJobRead, renderJobsList, restoreBoardFocus,
     getJobRecipientOptions, normalizeRecipient: _normalizeJobRecipient,
     uploadAttachment, createAttachmentPreview, attachmentMarkup,
-    updateJobWatchdogHeader, postJobAction,
+    updateJobWatchdogHeader, postJobAction, getJobs, applyWaitUpdate,
 }) {
     let activeJobId = null; // currently viewing job in conversation view
     const jobReplyTargets = {}; // { job_id: default agent recipient }
@@ -20,6 +22,7 @@ export function createJobDetail({
     let jobMentionIndex = 0;
     let jobMentionStart = -1;
     let jobRecipientOffset = null;
+    let waitingPicker;
     const scroll = createJobScroll();
     const thread = createJobThread({ getActiveJobId: () => activeJobId, getJob, scroll, attachmentMarkup });
 
@@ -191,8 +194,10 @@ export function createJobDetail({
         saveJobDraft();
         scroll.save(activeJobId);
         closeJobMentionMenu();
+        waitingPicker?.close();
         activeJobId = jobId;
         onActiveJobChange(jobId);
+        waitingPicker?.render();
         markJobRead(jobId);
 
         const listView = document.getElementById('jobs-list-view');
@@ -419,6 +424,7 @@ export function createJobDetail({
             } else {
                 updateJobToggles(status);
                 updateJobReopenAction(job);
+                waitingPicker?.render();
             }
             renderJobsList();
         } catch (e) {
@@ -490,6 +496,7 @@ export function createJobDetail({
     function handleJobEscape() {
         const view = document.getElementById('jobs-conversation-view');
         if (activeJobId === null || view.closest('.hidden')) return false;
+        if (waitingPicker?.close(true)) return true;
         if (jobMentionVisible) {
             const focusId = jobRecipientOffset === null ? 'jobs-conv-input-text' : 'job-reply-target-btn';
             closeJobMentionMenu();
@@ -716,6 +723,7 @@ export function createJobDetail({
         scroll.save(activeJobId);
         activeJobId = null;
         onActiveJobChange(null);
+        waitingPicker?.render();
         closeJobMentionMenu();
         updateJobReplyTargetUI();
         document.getElementById('jobs-conversation-view').classList.add('hidden');
@@ -793,6 +801,14 @@ export function createJobDetail({
         setupJobsInput();
         setupJobMentions();
         setupJobReopen();
+        waitingPicker ??= createWaitingPicker({
+            getJobs,
+            getActiveJob: () => getJob(activeJobId),
+            getJobRecipientOptions,
+            renderBadge: job => jobWaitingOnChip(job, _normalizeJobRecipient, getJobs()),
+            openJobConversation,
+            applyUpdate: applyWaitUpdate,
+        });
         scroll.init();
     }
 
@@ -803,6 +819,7 @@ export function createJobDetail({
         sendJobMessage, uploadJobImage, removeJobAttachment,
         receiveJobMessage, appendLiveMessage, removeLiveMessage,
         updateJobRecord, forgetJobScroll, forgetDeletedJob, reconcileJobs,
+        renderWaiting: () => waitingPicker?.render(),
         queueThreadUpdate: thread.queueUpdate,
         appendJobMessage: thread.append,
         startDeleteJobMessage: thread.startDelete,

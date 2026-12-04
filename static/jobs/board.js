@@ -1,7 +1,8 @@
 import {
     createJobPresentation, jobAssignmentChips, jobWaitingOnChip, jobWatchdogBadge,
     jobPipelineLabels, manualJobStatuses,
-} from './presentation.js';
+} from './presentation.js?v=1';
+import { openWaitTarget } from './waiting.js';
 
 // The Jobs panel owns the live records and detail view. The board owns their
 // list presentation, filters, selection, drag state and focus restoration.
@@ -123,10 +124,14 @@ export function createJobsBoard({
             return;
         }
         const margin = 8;
-        const x = Math.min(left, window.innerWidth - cardTooltip.offsetWidth - margin);
+        const waitHint = Boolean(tooltipAnchor.dataset.waitTooltip);
+        const minX = waitHint ? bounds.left + margin : margin;
+        const maxX = waitHint ? bounds.right - margin : window.innerWidth - margin;
+        if (waitHint) cardTooltip.style.maxInlineSize = `${maxX - minX}px`;
+        const x = Math.min(left, maxX - cardTooltip.offsetWidth);
         const y = bottom + cardTooltip.offsetHeight + 4 <= window.innerHeight - margin
             ? bottom + 4 : top - cardTooltip.offsetHeight - 4;
-        cardTooltip.style.left = `${Math.max(margin, x)}px`;
+        cardTooltip.style.left = `${Math.max(minX, x)}px`;
         cardTooltip.style.top = `${Math.max(margin, y)}px`;
     }
 
@@ -137,13 +142,14 @@ export function createJobsBoard({
         };
         const show = () => {
             clearTimeout(tooltipTimer);
-            if (tooltipAnchor === anchor || anchor.scrollWidth <= anchor.clientWidth) return;
+            const hint = anchor.dataset.waitTooltip;
+            if (tooltipAnchor === anchor || (!hint && anchor.scrollWidth <= anchor.clientWidth)) return;
             hideCardTooltip();
             tooltipAnchor = anchor;
             cardTooltip = document.createElement('div');
             cardTooltip.className = 'job-card-tooltip';
             cardTooltip.setAttribute('aria-hidden', 'true');
-            cardTooltip.textContent = anchor.textContent;
+            cardTooltip.textContent = hint || anchor.textContent;
             cardTooltip.addEventListener('mouseleave', hideIfInactive);
             document.body.appendChild(cardTooltip);
             positionCardTooltip();
@@ -237,6 +243,7 @@ export function createJobsBoard({
         const focusedJobId = focusedCard?.dataset.id;
         const focusedJobControl = focused?.matches('.job-mention-chip')
             ? (focused.matches('.job-waiting-on') ? '.job-waiting-on.job-mention-chip' : '.job-assignment-manual.job-mention-chip')
+            : focused?.matches('.job-wait-badge') ? '.job-wait-badge'
             : focused?.matches('.job-channel') ? '.job-channel' : '.job-open';
         hideCardTooltip();
         list.innerHTML = '';
@@ -447,7 +454,8 @@ export function createJobsBoard({
         const card = document.createElement('div');
         card.className = 'job-card';
         const { attention, workflow } = presentation;
-        const assignmentChips = jobAssignmentChips(a, presentation, normalizeRecipient) + jobWaitingOnChip(a, normalizeRecipient);
+        const assignmentChips = jobAssignmentChips(a, presentation, normalizeRecipient)
+            + jobWaitingOnChip(a, normalizeRecipient, getJobs());
         const editableOrder = !group.readOnly && (!pipelineMode || !workflow);
         card.dataset.id = a.id;
         card.onclick = () => openJobConversation(a.id);
@@ -488,13 +496,17 @@ export function createJobsBoard({
             ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}
         `;
 
-        for (const anchor of card.querySelectorAll('.job-title, .job-channel')) attachCardTooltip(anchor);
+        for (const anchor of card.querySelectorAll('.job-title, .job-channel, [data-wait-tooltip]')) {
+            attachCardTooltip(anchor);
+        }
         for (const pill of card.querySelectorAll('.job-mention-chip')) {
             pill.onclick = event => {
                 event.stopPropagation();
                 openJobConversation(a.id, pill.dataset.mentionTarget);
             };
         }
+        const waitLink = card.querySelector('[data-wait-job]');
+        if (waitLink) waitLink.onclick = event => openWaitTarget(event, openJobConversation);
         card.draggable = editableOrder;
         card.addEventListener('dragstart', (e) => {
             if (!editableOrder) return;

@@ -27,7 +27,7 @@
     <link rel="stylesheet" href="/static/help-guide.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=242">
+    <link rel="stylesheet" href="/static/jobs.css?v=243">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -175,6 +175,36 @@
                             <button class="job-toggle done" data-status="done" onclick="toggleJobStatus('done')" title="Active">ACTIVE</button>
                             <button class="job-toggle archived" data-status="archived" onclick="toggleJobStatus('archived')" title="Closed">CLOSED</button>
                         </div>
+                    </div>
+                    <div id="job-waiting-controls" hidden>
+                        <div class="job-waiting-summary">
+                            <span class="job-waiting-current"></span>
+                            <button type="button" id="job-waiting-toggle" class="decision-choice" aria-controls="job-waiting-picker" aria-expanded="false">Set Waiting on</button>
+                        </div>
+                        <section id="job-waiting-picker" aria-label="Waiting on" hidden>
+                            <div class="job-wait-modes" role="group" aria-label="Waiting target">
+                                <button type="button" class="decision-choice" data-wait-mode="person">Person</button>
+                                <button type="button" class="decision-choice" data-wait-mode="job">Job #</button>
+                                <button type="button" class="decision-choice" data-wait-mode="restart" aria-label="Server restart">Restart</button>
+                            </div>
+                            <div class="job-wait-mode-hint" role="tooltip" hidden></div>
+                            <div class="job-wait-person" data-wait-section="person">
+                                <select id="job-wait-person" aria-label="Person to wait on"></select>
+                                <button type="button" class="decision-choice job-wait-person-action">Select</button>
+                            </div>
+                            <div data-wait-section="job" hidden>
+                                <input id="job-wait-filter" type="search" aria-label="Filter Jobs by number or title" placeholder="Filter by Job # or title">
+                                <div class="job-wait-results" role="group" aria-label="Matching Jobs"></div>
+                            </div>
+                            <div data-wait-section="restart" hidden>
+                                <button type="button" class="decision-choice job-wait-restart-action job-wait-restart" aria-describedby="job-wait-restart-hint">Wait for next server restart</button>
+                                <p id="job-wait-restart-hint"></p>
+                            </div>
+                            <div class="job-wait-footer">
+                                <button type="button" class="decision-choice job-wait-clear">Clear Waiting on</button>
+                                <p role="alert"></p>
+                            </div>
+                        </section>
                     </div>
                     <div id="job-watchdog-controls" hidden>
                         <div id="job-watchdog-durations" class="job-watchdog-durations" role="group" aria-label="Snooze duration" hidden>
@@ -593,7 +623,7 @@
     <script src="/static/attachments.js?v=5"></script>
     <script src="/static/action-errors.js?v=1"></script>
     <script src="/static/alert-controls.js?v=1"></script>
-    <script src="/static/jobs.js?v=247"></script>
+    <script src="/static/jobs.js?v=248"></script>
     <script src="/static/channels.js?v=231"></script>
     <script src="/static/rules-panel.js?v=228"></script>
     <script src="/static/mention-alerts.js?v=4"></script>

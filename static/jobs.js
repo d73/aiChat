@@ -37,7 +37,7 @@ const proposalWriterOptions = [
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=2').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=3').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -71,7 +71,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=1').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -88,6 +88,11 @@ const jobDetailReady = import('./jobs/detail.js').then(({ createJobDetail }) => 
         attachmentMarkup,
         updateJobWatchdogHeader,
         postJobAction,
+        getJobs: () => jobsData,
+        applyWaitUpdate: (previous, updated) => {
+            const current = jobsData.find(job => job.id === previous.id);
+            if (current === previous && updated?.id === previous.id) handleJobEvent('update', updated);
+        },
     });
     return jobDetail;
 }).catch(error => console.error('Failed to load Job detail:', error));
@@ -533,6 +538,7 @@ function handleJobEvent(action, data) {
         });
         jobDetail?.forgetDeletedJob(data.id);
     }
+    if (['create', 'update', 'delete'].includes(action)) jobDetail?.renderWaiting();
     updateJobsBadge();
     // Re-render list if visible
     const panel = document.getElementById('jobs-panel');
@@ -1042,6 +1048,7 @@ Hub.on('jobs', function (event) {
     renderJobsList();
     const active = jobsData.find(job => job.id === activeJobId);
     if (active) updateJobWatchdogHeader(active);
+    jobDetail?.renderWaiting();
     if (Number.isSafeInteger(linkedJobId) && linkedJobId > 0 && extantIds.has(linkedJobId)) {
         const id = linkedJobId;
         linkedJobId = null;
