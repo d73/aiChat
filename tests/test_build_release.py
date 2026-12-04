@@ -1,11 +1,32 @@
 import ast
+import posixpath
+import re
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 from tools import build_release
+
+
+def relative_link_targets(markdown: str) -> set[str]:
+    markdown_links = re.findall(
+        r"""\[[^\]\n]*\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))"""
+        r"""(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)""",
+        markdown,
+    )
+    html_images = re.findall(r"""<img\b[^>]*?\s+src\s*=\s*(['"])(.*?)\1""", markdown, re.IGNORECASE)
+    destinations = [bracketed or bare for bracketed, bare in markdown_links]
+    destinations.extend(source for _, source in html_images)
+    paths = set()
+    for destination in destinations:
+        url = urlsplit(destination)
+        if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
+            continue
+        paths.add(posixpath.normpath(unquote(url.path)))
+    return paths
 
 
 class BuildReleaseTests(unittest.TestCase):
@@ -45,6 +66,11 @@ class BuildReleaseTests(unittest.TestCase):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_readme_link_targets_are_packaged(self):
+        readme = (build_release.ROOT / "README.md").read_text(encoding="utf-8")
+        missing = relative_link_targets(readme).difference(build_release.DISTRIBUTION)
+        self.assertFalse(missing, f"README targets missing from release: {', '.join(sorted(missing))}")
+
     def test_only_launchers_are_packaged_as_root_python_files(self):
         launchers = {"run.py", "wrapper.py", "wrapper_api.py"}
         self.assertEqual({path.name for path in build_release.ROOT.glob("*.py")}, launchers)
