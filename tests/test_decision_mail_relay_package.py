@@ -1,0 +1,200 @@
+"""Exercise a built release with real MCP sessions and a fake Gmail connector."""
+
+import asyncio
+import json
+import re
+import time
+import tomllib
+import unittest
+from contextlib import ExitStack
+from importlib.util import find_spec
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from dchatroom.server.agents import take_identity_trigger
+from dchatroom.server.registry import RuntimeRegistry
+from tools import build_release
+import test_readiness
+from test_decision_mail_mcp import FakeConnector, TO, sent_content
+from test_readiness import LocalServerTestCase, base_url, reserve_ports
+
+
+_SERVER = """
+import time
+from dchatroom.common import config_loader
+from dchatroom.mail import relay
+from dchatroom.server import app as room
+
+original_load = config_loader.load_config
+original_configure = room.configure
+
+def load_config(root):
+    config = original_load(root)
+    config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
+    config["decision_email"] = {{
+        "enabled": True, "recipient": {recipient!r}, "gmail_leaders": [{leader_name!r}],
+    }}
+    return config
+
+def configure(config, session_token=""):
+    original_configure(config, session_token)
+    room.room_settings["username"] = "Derek"
+    now = time.time()
+    room.app.state.decision_mail_store.ensure_enabled(now - 3_000)
+    room.app.state.decision_mail_runner.interval = 0.2
+    relay.FAST_CHECK_SECONDS = 0.1
+    room.store.add(
+        "asker", "@Derek Pick a deployment window", msg_type="decision", sender_kind="agent",
+        timestamp=now - 2_000, metadata={{"choices": ["Wait", "Deploy"]}},
+    )
+
+config_loader.load_config = load_config
+room.configure = configure
+"""
+
+
+@unittest.skipUnless(find_spec("dchatroom.mail.relay"), "Requires the merged relay coordinator")
+class PackagedDecisionMailMcpTests(LocalServerTestCase):
+    def tool(self, action, actor, **arguments):
+        async def call():
+            headers = {"Authorization": f"Bearer {actor['token']}"} if actor else {}
+            async with asyncio.timeout(8), httpx.AsyncClient(headers=headers, trust_env=False) as client:
+                async with streamable_http_client(f"{base_url(self.mcp)}/mcp", http_client=client) as transport:
+                    async with ClientSession(*transport[:2]) as session:
+                        await session.initialize()
+                        result = await session.call_tool(f"decision_mail_{action}", arguments)
+                        self.assertFalse(result.isError, result.content)
+                        self.assertEqual(len(result.content), 1, result.content)
+                        return json.loads(result.content[0].text)
+
+        return asyncio.run(call())
+
+    def take_wake(self):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            wake = take_identity_trigger(self.data, self.leader["identity_id"])
+            if wake is not None:
+                prompt = json.loads(wake)["prompt"]
+                task = re.search(r"decision_mail_claim\(task_id='([0-9a-f]+)'\)", prompt)
+                self.assertIsNotNone(task)
+                self.assertNotIn(TO, prompt)
+                return task[1]
+            time.sleep(0.05)
+        self.fail("No decision mail wake arrived for the configured leader")
+
+    def start_release(self):
+        output = Path(build_release.build())
+        try:
+            with ZipFile(output) as archive:
+                names = archive.namelist()
+                obsolete = (
+                    "/dchatroom/mail/gmail.py", "/tools/gmail_auth.py",
+                    "/secrets/gmail.env", "/secrets/gmail.env.example",
+                )
+                self.assertFalse(any(name.endswith(obsolete) for name in names))
+                archive.extractall(self.temp)
+            checkout = self.temp / output.stem
+        finally:
+            output.unlink()
+
+        settings = tomllib.loads((checkout / "config.toml").read_text(encoding="utf-8"))
+        self.assertFalse(settings["decision_email"]["enabled"])
+        self.data = self.temp / "relay"
+        self.data.mkdir()
+        registry = RuntimeRegistry(data_dir=str(self.data))
+        registry.seed({"codex": {}})
+        self.leader = registry.register("codex", requested_name="relay-leader")
+        self.worker = registry.register("codex", requested_name="relay-worker")
+        registry.set_leader_authority(self.leader["name"], self.leader["identity_id"], True)
+        (self.data / "roles.json").write_text(json.dumps({self.leader["name"]: "leader"}), encoding="utf-8")
+        with ExitStack() as stack:
+            self.web, self.mcp = (listener.getsockname()[1] for listener in reserve_ports(stack, 2))
+        bootstrap = _SERVER.format(recipient=TO, leader_name=self.leader["name"])
+        with patch.object(test_readiness, "ROOT", checkout):
+            server = self.start_server("relay", self.web, self.mcp, before_run=bootstrap)
+        self.wait_for_readiness(self.web, server, 200)
+        self.origin = base_url(self.web)
+        page = self.client.get(self.origin)
+        self.assertEqual(page.status_code, 200)
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)
+        self.assertIsNotNone(token)
+        self.headers = {"X-Session-Token": token[1]}
+
+    def fake_send(self, connector, claim):
+        self.assertEqual(connector.search_sent(claim["sent_marker"], limit=20), [])
+        claim_id = claim["claim_id"]
+        self.assertTrue(self.tool("report", self.leader, claim_id=claim_id, kind="not_found", payload={})["ok"])
+        self.assertTrue(self.tool("start_send", self.leader, claim_id=claim_id)["ok"])
+        result = connector.send_email(
+            to=claim["to"], subject=claim["subject"], response_fields=["id", "thread_id"],
+            reply_message_id=claim["reply_message_id"],
+            payload={"mime_type": "multipart/alternative", "parts": [
+                {"mime_type": "text/plain", "body": {"content": claim["text"]}},
+                {"mime_type": "text/html", "body": {"content": claim["html"]}},
+            ]},
+        )
+        self.assertTrue(self.tool("report", self.leader, claim_id=claim_id, kind="sent", payload={
+            "message_id": result["id"], "thread_id": result["thread_id"],
+        })["ok"])
+        return result
+
+    def test_packaged_relay_with_real_mcp_auth_and_both_reply_paths(self):
+        self.start_release()
+        self.assertFalse(self.tool("claim", self.leader, task_id="unknown")["ok"])
+        task_id = self.take_wake()
+        self.assertFalse(self.tool("claim", None, task_id=task_id)["ok"])
+        self.assertFalse(self.tool("claim", self.worker, task_id=task_id)["ok"])
+        request = self.tool("claim", self.leader, task_id=task_id)
+        self.assertEqual(request["kind"], "send")
+        self.assertIn(request["sent_marker"], request["text"])
+        connector = FakeConnector()
+        sent = self.fake_send(connector, request)
+
+        check = self.tool("claim", self.leader, task_id=self.take_wake())
+        self.assertEqual(check["kind"], "check")
+        target, = check["targets"]
+        self.assertEqual(target["thread_id"], sent["thread_id"])
+        self.assertEqual(check["expected_sender"], TO)
+        self.assertIn(sent["id"], target["known_message_ids"])
+        native = sent_content("native-reply", sent["thread_id"], "Three weeks is too long.")
+        detached = sent_content("detached-reply", "detached-thread", f"2: deploy tonight\nRef: {target['token']}")
+        detached["subject"] = "Edited draft subject"
+        connector.visible.extend([native, detached])
+        replies = [
+            *connector.read_thread(target["thread_id"], limit=20),
+            *connector.search_sent(target["token"], limit=20),
+        ]
+        payload = {"replies": [{**message, "sender": TO} for message in replies]}
+        self.assertTrue(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload=payload)["ok"])
+        self.assertFalse(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload=payload)["ok"])
+
+        confirmations = {}
+        for _ in range(2):
+            claim = self.tool("claim", self.leader, task_id=self.take_wake())
+            self.assertEqual(claim["kind"], "confirm")
+            self.assertIn(claim["sent_marker"], claim["text"].splitlines())
+            self.assertIn("dChatroom-Confirm: D", claim["html"])
+            self.assertIn("dChatroom-Confirm: D", claim["text"].splitlines()[-1])
+            if claim["reply_message_id"] == "detached-reply":
+                self.assertEqual(claim["label_thread_id"], sent["thread_id"])
+            confirmations[claim["reply_message_id"]] = self.fake_send(connector, claim)
+        self.assertEqual(confirmations["native-reply"]["thread_id"], sent["thread_id"])
+        self.assertEqual(confirmations["detached-reply"]["thread_id"], "detached-thread")
+        self.assertEqual(len(connector.outbox), 3)
+
+        state = self.client.get(self.origin + "/api/decision-mail", headers=self.headers)
+        self.assertEqual(state.status_code, 200, state.text)
+        card_id, = state.json()
+        self.assertEqual(state.json()[card_id]["status"], "resolved_via_email")
+        response = self.client.get(self.origin + "/api/messages?channel=general", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        replies = [msg["text"] for msg in response.json() if msg.get("reply_to") == int(card_id)]
+        self.assertEqual(replies, ["@asker Three weeks is too long.", "@asker Deploy\n\ndeploy tonight"])
+        tracking = (self.data / "decision_mail.json").read_text(encoding="utf-8")
+        self.assertNotIn("Three weeks is too long.", tracking)
+        self.assertNotIn("deploy tonight", tracking)

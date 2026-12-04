@@ -9,15 +9,15 @@ from test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 _SERVER = """
 import sys
-from types import ModuleType
 import threading
 from dchatroom.common import config_loader
-from dchatroom.mail import relay as relay_module
+from dchatroom.mail import leader_relay, relay as relay_module
 from dchatroom.server import app as room, mcp_bridge
 
 mode = {mode!r}
 mailbox = "owner@example.test"
 leader = "1" * 32
+leader_name = "relay-leader"
 original_configure = room.configure
 original_load_config = config_loader.load_config
 coordinator = None
@@ -28,8 +28,8 @@ def install(coordinator_arg=None, relay=None):
     coordinator = coordinator_arg
 
 class FakeLeaderRelay:
-    def __init__(self, registry, agents, identity_ids, **kwargs):
-        assert mode == "fake" and identity_ids == [leader]
+    def __init__(self, registry, agents, names, **kwargs):
+        assert mode == "fake" and names == [leader_name]
 
     def select_leader(self):
         return leader
@@ -58,9 +58,7 @@ class FakeLeaderRelay:
 
 if mode != "unavailable":
     mcp_bridge.set_decision_mail_relay = install
-    fake_module = ModuleType("dchatroom.mail.leader_relay")
-    fake_module.LeaderRelay = FakeLeaderRelay
-    sys.modules[fake_module.__name__] = fake_module
+    leader_relay.LeaderRelay = FakeLeaderRelay
 else:
     mcp_bridge.set_decision_mail_relay = None
 
@@ -69,7 +67,7 @@ def load_config(root):
     config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
     config["decision_email"] = {{
         "enabled": mode != "disabled", "recipient": mailbox,
-        "gmail_leader_identity_ids": [] if mode == "missing" else [leader],
+        "gmail_leaders": [] if mode == "missing" else [leader_name],
     }}
     return config
 
@@ -116,7 +114,7 @@ class RelayStartupTests(LocalServerTestCase):
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 
-    def test_enabled_without_explicit_leader_ids_starts_with_decision_email_off(self):
+    def test_enabled_without_explicit_leader_names_starts_with_decision_email_off(self):
         self.start("missing")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())

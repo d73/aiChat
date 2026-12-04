@@ -3,6 +3,7 @@
 Serves Streamable HTTP at /mcp.
 """
 
+import asyncio
 import json
 import os
 import time
@@ -18,6 +19,9 @@ from dchatroom.jobs.job_reopen import ReopenConflict, delegate_role
 from dchatroom.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from dchatroom.common.role_labels import is_leader_role
 from dchatroom.common.rotation import missing_record
+from dchatroom.mail.leader_relay import (
+    LeaderRelay, ReportKind, claim_instructions, valid_identifier, validate_report,
+)
 
 from dchatroom.common.attachment_storage import copy_image_attachment
 from dchatroom.common.channel_names import match_channel_name
@@ -32,6 +36,7 @@ rules = None
 summaries = None
 jobs = None  # set by run.py — JobStore instance
 job_service: JobService | None = None
+_decision_mail_relay = None
 room_settings = None  # set by run.py — dict with "channels" list etc.
 registry = None       # set by run.py — RuntimeRegistry instance
 config = None         # set by run.py — full config.toml dict
@@ -1404,10 +1409,65 @@ def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None 
     return json.dumps({**_job_reference(job), "waiting_on": job["waiting_on"]})
 
 
+def set_decision_mail_relay(service=None, relay: LeaderRelay | None = None):
+    """Bind the coordinator and its registration policy, or clear the relay."""
+    if (service is None) != (relay is None):
+        raise ValueError("Decision mail requires both a coordinator and a leader relay")
+    global _decision_mail_relay
+    _decision_mail_relay = (service, relay) if service is not None else None
+
+
+def _mail_error(reason: str) -> str:
+    return json.dumps({"ok": False, "error": reason})
+
+
+def _mail_call(ctx, method, token_id, *arguments):
+    binding = _decision_mail_relay
+    if binding is None:
+        return _mail_error("Decision mail relay is disabled.")
+    service, relay = binding
+    actor = _assignment_actor(ctx)
+    if actor is None or not relay.allows(actor["identity_id"]):
+        return _mail_error("An authorized Gmail leader registration is required.")
+    if not valid_identifier(token_id):
+        return _mail_error("Invalid decision mail task or claim ID.")
+    try:
+        if method == "report":
+            kind, payload = arguments
+            arguments = (kind, validate_report(kind, payload))
+        result = getattr(service, method)(actor["identity_id"], token_id, *arguments)
+        if method == "claim" and result.get("ok") is True:
+            result = {**result, "instructions": claim_instructions(result["kind"])}
+        return json.dumps(result, ensure_ascii=False)
+    except ValueError:
+        return _mail_error("Invalid decision mail request.")
+    except Exception as error:
+        # Tool and provider exceptions may contain email content or private references.
+        log.warning("Decision mail %s failed (%s)", method, type(error).__name__)
+        return _mail_error("Decision mail relay could not complete the operation.")
+
+
+async def decision_mail_claim(task_id: str, ctx: Context | None = None) -> str:
+    """Claim only the decision-mail task ID in your authorized leader wake."""
+    return await asyncio.to_thread(_mail_call, ctx, "claim", task_id)
+
+
+async def decision_mail_start_send(claim_id: str, ctx: Context | None = None) -> str:
+    """Fence a first send after a complete exact Sent search found no match."""
+    return await asyncio.to_thread(_mail_call, ctx, "start_send", claim_id)
+
+
+async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, ctx: Context | None = None) -> str:
+    """Report bounded Gmail connector evidence for your leased task using the claim instructions."""
+    # Reply application can wait for the web loop. Keep the MCP loop responsive too.
+    return await asyncio.to_thread(_mail_call, ctx, "report", claim_id, kind, payload)
+
+
 _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_close,
+    decision_mail_claim, decision_mail_start_send, decision_mail_report,
 ]
 
 
