@@ -135,6 +135,15 @@ def configured_port(config: dict, section: str = "server", key: str = "port") ->
         raise ValueError(f"{config_path} must define {section}.{key}") from error
 
 
+def web_ui_url(host: str, port: int) -> str:
+    """Use the same browser origin for local IPv4 launch paths."""
+    if host in ("localhost", "0.0.0.0"):
+        host = "127.0.0.1"
+    elif ":" in host:
+        host = f"[{host}]"
+    return f"http://{host}:{port}"
+
+
 def load_config(root: Path | None = None) -> dict:
     """Load config.toml and merge config.local.toml if it exists.
 

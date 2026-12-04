@@ -22,7 +22,7 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from dchatroom.common.config_loader import apply_cli_overrides, configured_port, load_config
+from dchatroom.common.config_loader import apply_cli_overrides, configured_port, load_config, web_ui_url
 from dchatroom.common.rotation import TEAM_OUTPUT
 from dchatroom.common.subprocess_helpers import run_hidden
 
@@ -303,7 +303,7 @@ def main():
     if host not in ("127.0.0.1", "localhost"):
         raise RuntimeError("This launcher requires server.host = 127.0.0.1 or localhost.")
     port = int(configured_port(config))
-    url = f"http://127.0.0.1:{port}"
+    url = web_ui_url(host, port)
     check_updates(commands, env)
     if args.check:
         active = inspect_agents(commands)

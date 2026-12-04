@@ -61,6 +61,12 @@ class ConfigOverrideTests(unittest.TestCase):
         config = config_loader.load_config(ROOT)
         self.assertEqual(config["server"]["port"], 8310)
 
+    def test_web_ui_url_uses_one_ipv4_origin_and_keeps_the_port(self):
+        for host in ("localhost", "127.0.0.1", "0.0.0.0"):
+            with self.subTest(host=host):
+                self.assertEqual(config_loader.web_ui_url(host, 8310), "http://127.0.0.1:8310")
+        self.assertEqual(config_loader.web_ui_url("::1", 8310), "http://[::1]:8310")
+
     def test_mcp_http_env_var_overrides_config(self):
         os.environ["AGENTCHATTR_MCP_HTTP_PORT"] = "8210"
         config = config_loader.load_config(ROOT)

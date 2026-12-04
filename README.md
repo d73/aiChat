@@ -49,7 +49,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 </details>
 
-**2. Open the chat:** Go to **http://localhost:8300** in your browser, or double-click `open_chat.html`.
+**2. Open the chat.** Use the address printed by the launcher. The default is **http://127.0.0.1:8338**, which you can also open by double-clicking `open_chat.html`.
 
 **3. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
@@ -94,7 +94,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 </details>
 
-**3. Open the chat:** Go to **http://localhost:8300** or open `open_chat.html`.
+**3. Open the chat.** Use the address printed by the server. The default is **http://127.0.0.1:8338**, which you can also open with `open_chat.html`.
 
 **4. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
@@ -307,7 +307,7 @@ Slash commands for when you want to see what your agents are made of:
 Hats are SVG overlays (viewBox `0 0 32 16`, max 5KB) that sit above agent avatars in chat. They persist across page reloads. Drag a hat to the trash icon to remove it.
 
 ### Web chat UI
-Dark-themed chat at `localhost:8300` with real-time updates:
+Dark-themed chat at `127.0.0.1:8338` with real-time updates:
 
 - @mention autocomplete with live agent list — type `@` to search online agents, "all agents", and the human user. Arrow keys to navigate, Enter/Tab to insert
 - Pre-@ mention toggles to "lock on" to specific agents
@@ -533,7 +533,7 @@ If a custom CLI entry in `config.local.toml` previously inherited settings from 
 
 ```toml
 [server]
-port = 8300                 # web UI port
+port = 8338                 # web UI port
 host = "127.0.0.1"
 
 [agents.claude]
@@ -714,7 +714,7 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 ```
 ┌──────────────┐     WebSocket      ┌──────────────┐
 │  Browser UI  │◄──────────────────►│   FastAPI     │
-│  (chat.js)   │    port 8300       │   (app.py)    │
+│  (chat.js)   │    port 8338       │   (app.py)    │
 └──────────────┘                    │               │
                                     │  ┌──────────┐ │
 ┌──────────────┐    MCP (HTTP)      │  │  Store    │ │
@@ -786,7 +786,7 @@ agentchattr is designed for **localhost use only** and includes several protecti
 - **Loopback-only registration** — agent registration, deregistration, and heartbeat endpoints only accept connections from localhost, preventing remote agent impersonation.
 - **Origin checking** — the server rejects requests from origins that don't match `localhost` / `127.0.0.1`, preventing cross-origin and DNS rebinding attacks.
 - **No `shell=True`** — subprocess calls avoid shell injection by passing argument lists directly.
-- **Local browser approvals** — open AgentChattr at `localhost` and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
+- **Local browser approvals** — open AgentChattr at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
 - **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
 - **Network binding warning** — if the server is configured to bind to a non-localhost address, it refuses to start unless you explicitly pass `--allow-network`.
 

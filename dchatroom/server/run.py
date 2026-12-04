@@ -85,7 +85,9 @@ def _log_level() -> int:
 
 
 def main():
-    from dchatroom.common.config_loader import LegacyMcpSettingError, apply_cli_overrides, configured_port, load_config
+    from dchatroom.common.config_loader import (
+        LegacyMcpSettingError, apply_cli_overrides, configured_port, load_config, web_ui_url,
+    )
 
     apply_cli_overrides()
     args = _parse_args()
@@ -93,7 +95,8 @@ def main():
         config = load_config(ROOT)
     except LegacyMcpSettingError as error:
         raise SystemExit(str(error)) from error
-    configured_data_dir = Path(config.get("server", {}).get("data_dir", "./data"))
+    server_config = config.get("server", {})
+    configured_data_dir = Path(server_config.get("data_dir", "./data"))
     if args.preview_job_zip_expiry:
         from dchatroom.common.rotation import JOB_ARCHIVE_RETENTION_DAYS, RotationLimits, eligible_job_archives, rotation_pending
 
@@ -108,13 +111,18 @@ def main():
         print(f"Eligible at {JOB_ARCHIVE_RETENTION_DAYS} days: {count} ({directory})")
         return
     data_dir = configured_data_dir.resolve()
+    host = server_config.get("host", "127.0.0.1")
+    # The app still limits access to this PC when bound to all IPv4 interfaces.
+    if server_config.get("allow_lan", False):
+        host = "0.0.0.0"
+    port = configured_port(config)
+    browser_url = web_ui_url(host, port)
     if args.print_launch_config:
         import json
 
-        port = configured_port(config)
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("server.port must be an integer between 1 and 65535")
-        print(json.dumps({"port": port, "data_dir": str(data_dir)}))
+        print(json.dumps({"port": port, "data_dir": str(data_dir), "web_ui_url": browser_url}))
         return
 
     from dchatroom.common.rotation import SERVER_OUTPUT, TEAM_OUTPUT, ServerLogStream
@@ -226,13 +234,6 @@ def main():
 
     # Run web server
     import uvicorn
-    host = config.get("server", {}).get("host", "127.0.0.1")
-    port = configured_port(config)
-    # allow_lan: listen on every interface so the UI is reachable at localhost, 127.0.0.1 and
-    # this PC's LAN IP. The app itself refuses other devices (see app.is_local_client).
-    if config.get("server", {}).get("allow_lan", False):
-        host = "0.0.0.0"
-
     # --- Security: warn if binding to a non-localhost address ---
     if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or (host == "0.0.0.0" and not config.get("server", {}).get("allow_lan", False)):
         print(f"\n  !! SECURITY WARNING — binding to {host} !!")
@@ -259,7 +260,7 @@ def main():
                 sys.exit(1)
 
     print(f"\n  agentchattr")
-    print(f"  Web UI:  http://{'localhost' if host == '0.0.0.0' else host}:{port}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" else ""))
+    print(f"  Web UI:  {browser_url}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" else ""))
     print(f"  MCP HTTP: http://127.0.0.1:{http_port}/mcp  (Claude, Codex)")
     print(f"  Data:    {data_dir}")
     print(f"  Agents auto-trigger on @mention")

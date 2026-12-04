@@ -103,7 +103,7 @@ function Start-Server {
             $parentOf = @{}
             Get-CimInstance Win32_Process | ForEach-Object { $parentOf[[int]$_.ProcessId] = [int]$_.ParentProcessId }
             if (Test-InTree ([int]$lp) $p.Id $parentOf) {
-                Write-Host "agentchattr started (PID $lp). Open http://localhost:$port"
+                Write-Host "agentchattr started (PID $lp). Open $($launchConfig.web_ui_url)"
                 return
             }
             Write-Error "Port $port is now held by PID $lp, which is not the server I launched (PID $($p.Id))."
