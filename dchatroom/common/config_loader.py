@@ -133,6 +133,7 @@ def load_config(root: Path | None = None) -> dict:
     (e.g. local LLM endpoints) that shouldn't be committed.
     Local [agents] entries are added alongside the built-ins. The [plugins]
     table is local-only, with relative paths based on the config directory.
+    Supported local [decision_email] settings override their base values.
 
     DCHATROOM_* environment variables override values from config.toml
     (see module docstring for the list).
@@ -162,6 +163,17 @@ def load_config(root: Path | None = None) -> dict:
         local_watchdog = local.get("job_watchdog", {})
         if isinstance(local_watchdog, dict) and "interval_minutes" in local_watchdog:
             config.setdefault("job_watchdog", {})["interval_minutes"] = local_watchdog["interval_minutes"]
+
+        local_decision_email = local.get("decision_email")
+        base_decision_email = config.get("decision_email", {})
+        if isinstance(local_decision_email, dict) and isinstance(base_decision_email, dict):
+            overrides = {
+                key: local_decision_email[key]
+                for key in ("enabled", "recipient", "gmail_leaders")
+                if key in local_decision_email
+            }
+            if overrides:
+                config["decision_email"] = {**base_decision_email, **overrides}
 
         plugins = local.get("plugins", {})
         if not isinstance(plugins, dict):
