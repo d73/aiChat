@@ -124,12 +124,7 @@ test('status pills select sorted manual and plugin-presented Jobs while preservi
     const jobCards = () => list.children.filter(group => group.className?.startsWith('jobs-group-items'))
         .flatMap(group => group.children[0].children);
     const titleMarkup = cards => cards.map(card => card.innerHTML.match(/<button[^>]*class="job-title job-open"[^>]*>(.*?)<\/button>/)?.[1]);
-    const expectedTitles = [
-        '<span class="job-id">1</span> <span class="job-channel">#project</span>: Manual work "priority" &lt;120',
-        '<span class="job-id">2</span> <span class="job-channel">#coordination&amp;ops</span>: Plan',
-        '<span class="job-id">3</span>: Ready',
-        '<span class="job-id">4</span>: Cancelled',
-    ];
+    const expectedTitles = ['Manual work "priority" &lt;120', 'Plan', 'Ready', 'Cancelled'];
     board.render();
     assert.deepEqual(titleMarkup(jobCards()), [expectedTitles[1], expectedTitles[2], expectedTitles[0], expectedTitles[3]]);
 
@@ -155,8 +150,11 @@ test('status pills select sorted manual and plugin-presented Jobs while preservi
     assert.deepEqual(codingCards.map(card => card.draggable), [true, false, false]);
     assert.ok(codingCards.every(card => card.innerHTML.includes('>Active coding</span>')));
     assert.match(codingCards[0].innerHTML, /job-card-footer[\s\S]*Assigned: C1/);
-    assert.match(codingCards[0].innerHTML, /<time datetime=/);
-    assert.match(codingCards[0].innerHTML, /title="Manual work &quot;priority&quot; &lt;120"/);
+    assert.match(codingCards[0].innerHTML, /<time class="job-idle" datetime=/);
+    assert.match(codingCards[0].innerHTML, /class="job-id">#1<\/span>/);
+    assert.match(codingCards[0].innerHTML, /class="job-channel" tabindex="0">#project<\/span>/);
+    assert.match(codingCards[1].innerHTML, /#coordination&amp;ops<\/span>/);
+    assert.match(codingCards[0].innerHTML, /aria-label="Job #1: Manual work &quot;priority&quot; &lt;120"/);
     assert.doesNotMatch(codingCards[1].innerHTML, /job-card-footer/);
     const [cancelled] = list.children[list.children.indexOf(headers[4]) + 1].children[0].children;
     assert.equal(cancelled.draggable, false);

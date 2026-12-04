@@ -16,6 +16,147 @@ export function createJobsBoard({
     const _expandedGroups = new Set(['open']); // track which collapsible groups are open across re-renders
     const selectedJobStatuses = new Set(jobPipelineLabels.keys());
     const jobPresentation = createJobPresentation(renderJobsList);
+    const idleMinute = 60_000;
+    const idleMinimum = 6;
+    let listView;
+    let jobsPanel;
+    let idleTimer;
+    let cardTooltip;
+    let tooltipAnchor;
+    let tooltipTimer;
+
+    function initialize() {
+        jobsPanel = document.getElementById('jobs-panel');
+        listView = document.getElementById('jobs-list-view');
+        if (!jobsPanel || !listView) return;
+
+        const syncView = () => {
+            if (!isListVisible()) hideCardTooltip();
+            refreshIdleLabels();
+        };
+        const observer = new MutationObserver(syncView);
+        for (const element of [jobsPanel, listView]) {
+            observer.observe(element, { attributes: true, attributeFilter: ['class'] });
+        }
+        document.addEventListener('visibilitychange', syncView);
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && cardTooltip) {
+                hideCardTooltip();
+                event.stopPropagation();
+            }
+        }, true);
+        window.addEventListener('resize', positionCardTooltip);
+        document.addEventListener('scroll', positionCardTooltip, true);
+        syncView();
+    }
+
+    function isListVisible() {
+        return listView && !document.hidden && !jobsPanel.classList.contains('hidden')
+            && !listView.classList.contains('hidden');
+    }
+
+    function timestampMs(value) {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+        const milliseconds = value * 1000;
+        return Math.abs(milliseconds) <= 8.64e15 ? milliseconds : null;
+    }
+
+    function idleLabel(job, presentation, escape) {
+        if (job.status === 'archived' || job.lifecycle?.core_id === 'core.closed'
+                || (presentation.workflow && presentation.filter === 'done')) return '';
+        let lastMessage = null;
+        for (const message of job.messages || []) {
+            if (!message || message.deleted) continue;
+            const time = timestampMs(message.timestamp);
+            if (time !== null && (lastMessage === null || time > lastMessage)) lastMessage = time;
+        }
+        const time = lastMessage ?? timestampMs(job.created_at);
+        if (time === null) return '';
+        const date = new Date(time);
+        const source = lastMessage === null ? 'created' : 'last message';
+        const detail = escape(`${source} ${date.toLocaleString()}`).replaceAll('"', '&quot;');
+        return `<time class="job-idle" datetime="${date.toISOString()}" data-activity-ms="${time}" data-idle-detail="${detail}" hidden>
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 4.5V8l2 1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span></span>
+        </time>`;
+    }
+
+    function refreshIdleLabels() {
+        clearTimeout(idleTimer);
+        if (!isListVisible()) return;
+
+        const now = Date.now();
+        let nextDelay = idleMinute;
+        let hasLabels = false;
+        for (const label of listView.querySelectorAll('.job-idle')) {
+            if (label.closest('.jobs-group-items.collapsed')) continue;
+            hasLabels = true;
+            const age = now - Number(label.dataset.activityMs);
+            const minutes = Math.floor(age / idleMinute);
+            const hidden = minutes < idleMinimum;
+            if (label.hidden !== hidden) label.hidden = hidden;
+            if (!hidden && label.lastElementChild.textContent !== `${minutes}m`) {
+                const detail = `Idle ${minutes} min · ${label.dataset.idleDetail}`;
+                label.lastElementChild.textContent = `${minutes}m`;
+                label.title = detail;
+                label.setAttribute('aria-label', detail);
+            }
+            const nextMinute = Math.max(idleMinimum, minutes + 1);
+            nextDelay = Math.min(nextDelay, nextMinute * idleMinute - age);
+        }
+        if (hasLabels) idleTimer = setTimeout(refreshIdleLabels, Math.max(1, Math.ceil(nextDelay)));
+    }
+
+    function hideCardTooltip() {
+        clearTimeout(tooltipTimer);
+        cardTooltip?.remove();
+        cardTooltip = null;
+        tooltipAnchor = null;
+    }
+
+    function positionCardTooltip() {
+        if (!cardTooltip) return;
+        const { left, top, bottom } = tooltipAnchor.getBoundingClientRect();
+        const bounds = listView.getBoundingClientRect();
+        if (bottom <= bounds.top || top >= bounds.bottom) {
+            hideCardTooltip();
+            return;
+        }
+        const margin = 8;
+        const x = Math.min(left, window.innerWidth - cardTooltip.offsetWidth - margin);
+        const y = bottom + cardTooltip.offsetHeight + 4 <= window.innerHeight - margin
+            ? bottom + 4 : top - cardTooltip.offsetHeight - 4;
+        cardTooltip.style.left = `${Math.max(margin, x)}px`;
+        cardTooltip.style.top = `${Math.max(margin, y)}px`;
+    }
+
+    function attachCardTooltip(anchor) {
+        const hideIfInactive = () => {
+            if (tooltipAnchor === anchor && !anchor.matches(':hover, :focus-visible')
+                    && !cardTooltip.matches(':hover')) hideCardTooltip();
+        };
+        const show = () => {
+            clearTimeout(tooltipTimer);
+            if (tooltipAnchor === anchor || anchor.scrollWidth <= anchor.clientWidth) return;
+            hideCardTooltip();
+            tooltipAnchor = anchor;
+            cardTooltip = document.createElement('div');
+            cardTooltip.className = 'job-card-tooltip';
+            cardTooltip.setAttribute('aria-hidden', 'true');
+            cardTooltip.textContent = anchor.textContent;
+            cardTooltip.addEventListener('mouseleave', hideIfInactive);
+            document.body.appendChild(cardTooltip);
+            positionCardTooltip();
+        };
+        anchor.addEventListener('mouseenter', show);
+        anchor.addEventListener('mouseleave', () => {
+            if (tooltipAnchor === anchor) tooltipTimer = setTimeout(hideIfInactive, 120);
+        });
+        anchor.addEventListener('focus', () => {
+            if (anchor.matches(':focus-visible')) show();
+        });
+        anchor.addEventListener('blur', hideIfInactive);
+    }
 
     function _jobSortValue(a) {
         const raw = Number(a?.sort_order);
@@ -96,7 +237,8 @@ export function createJobsBoard({
         const focusedJobId = focusedCard?.dataset.id;
         const focusedJobControl = focused?.matches('.job-mention-chip')
             ? (focused.matches('.job-waiting-on') ? '.job-waiting-on.job-mention-chip' : '.job-assignment-manual.job-mention-chip')
-            : '.job-open';
+            : focused?.matches('.job-channel') ? '.job-channel' : '.job-open';
+        hideCardTooltip();
         list.innerHTML = '';
 
         // Jobs are global — show all regardless of channel
@@ -194,6 +336,8 @@ export function createJobsBoard({
                     } else {
                         _expandedGroups.add(group.key);
                     }
+                    hideCardTooltip();
+                    refreshIdleLabels();
                 };
             }
 
@@ -284,6 +428,8 @@ export function createJobsBoard({
             (card?.querySelector(focusedJobControl) || card?.querySelector('.job-open'))?.focus({ preventScroll: true });
         }
 
+        refreshIdleLabels();
+
         // Re-insert preserved create form at top and restore focus
         if (savedForm) {
             list.prepend(savedForm);
@@ -310,48 +456,39 @@ export function createJobsBoard({
         const unread = getUnread(a.id) || 0;
 
         const unreadHtml = unread > 0
-            ? `<span class="job-unread-dot" title="Unread messages">${unread > 99 ? '99+' : unread}</span>`
+            ? `<span class="job-unread-dot" role="img" title="Unread messages" aria-label="${unread} unread messages">${unread > 99 ? '99+' : unread}</span>`
             : '';
         const escape = window.escapeHtml;
         const title = escape(a.title);
+        const id = escape(String(a.id));
         const channel = typeof a.channel === 'string' ? a.channel.trim() : '';
-        const channelHtml = channel ? ` <span class="job-channel">#${escape(channel)}</span>` : '';
-        const titleHtml = `<button type="button" class="job-title job-open" title="${title.replaceAll('"', '&quot;')}"><span class="job-id">${escape(String(a.id))}</span>${channelHtml}: ${title}</button>`;
+        const channelHtml = channel ? `<span class="job-channel" tabindex="0">#${escape(channel)}</span>` : '';
+        const openLabel = `Job #${id}: ${title}`.replaceAll('"', '&quot;');
         if (pipelineMode) {
             card.classList.add('job-pipeline-card');
             card.classList.toggle('job-card-attention', attention);
-            const date = new Date(a.created_at * 1000);
-            const time = a.created_at && Number.isFinite(date.getTime())
-                ? `<time datetime="${date.toISOString()}">${escape(date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}</time>`
-                : '';
-            card.innerHTML = `
-                <div class="job-card-header">
-                    ${attention ? '<span class="job-attention-dot" title="Needs your attention"></span>' : ''}
-                    ${titleHtml}
-                    ${jobWatchdogBadge(a)}
-                    <span class="job-stage-badge" data-stage="${group.filter}">${escape(group.label)}</span>
-                    ${unreadHtml}
-                </div>
-                ${a.body ? `<div class="job-card-preview">${escape(a.body)}</div>` : ''}
-                ${assignmentChips || time ? `<div class="job-card-footer">
-                    ${assignmentChips ? `<span class="job-assignments">${assignmentChips}</span>` : ''}
-                    ${time}
-                </div>` : ''}
-            `;
-        } else {
-            const msgCount = (a.messages || []).filter(m => !m?.deleted).length;
-            card.innerHTML = `
-                <div class="job-card-header">
-                    <span class="job-status-dot ${a.status}"></span>
-                    ${titleHtml}
-                    ${jobWatchdogBadge(a)}
-                    <span class="job-msg-count">${msgCount > 0 ? msgCount : ''}</span>
-                    ${unreadHtml}
-                </div>
-                ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}
-            `;
         }
+        const status = pipelineMode
+            ? (attention ? '<span class="job-attention-dot" title="Needs your attention"></span>' : '')
+            : `<span class="job-status-dot ${a.status}" title="${group.label}"></span>`;
+        const stage = pipelineMode
+            ? `<span class="job-stage-badge" data-stage="${group.filter}" title="${escape(group.label)}">${escape(group.label)}</span>`
+            : '';
+        card.innerHTML = `
+            <div class="job-card-header">
+                ${status}
+                <span class="job-id">#${id}</span>
+                ${channelHtml}
+                ${stage}
+                ${jobWatchdogBadge(a)}
+                ${idleLabel(a, presentation, escape)}
+                ${unreadHtml}
+            </div>
+            <button type="button" class="job-title job-open" aria-label="${openLabel}">${title}</button>
+            ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}
+        `;
 
+        for (const anchor of card.querySelectorAll('.job-title, .job-channel')) attachCardTooltip(anchor);
         for (const pill of card.querySelectorAll('.job-mention-chip')) {
             pill.onclick = event => {
                 event.stopPropagation();
@@ -361,6 +498,7 @@ export function createJobsBoard({
         card.draggable = editableOrder;
         card.addEventListener('dragstart', (e) => {
             if (!editableOrder) return;
+            hideCardTooltip();
             let ids = [card.dataset.id];
             if (group.key === 'archived') {
                 const selected = [...itemsContainer.querySelectorAll('.archive-selected')].map(c => c.dataset.id);
@@ -543,6 +681,7 @@ export function createJobsBoard({
     }
 
     return {
+        initialize,
         render: renderJobsList,
         focusJob,
         registerPresentation: jobPresentation.register,

@@ -57,7 +57,7 @@ def check_reply_target(page, url, screenshot):
             assignment: {assignee_identity_id: 'c1-id', assignee_name: 'c1'}}]});
     }""")
     page.locator("#jobs-toggle").click()
-    page.locator('#jobs-list .job-title[title="Review"]').click()
+    page.locator("#jobs-list").get_by_role("button", name="Job #42: Review", exact=True).click()
     expect(page.locator("#jobs-conversation-view")).to_be_hidden()
     detail_imports[0].continue_()
 

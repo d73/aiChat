@@ -37,7 +37,7 @@ const proposalWriterOptions = [
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=2').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -47,6 +47,7 @@ const jobsBoardReady = import('./jobs/board.js').then(({ createJobsBoard }) => {
         changeJobStatus: changeJobStatusFromBoard,
         deleteArchiveIds,
     });
+    jobsBoard.initialize();
     return jobsBoard;
 }).catch(error => console.error('Failed to load the Jobs board:', error));
 
