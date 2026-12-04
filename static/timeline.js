@@ -1,4 +1,80 @@
 /* Chat timeline. Loaded as a classic script for the existing page startup order. */
+window.DecisionMailIndicators = (() => {
+    const states = new Map();
+    const timeFormat = new Intl.DateTimeFormat(undefined, {
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    });
+    let liveSinceRequest = null;
+
+    function deliveryLabel(state, resolved) {
+        const timestamp = resolved ? state.resolved_at : state.emailed_at;
+        const date = new Date(typeof timestamp === 'number' ? timestamp * 1000 : timestamp);
+        const time = timestamp != null && Number.isFinite(date.getTime()) ? ` at ${timeFormat.format(date)}` : '';
+        return resolved ? `Resolved via email reply${time}` : `Emailed${time} · Waiting for reply`;
+    }
+
+    function render(badge) {
+        if (!badge) return;
+        const state = states.get(badge.dataset.decisionMailId);
+        const resolved = state?.status === 'resolved_via_email';
+        badge.hidden = !resolved && state?.status !== 'emailed';
+        if (badge.hidden) return;
+        badge.dataset.status = state.status;
+        const label = deliveryLabel(state, resolved);
+        badge.title = label;
+        badge.setAttribute('aria-label', label);
+        badge.innerHTML = resolved
+            ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 10V3h12v4M2 4l6 4 6-4M2 10h6m2 1 2 2 3-4"/></svg>'
+            : '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/></svg>';
+    }
+
+    function update(state) {
+        const id = String(state.msg_id ?? '');
+        if (!/^\d+$/.test(id)) return;
+        liveSinceRequest?.add(id);
+        if (state.status === 'emailed' || state.status === 'resolved_via_email') {
+            states.set(id, state);
+        } else {
+            states.delete(id);
+        }
+        render(document.getElementById(`message-${id}`)?.querySelector('.decision-mail-badge'));
+    }
+
+    async function load(sessionToken) {
+        const updated = new Set();
+        liveSinceRequest = updated;
+        try {
+            const response = await fetch('/api/decision-mail', { headers: { 'X-Session-Token': sessionToken } });
+            if (!response.ok) return;
+            const snapshot = await response.json();
+            if (liveSinceRequest !== updated || !snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return;
+            // A live event received during the fetch takes precedence over that snapshot.
+            for (const id of states.keys()) {
+                if (!updated.has(id)) states.delete(id);
+            }
+            for (const [id, state] of Object.entries(snapshot)) {
+                if (!updated.has(id) && state) states.set(id, state);
+            }
+            document.querySelectorAll('.decision-mail-badge').forEach(render);
+        } catch {
+            // Existing servers may not have a delivery snapshot.
+        } finally {
+            if (liveSinceRequest === updated) liveSinceRequest = null;
+        }
+    }
+
+    function attach(header, id) {
+        const badge = document.createElement('span');
+        badge.className = 'decision-mail-badge';
+        badge.dataset.decisionMailId = id;
+        badge.setAttribute('role', 'img');
+        render(badge);
+        header.appendChild(badge);
+    }
+
+    return { attach, load, update };
+})();
+
 window.createChatTimeline = function createChatTimeline({
     state, senderAppearance, escapeHtml, renderMarkdown, styleHashtags, attachmentMarkup,
     messageActionIcon, todoAction, resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
@@ -265,6 +341,9 @@ window.createChatTimeline = function createChatTimeline({
                     <button type="button" class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete message" aria-label="Delete message">${messageActionIcon('delete')}</button>
                 </div>
             </div>`;
+        if (msg.type === 'decision') {
+            window.DecisionMailIndicators.attach(el.querySelector('.bubble-header'), msg.id);
+        }
         window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');

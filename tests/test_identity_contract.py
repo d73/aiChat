@@ -12,6 +12,9 @@ from types import SimpleNamespace
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -170,10 +173,14 @@ class AppAuthEndpointTests(unittest.TestCase):
 
     def test_api_send_stamps_sender_from_token(self):
         inst = self.registry.register("claude", requested_name="reviewer")
-        response = asyncio.run(app.api_send(FakeRequest(
-            headers={"authorization": f"Bearer {inst['token']}"},
-            body={"text": "Review ready", "sender_kind": "human"},
-        )))
+        api = FastAPI()
+        api.include_router(app.messaging_router)
+        with TestClient(api) as client:
+            response = client.post(
+                "/api/send",
+                headers={"authorization": f"Bearer {inst['token']}"},
+                json={"text": "Review ready", "sender_kind": "human"},
+            )
         self.assertEqual(response.status_code, 200)
         message = self.store.get_recent(1)[0]
         self.assertEqual(message["sender_kind"], "agent")

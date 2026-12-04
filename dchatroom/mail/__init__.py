@@ -1,1 +1,1 @@
-"""Delivery and tracking for room decision email."""
+"""Decision email rendering and delivery."""

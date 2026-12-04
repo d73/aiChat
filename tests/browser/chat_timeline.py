@@ -32,12 +32,28 @@ def send(socket, kind, **fields):
 
 def verify(page, url, marked):
     errors, sockets, requests = [], [], []
+    away_requests, resolved_choices = [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("https://cdn.jsdelivr.net/npm/marked/**", lambda route: route.fulfill(
         body=marked, content_type="application/javascript",
     ))
     page.route("**/api/**", lambda route: route.fulfill(json=[]))
     page.route("**/sounds/**", lambda route: route.fulfill(status=204))
+    page.route("**/api/settings", lambda route: route.fulfill(json={"away": {"on": False}}))
+    page.route("**/api/decision-mail", lambda route: route.fulfill(json={
+        "15": {"status": "emailed", "emailed_at": "2025-12-01T12:07:00Z"},
+    }))
+
+    def resolve_choice(route):
+        chosen = route.request.post_data_json
+        resolved_choices.append(chosen)
+        route.fulfill(json={"ok": True})
+        send(sockets[0], "message_update", message={
+            "id": 15, "type": "decision",
+            "metadata": {"choices": ["Monday", "Tuesday"], "resolved": True, "chosen": chosen["choice"]},
+        })
+
+    page.route("**/api/messages/15/resolve_decision", resolve_choice)
 
     initial = [
         message(10, "**bold** [Open](https://example.test/) & plain"),
@@ -45,6 +61,8 @@ def verify(page, url, marked):
         message(12, "system notice", "system", sender="system"),
         message(13, "welcome", "join"),
         message(14, "session started", "session_start", sender="system", metadata={"goal": "Plan"}),
+        message(15, "Choose a date", "decision", metadata={"choices": ["Monday", "Tuesday"]}),
+        message(16, "Choose a time", "decision", metadata={"choices": ["Morning", "Evening"]}),
         *(message(num, f"Filler {num}") for num in range(20, 60)),
     ]
 
@@ -60,6 +78,11 @@ def verify(page, url, marked):
                     message(8, "duplicate"),
                     message(10, "already loaded"),
                 ])
+            if event["type"] == "update_settings" and "away" in event["data"]:
+                away = event["data"]["away"]
+                away_requests.append(away)
+                data = {"away": away} if len(away_requests) < 3 else {}
+                send(socket, "settings", data=data, typography_request_id=event["typography_request_id"])
 
         socket.on_message(handle_frame)
         if len(sockets) == 1:
@@ -141,6 +164,48 @@ def verify(page, url, marked):
         page.wait_for_function("window.autoScroll")
     print("PASS: keyboard paging, duplicate suppression, unread badge, and bottom jump")
 
+    away = page.locator("#away-toggle")
+    off = "Away mode: Off — Click to email new decisions immediately"
+    on = "Away mode: On · Clears on next message or after 8h"
+    expect(away).to_have_attribute("title", off)
+    expect(away).to_have_attribute("aria-label", off)
+    expect(away).to_have_attribute("aria-pressed", "false")
+    expect(away.locator(".away-dot")).to_be_hidden()
+    away.click()
+    expect(away).to_have_attribute("aria-pressed", "true")
+    expect(away).to_have_attribute("title", on)
+    expect(away).to_have_attribute("aria-label", on)
+    expect(away.locator(".away-dot")).to_be_visible()
+
+    emailed = page.locator("#message-15 .decision-mail-badge")
+    expect(emailed).to_have_attribute("title", re.compile(r"^Emailed at \d\d:07 · Waiting for reply$"))
+    expect(emailed.locator("svg rect")).to_be_visible()
+    resolved = page.locator("#message-16 .decision-mail-badge")
+    expect(resolved).to_be_hidden()
+    send(sockets[0], "decision_mail", msg_id=16, status="resolved_via_email", resolved_at=1764580800)
+    expect(resolved).to_have_attribute("title", re.compile(r"^Resolved via email reply at \d\d:\d\d$"))
+    expect(resolved.locator("svg path")).to_be_visible()
+    expect(resolved.locator("svg rect")).to_have_count(0)
+    expect(away).to_have_attribute("aria-pressed", "true")
+
+    page.locator("#message-15").get_by_role("button", name="Monday").click()
+    expect(page.locator("#message-15 .decision-resolved")).to_contain_text("Monday")
+    assert resolved_choices == [{"choice": "Monday"}], resolved_choices
+    expect(emailed).to_be_visible()
+
+    away.click()
+    expect(away).to_have_attribute("aria-pressed", "false")
+    send(sockets[0], "settings", data={"away": {"on": True}})
+    expect(away).to_have_attribute("aria-pressed", "true")
+    send(sockets[0], "settings", data={"away": {"on": False}})
+    expect(away).to_have_attribute("aria-pressed", "false")
+    away.click()
+    expect(page.locator("#action-error")).to_contain_text("The server did not apply the requested setting.")
+    expect(away).to_have_attribute("aria-pressed", "false")
+    assert away_requests == [{"on": True}, {"on": False}, {"on": True}], away_requests
+    page.locator("#action-error").get_by_role("button", name=re.compile("dismiss", re.I)).click()
+    print("PASS: Away setting and server sync, delivery badges, browser choice, and rejected setting")
+
     connection = page.locator("#connection-status[role=status]")
     expect(connection).to_be_empty()
     sockets[0].close(code=1012, reason="fixture reconnect")
@@ -152,6 +217,8 @@ def verify(page, url, marked):
     expect(page.locator("#loading-indicator")).to_be_hidden()
     expect(connection).to_have_text("Reconnected to dChatroom.")
     assert len(sockets) == 2, len(sockets)
+    page.set_viewport_size({"width": 320, "height": 700})
+    assert away.evaluate("button => button.getBoundingClientRect().right <= window.innerWidth")
     assert not errors, errors
     print("PASS: reconnect snapshot replaces the old timeline and replays queued live events")
 

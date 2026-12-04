@@ -16,12 +16,12 @@ from pathlib import Path
 
 from dchatroom.paths import INSTALL_ROOT
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, Form
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS, image_upload_limit
+from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS
 from dchatroom.jobs.job_lifecycle import ACTIVE
 from dchatroom.server import agent_status
 from dchatroom.server.store import MessageStore
@@ -2245,147 +2245,8 @@ ALLOWED_UPLOAD_EXTS = IMAGE_UPLOAD_EXTS  # backwards-compatible image policy
 MAX_UPLOAD_BYTES = DEFAULT_IMAGE_LIMIT_MB * 1024 * 1024
 
 
-async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None)):
-    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
-    upload_dir.mkdir(parents=True, exist_ok=True)
-
-    # Uploaded names are display labels only; never use them as disk paths.
-    name = (display_name or file.filename or "file").replace("\\", "/").rsplit("/", 1)[-1]
-    ext = Path(name).suffix.lower()
-    file_cfg = config.get("attachments", {})
-    allowed_files = {str(value).lower() for value in file_cfg.get("allowed_extensions", ["*"])}
-    is_image = ext in IMAGE_UPLOAD_EXTS
-    if not is_image and "*" not in allowed_files and ext not in allowed_files:
-        return JSONResponse({"error": f"unsupported file type: {ext or '(no extension)'}"}, status_code=400)
-
-    if is_image:
-        max_mb, max_bytes = image_upload_limit(config)
-    else:
-        max_mb = file_cfg.get("max_size_mb", 25)
-        max_bytes = int(max_mb * 1024 * 1024)
-    # Keep storage URLs simple even for names with unusual suffixes (e.g. .c++).
-    storage_ext = ext if not ext or _re.fullmatch(r"\.[a-z0-9_-]{1,32}", ext) else ".bin"
-    filename = f"{uuid.uuid4().hex}{storage_ext}"
-    filepath = upload_dir / filename
-    size = 0
-    try:
-        with filepath.open("xb") as destination:
-            while chunk := await file.read(64 * 1024):
-                size += len(chunk)
-                if size > max_bytes:
-                    raise ValueError(f"file too large (max {max_mb} MB)")
-                destination.write(chunk)
-    except ValueError as exc:
-        filepath.unlink(missing_ok=True)
-        return JSONResponse({"error": str(exc)}, status_code=413)
-    except BaseException:
-        filepath.unlink(missing_ok=True)
-        raise
-
-    import mimetypes
-
-    return JSONResponse({
-        "name": name,
-        "url": f"/uploads/{filename}",
-        "size": size,
-        "media_type": mimetypes.guess_type(name)[0] or "application/octet-stream",
-        "kind": "image" if is_image else "file",
-    })
-
-
-# --- Export / Import ---
-
-async def export_history():
-    """Download a zip archive of project history."""
-    import dchatroom.server.archive as _archive
-    try:
-        zip_bytes = _archive.build_export(
-            store, jobs, rules, summaries,
-            app_version=config.get("server", {}).get("version", ""),
-        )
-    except Exception as exc:
-        return JSONResponse({"error": f"export failed: {exc}"}, status_code=500)
-    filename = f"dchatroom-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
-
-
-async def import_history(file: UploadFile = File(...)):
-    """Upload a zip archive and merge it into current stores."""
-    import dchatroom.server.archive as _archive
-    if not file.filename or not file.filename.lower().endswith(".zip"):
-        return JSONResponse({"error": "unsupported file type: expected .zip"}, status_code=400)
-    content = await file.read()
-    if len(content) > _archive.MAX_IMPORT_SIZE:
-        return JSONResponse(
-            {"error": f"file too large (max {_archive.MAX_IMPORT_SIZE // 1024 // 1024}MB)"},
-            status_code=400,
-        )
-    channel_list = list(room_settings.get("channels", ["general"]))
-    max_ch = room_settings.get("max_channels", 8)
-    report = _archive.import_archive(
-        content, store, jobs, rules, summaries,
-        channel_list, max_channels=max_ch,
-    )
-    if not report.get("ok"):
-        error = report.get("error", "import failed")
-        status = 409 if "already running" in error else 400
-        return JSONResponse({"error": error}, status_code=status)
-    # Update channel list if new channels were created
-    if report["channels"]["created"]:
-        room_settings["channels"] = channel_list
-        _save_settings()
-        await broadcast_settings()
-    # Tell all connected clients to reload (picks up imported messages)
-    data = json.dumps({"type": "reload"})
-    await _broadcast(data)
-    return JSONResponse(report)
-
-
-async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
-    ch = channel if channel else None
-    if since_id:
-        return store.get_since(since_id, channel=ch)
-    return store.get_recent(limit, channel=ch)
-
-
 def _missing_message(msg_id, fallback="message not found"):
     return JSONResponse({"error": missing_record(store, "Message", msg_id, fallback)}, status_code=404)
-
-
-async def get_message(msg_id: int):
-    message = store.get_by_id(msg_id)
-    return message if message is not None else _missing_message(msg_id)
-
-
-async def api_send(request: Request):
-    """REST endpoint for API agents to send messages without WebSocket.
-
-    Authenticated via Bearer registration token. Sender is resolved from
-    the token — the agent cannot impersonate another identity.
-    """
-    auth = request.headers.get("authorization", "")
-    if not auth.lower().startswith("bearer "):
-        return JSONResponse({"error": "missing Authorization: Bearer <token>"}, status_code=401)
-    token = auth[7:].strip()
-    inst = registry.resolve_token(token) if registry else None
-    if not inst:
-        return JSONResponse({"error": "invalid or expired token"}, status_code=403)
-
-    sender = inst["name"]
-    body = await request.json()
-    text = body.get("text", "").strip()
-    if not text:
-        return JSONResponse({"error": "text is required"}, status_code=400)
-    channel = body.get("channel", "general")
-    channel = match_channel_name(channel, room_settings["channels"]) or channel
-
-    msg = store.add(sender, text, channel=channel, sender_kind="agent",
-                    sender_identity=inst["identity_id"], sender_base=inst["base"])
-    return JSONResponse(msg)
 
 
 async def get_launcher_registrations():
@@ -2914,26 +2775,12 @@ def _compute_build_version() -> str:
 BUILD_VERSION = _compute_build_version()
 
 
-async def serve_upload(filename: str):
-    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
-    filepath = (upload_dir / filename).resolve()
-    if not filepath.is_relative_to(upload_dir.resolve()):
-        return JSONResponse({"error": "invalid path"}, status_code=400)
-    if filepath.is_file():
-        extension = filepath.suffix.lower()
-        if extension == ".svg":
-            # A direct navigation opens SVG as a document rather than an image.
-            return FileResponse(filepath, media_type="image/svg+xml", headers={
-                "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-                "X-Content-Type-Options": "nosniff",
-            })
-        if extension in IMAGE_UPLOAD_EXTS:
-            return FileResponse(filepath)
-        # Documents are downloads, never executable same-origin pages.
-        return FileResponse(filepath, media_type="application/octet-stream",
-                            filename=filepath.name,
-                            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
-    return JSONResponse({"error": "not found"}, status_code=404)
+async def _on_archive_imported(channels_changed: bool) -> None:
+    if channels_changed:
+        _save_settings()
+        await broadcast_settings()
+    # Tell all connected clients to reload (picks up imported messages).
+    await _broadcast(json.dumps({"type": "reload"}))
 
 
 # Bind the legacy handlers at the composition root while feature workers move
@@ -2954,8 +2801,18 @@ job_write_handlers = job_routes.JobWriteHandlers(
     broadcast=lambda payload: _broadcast(payload),
 )
 app.include_router(job_routes.build_router(job_write_handlers, missing_job=_missing_job))
-for route_area in (messaging, identity):
-    app.include_router(route_area.build_router(legacy_handlers))
+messaging_router = messaging.build_router(
+    websocket_endpoint,
+    get_config=lambda: config,
+    get_store=lambda: store,
+    get_archive_stores=lambda: (store, jobs, rules, summaries),
+    get_room_settings=lambda: room_settings,
+    resolve_agent_token=lambda token: registry.resolve_token(token) if registry else None,
+    missing_message=_missing_message,
+    archive_imported=_on_archive_imported,
+)
+app.include_router(messaging_router)
+app.include_router(identity.build_router(legacy_handlers))
 app.include_router(schedule_routes.router)
 app.include_router(sessions.build_router(
     legacy_handlers,
