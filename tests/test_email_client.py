@@ -37,14 +37,14 @@ class EmailClientTests(unittest.TestCase):
                 validate_decision_html("{{question}}{{choices}}{{reference}}{{refrence}}")
             with self.assertLogs("dchatroom.mail.templates", "WARNING"):
                 self.assertEqual(render_decision_email(context, template_path=path)[2], html)
-            read = Path.read_text
+            from dchatroom.mail.templates import _open_override
 
-            def unreadable(target, *args, **kwargs):
+            def unreadable(target, flags):
                 if target == path:
                     raise PermissionError("fixture")
-                return read(target, *args, **kwargs)
+                return _open_override(target, flags)
 
-            with patch.object(Path, "read_text", unreadable):
+            with patch("dchatroom.mail.templates._open_override", unreadable):
                 self.assertEqual(render_decision_email(context, template_path=path)[2], html)
 
     def test_agent_template_and_exact_attachment_over_smtp(self):

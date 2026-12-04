@@ -43,6 +43,7 @@ DISTRIBUTION = (
     "dchatroom/mail/request_cleanup.py",
     "dchatroom/mail/store.py",
     "dchatroom/mail/subjects.py",
+    "dchatroom/mail/template_markup.py",
     "dchatroom/mail/templates.py",
     "dchatroom/mail/transport.py",
     "dchatroom/paths.py",

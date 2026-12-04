@@ -1,13 +1,17 @@
 """Render the plain-text and HTML alternatives for decision mail."""
 
+from dataclasses import dataclass
 from functools import lru_cache
 from html import escape
 import logging
+import os
 from pathlib import Path
 import re
+import stat
 from urllib.parse import urlsplit
 
 from dchatroom.mail.subjects import request_subject
+from dchatroom.mail.template_markup import TemplateMarkupError, check_template_markup
 
 
 _PROMPT = (
@@ -16,6 +20,8 @@ _PROMPT = (
 )
 
 _DECISION_TEMPLATE = Path(__file__).with_name("decision_email.html")
+DECISION_TEMPLATE_FILENAME = _DECISION_TEMPLATE.name
+_MAX_OVERRIDE_BYTES = 256 * 1024
 REQUIRED_DECISION_HTML_FIELDS = ("question", "choices", "reference")
 OPTIONAL_DECISION_HTML_FIELDS = ("room_context", "details", "attachments", "reply_prompt")
 _REQUIRED_HTML_FIELDS = frozenset(REQUIRED_DECISION_HTML_FIELDS)
@@ -28,11 +34,28 @@ def validate_decision_html(source: str) -> str:
     """Check the public placeholders before saving or rendering an HTML override."""
     if not isinstance(source, str):
         raise ValueError("Decision email HTML must be text")
-    fields = set(_HTML_FIELD.findall(source))
+    matches = list(_HTML_FIELD.finditer(source))
+    fields = {match[1] for match in matches}
+    for match in matches:
+        if match[1] not in _ALLOWED_HTML_FIELDS:
+            raise TemplateMarkupError(
+                "Decision email HTML accepts only documented placeholders.",
+                source.count("\n", 0, match.start()) + 1,
+            )
     remaining = _HTML_FIELD.sub("", source)
-    if "{{" in remaining or "}}" in remaining or not _REQUIRED_HTML_FIELDS <= fields <= _ALLOWED_HTML_FIELDS:
+    if "{{" in remaining or "}}" in remaining or not _REQUIRED_HTML_FIELDS <= fields:
         raise ValueError("Decision email HTML requires question, choices, and reference and accepts only documented placeholders")
+    check_template_markup(source)
     return source
+
+
+@dataclass(frozen=True)
+class DecisionTemplateCheck:
+    state: str
+    source: str | None = None
+    saved_at: float | None = None
+    message: str | None = None
+    line: int | None = None
 
 
 @lru_cache(maxsize=32)
@@ -40,19 +63,63 @@ def _warn_invalid_template(path, version):
     log.warning("Decision email HTML override is invalid or unreadable. Using the packaged template.")
 
 
+def _is_plain_file(info):
+    return (
+        stat.S_ISREG(info.st_mode)
+        and info.st_nlink == 1
+        and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    )
+
+
+def _file_version(info):
+    return info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size
+
+
+def _open_override(name, flags):
+    return os.open(name, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+
+
+def check_decision_template(template_path: Path) -> DecisionTemplateCheck:
+    """Read the local override once and apply the same checks for startup, Verify, and mail."""
+    original = None
+    saved_at = None
+    line = None
+    try:
+        try:
+            original = template_path.lstat()
+        except FileNotFoundError:
+            return DecisionTemplateCheck("default")
+        if not _is_plain_file(original):
+            raise OSError("Expected a regular local file")
+        saved_at = original.st_mtime
+        with open(template_path, "rb", opener=_open_override) as stream:
+            current = os.fstat(stream.fileno())
+            if not _is_plain_file(current) or _file_version(current) != _file_version(original):
+                raise OSError("Template changed before opening")
+            data = stream.read(_MAX_OVERRIDE_BYTES + 1)
+            if _file_version(os.fstat(stream.fileno())) != _file_version(original):
+                raise OSError("Template changed while reading")
+        if len(data) > _MAX_OVERRIDE_BYTES:
+            raise ValueError("Decision email HTML exceeds 256 KiB.")
+        source = validate_decision_html(data.decode("utf-8-sig"))
+        return DecisionTemplateCheck("custom", source=source, saved_at=saved_at)
+    except OSError:
+        message = "Decision email HTML could not be read as a regular local file."
+    except UnicodeDecodeError:
+        message = "Decision email HTML must be saved as UTF-8."
+    except TemplateMarkupError as error:
+        message, line = str(error), error.line
+    except ValueError as error:
+        message = str(error)
+    _warn_invalid_template(template_path, _file_version(original) if original else None)
+    return DecisionTemplateCheck("invalid", saved_at=saved_at, message=message, line=line)
+
+
 def _decision_html_template(template_path: Path | None) -> str:
     if template_path is not None:
-        try:
-            return validate_decision_html(template_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            pass
-        except (OSError, ValueError):
-            try:
-                info = template_path.stat()
-                version = (info.st_mtime_ns, info.st_size)
-            except OSError:
-                version = None
-            _warn_invalid_template(template_path, version)
+        result = check_decision_template(template_path)
+        if result.source is not None:
+            return result.source
     return validate_decision_html(_DECISION_TEMPLATE.read_text(encoding="utf-8"))
 
 
