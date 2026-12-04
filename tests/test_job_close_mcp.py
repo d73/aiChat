@@ -300,6 +300,51 @@ class JobCloseMcpTests(unittest.TestCase):
         for agent in (self.worker, self.leader):
             self.assertIn("Active Job", self.waiting(job, agent, "Derek"))
 
+    def test_current_waiting_on_recipient_can_hand_off_and_next_recipient_can_clear(self):
+        job = self.start()
+        helper = self.registry.register("codex", requested_name="helper")
+        self.assertEqual(json.loads(self.waiting(job, self.worker, " OTHER "))["waiting_on"], "other")
+        self.assertIn("current waiting-on recipient", self.waiting(job, helper, None))
+        self.assertIn("agent chat ID", self.waiting(job, self.other, "@helper"))
+        with patch.object(self.jobs, "_save") as save:
+            self.assertEqual(json.loads(self.waiting(job, self.other, "OTHER"))["waiting_on"], "other")
+        save.assert_not_called()
+
+        self.assertEqual(json.loads(self.waiting(job, self.other, "helper"))["waiting_on"], "helper")
+        self.assertIn("current waiting-on recipient", self.waiting(job, self.other, "Derek"))
+        self.assertIsNone(json.loads(self.waiting(job, helper, None))["waiting_on"])
+        self.assertIn("current waiting-on recipient", self.waiting(job, helper, "Derek"))
+
+        stored = JobStore(self.path).get(job["id"])
+        self.assertEqual(stored["assignee"], job["assignee"])
+        self.assertEqual(stored["assignment"], job["assignment"])
+        self.assertEqual(stored["lifecycle"], job["lifecycle"])
+        self.assertEqual(stored["lifecycle_events"], job["lifecycle_events"])
+        self.assertEqual(
+            [(row["actor_role"], row["actor_name"], row["actor_identity_id"], row["old"], row["new"])
+             for row in stored["waiting_on_events"]],
+            [("assignee", "worker", self.worker["identity_id"], None, "other"),
+             ("waiting_on_recipient", "other", self.other["identity_id"], "other", "helper"),
+             ("waiting_on_recipient", "helper", helper["identity_id"], "helper", None)],
+        )
+
+    def test_waiting_on_recipient_needs_active_registration_and_active_job(self):
+        pending = self.assign()
+        self.jobs.update_waiting_on(pending["id"], "other")
+        self.assertIn("Active Job", self.waiting(pending, self.other, None))
+        active = self.start(pending)
+        self.assertEqual(self.jobs.get(active["id"])["waiting_on"], "other")
+
+        self.assertIn("authenticated", bridge.job_set_waiting_on(active["id"], None))
+        with patch.object(self.registry, "resolve_token", return_value=dict(self.other, state="pending")):
+            self.assertIn("authenticated", self.waiting(active, self.other, None))
+        self.assertEqual(self.jobs.get(active["id"]), active)
+
+        self.assertEqual(json.loads(self.close(active))["status"], CLOSED)
+        self.jobs.update_waiting_on(active["id"], "other")
+        self.assertIn("Active Job", self.waiting(active, self.other, None))
+        self.assertEqual(self.jobs.get(active["id"])["waiting_on"], "other")
+
     def test_waiting_on_accepts_fresh_authorized_assigner_but_denies_other_registrations(self):
         job = self.start()
         self.assertIn("ask leader", self.waiting(job, self.other, "Derek"))

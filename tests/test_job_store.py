@@ -2,13 +2,15 @@ import json
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.jobs.jobs import JobStore
+from dchatroom.jobs.jobs import AssignmentConflict, JobStore
 from dchatroom.server.store import MessageStore
 
 
@@ -35,6 +37,40 @@ class JobStoreTests(unittest.TestCase):
             self.store.update_waiting_on(job_id, "@c3")
         self.assertIsNone(self.store.update_waiting_on(job_id, None)["waiting_on"])
         self.assertIsNone(JobStore(str(self.path)).list_all()[0]["waiting_on"])
+
+    def test_only_one_concurrent_recipient_handoff_commits(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        self.store.update_waiting_on(job["id"], "helper")
+        actor = {"name": "helper", "identity_id": "helper-identity"}
+        start = Barrier(2, timeout=5)
+
+        def handoff(target):
+            start.wait()
+            try:
+                return self.store.update_waiting_on(job["id"], target, agent=actor)["waiting_on"]
+            except AssignmentConflict:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(handoff, ("first", "second")))
+        stored = JobStore(str(self.path)).get(job["id"])
+        self.assertCountEqual(outcomes, [stored["waiting_on"], None])
+        self.assertIn(stored["waiting_on"], {"first", "second"})
+        self.assertEqual(len(stored["waiting_on_events"]), 1)
+        event = stored["waiting_on_events"][0]
+        self.assertEqual(
+            (event["actor_role"], event["actor_identity_id"], event["old"], event["new"]),
+            ("waiting_on_recipient", "helper-identity", "helper", stored["waiting_on"]),
+        )
+
+    def test_derek_waiting_on_sentinel_stays_available_to_humans(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        self.store.update_waiting_on(job["id"], "Derek")
+        for name in ("derek", "Derek"):
+            with self.subTest(name=name), self.assertRaisesRegex(AssignmentConflict, "current waiting-on recipient"):
+                self.store.update_waiting_on(job["id"], None, agent={"name": name, "identity_id": "test-identity"})
+        self.assertEqual(self.store.get(job["id"])["waiting_on"], "Derek")
+        self.assertIsNone(self.store.update_waiting_on(job["id"], None)["waiting_on"])
 
     def test_create_applies_defaults_truncation_and_filters(self):
         long_title = "T" * 300

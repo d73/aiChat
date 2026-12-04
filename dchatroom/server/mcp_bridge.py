@@ -135,7 +135,8 @@ _MCP_INSTRUCTIONS = (
     "If a Job header includes a pending assignment for your authenticated identity, call job_accept or job_decline "
     "with its job_id and assignment_id. Acceptance sets the Job to Active and returns the instructions. "
     "Begin the work in that Job thread. A verified registered agent can create and assign a Job using job_assign.\n\n"
-    "Use job_set_waiting_on to set or clear who an Active Job needs action from as its assignee or assigning leader.\n"
+    "Use job_set_waiting_on to set or clear who an Active Job needs action from as its assignee, "
+    "assigning leader, or current waiting-on recipient.\n"
     "An active registration with the Leader role can use job_close on an Active Job in any channel, "
     "including Jobs created manually or assigned by another leader, if no assignment is pending. "
     "Use the Job header's lifecycle.version and, if supplied, its actual channel.\n\n"
@@ -1312,10 +1313,10 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
 
 
 def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None = None) -> str:
-    """Set who an Active Job is waiting on as its assignee or an active Leader with the assigning chat ID."""
+    """Set or clear an Active Job's Waiting on field as the assignee, assigning leader, or current waiting-on recipient."""
     actor = _assignment_actor(ctx)
     if not actor:
-        return "Error: an authenticated Job assignee or assigning leader is required."
+        return "Error: an authenticated Job assignee, assigning leader, or current waiting-on recipient is required."
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:

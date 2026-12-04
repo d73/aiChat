@@ -1167,14 +1167,27 @@ class JobStore:
                 return None
             if agent is not None:
                 if job["lifecycle"]["core_id"] != ACTIVE:
-                    raise AssignmentConflict("Only the assignee or assigning leader of an Active Job can set waiting_on.")
+                    raise AssignmentConflict(
+                        "Only the assignee, assigning leader, or current waiting-on recipient "
+                        "of an Active Job can set waiting_on."
+                    )
                 assignment = job.get("assignment") or {}
                 if assignment.get("state") == "accepted" and job["assignee"] == assignment.get("assignee_name"):
                     assigned = agent["identity_id"] == assignment["assignee_identity_id"]
                 else:
                     assigned = agent["name"] == job["assignee"]
+                role = "assignee" if assigned else "assigning_leader"
                 if not assigned:
-                    authorize_assigning_leader(job, agent, is_leader)
+                    try:
+                        authorize_assigning_leader(job, agent, is_leader)
+                    except AssignmentConflict as exc:
+                        current = job.get("waiting_on")
+                        if current in (None, "Derek") or agent["name"] != current:
+                            raise AssignmentConflict(
+                                "Only the assignee, assigning leader, or current waiting-on recipient "
+                                f"can set waiting_on. {exc}"
+                            ) from exc
+                        role = "waiting_on_recipient"
             if job.get("waiting_on") == waiting_on:
                 return self._snapshot(job)
             now = time.time()
@@ -1182,7 +1195,6 @@ class JobStore:
             if job["lifecycle"]["core_id"] == ACTIVE:
                 changes["_watchdog"] = reset_state(job, now)
             if agent is not None:
-                role = "assignee" if assigned else "assigning_leader"
                 changes["waiting_on_events"] = _waiting_on_history(job, waiting_on, agent, role, now)
             self._save_job_update_locked(job, changes)
             result = self._snapshot(job)
