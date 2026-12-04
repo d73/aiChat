@@ -51,6 +51,7 @@ DISTRIBUTION = (
     "dchatroom/server/loop_trip_journal.py",
     "dchatroom/server/mcp_bridge.py",
     "dchatroom/server/mention_recovery.py",
+    "dchatroom/server/message_dispatch.py",
     "dchatroom/server/operator_auth.py",
     "dchatroom/server/plugin_host.py",
     "dchatroom/server/readiness.py",
