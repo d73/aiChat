@@ -22,7 +22,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 
 from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS
 from dchatroom.jobs.job_lifecycle import ACTIVE
-from dchatroom.server import agent_status
+from dchatroom.server.message_dispatch import MessageDispatcher
 from dchatroom.server.store import MessageStore
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.summaries import SummaryStore
@@ -1170,33 +1170,6 @@ def _post_scheduled_message(schedule: dict, sender: str, text: str, channel: str
         store.add(sender, text, channel=channel, sender_kind="human")
 
 
-def _log_message_dispatch_result(future):
-    if future.cancelled():
-        return
-    try:
-        future.result()
-    except Exception:
-        log.exception("Chat message dispatch failed")
-
-
-def _on_store_message(msg: dict):
-    """Called from any thread when a message is added to the store."""
-    if _event_loop is None:
-        return
-    try:
-        # If called from the event loop thread (e.g. WebSocket handler),
-        # schedule directly as a task
-        loop = asyncio.get_running_loop()
-        if loop is _event_loop:
-            task = asyncio.ensure_future(_handle_new_message(msg))
-            task.add_done_callback(_log_message_dispatch_result)
-            return
-    except RuntimeError:
-        pass  # No running loop — we're in a different thread (MCP)
-    task = asyncio.run_coroutine_threadsafe(_handle_new_message(msg), _event_loop)
-    task.add_done_callback(_log_message_dispatch_result)
-
-
 def _on_rule_change(action: str, rule: dict):
     """Called from any thread when a rule changes."""
     if _event_loop is None:
@@ -1324,90 +1297,7 @@ def _resolve_draft_lineage(text: str, channel: str) -> tuple[str, int]:
     return str(uuid.uuid4())[:8], 1
 
 
-# Active ping requests are scoped by message ID; only an explicit OK reply
-# from the requested agent in the same channel satisfies a request.
-_pending_pings: dict[int, tuple[str, set[str]]] = {}
-_ping_tasks: set[asyncio.Task] = set()
-
-
-def _record_ping_reply(msg: dict):
-    pending = _pending_pings.get(msg.get("reply_to"))
-    if not pending or msg.get("type", "chat") != "chat" or msg.get("sender_kind") != "agent":
-        return
-    channel, targets = pending
-    if msg.get("channel", "general") == channel and msg.get("text", "").strip() == "OK":
-        targets.discard(msg.get("sender", "").lower())
-
-
-async def _ping_timeout(message_id: int, delay: float = 30):
-    try:
-        await asyncio.sleep(delay)
-        pending = _pending_pings.pop(message_id, None)
-        if pending:
-            channel, targets = pending
-            for target in sorted(targets):
-                store.add("system", f"{target} is not available (no reply within 30 seconds).",
-                          msg_type="system", channel=channel, reply_to=message_id)
-    finally:
-        _pending_pings.pop(message_id, None)
-
-
-async def _handle_status_command(msg: dict):
-    from dchatroom.server import mcp_bridge
-
-    channel = msg["channel"]
-    reply_to = msg["id"]
-    uid = f"status:{msg['uid']}"
-    if store.get_by_uid(uid) is not None:
-        return
-
-    roster = registry.get_all() if registry else None
-    targets = agent_status.resolve_targets(msg["text"], roster, config.get("agents", {}))
-    presence = mcp_bridge.capture_status_presence(targets)
-    if roster is not None:
-        for name in targets:
-            if roster.get(name, {}).get("state") == "pending":
-                presence[name] = mcp_bridge.StatusPresence(online=presence[name].online)
-
-    # Use the same Job header visibility as the Jobs board. Thread messages
-    # can have a bound recipient and are never read by the status formatter.
-    visible_jobs = app.state.job_service.list_jobs("", ACTIVE) if targets else []
-    text, followups = agent_status.build_snapshot(targets, presence, visible_jobs, channel)
-    store.add("system", text or agent_status.USAGE, msg_type="system", channel=channel,
-              reply_to=reply_to, uid=uid, metadata={"agent_status": True})
-    prompt = (
-        f"[dChatroom /status] Reply with one line about your current work item or "
-        f"'Blocked on <specific issue>'. Use chat_send in #{channel} with reply_to={reply_to}. "
-        "Do not tag anyone or update the channel summary."
-    )
-    for name in followups:
-        if not agents.is_available(name):
-            continue
-        identity = (roster or {}).get(name, {}).get("identity_id")
-        try:
-            await agents.trigger(name, channel=channel, prompt=prompt, identity_id=identity)
-        except OSError:
-            log.exception("Failed to queue status follow-up for %s in #%s", name, channel)
-
-
-async def _handle_new_message(msg: dict):
-    """Broadcast message to web clients + check for @mention triggers."""
-    # For broadcast slash commands, suppress the raw message — only the expanded
-    # version should appear. Delete from store if it was persisted (MCP path),
-    # and skip broadcasting the raw text.
-    text = msg.get("text", "")
-    msg_type = msg.get("type", "chat")
-    sender = msg.get("sender", "")
-    channel = msg.get("channel", "general")
-    sender_kind = msg.get("sender_kind")
-    sender_identity = msg.get("sender_identity")
-    sender_is_agent = sender_kind == "agent"
-    if sender_kind not in ("human", "agent"):
-        await broadcast(msg)
-        return
-
-    _record_ping_reply(msg)
-
+async def _record_chat_activity(msg, channel, msg_type, sender, sender_is_agent):
     # Track last active channel for leave/join messages (skip system messages)
     global _last_active_channel
     cleared_away = (
@@ -1421,175 +1311,43 @@ async def _handle_new_message(msg: dict):
         # disconnect message follows them to the right channel.
         if sender_is_agent:
             _agent_last_channel[sender] = channel
-    if msg_type == "chat" and agent_status.STATUS_COMMAND.match(text):
-        await broadcast(msg)
-        await _handle_status_command(msg)
-        return
-    if sender_is_agent and msg_type == "chat" and msg.get("reply_to") is not None:
-        parent = store.get_by_id(msg["reply_to"])
-        if (parent and parent.get("type") == "chat" and parent.get("channel") == channel
-                and agent_status.STATUS_COMMAND.match(parent["text"])):
-            await broadcast(msg)
-            return
-    # Strip @mentions before checking for /continue and durable mention delivery.
-    stripped = _re.sub(r"@[\w-]+\s*", "", text).strip().lower()
-    cmd_word = stripped.split()[0] if stripped else ""
-    _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
-    draft_match = _session_draft_re.search(text) if sender_is_agent else None
-    is_hidden_session_request = msg_type == "session_request"
 
-    is_agent_continue = stripped == "/continue" and sender_is_agent
-    suppress_broadcast = (
-        is_hidden_session_request
-        or draft_match is not None
-        or is_agent_continue
-    )
 
-    if not suppress_broadcast:
-        await broadcast(msg)
+def _store_session_draft(text, channel, sender, draft_source):
+    # Check if this is a revision of an existing draft
+    draft_id, revision = _resolve_draft_lineage(text, channel)
 
-    # Silently remove persisted messages that are hidden from the timeline.
-    # It was never broadcast to WebSocket clients, so no delete event needed.
-    if suppress_broadcast and msg.get("id"):
-        store.delete([msg["id"]])
-
-    # Summary cards are channel history, not new requests to their mentions.
-    if msg_type == "summary":
-        return
-
-    # Check for slash commands — use stripped text (sans @mentions)
-    if stripped == "/continue":
-        if sender_is_agent:
-            store.add("system", f"Loop guard: only humans can /continue. {sender} tried to self-resume.", channel=channel)
-            return
-        router.continue_routing(channel)
-        store.add("system", f"Routing resumed by {sender}.", channel=channel)
-        await broadcast_status()
-        return
-
-    # Detect session draft blocks from agents only.
-    # The session request prompt contains an example ```session block,
-    # so treating every non-system sender as a draft source creates a false
-    # invalid-draft card the moment the user asks for a custom session.
-    if draft_match:
-        # Check if this is a revision of an existing draft
-        draft_id, revision = _resolve_draft_lineage(text, channel)
-
-        try:
-            draft_json = json.loads(draft_match.group(1))
-            errors = validate_session_template(draft_json)
-            if errors:
-                store.add(
-                    "system",
-                    f"Session draft from {sender} has errors:\n" + "\n".join(f"- {e}" for e in errors),
-                    msg_type="session_draft",
-                    channel=channel,
-                    metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                              "template": draft_json, "errors": errors, "valid": False},
-                )
-            else:
-                draft_json.setdefault("id", f"draft-{draft_id}")
-                store.add(
-                    "system",
-                    f"Session draft from {sender}: **{draft_json.get('name', '?')}**",
-                    msg_type="session_draft",
-                    channel=channel,
-                    metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                              "template": draft_json, "errors": [], "valid": True},
-                )
-        except json.JSONDecodeError:
+    try:
+        draft_json = json.loads(draft_source)
+        errors = validate_session_template(draft_json)
+        if errors:
             store.add(
                 "system",
-                f"Session draft from {sender} contains invalid JSON.",
+                f"Session draft from {sender} has errors:\n" + "\n".join(f"- {e}" for e in errors),
                 msg_type="session_draft",
                 channel=channel,
                 metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
-                           "errors": ["Invalid JSON in session block"], "valid": False},
+                          "template": draft_json, "errors": errors, "valid": False},
             )
-
-    raw_targets = router.get_targets(text, channel, sender_is_agent=sender_is_agent)
-    # Resolve base family names to actual registered instances
-    # e.g. 'claude' → 'claude-prime' when slot-1 was renamed
-    targets = []
-    for t in raw_targets:
-        if registry:
-            targets.extend(registry.resolve_to_instances(t))
         else:
-            targets.append(t)
-    targets = list(dict.fromkeys(targets))  # dedupe, preserve order
-    decision_author_id = (msg.get("metadata") or {}).get("decision_author_identity")
-    if decision_author_id and registry:
-        author = registry.get_active_instance_by_identity(decision_author_id)
-        targets = [author["name"]] if author else []
-
-    if _re.match(r"^\s*/ping(?:\s|$)", text, _re.IGNORECASE) and not sender_is_agent:
-        if not targets:
-            store.add("system", "Ping requires an available agent target or @all.",
-                      msg_type="system", channel=channel, reply_to=msg.get("id"))
-            return
-        if msg.get("id") is not None:
-            _pending_pings[msg["id"]] = (channel, {t.lower() for t in targets})
-            task = asyncio.create_task(_ping_timeout(msg["id"]))
-            _ping_tasks.add(task)
-            task.add_done_callback(_ping_tasks.discard)
-
-    if router.is_paused(channel):
-        # Only emit the loop guard notice once per pause
-        if not router.is_guard_emitted(channel):
-            router.set_guard_emitted(channel)
+            draft_json.setdefault("id", f"draft-{draft_id}")
             store.add(
                 "system",
-                f"Loop guard: {router.max_hops} agent-to-agent hops reached. "
-                "Type /continue to resume.",
-                channel=channel
+                f"Session draft from {sender}: **{draft_json.get('name', '?')}**",
+                msg_type="session_draft",
+                channel=channel,
+                metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
+                          "template": draft_json, "errors": [], "valid": True},
             )
-        return
-
-    # Build a readable message string for the wake prompt
-    chat_msg = f"{sender}: {text}" if text else ""
-    custom_prompt = text if is_hidden_session_request else ""
-
-    # Session turn guard: if a session is active on this channel and the sender
-    # is an agent, only allow triggering the agent whose turn it is.
-    # Human @mentions are always allowed (the session engine handles pausing).
-    allowed = session_engine.get_allowed_wake_target(channel) if session_engine and sender_is_agent else None
-    target_identity = decision_author_id or (allowed[1] if allowed else None)
-    mention_id = (
-        msg.get("id")
-        if not sender_is_agent and msg_type == "chat" and not decision_author_id
-        and not cmd_word.startswith("/") and router.parse_mentions(text)
-        else None
-    )
-
-    from dchatroom.server import mcp_bridge
-    for target in targets:
-        # Skip pending instances — they haven't been named/claimed yet
-        inst = None
-        if registry:
-            inst = registry.get_instance(target)
-            if inst and inst.get("state") == "pending":
-                continue
-            if inst and inst["identity_id"] == sender_identity:
-                continue
-            if target_identity and (not inst or inst["identity_id"] != target_identity):
-                continue
-        # Session guard: suppress out-of-turn agent triggers
-        if allowed is not None and target != allowed[0]:
-            continue
-        if not agents.is_available(target):
-            continue
-        wake = {"identity_id": target_identity} if target_identity else {}
-        if inst and mention_id is not None:
-            wake = {"identity_id": inst["identity_id"], "mention_id": mention_id}
-        try:
-            await agents.trigger(target, message=chat_msg, channel=channel, prompt=custom_prompt, **wake)
-        except OSError:
-            log.exception("Failed to queue wake for %s in #%s", target, channel)
-            store.add("system", f"Could not queue a wake for @{target}.",
-                      msg_type="system", channel=channel, reply_to=msg.get("id"))
-            continue
-        if not mcp_bridge.is_online(target):
-            store.add("system", f"{target} appears offline — message queued.", msg_type="system", channel=channel)
+    except json.JSONDecodeError:
+        store.add(
+            "system",
+            f"Session draft from {sender} contains invalid JSON.",
+            msg_type="session_draft",
+            channel=channel,
+            metadata={"draft_id": draft_id, "revision": revision, "proposed_by": sender,
+                       "errors": ["Invalid JSON in session block"], "valid": False},
+        )
 
 
 # --- broadcasting ---
@@ -1819,19 +1577,8 @@ async def websocket_endpoint(websocket: WebSocket):
                 if not text and not attachments:
                     continue
 
-                # Command handling
-                if text.startswith("/"):
-                    cmd_parts = text.split()
-                    cmd = cmd_parts[0].lower()
-                    if cmd == "/clear":
-                        store.clear(channel=channel)
-                        await broadcast_clear(channel=channel)
-                        continue
-                    if cmd == "/continue":
-                        router.continue_routing(channel)
-                        store.add("system", "Resuming agent conversation...", msg_type="system", channel=channel)
-                        await broadcast_status()
-                        continue
+                if await message_dispatcher.handle_browser_command(text, channel):
+                    continue
 
                 # Store message — the on_message callback handles broadcast + triggers
                 reply_to = event.get("reply_to")
@@ -2688,6 +2435,25 @@ async def _on_archive_imported(channels_changed: bool) -> None:
 # Bind the legacy handlers at the composition root while feature workers move
 # their implementations behind these routers. The routers never import app.
 legacy_handlers = sys.modules[__name__]
+message_dispatcher = MessageDispatcher(
+    get_loop=lambda: _event_loop,
+    get_store=lambda: store,
+    get_router=lambda: router,
+    get_registry=lambda: registry,
+    get_agents=lambda: agents,
+    get_agent_config=lambda: config.get("agents", {}),
+    list_active_jobs=lambda: app.state.job_service.list_jobs("", ACTIVE),
+    allowed_wake_target=lambda channel: session_engine.get_allowed_wake_target(channel) if session_engine else None,
+    broadcast=lambda msg: broadcast(msg),
+    broadcast_clear=lambda channel: broadcast_clear(channel=channel),
+    broadcast_status=lambda: broadcast_status(),
+    record_activity=_record_chat_activity,
+    store_session_draft=_store_session_draft,
+    logger=log,
+)
+_on_store_message = message_dispatcher.on_store_message
+_handle_new_message = message_dispatcher.dispatch
+
 job_write_handlers = job_routes.JobWriteHandlers(
     get_store=lambda: store,
     get_jobs=lambda: jobs,
