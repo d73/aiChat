@@ -6,7 +6,6 @@ from inspect import isawaitable
 import json
 import re as _re
 from dchatroom.common.atomic_io import atomic_write_text
-import subprocess
 import sys
 import threading
 import uuid
@@ -31,7 +30,7 @@ from dchatroom.server.summaries import SummaryStore
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
-from dchatroom.server.schedules import ScheduleStore, parse_schedule_spec
+from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
@@ -40,7 +39,7 @@ from dchatroom.sessions.session_store import InvalidInlineTemplate, SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
 from dchatroom.server.plugin_host import ASSET_PREFIX
 from dchatroom.server.operator_auth import verify_operator
-from dchatroom.server.readiness import WEB_READY_PATH, is_loopback_request
+from dchatroom.server.readiness import WEB_READY_PATH
 from dchatroom.common.rotation import (
     CHECK_INTERVAL, SERVER_LOGS, RotationJournalError, RotationLimits,
     maintain, missing_record, rotation_pending,
@@ -52,7 +51,7 @@ from dchatroom.common.config_loader import configured_port
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
-from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, sessions
+from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, schedules as schedule_routes, sessions
 
 log = logging.getLogger(__name__)
 
@@ -674,6 +673,7 @@ def configure(cfg: dict, session_token: str = ""):
 
     schedules = ScheduleStore(str(Path(data_dir) / "schedules.json"))
     schedules.on_change(_on_schedule_change)
+    app.state.schedule_store = schedules
 
     max_hops = cfg.get("routing", {}).get("max_agent_hops", 4)
 
@@ -2154,30 +2154,6 @@ def _missing_message(msg_id, fallback="message not found"):
     return JSONResponse({"error": missing_record(store, "Message", msg_id, fallback)}, status_code=404)
 
 
-async def service_ready(request: Request):
-    if not is_loopback_request(request):
-        return JSONResponse({"error": "forbidden: loopback required"}, status_code=403)
-
-    readiness = getattr(request.app.state, "mcp_readiness", None)
-    pending = "registration" if registry is None or readiness is None else await readiness.pending_component()
-    result = {"service": "dchatroom", "ready": pending is None}
-    if pending is not None:
-        result["pending"] = pending
-    else:
-        maintenance_failed = getattr(request.app.state, "maintenance_failed", None)
-        if maintenance_failed is not None and maintenance_failed.is_set():
-            result["degraded"] = ["data_maintenance"]
-    return JSONResponse(
-        result, status_code=200 if pending is None else 503, headers={"Cache-Control": "no-store"},
-    )
-
-
-async def get_status():
-    status = agents.get_status()
-    status["paused"] = any(router.is_paused(ch) for ch in room_settings.get("channels", ["general"]))
-    return status
-
-
 async def get_launcher_registrations():
     """Return configured agent types with active registrations on this server."""
     return {"registered_bases": sorted({
@@ -2185,91 +2161,10 @@ async def get_launcher_registrations():
     })}
 
 
-async def get_browser_clients():
-    """Number of open chat pages (WebSocket clients); lets launchers avoid opening a duplicate tab."""
-    return {"count": len(ws_clients)}
-
-
-async def get_settings():
-    return room_settings
-
-
 async def delete_hat(agent_name: str):
     """Remove an agent's hat (called by the trash-can UI)."""
     clear_agent_hat(agent_name)
     return JSONResponse({"ok": True})
-
-
-# --- Jobs API ---
-
-async def get_schedules():
-    return schedules.list_all()
-
-
-async def create_schedule(request: Request):
-    body = await request.json()
-    prompt = body.get("prompt", "")
-    targets = body.get("targets", [])
-    channel = body.get("channel", "general")
-    spec = body.get("spec", "")
-    one_shot = bool(body.get("one_shot", False))
-    send_at_date = body.get("send_at_date", "")  # "YYYY-MM-DD" for one-shot
-    created_by = body.get("created_by", "user")
-    if not prompt or not targets or not spec:
-        return JSONResponse({"error": "prompt, targets, and spec are required"}, status_code=400)
-    # A relative send ("in 2h 30m") is resolved by the client, which posts the
-    # resulting moment directly; there is no recurrence to parse out of it.
-    # A send_at names a single moment, so it only means anything for a one-shot.
-    # A recurring request ignores it, exactly as it did before the field
-    # existed; that keeps an unparseable spec falling through to the 400 below
-    # instead of being stored as an unasked-for daily repeat.
-    explicit_send_at = None
-    if one_shot and body.get("send_at") is not None:
-        try:
-            explicit_send_at = float(body["send_at"])
-        except (TypeError, ValueError, OverflowError):
-            return JSONResponse(
-                {"error": "send_at must be an epoch timestamp"}, status_code=400
-            )
-    try:
-        interval_sec, daily_at = parse_schedule_spec(spec)
-    except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
-    if interval_sec is None and explicit_send_at is None:
-        return JSONResponse({"error": f"Invalid schedule spec: {spec}"}, status_code=400)
-    # For one-shot, compute exact send_at timestamp from date + daily_at time
-    send_at = explicit_send_at
-    if send_at is None and one_shot and daily_at and send_at_date:
-        import datetime as _dt
-        try:
-            dt = _dt.datetime.strptime(f"{send_at_date} {daily_at}", "%Y-%m-%d %H:%M")
-            send_at = dt.timestamp()
-        except ValueError:
-            pass
-    try:
-        s = schedules.create(
-            prompt=prompt, targets=targets, channel=channel,
-            interval_seconds=interval_sec, daily_at=daily_at,
-            one_shot=one_shot, send_at=send_at,
-            created_by=created_by,
-        )
-    except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
-    return JSONResponse(s)
-
-
-async def delete_schedule(schedule_id: str):
-    removed = schedules.delete(schedule_id)
-    if not removed:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return JSONResponse({"ok": True})
-
-
-async def toggle_schedule(schedule_id: str):
-    result = schedules.toggle(schedule_id)
-    if not result:
-        return JSONResponse({"error": "not found"}, status_code=404)
-    return JSONResponse(result)
 
 
 async def trigger_agent_silent(request: Request):
@@ -2581,47 +2476,6 @@ async def heartbeat(agent_name: str, request: Request):
     return resp
 
 
-# --- Open agent session in terminal ---
-
-async def get_platform():
-    """Return the server's platform so the web UI can match path formats."""
-    return JSONResponse({"platform": sys.platform})
-
-
-def _file_manager_command(path: Path, *, is_file: bool) -> list[str]:
-    if sys.platform == "win32":
-        options = ["/select,"] if is_file else []
-        return ["explorer", *options, str(path)]
-    if sys.platform == "darwin":
-        options = ["-R"] if is_file else []
-        return ["open", *options, str(path)]
-    return ["xdg-open", str(path.parent if is_file else path)]
-
-
-async def open_path(body: dict):
-    """Open a file or directory in the native file manager.
-
-    Cross-platform: Explorer on Windows, Finder on macOS, xdg-open on Linux.
-
-    Security note: This endpoint is intended for local-only use (127.0.0.1).
-    Do not expose this server on a public network without additional access controls.
-    """
-    path = body.get("path", "")
-    if not path:
-        return JSONResponse({"error": "no path"}, status_code=400)
-
-    p = Path(path).expanduser().resolve()
-    try:
-        is_file = p.is_file()
-        if not is_file and not p.is_dir():
-            return JSONResponse({"error": "Path not found", "path": str(p)}, status_code=404)
-        subprocess.Popen(_file_manager_command(p, is_file=is_file))
-    except Exception as e:
-        return JSONResponse({"error": str(e), "path": str(p)}, status_code=500)
-
-    return JSONResponse({"ok": True})
-
-
 # Serve uploaded images
 # --- Sessions API ---
 
@@ -2826,10 +2680,6 @@ def _compute_build_version() -> str:
 BUILD_VERSION = _compute_build_version()
 
 
-async def get_build():
-    return {"build": BUILD_VERSION}
-
-
 async def _on_archive_imported(channels_changed: bool) -> None:
     if channels_changed:
         _save_settings()
@@ -2868,10 +2718,26 @@ messaging_router = messaging.build_router(
 )
 app.include_router(messaging_router)
 app.include_router(identity.build_router(legacy_handlers))
+app.include_router(schedule_routes.router)
 app.include_router(sessions.build_router(
     legacy_handlers,
     missing_message=_missing_message,
     broadcast=_broadcast,
     refresh_interval=lambda: room_settings.get("rules_refresh_interval", 10),
 ))
-app.include_router(runtime.build_router(legacy_handlers))
+runtime_handlers = runtime.RuntimeHandlers(
+    get_registry=lambda: registry,
+    get_agents=lambda: agents,
+    get_router=lambda: router,
+    get_room_settings=lambda: room_settings,
+    get_ws_clients=lambda: ws_clients,
+    get_build_version=lambda: BUILD_VERSION,
+)
+
+# Keep direct Python entry points used by existing callers.
+service_ready = runtime_handlers.service_ready
+get_browser_clients = runtime_handlers.get_browser_clients
+get_build = runtime_handlers.get_build
+open_path = runtime.open_path
+
+app.include_router(runtime.build_router(runtime_handlers))

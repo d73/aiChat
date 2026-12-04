@@ -60,6 +60,7 @@ DISTRIBUTION = (
     "dchatroom/server/web_routes/messaging.py",
     "dchatroom/server/web_routes/rules.py",
     "dchatroom/server/web_routes/runtime.py",
+    "dchatroom/server/web_routes/schedules.py",
     "dchatroom/server/web_routes/sessions.py",
     "dchatroom/sessions/__init__.py",
     "dchatroom/sessions/session_engine.py",
