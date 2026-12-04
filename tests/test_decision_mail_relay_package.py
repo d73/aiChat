@@ -192,6 +192,11 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         })
         self.assertIn("sha256:<sha256>:<absolute path>", request["instructions"])
         self.assertIn("regular, non-inline attachments", request["instructions"])
+        self.assertIn(
+            "Send one Gmail message using only the supplied recipient, subject, "
+            "the supplied text/plain and text/html alternatives, and all verified PNGs",
+            request["instructions"],
+        )
         self.assertIn("Attached: Review_preview.png", request["text"])
         self.assertIn("Attached: Review_preview.png", request["html"])
         self.assertIn("mailto:", request["html"])

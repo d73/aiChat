@@ -1302,7 +1302,9 @@ async def _record_chat_activity(msg, channel, msg_type, sender, sender_is_agent)
     # Track last active channel for leave/join messages (skip system messages)
     global _last_active_channel
     cleared_away = (
-        away.returned(room_settings.get("away"), msg, _watchdog_operator(), time.time()) and _clear_away()
+        msg.get("from_decision_mail") is not True
+        and away.returned(room_settings.get("away"), msg, _watchdog_operator(), time.time())
+        and _clear_away()
     )
     if _unarchive_for_activity(channel, msg_type) or cleared_away:
         await broadcast_settings()

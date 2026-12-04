@@ -232,7 +232,8 @@ def bind_decision_resolver(resolve_choice, get_event_loop, messages):
         if loop is None or not loop.is_running():
             raise RuntimeError("Decision resolver event loop is unavailable")
         result = asyncio.run_coroutine_threadsafe(
-            resolve_choice(msg_id, choice, reply_note=reply_note, reply_uid=reply_uid), loop,
+            resolve_choice(msg_id, choice, reply_note=reply_note, reply_uid=reply_uid, from_decision_mail=True),
+            loop,
         )
         try:
             response = result.result(timeout=15)
@@ -277,7 +278,8 @@ class ReplyHandler:
                 text = f"@{asker} {text}"
         self.messages.add(
             self.username(), text, reply_to=entry.msg_id, channel=card.get("channel", "general"),
-            sender_kind="human", metadata=metadata, uid=f"decision-email-reply-{message.message_id}", once=True,
+            sender_kind="human", metadata=metadata, uid=f"decision-email-reply-{message.message_id}",
+            once=True, _from_decision_mail=True,
         )
 
     def _confirm(self, entry, message, kind, *, channel, choice=None, choice_index=None):

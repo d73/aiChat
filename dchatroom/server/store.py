@@ -121,7 +121,8 @@ class MessageStore:
             sender_kind: str | None = None,
             sender_identity: str | None = None,
             sender_base: str | None = None,
-            once: bool = False) -> dict:
+            once: bool = False,
+            _from_decision_mail: bool = False) -> dict:
         """Add a message. With once=True, persist its stable UID before delivery."""
         if once and (not uid or _bulk):
             raise ValueError("An idempotent message requires a UID and immediate persistence")
@@ -155,6 +156,10 @@ class MessageStore:
                 msg["sender_identity"] = sender_identity
             if sender_base is not None:
                 msg["sender_base"] = sender_base
+            # The decision mail relay sets provenance at ingestion. Keep it
+            # outside caller-supplied metadata and with the message's lifetime.
+            if _from_decision_mail:
+                msg["from_decision_mail"] = True
             if metadata:
                 msg["metadata"] = metadata
             position = self._insert_message(msg)

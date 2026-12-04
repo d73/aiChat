@@ -260,11 +260,11 @@ _VERIFY_ATTACHMENTS = (
 )
 
 _SEND_ATTACHMENTS = (
-    "Send the body and all supplied PNGs together in one Gmail message as regular, non-inline attachments. "
     "Use the exact filename and MIME type from each record. For a connector supporting the verified local file "
     "reference, set attachments[].content to sha256:<sha256>:<absolute path>, attachments[].filename to filename, "
-    "and attachments[].mimeType to mime_type. The connector must verify the exact size and hash at send. "
-    "If it accepts bytes instead, pass only the exact bytes already verified for this send. Never send a partial request. "
+    "and attachments[].mimeType to mime_type. Have the connector verify the hash-bound reference at send. "
+    "If it accepts bytes instead, pass only the exact bytes whose size and hash were verified before the fence. "
+    "Never send a partial request. "
 )
 
 _FINISH_SEND = (
@@ -309,8 +309,13 @@ _CLEANUP = (
 
 def claim_instructions(kind: str, *, html_only: bool = False, attachments: bool = False) -> str:
     send = _START_SEND + (_HTML_ONLY if html_only else _MULTIPART) + _FINISH_SEND
-    attached_send = _VERIFY_ATTACHMENTS + _START_SEND + (_HTML_ONLY if html_only else _MULTIPART)
-    attached_send += _SEND_ATTACHMENTS + _FINISH_SEND
+    body_format = "the supplied HTML body verbatim" if html_only else "the supplied text/plain and text/html alternatives"
+    attached_send = (
+        _VERIFY_ATTACHMENTS + _START_SEND
+        + f"Send one Gmail message using only the supplied recipient, subject, {body_format}, "
+        "and all verified PNGs as regular, non-inline attachments. "
+        + _SEND_ATTACHMENTS + _FINISH_SEND
+    )
     workflows = {
         "send": attached_send if attachments else send,
         "confirm": send,
