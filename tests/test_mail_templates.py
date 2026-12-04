@@ -2,7 +2,7 @@ import unittest
 from html import unescape
 from html.parser import HTMLParser
 
-from dchatroom.mail.templates import render_confirmation, render_decision_email
+from dchatroom.mail.templates import render_confirmation, render_decision_email, validate_decision_html
 
 
 class EmailLinks(HTMLParser):
@@ -60,6 +60,43 @@ class MailTemplateTests(unittest.TestCase):
         self.assertIn("&lt;script&gt;One&lt;/script&gt;", html)
         self.assertIn("Deux &amp; Café", html)
 
+    def test_default_and_confirmation_share_one_head_stylesheet(self):
+        _, _, decision = render_decision_email(self.request)
+        _, _, confirmation = render_confirmation({**self.request, "outcome": "free_text"})
+        for html in (decision, confirmation):
+            head, _, body = html.partition("</head>")
+            self.assertEqual(head.count("<style>"), 1)
+            self.assertIn(".dc-card", head)
+            self.assertNotIn("<style", body)
+            self.assertNotRegex(html, r"\sstyle\s*=")
+        self.assertIn('class="dc-confirmation"', confirmation)
+        self.assertIn('class="dc-recap"', confirmation)
+
+    def test_full_document_preserves_its_head_and_nested_css_braces(self):
+        source = (
+            '<!DOCTYPE html><HTML lang="en"><HEAD><title>Custom email</title>'
+            '<style>@media (max-width: 480px) {.custom {color: navy;}}</style></HEAD>'
+            '<body><h1 class="custom">{{question}}</h1>{{choices}}{{reference}}</body></HTML>'
+        )
+        self.assertEqual(validate_decision_html(source), source)
+        _, _, html = render_decision_email(self.request, template_source=source)
+        self.assertEqual(html.lower().count("<html"), 1)
+        self.assertIn("<title>Custom email</title>", html)
+        self.assertIn(".custom {color: navy;}}", html)
+        self.assertNotIn(".dc-card {", html)
+        self.assertIn("&lt;script&gt;One&lt;/script&gt;", html)
+        for invalid in (source.replace("{{question}}", "{{unknown}}"), source + "}}"):
+            with self.assertRaises(ValueError):
+                validate_decision_html(invalid)
+
+    def test_legacy_fragment_including_a_doc_comment_keeps_shared_styles(self):
+        source = "<!-- A fragment, with no <html> root --><h1>{{question}}</h1>{{choices}}{{reference}}"
+        _, _, html = render_decision_email(self.request, template_source=source)
+        self.assertTrue(html.startswith("<!doctype html>"))
+        self.assertIn(".dc-choice {", html.partition("</head>")[0])
+        self.assertIn('<div class="dc-shell"><div class="dc-card">', html)
+        self.assertIn("&lt;script&gt;One&lt;/script&gt;", html)
+
     def test_long_choice_is_escaped_and_retained_in_both_formats(self):
         choice = "Review <draft> & confirm " + "a" * 180
         _, text, html = render_decision_email({**self.request, "choices": [choice]})
@@ -107,7 +144,7 @@ class MailTemplateTests(unittest.TestCase):
                 _, _, html = renderer({
                     **self.request, "job_url": url, "job_title": "Example title", "outcome": "free_text",
                 })
-                self.assertIn('job 42 - Example title</div><div style="margin-top:4px"><a', html)
+                self.assertIn('job 42 - Example title</div><div class="dc-context-link-row"><a', html)
                 self.assertIn("Open on desktop", html)
                 self.assertEqual(EmailLinks(html).links, [url])
         _, _, html = render_decision_email({**self.request, "url": "javascript:alert(1)"})
@@ -122,7 +159,7 @@ class MailTemplateTests(unittest.TestCase):
                 _, text, html = renderer(ctx)
                 self.assertIn(heading, text.splitlines())
                 self.assertIn(f">{heading}</div>", unescape(html))
-                self.assertIn("overflow-wrap:anywhere", html)
+                self.assertIn("overflow-wrap: anywhere", html)
                 self.assertNotIn("long <title>", html)
 
     def test_legacy_context_without_room_or_job_title(self):
