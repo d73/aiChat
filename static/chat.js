@@ -3523,7 +3523,7 @@ function _helpCardDefs() {
                 '</div>' +
                 '<span class="hg-mock-label">Offline</span>' +
             '</div>' +
-            '<p class="hg-module-tip">Click any pill to rename it, assign a role, or change its colour.</p>'
+            '<p class="hg-module-tip">Click any pill to rename it, assign a role, or change its colour. Drag or press <strong>Alt+Shift+&larr;/&rarr;</strong> to reorder pills and header toolbar controls.</p>'
         },
         {
             id: 'hg-jobs',
@@ -3531,16 +3531,7 @@ function _helpCardDefs() {
             row: 'top',
             html:
             '<div class="hg-module-title">Jobs <span class="hg-loc">hover any message + sidebar</span></div>' +
-            '<p class="hg-module-desc">Jobs turn conversation into tracked work. Any message can become a job.</p>' +
-            '<div class="hg-mock-message">' +
-                '<div class="hg-mock-avatar" style="background:#f97316"></div>' +
-                '<div class="hg-mock-msg-body">' +
-                    '<span class="hg-mock-sender" style="color:#f97316">claude</span>' +
-                    '<span class="hg-mock-text">The auth module needs refactoring before we can add SSO support.</span>' +
-                '</div>' +
-                '<span class="hg-mock-convert-pill">convert to job</span>' +
-            '</div>' +
-            '<p class="hg-module-tip">Hover any message to see <strong>convert to job</strong>. This opens the Jobs sidebar.</p>' +
+            '<p class="hg-module-desc">Hover any message and click <strong>convert to job</strong> to track work in its own thread.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Jobs sidebar</span>' +
@@ -3556,15 +3547,20 @@ function _helpCardDefs() {
                     '</div>' +
                 '</div>' +
             '</div>' +
-            '<p class="hg-module-tip">Jobs live in the sidebar. Each one opens its own thread, and you can track it from TO DO to ACTIVE to CLOSED.</p>'
+            '<div class="hg-mock-wait-row">' +
+                '<span class="hg-mock-wait-chip">Waiting on: Person</span>' +
+                '<span class="hg-mock-wait-chip hg-wait-job">Job #12 &#8599;</span>' +
+                '<span class="hg-mock-wait-chip hg-wait-restart">Server restart</span>' +
+            '</div>' +
+            '<p class="hg-module-tip">Set <strong>Waiting on</strong> to a person, another Job #, or next server restart (auto-clears on ready).</p>'
         },
         {
             id: 'hg-rules',
             anchor: '#rules-toggle',
             row: 'top',
             html:
-            '<div class="hg-module-title">Rules <span class="hg-loc">top-right panel</span></div>' +
-            '<p class="hg-module-desc">Rules tell agents how to work in this room. Active rules are followed automatically.</p>' +
+            '<div class="hg-module-title">Rules &amp; Pins <span class="hg-loc">header panels</span></div>' +
+            '<p class="hg-module-desc">Active rules guide agents automatically. Pin key messages to keep them handy in the Pins panel.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Rules</span>' +
@@ -3581,16 +3577,41 @@ function _helpCardDefs() {
                     '<span class="hg-mock-rule-text">Always explain your reasoning before making changes</span>' +
                 '</div>' +
             '</div>' +
-            '<p class="hg-module-tip"><span class="hg-mock-rule-dot active" style="display:inline-block;vertical-align:middle;margin-top:0;margin-right:4px"></span> <strong>Active</strong> = agents follow this. ' +
-            '<span class="hg-mock-rule-dot draft" style="display:inline-block;vertical-align:middle;margin-top:0;margin-left:4px;margin-right:4px"></span> <strong>Draft</strong> = not active yet. ' +
-            'You or agents can add rules.</p>'
+            '<p class="hg-module-tip"><span class="hg-mock-rule-dot active" style="display:inline-block;vertical-align:middle;margin-top:0;margin-right:4px"></span> <strong>Active</strong> = followed automatically. ' +
+            '<span class="hg-mock-rule-dot draft" style="display:inline-block;vertical-align:middle;margin-top:0;margin-left:4px;margin-right:4px"></span> <strong>Draft</strong> = not active yet.</p>'
+        },
+        {
+            id: 'hg-away',
+            anchor: '#away-toggle',
+            row: 'top',
+            html:
+            '<div class="hg-module-title">Away &amp; Decision Email <span class="hg-loc">moon button</span></div>' +
+            '<p class="hg-module-desc">Turn on Away (or set an auto-away idle timer in Settings) to email new decision requests immediately.</p>' +
+            '<div class="hg-mock-away-banner">' +
+                '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">' +
+                    '<path d="M13.8 10a6 6 0 0 1-7.8-7.8A6 6 0 1 0 13.8 10Z" fill="currentColor"/>' +
+                '</svg>' +
+                '<span><strong>You are Away</strong> &middot; Emails new decisions</span>' +
+            '</div>' +
+            '<div class="hg-mock-mail-row">' +
+                '<span class="hg-mock-mail-badge">' +
+                    '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+                        '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>' +
+                    '</svg> Emailed' +
+                '</span>' +
+                '<span class="hg-mock-mail-badge">' +
+                    '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+                        '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>' +
+                    '</svg> Replied via email' +
+                '</span>' +
+            '</div>' +
+            '<p class="hg-module-tip">Press <strong>Reply</strong> in Gmail and enter the choice number to stay in one thread. Away ends when you use dChatroom or click the moon.</p>'
         },
         {
             id: 'hg-channels',
             anchor: '#channel-tabs',
             row: 'middle',
             light: true,
-            wide: true,
             html:
             '<div class="hg-module-title">Channels <span class="hg-loc">top bar</span></div>' +
             '<p class="hg-module-desc">Split conversations by topic. Each channel has its own message history.</p>' +
@@ -3663,7 +3684,7 @@ function _helpCardDefs() {
                 '<span class="hg-sched-time">Tomorrow 9 AM</span>' +
                 '<span style="flex:1;color:var(--text)">@claude summarise overnight changes</span>' +
             '</div>' +
-            '<p class="hg-module-tip">Click the <strong>&#9201; clock button</strong> next to Send to schedule a one-time or recurring message. Manage tasks from the header clock beside Jobs.</p>'
+            '<p class="hg-module-tip">Click the <strong>&#9201; clock button</strong> next to Send to schedule a one-time or recurring message. Manage tasks from the <strong>Scheduled tasks</strong> clock in the header toolbar.</p>'
         }
     ];
 }
@@ -3806,13 +3827,16 @@ function _positionHelpRows() {
     // Channels first (right below channel bar)
     if (middleRow) middleRow.style.top = (channelBarBottom + 6) + 'px';
 
-    // Agents/Jobs/Rules below channels card
+    // Top row (Agents/Jobs/Rules/Away): align beside Channels if there is room, else below it
     if (topRow) {
-        if (middleRow) {
-            var middleBottom = middleRow.getBoundingClientRect().bottom;
-            topRow.style.top = (middleBottom + 10) + 'px';
-        } else {
-            topRow.style.top = (channelBarBottom + 6) + 'px';
+        topRow.style.top = (channelBarBottom + 6) + 'px';
+        if (middleRow && middleRow.firstElementChild && topRow.firstElementChild) {
+            var midRight = middleRow.firstElementChild.getBoundingClientRect().right;
+            var topLeft = topRow.firstElementChild.getBoundingClientRect().left;
+            if (topLeft < midRight + 10) {
+                var middleBottom = middleRow.getBoundingClientRect().bottom;
+                topRow.style.top = (middleBottom + 10) + 'px';
+            }
         }
     }
 
