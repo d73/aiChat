@@ -56,11 +56,11 @@ window.SystemChannel = (() => {
         document.getElementById('system-readonly-note').hidden = !active;
     }
 
-    function channelLabel(button, label) {
+    function channelLabel(button, before = null) {
         const icon = document.createElement('span');
         icon.className = 'system-lock';
         icon.innerHTML = lock;
-        button.insertBefore(icon, label);
+        button.insertBefore(icon, before);
         button.setAttribute('aria-label', '#system, read-only');
         button.title = '#system is read-only';
     }

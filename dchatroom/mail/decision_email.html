@@ -1,21 +1,106 @@
-<!--
-  Copy this file to decision_email.html in the configured data directory to customize the layout.
-  Keep the question, choices, and reference placeholders. Other placeholders are optional.
-  The renderer escapes dynamic card content before substitution.
--->
-{{room_context}}
-<div style="font-size:13px;font-weight:bold;color:#475569">Decision</div>
-<p style="margin:4px 0 16px;font-size:18px;font-weight:bold;white-space:pre-wrap">{{question}}</p>
-{{details}}
-{{attachments}}
-<table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px;color:#475569">
-  <tr>
-    <td style="padding:0 8px 0 0;font-weight:bold">CHOICES</td>
-    <td style="padding:0;text-align:right">Reference list (reply with number)</td>
-  </tr>
-</table>
-<ol role="list" style="margin:0;padding:0;list-style:none">{{choices}}</ol>
-<div style="margin-top:12px;padding:12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px">
-  <strong>How to reply</strong><div>{{reply_prompt}}</div>
-</div>
-{{reference}}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!--
+    Copy this file to decision_email.html in the configured data directory and edit it in Notepad.
+    Keep the question, choices, and reference placeholders. Other placeholders are optional.
+    The renderer escapes dynamic card content before substitution.
+  -->
+  <style>
+    body {
+      margin: 0;
+      background: #eef2f6;
+      color: #182230;
+      font: 16px/1.5 Arial, sans-serif;
+      overflow-wrap: anywhere;
+    }
+    .dc-shell { max-width: 560px; margin: 0 auto; padding: 20px; }
+    .dc-card { padding: 20px; background: #fff; border: 1px solid #d6deea; border-radius: 12px; }
+    .dc-context {
+      margin: 0 0 16px;
+      padding: 14px;
+      background: #f6f8fa;
+      border: 1px solid #dce4ee;
+      border-radius: 8px;
+    }
+    .dc-context-title { font-size: 14px; font-weight: bold; color: #4c3ddf; }
+    .dc-context-link-row { margin-top: 4px; }
+    .dc-context-link { display: inline-block; color: #17437d; }
+    .dc-eyebrow { font-size: 13px; font-weight: bold; color: #475569; }
+    .dc-question { margin: 4px 0 16px; font-size: 18px; font-weight: bold; white-space: pre-wrap; }
+    .dc-details { margin: 0 0 12px; font-size: 15px; font-weight: normal; white-space: pre-wrap; }
+    .dc-attachments {
+      margin: 0 0 8px;
+      padding: 8px 12px;
+      background: #eff6ff;
+      color: #17437d;
+      border: 1px solid #93c5fd;
+      border-left: 4px solid #2563eb;
+      border-radius: 8px;
+      font-weight: bold;
+    }
+    .dc-choices-header { width: 100%; border-collapse: collapse; font-size: 13px; color: #475569; }
+    .dc-choices-label { padding: 0 8px 0 0; font-weight: bold; }
+    .dc-choices-hint { padding: 0; text-align: right; }
+    .dc-choices { margin: 0; padding: 0; list-style: none; }
+    .dc-choice {
+      margin: 8px 0;
+      padding: 10px 12px;
+      background: #f8fafc;
+      border: 1px solid #d6deea;
+      border-left: 4px solid #2563eb;
+      border-radius: 8px;
+    }
+    .dc-choice-table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+    .dc-choice-index { width: 36px; padding: 0; vertical-align: top; }
+    .dc-choice-num {
+      display: inline-block;
+      min-width: 26px;
+      padding: 2px 0;
+      text-align: center;
+      background: #dbeafe;
+      color: #17437d;
+      border-radius: 4px;
+      font-size: 14px;
+      font-weight: bold;
+    }
+    .dc-choice-text { padding: 2px 0 0; vertical-align: top; word-wrap: break-word; overflow-wrap: anywhere; }
+    .dc-reply { margin-top: 12px; padding: 12px; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 8px; }
+    .dc-footer { margin-top: 16px; border-top: 1px solid #d6deea; padding-top: 12px; color: #475569; font-size: 13px; }
+    .dc-recap { margin-top: 10px; border-top: 1px solid #dce4ee; padding-top: 10px; white-space: pre-wrap; }
+    .dc-confirmation {
+      margin: 0 0 16px;
+      padding: 14px;
+      background: #edfbf2;
+      color: #155d38;
+      border: 1px solid #86e7a4;
+      border-radius: 8px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="dc-shell">
+    <div class="dc-card">
+      {{room_context}}
+      <div class="dc-eyebrow">Decision</div>
+      <p class="dc-question">{{question}}</p>
+      {{details}}
+      {{attachments}}
+      <table role="presentation" class="dc-choices-header">
+        <tr>
+          <td class="dc-choices-label">CHOICES</td>
+          <td class="dc-choices-hint">Reference list (reply with number)</td>
+        </tr>
+      </table>
+      <ol role="list" class="dc-choices">{{choices}}</ol>
+      <div class="dc-reply">
+        <strong>How to reply</strong><div>{{reply_prompt}}</div>
+      </div>
+      {{reference}}
+    </div>
+  </div>
+</body>
+</html>

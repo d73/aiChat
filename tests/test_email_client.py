@@ -16,9 +16,11 @@ class EmailClientTests(unittest.TestCase):
             "token": "D123-ABC123", "attachment_names": ["Preview & layout.png"],
         }
         _, text, html = render_decision_email(context)
-        self.assertRegex(html, r'font-weight:bold[^>]*>Which layout should the sample dashboard use\?</p>')
-        self.assertRegex(html, r'font-weight:normal[^>]*>First context paragraph\.</p>')
-        self.assertRegex(html, r'font-weight:normal[^>]*>Second &lt;context&gt; paragraph\.</p>')
+        self.assertRegex(html, r'\.dc-question\s*\{[^}]*font-weight:\s*bold')
+        self.assertRegex(html, r'\.dc-details\s*\{[^}]*font-weight:\s*normal')
+        self.assertIn('<p class="dc-question">Which layout should the sample dashboard use?</p>', html)
+        self.assertIn('<p class="dc-details">First context paragraph.</p>', html)
+        self.assertIn('<p class="dc-details">Second &lt;context&gt; paragraph.</p>', html)
         self.assertIn("First context paragraph.\n\nSecond <context> paragraph.", text)
         self.assertIn("Current &lt;b&gt; &amp; simple", html)
         self.assertIn("Preview &amp; layout.png", html)

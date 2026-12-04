@@ -488,9 +488,11 @@ def _room_settings_with_away() -> dict:
 
 def _settings_payload() -> dict:
     """Settings as sent to clients: persisted values plus live per-channel activity."""
+    ports = getattr(app.state, "web_ports", None)
     return {
         **_room_settings_with_away(),
         "channel_activity": _channel_activity(),
+        **({"web_port": ports.payload()} if ports is not None else {}),
     }
 
 
@@ -2174,6 +2176,9 @@ runtime_handlers = runtime.RuntimeHandlers(
     get_room_settings=_room_settings_with_away,
     get_ws_clients=lambda: ws_clients,
     get_build_version=lambda: BUILD_VERSION,
+    get_web_ports=lambda: getattr(app.state, "web_ports", None),
+    is_operator=_away_operator,
+    publish_settings=broadcast_settings,
 )
 
 # Keep direct Python entry points used by existing callers.
