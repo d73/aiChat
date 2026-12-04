@@ -7,6 +7,7 @@ import json
 import os
 import re
 import socket
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -69,13 +70,19 @@ class WebPortStore:
                 raise _invalid_state()
         if "attempt" in data:
             attempt = data["attempt"]
+            required = {"old_port", "new_port", "old_pid", "mcp_port", "scope", "id"}
             if (not isinstance(attempt, dict)
-                    or set(attempt) != {"old_port", "new_port", "old_pid", "mcp_port", "scope"}
+                    or not required <= attempt.keys()
+                    or attempt.keys() - required - {"candidate_pid", "recovering"}
                     or not _port(attempt["old_port"])
                     or not _port(attempt["new_port"], 1024)
                     or not _port(attempt["mcp_port"])
                     or not _positive_id(attempt["old_pid"])
                     or not _scope(attempt["scope"])
+                    or not isinstance(attempt["id"], str)
+                    or re.fullmatch(r"[0-9a-f]{32}", attempt["id"]) is None
+                    or ("candidate_pid" in attempt and not _positive_id(attempt["candidate_pid"]))
+                    or ("recovering" in attempt and attempt["recovering"] is not True)
                     or attempt["old_port"] != data.get("pending_from_port")
                     or attempt["new_port"] != data.get("pending_web_port")
                     or attempt["new_port"] == attempt["mcp_port"]):
@@ -138,9 +145,31 @@ class WebPortStore:
             if (data["pending_from_port"] != old_port or not _positive_id(old_pid)
                     or not _port(mcp_port) or new_port == mcp_port or not _scope(scope)):
                 raise WebPortError("launch_changed", "The queued port change no longer matches the running server.")
-            attempt = dict(old_port=old_port, new_port=new_port, old_pid=old_pid, mcp_port=mcp_port, scope=scope)
+            attempt = dict(old_port=old_port, new_port=new_port, old_pid=old_pid, mcp_port=mcp_port,
+                           scope=scope, id=uuid.uuid4().hex)
             data["attempt"] = attempt
             self._write(data)
+            return attempt
+
+    def claim_candidate(self, attempt_id, port, pid):
+        with self._locked():
+            data = self.read()
+            attempt = data.get("attempt", {})
+            if (attempt.get("id") != attempt_id or attempt.get("new_port") != port
+                    or attempt.get("recovering") or "candidate_pid" in attempt or not _positive_id(pid)):
+                raise WebPortError("restart_state_changed", "The controller is no longer accepting this port candidate.")
+            attempt["candidate_pid"] = pid
+            self._write(data)
+
+    def recover(self, attempt_id):
+        with self._locked():
+            data = self.read()
+            attempt = data.get("attempt", {})
+            if attempt.get("id") != attempt_id:
+                raise WebPortError("restart_state_changed", "The recorded port attempt no longer matches.")
+            if not attempt.get("recovering"):
+                attempt["recovering"] = True
+                self._write(data)
             return attempt
 
     def finish(self, new_port, result):
@@ -150,6 +179,8 @@ class WebPortStore:
             if attempt is None or attempt["new_port"] != new_port:
                 raise WebPortError("restart_state_changed", "The recorded port attempt no longer matches.")
             if result == "ready":
+                if attempt.get("recovering") or "candidate_pid" not in attempt:
+                    raise WebPortError("restart_state_changed", "The port attempt is no longer eligible to commit.")
                 data["active_port"] = new_port
                 data.pop("error", None)
             elif result in RESULT_CODES:
@@ -207,6 +238,8 @@ def _cli():
     for name in ("old_port", "old_pid", "mcp_port"):
         begin.add_argument(name, type=int)
     begin.add_argument("scope")
+    recover = operations.add_parser("recover")
+    recover.add_argument("attempt_id")
     finish = operations.add_parser("finish")
     finish.add_argument("new_port", type=int)
     finish.add_argument("result", choices=("ready", *sorted(RESULT_CODES)))
@@ -215,6 +248,8 @@ def _cli():
     try:
         if args.action == "begin":
             print(json.dumps(store.begin(args.old_port, args.old_pid, args.mcp_port, args.scope)))
+        elif args.action == "recover":
+            print(json.dumps(store.recover(args.attempt_id)))
         else:
             store.finish(args.new_port, args.result)
     except WebPortError as exc:

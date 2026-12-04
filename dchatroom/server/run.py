@@ -58,6 +58,7 @@ def _parse_args():
     parser.add_argument("--restart-from-port", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--managed-windows-port", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--web-port-candidate", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--web-port-attempt", help=argparse.SUPPRESS)
     parser.add_argument("--preview-job-zip-expiry", action="store_true",
                         help="Count closed Job ZIPs eligible for expiry without starting the server.")
     return parser.parse_args()
@@ -124,7 +125,8 @@ def main():
     port = configured_port(config)
     mcp_port = configured_port(config, "mcp", "http_port")
     scope = launch_scope(data_dir, host)
-    port_state = WebPortStore(ROOT).read()
+    port_store = WebPortStore(ROOT)
+    port_state = port_store.read()
     managed = (
         sys.platform == "win32" and args.managed_windows_port and locked_by is None
         and host in ("127.0.0.1", "localhost", "0.0.0.0")
@@ -135,6 +137,7 @@ def main():
                 or attempt.get("old_port") != port or attempt.get("mcp_port") != mcp_port
                 or attempt.get("scope") != scope):
             raise ValueError("No matching managed web port attempt.")
+        port_store.claim_candidate(args.web_port_attempt, args.web_port_candidate, os.getpid())
         port = args.web_port_candidate
         server_config["port"] = port
     browser_url = web_ui_url(host, port)
@@ -147,7 +150,6 @@ def main():
             "port": port, "data_dir": str(data_dir), "web_ui_url": browser_url,
             "host": host, "mcp_port": mcp_port, "locked_by": locked_by, "scope": scope,
             "port_state": port_state, "runtime": read_runtime(data_dir),
-            "restart_evidence": hasattr(args, "restart_from_pid") and hasattr(args, "restart_from_port"),
         }))
         return
 

@@ -31,14 +31,19 @@ class WebPortTests(unittest.TestCase):
         self.ports.stage(9000)
         self.assertEqual(load_config(self.ports.root)["server"]["port"], 8338)
         attempt = self.store.begin(8338, 123, 8238, self.scope)
+        attempt_id = attempt.pop("id")
         self.assertEqual(attempt, {
             "old_port": 8338, "new_port": 9000, "old_pid": 123, "mcp_port": 8238, "scope": self.scope,
         })
+        attempt["id"] = attempt_id
         restarted = WebPortStore(self.ports.root)
         self.assertEqual(restarted.read()["attempt"], attempt)
         self.assertFalse(self.ports.payload(operator=True)["editable"])
         with self.assertRaisesRegex(WebPortError, "Finish the local restart"):
             self.ports.stage(None)
+        self.assertTrue(restarted.recover(attempt_id)["recovering"])
+        with self.assertRaisesRegex(WebPortError, "no longer accepting"):
+            restarted.claim_candidate(attempt_id, 9000, 456)
         restarted.finish(9000, "startup_failed")
         self.assertEqual(self.ports.payload(operator=True), {
             "active_port": 8338, "pending_port": None, "locked_by": None, "editable": True,
@@ -50,7 +55,8 @@ class WebPortTests(unittest.TestCase):
     def test_commit_and_env_precedence_keep_other_config(self):
         local = self.local.read_bytes()
         self.ports.stage(9000)
-        self.store.begin(8338, 123, 8238, self.scope)
+        attempt = self.store.begin(8338, 123, 8238, self.scope)
+        self.store.claim_candidate(attempt["id"], 9000, 456)
         self.store.finish(9000, "ready")
         config = load_config(self.ports.root)
         self.assertEqual((config["server"]["port"], config["mcp"]["http_port"]), (9000, 8238))
