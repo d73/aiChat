@@ -140,7 +140,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertTrue(self.tool("start_send", self.leader, claim_id=claim_id)["ok"])
         result = connector.send_email(
             to=claim["to"], subject=claim["subject"], response_fields=["id", "thread_id"],
-            reply_message_id=claim["reply_message_id"], reply_to=claim.get("reply_to"),
+            reply_message_id=claim["reply_message_id"],
             payload={"mime_type": "multipart/alternative", "parts": [
                 {"mime_type": "text/plain", "body": {"content": claim["text"]}},
                 {"mime_type": "text/html", "body": {"content": claim["html"]}},
@@ -167,12 +167,11 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertEqual(request["kind"], "send")
         self.assertIn(request["sent_marker"], request["text"])
         self.assertIn(f"mailto:{quote(recipient, safe='@')}?", request["html"])
-        if reply_from is not None:
-            self.assertIn("outgoing Reply-To", request["instructions"])
-            self.assertIn("stop before calling decision_mail_start_send", request["instructions"])
+        self.assertNotIn("reply_to", request)
+        self.assertNotIn("Reply-To", request["instructions"])
         connector = FakeConnector(recipient=recipient)
         sent = self.fake_send(connector, request)
-        self.assertEqual(connector.addresses, [(recipient, recipient if reply_from is not None else None)])
+        self.assertEqual(connector.recipients, [recipient])
 
         check = self.tool("claim", self.leader, task_id=self.take_wake())
         self.assertEqual(check["kind"], "check")
@@ -215,7 +214,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertEqual(confirmations["native-reply"]["thread_id"], sent["thread_id"])
         self.assertEqual(confirmations["detached-reply"]["thread_id"], "detached-thread")
         self.assertEqual(len(connector.outbox), 3)
-        self.assertEqual(connector.addresses[1:], [(recipient, None), (recipient, None)])
+        self.assertEqual(connector.recipients[1:], [recipient, recipient])
 
         state = self.client.get(self.origin + "/api/decision-mail", headers=self.headers)
         self.assertEqual(state.status_code, 200, state.text)

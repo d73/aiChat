@@ -171,13 +171,10 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if rendered is None:
                 return _error("Decision changed before it could be rendered")
             subject, text, html = rendered
-            mail = {
+            return {
                 **result, "to": self.recipient, "subject": subject, "text": text, "html": html,
                 "reply_message_id": task.reply_message_id,
             }
-            if task.kind == "send" and self.recipient.casefold() != self.reply_from.casefold():
-                mail["reply_to"] = self.recipient
-            return mail
 
     def _marker(self, task):
         if task.kind == "send":
