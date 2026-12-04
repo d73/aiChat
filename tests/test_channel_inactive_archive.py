@@ -3,6 +3,7 @@ import json
 import sys
 import tempfile
 import unittest
+from starlette.datastructures import Headers
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -68,6 +69,7 @@ class ChannelRenameTests(unittest.TestCase):
             WebSocketDisconnect(),
         ])
         socket = MagicMock(query_params={"token": "test"},
+                           headers=Headers({"host": "127.0.0.1:8338"}),
                            client=SimpleNamespace(host="127.0.0.1"),
                            accept=AsyncMock(), send_text=AsyncMock(), receive_text=receive)
         rules = MagicMock()

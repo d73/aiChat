@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from fastapi import WebSocket, WebSocketDisconnect
 
 from dchatroom.common.channel_names import match_channel_name
+from dchatroom.server.security import is_local_client, origin_allowed, request_host_allowed, token_matches
 
 if TYPE_CHECKING:
     from dchatroom.jobs.jobs import JobStore
@@ -88,11 +89,17 @@ class WebSocketTransport:
         websocket: WebSocket,
         *,
         session_token: str,
-        is_local_client: Callable[[str], bool],
+        port: int,
     ) -> AsyncIterator[bool]:
         """Authorize the socket and manage its lifetime around the receive loop."""
         token = websocket.query_params.get("token", "")
-        if token != session_token or not is_local_client(websocket.client.host if websocket.client else ""):
+        origins = websocket.headers.getlist("origin")
+        if (
+            not request_host_allowed(websocket.headers, port)
+            or (origins and (len(origins) != 1 or not origin_allowed(origins[0], port)))
+            or not is_local_client(websocket.client.host if websocket.client else "")
+            or not token_matches(token, session_token)
+        ):
             # Must accept before closing so the browser receives the close frame.
             # Code 4003 triggers an auto-reload in the client to pick up the new token.
             await websocket.accept()

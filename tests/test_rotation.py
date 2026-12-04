@@ -298,7 +298,7 @@ class RotationTests(unittest.TestCase):
             patch.multiple(app, store=self.chat, jobs=self.jobs),
             patch.object(app.app.state, "job_service", reading_service, create=True),
             patch.multiple(mcp_bridge, store=self.chat, jobs=self.jobs),
-            TestClient(app.app, client=("127.0.0.1", 50300)) as client,
+            TestClient(app.app, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50300)) as client,
         ):
             headers = {"X-Session-Token": app.session_token}
             for endpoint, path in ((f"/api/messages/{msg['id']}", chat_zip), (f"/api/jobs/{job['id']}", job_zip)):

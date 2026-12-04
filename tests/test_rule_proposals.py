@@ -116,13 +116,13 @@ class RuleProposalTests(unittest.TestCase):
             app, session_token="browser-fixture", room_settings={"username": "Derek"},
             _initialize_websocket=AsyncMock(),
         ))
-        return self.stack.enter_context(TestClient(api, client=(host, 50000)))
+        return self.stack.enter_context(TestClient(api, base_url="http://127.0.0.1:8338", client=(host, 50000)))
 
     def test_browser_creates_each_rule_once_in_its_final_state(self):
         rules, messages = self.stores
         on_change = Mock()
         rules.on_change(on_change)
-        with self.browser_client().websocket_connect("/ws?token=browser-fixture") as socket:
+        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
             for payload in (
                 {"type": "rule_propose", "text": "  Immediate  ", "initial_status": "active"},
                 {"type": "rule_propose", "text": "Explicit draft", "initial_status": "draft"},
@@ -149,7 +149,7 @@ class RuleProposalTests(unittest.TestCase):
 
     def test_browser_agent_proposal_keeps_pending_card_and_cannot_activate(self):
         rules, messages = self.stores
-        with self.browser_client().websocket_connect("/ws?token=browser-fixture") as socket:
+        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
             socket.send_json({"type": "rule_propose", "text": "Consider this", "author": "claude",
                               "channel": "review"})
             socket.send_json({"type": "rule_propose", "text": "Activate this", "author": "claude",
@@ -173,7 +173,7 @@ class RuleProposalTests(unittest.TestCase):
         on_change = Mock()
         rules.on_change(on_change)
 
-        with self.browser_client().websocket_connect("/ws?token=browser-fixture") as socket:
+        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
             for event in (
                 {"type": "rule_propose", "text": "Tagged rule",
                  "roles": [" Leader ", "leader", "Reviewer"]},
@@ -264,7 +264,7 @@ class RuleProposalTests(unittest.TestCase):
     def test_remote_client_cannot_reach_rule_creation_with_browser_token(self):
         rules, _ = self.stores
         with self.assertRaises(WebSocketDisconnect) as rejected:
-            with self.browser_client("192.0.2.20").websocket_connect("/ws?token=browser-fixture") as socket:
+            with self.browser_client("192.0.2.20").websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
                 socket.receive_json()
         self.assertEqual(4003, rejected.exception.code)
         self.assertEqual([], rules.list_all())

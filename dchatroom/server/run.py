@@ -202,7 +202,7 @@ def main():
     from fastapi.staticfiles import StaticFiles
     from fastapi.responses import HTMLResponse
     from fastapi import Request
-    from dchatroom.server.app import is_local_client
+    from dchatroom.server.security import is_local_client
 
     static_dir = ROOT / "static"
 
@@ -210,8 +210,7 @@ def main():
     async def index(request: Request):
         # Read index.html fresh each request so changes take effect without restart.
         # Inject the session token into the HTML so the browser client can use it.
-        # This is safe: same-origin policy prevents cross-origin pages from reading
-        # the response body, so only the user's own browser tab gets the token.
+        # The security middleware has already validated the request Host.
         html = (static_dir / "index.html").read_text("utf-8")
         # Only this PC gets the token; other devices on the LAN see a page that cannot connect.
         client_ip = request.client.host if request.client else ""

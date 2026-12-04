@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from starlette.datastructures import Headers
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -178,6 +179,7 @@ class SettingsLoadTests(unittest.TestCase):
 
         class Socket:
             query_params = {"token": "test"}
+            headers = Headers({"host": "127.0.0.1:8338"})
             client = SimpleNamespace(host="127.0.0.1")
 
             async def accept(self):

@@ -57,6 +57,7 @@ DISTRIBUTION = (
     "dchatroom/server/operator_auth.py",
     "dchatroom/server/plugin_host.py",
     "dchatroom/server/readiness.py",
+    "dchatroom/server/security.py",
     "dchatroom/server/registry.py",
     "dchatroom/server/router.py",
     "dchatroom/server/rules.py",

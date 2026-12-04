@@ -24,7 +24,7 @@ class RoleWriteAccessTests(unittest.TestCase):
             patch("dchatroom.server.mcp_bridge._activity_known", {}),
         ):
             app._install_security_middleware("role-fixture", {"server": {"port": 8345}})
-            with TestClient(api, client=("127.0.0.1", 50001)) as local:
+            with TestClient(api, base_url="http://127.0.0.1:8345", client=("127.0.0.1", 50001)) as local:
                 rejected = local.post("/api/register", json=body, headers={"Origin": "http://example.invalid:8345"})
                 self.assertEqual(rejected.status_code, 403)
                 registry.register.assert_not_called()
@@ -55,8 +55,8 @@ class RoleWriteAccessTests(unittest.TestCase):
             url = "/api/roles/fixture"
 
             with (
-                TestClient(api, client=("192.0.2.2", 50000)) as remote,
-                TestClient(api, client=("127.0.0.1", 50001)) as local,
+                TestClient(api, base_url="http://127.0.0.1:8338", client=("192.0.2.2", 50000)) as remote,
+                TestClient(api, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50001)) as local,
             ):
                 self.assertEqual(remote.get("/api/roles").status_code, 200)
                 self.assertEqual(remote.post(url, json=body).status_code, 403)
@@ -83,7 +83,7 @@ class RoleWriteAccessTests(unittest.TestCase):
         ):
             app._install_security_middleware("identity-fixture", {})
             headers = {"X-Session-Token": "identity-fixture"}
-            with TestClient(api, client=("127.0.0.1", 50001)) as local:
+            with TestClient(api, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50001)) as local:
                 self.assertEqual(local.post("/api/label/fixture", json={"label": "Fixture"}).status_code, 403)
                 self.assertEqual(local.delete("/api/hat/fixture").status_code, 403)
                 registry.set_label.assert_not_called()

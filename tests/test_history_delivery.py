@@ -4,6 +4,7 @@ import json
 import sys
 import tempfile
 import unittest
+from starlette.datastructures import Headers
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,7 @@ class HistoryDeliveryTests(unittest.TestCase):
         incoming = iter(events)
         class Socket:
             query_params = {'token': 'test'}
+            headers = Headers({"host": "127.0.0.1:8338"})
             client = SimpleNamespace(host='127.0.0.1')
             interrupted = False
             async def accept(self): pass
@@ -84,6 +86,7 @@ class HistoryDeliveryTests(unittest.TestCase):
     def test_disconnect_during_initialization_clears_browser_client(self):
         class Socket:
             query_params = {'token': 'test'}
+            headers = Headers({"host": "127.0.0.1:8338"})
             client = SimpleNamespace(host='127.0.0.1')
 
             async def accept(self):
@@ -199,6 +202,7 @@ class HistoryDeliveryTests(unittest.TestCase):
 
             class Socket:
                 query_params = {'token': 'test'}
+                headers = Headers({"host": "127.0.0.1:8338"})
                 client = SimpleNamespace(host='127.0.0.1')
 
                 async def accept(self):
