@@ -5,12 +5,14 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from starlette.responses import JSONResponse
 
 from dchatroom.jobs.jobs import JobStore
+from dchatroom.mail import away
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
@@ -118,6 +120,69 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         task = self.payload("send")
         self.assertEqual(task["kind"], "send")
         self.assertIn("mailto:", task["html"])
+
+    async def test_gmail_replies_keep_away_and_next_decision_queues_on_the_next_tick(self):
+        self.activate()
+        cards = [self.decision(f"@Derek Decision {index}") for index in range(3)]
+        self.coordinator.tick()
+        for index in range(len(cards)):
+            self.sent(self.payload("send"), f"request-{index}", f"thread-{index}")
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        check = self.payload("check")
+        replies = [
+            self.reply("choice", "thread-0", "1"),
+            self.reply("choice-with-note", "thread-1", "2: Keep the backup."),
+            self.reply("free-text", "thread-2", "Can we revisit this tomorrow?"),
+        ]
+        expected = {
+            "choice": "@asker Wait",
+            "choice-with-note": "@asker Deploy\n\nKeep the backup.",
+            "free-text": "@asker Can we revisit this tomorrow?",
+        }
+        away_state = away.updated(None, {"on": True}, time.time())
+        settings = {"username": "Derek", "away": away_state}
+        self.coordinator.is_away = lambda: away.current(settings["away"], time.time())["on"]
+        dispatched = asyncio.Event()
+        next_dispatched = asyncio.Event()
+        next_question = "@Derek Next eligible decision"
+        broadcasts = []
+
+        async def capture(message):
+            broadcasts.append(message.get("text"))
+            if all(text in broadcasts for text in expected.values()):
+                dispatched.set()
+            if message.get("text") == next_question:
+                next_dispatched.set()
+
+        self.messages.on_message(chat_app._on_store_message)
+        with patch.multiple(
+            chat_app, _event_loop=self.loop, store=self.messages, registry=None,
+            agents=Mock(**{"is_available.return_value": False}),
+            router=Router(["asker"]), session_engine=None, room_settings=settings,
+            _unarchive_for_activity=Mock(return_value=False), _save_settings=Mock(),
+            broadcast=capture,
+        ):
+            self.assertTrue((await asyncio.to_thread(self.report, check, "replies", replies=replies))["ok"])
+            await asyncio.wait_for(dispatched.wait(), timeout=3)
+            self.assertEqual(settings["away"], away_state)
+            chat_app._save_settings.assert_not_called()
+            next_card = self.decision(next_question)
+            self.coordinator.tick()
+            sends = [task.msg_id for task in self.coordinator.store.relay_tasks() if task.kind == "send"]
+            self.assertEqual(sends, [next_card["id"]])
+            await asyncio.wait_for(next_dispatched.wait(), timeout=3)
+
+        reloaded = MessageStore(self.root / "messages.jsonl")
+        for card, (message_id, reply_text) in zip(cards, expected.items()):
+            posted = reloaded.get_by_uid(f"decision-email-reply-{message_id}")
+            self.assertTrue(posted["from_decision_mail"])
+            self.assertEqual((posted["sender"], posted["sender_kind"], posted["text"], posted["reply_to"]),
+                             ("Derek", "human", reply_text, card["id"]))
+            self.assertNotIn("from_decision_mail", reloaded.get_by_id(card["id"]))
+        self.assertEqual(reloaded.get_by_id(cards[0]["id"])["metadata"]["chosen"], "Wait")
+        self.assertEqual(reloaded.get_by_id(cards[1]["id"])["metadata"]["chosen"], "Deploy")
+        self.assertNotIn("resolved", reloaded.get_by_id(cards[2]["id"])["metadata"])
 
     def test_fence_survives_crash_and_stale_sent_search_cannot_authorize_resend(self):
         self.activate()
