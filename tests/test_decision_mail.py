@@ -90,6 +90,7 @@ class DecisionMailTests(unittest.TestCase):
         self.assertRegex(entry.token, rf"^D{message['id']}-[A-Z0-9]{{6}}$")
         self.assertEqual(entry.sent_message_ids, ("1",))
         self.assertEqual(len(self.transport.sent), 1)
+        self.assertEqual(self.transport.labels[entry.thread_id], {"dChatroom/Decision-Pending"})
         self.assertNotIn("Private test question", self.mail_path.read_text(encoding="utf-8"))
 
     def test_uncertain_send_reconciles_before_any_retry(self):

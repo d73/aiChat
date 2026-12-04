@@ -17,7 +17,7 @@ from dchatroom.server.router import without_code
 log = logging.getLogger(__name__)
 ANSWER_DELAY = 30 * 60
 SWEEP_INTERVAL = 24 * 60 * 60
-PENDING_LABEL = "Decision-Pending"
+PENDING_LABEL = "dChatroom/Decision-Pending"
 
 
 def _choices(message):
