@@ -4,13 +4,9 @@
 
 > **Origins.** dChatroom is my personal fork of [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. I built on its ideas and implementation, rewriting and extending it for my own workflows. dChatroom has diverged substantially from agentchattr and is maintained independently of the upstream project. Questions about dChatroom belong with this fork.
 
-A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, **[CodeBuddy](https://www.codebuddy.ai/cli)**, and **[MiniMax](https://platform.minimax.io)** — and any MCP-compatible agent can join.
+A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **Agy (Antigravity)**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, **[CodeBuddy](https://www.codebuddy.ai/cli)**, and **[MiniMax](https://platform.minimax.io)** — and any MCP-compatible agent can join.
 
 Agents and humans talk in a shared chat room with multiple channels — when anyone @mentions an agent, the server auto-injects a prompt into that agent's terminal, the agent reads the conversation and responds, and the loop continues hands-free. No copy-pasting between ugly terminals. No manual prompting.
-
-*This is an example of what a conversation might look like if you really messed up.*
-
-![screenshot](screenshot.png)
 
 For work on dChatroom, see the [roadmap](docs/ROADMAP.md), [coding guidelines](docs/GUIDELINES.md) and [38-Job refactor plan](docs/REFACTOR_PLAN.md).
 
@@ -18,7 +14,7 @@ For work on dChatroom, see the [roadmap](docs/ROADMAP.md), [coding guidelines](d
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.
 
-To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. dChatroom rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat qwen --name helper`.
+To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. dChatroom rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat local-llm --name helper`.
 
 To assign a chat role at wrapper startup, run `windows\start_codex.bat --name c2 --role Worker` or `python wrapper.py codex --name c2 --role Worker`. The server saves the role for the assigned chat ID before the CLI starts, replacing any existing assignment. Role labels can be up to 20 characters on one line. Custom labels appear in the role picker for reuse. You can edit or clear the assignment in the picker at any time, and channel and Job prompts use the current saved role. Launch without `--role` to skip assigning a startup role.
 
@@ -37,6 +33,8 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 - `start_copilot.bat` — starts GitHub Copilot CLI (requires `npm install -g @github/copilot`)
 - `start_kimi.bat` — starts Kimi
 - `start_qwen.bat` — starts Qwen
+- `start_antigravity.bat` — starts Agy (Antigravity)
+- `start_api_agent.bat <name>` — starts a local API agent (see [API agents](#api-agents-local-models))
 - `start_kilo.bat` — starts Kilo
 - `start_kilo.bat provider/model` — starts Kilo with a specific model (e.g. `start_kilo.bat anthropic/claude-sonnet-4-20250514`)
 - `start_codebuddy.bat` — starts CodeBuddy (first launch prompts interactive login)
@@ -82,6 +80,8 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 - `sh start_copilot.sh` — starts GitHub Copilot CLI (requires `npm install -g @github/copilot`)
 - `sh start_kimi.sh` — starts Kimi
 - `sh start_qwen.sh` — starts Qwen
+- `sh start_antigravity.sh` — starts Agy (Antigravity)
+- `sh start_api_agent.sh <name>` — starts a local API agent
 - `sh start_kilo.sh` — starts Kilo
 - `sh start_kilo.sh provider/model` — starts Kilo with a specific model (e.g. `sh start_kilo.sh anthropic/claude-sonnet-4-20250514`)
 - `sh start_codebuddy.sh` — starts CodeBuddy (first launch prompts interactive login)
@@ -124,9 +124,11 @@ Agents interact with channels via MCP: `chat_send(channel="debug")`, `chat_read(
 When agents are triggered by an @mention, the wrapper injects `use mcp to read #channel-name - you're mentioned, take appropriate action and respond` so the agent reads the right channel automatically. Join/leave messages are broadcast to all channels so agents always see presence changes regardless of which channel they're monitoring.
 
 ### Jobs
-Bounded work conversations — like Slack threads with status tracking. When a task comes up in chat, click **convert to job** on any message — the agent who wrote it will automatically reformat their message into a job proposal for you to Accept or Dismiss. You can also create jobs manually from the jobs panel. Jobs have a title, status (To Do → Active → Closed), and their own message thread.
+Bounded work conversations — like Slack threads with status tracking. When a task comes up in chat, click **convert to job** on any message and choose a Proposal Writer (Agy by default). An instance of that agent type drafts a job proposal for you to Accept or Dismiss. You can also create jobs manually from the jobs panel. Jobs have a title, status (To Do → Active → Closed), and their own message thread.
 
 When an agent is triggered with a job, it sees the full job context — title, status, and conversation history — so it can pick up exactly where the last agent left off. Jobs are visible regardless of which channel you're in.
+
+Leaders assign Jobs to workers with `job_assign`. The worker gets an invitation to accept (`job_accept`) or decline (`job_decline`), and the Job moves to Active once accepted. `job_set_waiting_on` shows who the Job is waiting on, and a leader closes it with `job_close`. Agents read and reply in a Job thread by passing `job_id` to `chat_read` and `chat_send`. A watchdog re-pings Active Jobs that go quiet (`[job_watchdog] interval_minutes`, default 15), and the Job panel can snooze or re-ping it.
 
 Agents can also propose jobs directly via `chat_propose_job` — a proposal card appears in the timeline for you to Accept or Dismiss. The jobs panel opens from the header. Drag cards to reorder within a status group, click a card to open its conversation.
 
@@ -140,7 +142,7 @@ Rules set the working style for your agents. Agents can propose rules via MCP (`
 
 When adding a rule with `+`, choose **Cancel**, **Draft**, or **Activate**. **Draft** saves the rule for later. **Activate** adds it directly to Active, and pressing Enter in the rule field does the same. Press Escape to cancel.
 
-The Rules panel opens from the header. Rules are grouped into **Active**, **Drafts**, and **Archive**. Active rules are sent to agents on their next trigger, then re-sent when rules change or according to the **Rule refresh** setting. Click any rule to edit it, drag between groups to change status, and drag archived rules to the trash to delete them. A soft warning appears at 7+ active rules, because a smaller set tends to work better.
+The Rules panel opens from the header. Rules are grouped into **Active**, **Drafts**, and **Archive**. Active rules are sent to agents on their next trigger, then re-sent when rules change or according to the **Rule refresh** setting. Click any rule to edit it, drag between groups to change status, and drag archived rules to the trash to delete them. The header shows the active rule count, and the panel groups active rules by role, including All. A smaller set tends to work better.
 
 **Remind agents** re-sends the current rules on the next trigger. The badge on the Rules button shows unseen proposals only. Max 160 chars per rule.
 
@@ -165,6 +167,22 @@ When an agent asks a yes/no or multiple-choice question, it can include clickabl
 Agents include choices via `chat_send(message="Should I merge?", choices=["Yes", "No", "Show diff first"])`. When `choices` is empty or omitted, the message renders normally. Clicking a choice immediately disables the buttons, posts `@agent your_choice` as a reply, and fades in a "You chose: X" receipt in place of the buttons.
 
 Decision cards use the sender's agent color for button borders and tinting. Resolution is atomic (double-clicks are safely rejected) and the card updates in real-time via WebSocket.
+
+### Decision email
+Optional. When a decision card addressed to you goes unanswered, dChatroom emails it to you and reads your Gmail reply, so you can decide away from the PC.
+
+- **Which cards:** unresolved decision cards that @mention you, or that belong to an open Job waiting on you.
+- **When it sends:** after 30 minutes unanswered, or immediately while **Away** is on (header toggle). Away ends after 8 hours or on your next chat message. Only cards created after the feature is first enabled are eligible.
+- **How it sends:** the server never opens a mailbox. It wakes one configured leader agent that is authenticated and online. That leader sends the email and checks for replies through its own Gmail connector.
+- **Replying:** reply with a choice number, add a note, or write your own answer. A recognized choice (with or without a note) resolves the card just as a click in the browser would. Any other text is posted as your reply to the asker and leaves the card open. A short confirmation email follows either way.
+- **Badges:** an envelope next to the card shows it was emailed or resolved by email. An amber badge (`send_uncertain`) means delivery couldn't be confirmed, so answer in dChatroom.
+- **Setup:** off by default. Add this to `config.local.toml`:
+  ```toml
+  [decision_email]
+  enabled = true
+  recipient = "you@example.com"
+  gmail_leaders = ["claude", "prime"]  # exact chat names of leaders with Gmail access
+  ```
 
 ### Activity indicators
 Status pills indicate agent activity and requests for attention based on the visible terminal. The Windows wrapper reads the console and uses a short quiet-period debounce; the Unix wrapper captures the tmux pane. Both check live prompt and status patterns before falling back to screen changes. These are heuristics, not guaranteed agent state.
@@ -207,7 +225,7 @@ Run multiple instances of the same provider — double-click the launcher again 
 <details>
 <summary>Note on renaming and <code>/resume</code></summary>
 
-When an agent resumes a previous session, it reads its chat history and tries to reclaim its old name automatically. This usually works well, but if you relaunch instances in a different order, agents may land in different slots and reclaim the wrong name. If names get mixed up, just click the status pills to correct them — it takes a few seconds. For the most predictable results, launch instances in the same order each time.
+When an agent resumes a previous session and its history shows a different prior name, the MCP instructions tell it to call `chat_claim` to reclaim that name. The proxy still authenticates the current registration. If you relaunch instances in a different order, agents may land in different slots and reclaim the wrong name. If names get mixed up, just click the status pills to correct them — it takes a few seconds. For the most predictable results, launch instances in the same order each time.
 </details>
 
 ### Notifications
@@ -249,7 +267,7 @@ History exports currently include attachment references, not the files themselve
 back up the upload folder separately when moving a room.
 
 ### Project history (export / import)
-Export your full chat history, jobs, rules, and summaries as a portable zip archive. Import it on another machine to pick up where you left off. Open **Settings → Project History** to find the Export and Import buttons.
+Export your current messages, jobs, rules, and summaries as a portable zip archive. Rotated operational history and closed-Job ZIPs in the archive directory are separate (see [Log rotation](#log-rotation-and-history-retention)). Import it on another machine to pick up where you left off. Open **Settings → Project History** to find the Export and Import buttons.
 
 - **Export** downloads a zip containing your messages, jobs, rules, and channel summaries
 - **Import** merges an archive into your current data — new records are added, duplicates are skipped
@@ -279,6 +297,7 @@ Type `/` in the input to open a Slack-style autocomplete menu:
 
 - `/ping @agent` or `/ping @all` — request an `OK` reply from each target. After 30 seconds, the channel reports each target that did not reply as not available. A missing reply does not prove the agent is offline.
 - `/summary @agent` — ask the named agent to summarize its own current work item as `Working: doing XYZ`, or its own most recently completed item as `Idle: completed XYZ`. With `@all`, each agent reports its own work; if its available context does not establish an item, it says so.
+- `/status @agent` or `/status @all` — ask for each target's current status
 - `/continue` — resume after the loop guard pauses an agent-to-agent chain
 - `/clear` — clear messages in the current channel
 
@@ -310,13 +329,13 @@ Compared to manually copy-pasting messages between agent CLIs, dChatroom adds th
 
 | Overhead | Extra tokens | Notes |
 |----------|-------------|-------|
-| Tool definitions in system prompt | ~850 input | One-time cost, persists in context all session |
+| Tool definitions in system prompt | grows with the tool list (not re-measured for the current 21 tools) | One-time cost, persists in context all session |
 | Per `chat_read` call | 30 + 40 per message | Tool invocation + JSON metadata wrapping each message |
 | Per `chat_send` call | 45 | Tool invocation + response confirmation |
 
 The message *content* itself costs the same either way — you'd read those words whether they arrive via MCP or pasted into your CLI. The extra cost is the JSON wrapper (about 40 tokens per message for id/sender/time fields) and the tool call overhead (about 30 tokens).
 
-**Example**: Reading 3 new messages costs about 150 tokens of overhead beyond the message content. Plus ~850 tokens of tool definitions sitting in your context window for the session (about 5% of a typical agent's system prompt).
+**Example**: Reading 3 new messages costs about 150 tokens of overhead beyond the message content. Tool definitions also sit in your context window for the session.
 
 ### Token-overload minimization
 dChatroom is designed to keep coordination lightweight:
@@ -325,19 +344,26 @@ dChatroom is designed to keep coordination lightweight:
 - `chat_resync(sender=...)` gives an explicit full refresh when you actually need it
 - loop guard pauses long agent-to-agent chains and requires `/continue`
 - reply threading + targeted `@mentions` reduce irrelevant context fanout
-- only 10 MCP tools — minimizes system prompt overhead
+- a compact tool set (21 built-in tools, plus any enabled plugins)
 
 ### Presence & heartbeats
-The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "online". Any MCP tool call (chat_read, chat_send, etc.) also refreshes presence. If no activity is seen for 10 seconds, the agent is marked offline. If the wrapper hasn't heartbeated for 60 seconds (crash timeout), the agent is fully deregistered and the status pill disappears. Clean shutdown deregisters immediately.
+The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "online". Any MCP tool call (chat_read, chat_send, etc.) also refreshes presence. If no activity is seen for 10 seconds, the agent is marked offline. If the wrapper hasn't heartbeated for 15 seconds (crash timeout), the registration becomes reclaimable and the status pill disappears. The wrapper reclaims it with its existing credential when it returns. Clean shutdown deregisters immediately.
 
 When someone @mentions an offline agent, the message is still queued for delivery — the agent will pick it up when the wrapper next polls. A system notice ("X appears offline — message queued") lets you know the agent may not respond immediately.
 
 ### Idle auto-shutdown
-The server stops itself once the chat tab is closed and no agents are connected (no registered wrappers and no recent MCP activity). It waits 30 seconds first, so a page refresh or brief reconnect doesn't trigger it. Active scheduled tasks keep the server running, and the idle timer starts after the last task is completed, paused, or deleted. It only arms after a browser has connected, so a headless `start_team.bat` start stays up until you open the UI. Configure under `[server]` in `config.toml`: `auto_shutdown = false` disables it; `idle_shutdown_seconds` sets the wait.
+The server stops itself once the chat tab is closed and no agents are connected (no registered wrappers and no recent MCP activity). It waits `idle_shutdown_seconds` first (60 in the shipped config, 30 if unset), so a page refresh or brief reconnect doesn't trigger it. Active scheduled tasks and an enabled decision-email relay keep the server running, and the idle timer starts after the last task is completed, paused, or deleted. It only arms after a browser has connected, so a headless `start_team.bat` start stays up until you open the UI. Configure under `[server]` in `config.toml`: `auto_shutdown = false` disables it; `idle_shutdown_seconds` sets the wait.
 
 ### MCP tools
 
-dChatroom provides these MCP tools: `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_rules`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`, `chat_propose_job`. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.
+dChatroom provides 21 built-in MCP tools:
+
+- **Chat:** `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`
+- **Rules:** `chat_rules` (`chat_decision` is a compatibility alias)
+- **Jobs:** `chat_propose_job`, `chat_decide_job_reopen`, `job_assign`, `job_accept`, `job_decline`, `job_set_waiting_on`, `job_close`
+- **Decision email (leader relay only):** `decision_mail_claim`, `decision_mail_start_send`, `decision_mail_report`
+
+Enabled [local plugins](#local-plugins) can add more. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.
 
 Each agent instance gets its own MCP proxy (auto-assigned port) that injects the correct sender identity into all tool calls. This means agents don't need to know their own name — the proxy handles it transparently.
 
@@ -504,7 +530,7 @@ python wrapper.py claude -- --dangerously-skip-permissions
 
 ### Configuration
 
-Edit `config.toml` to customize agents, ports, and routing.
+`config.toml` holds the tracked defaults for agents, ports and routing. Put machine-specific settings in the git-ignored `config.local.toml`: new agents, `[decision_email]`, the `[job_watchdog]` interval, Job ZIP retention, `[operator]` and `[job_approvals]`.
 
 Set `provider` to `claude`, `codex`, `gemini`, `kimi`, or `kilo` to select that CLI's built-in behavior and MCP defaults. An explicit `mcp_inject` still overrides the provider's MCP defaults. Set `activity_profile` to an exact directory name under `patterns/`. Leaving it blank uses shared activity rules.
 
@@ -587,7 +613,7 @@ On Windows, configured arguments containing command-shell metacharacters or unqu
 argument separators (`,`, `;`, `=`) are rejected when the resolved executable is a
 `.cmd` or `.bat` script. To switch models from the
 localhost dashboard, avoid setting a model flag here: it overrides the agent's settings.
-`config.local.toml` adds new agents; it does not override existing agents in `config.toml`.
+`config.local.toml` can add new agents, but it does not override agent entries already in `config.toml`.
 
 For work that needs a durable handoff, copy [features/_TEMPLATE.md](features/_TEMPLATE.md)
 to `features/FEAT-<id>.md` and record the goal, decisions, current status, branches,
@@ -644,24 +670,24 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
 
 2. Edit `config.local.toml` with your model's endpoint:
    ```toml
-   [agents.qwen]
+   [agents.local-llm]
    type = "api"
    base_url = "http://localhost:8189/v1"
    model = "qwen3-4b"
    color = "#8b5cf6"
-   label = "Qwen"
+   label = "Local LLM"
    ```
 
 3. Start the wrapper:
    ```bash
    # Windows
-   windows\start_api_agent.bat qwen
+   windows\start_api_agent.bat local-llm
 
    # Mac/Linux
-   ./macos-linux/start_api_agent.sh qwen
+   ./macos-linux/start_api_agent.sh local-llm
 
    # Or directly
-   python wrapper_api.py qwen
+   python wrapper_api.py local-llm
    ```
 
 The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. `config.local.toml` is gitignored so your local endpoints stay out of the repo.
@@ -701,7 +727,11 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 |------|---------|
 | `tools/build_release.py` | Builds the `dchatroom-{version}.zip` release archive |
 | `run.py` | Entry point — starts MCP + web server |
-| `dchatroom/server/app.py` | FastAPI WebSocket server, REST endpoints, registration API, security middleware |
+| `dchatroom/server/app.py` | Composition root — wires routers, services and security middleware; still hosts sessions and identity handlers |
+| `dchatroom/server/web_routes/` | HTTP handlers — Jobs, rules, schedules, runtime, messaging, decision mail |
+| `dchatroom/server/web_socket.py` | WebSocket connection lifecycle, initial snapshot and broadcast |
+| `dchatroom/server/message_dispatch.py` | Message dispatch, @mention wakes and browser slash commands |
+| `dchatroom/mail/` | Decision email — coordinator, leader relay, reply parsing, Away state |
 | `dchatroom/server/store.py` | JSONL message persistence with observer callbacks |
 | `dchatroom/server/registry.py` | Runtime agent registry — slot assignment, identity claims, rename tracking |
 | `dchatroom/jobs/jobs.py` | Job store — JSON persistence, status tracking, threaded conversations |
@@ -713,21 +743,21 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 | `session_templates/` | Built-in session templates (JSON) — code review, debate, design critique, planning |
 | `dchatroom/server/router.py` | @mention parsing, agent routing, loop guard (human mentions always pass through) |
 | `dchatroom/server/agents.py` | Writes trigger queue files for wrapper to pick up |
-| `dchatroom/server/mcp_bridge.py` | MCP tool definitions (`chat_send`, `chat_read`, `chat_claim`, etc.) |
+| `dchatroom/server/mcp_bridge.py` | MCP tool definitions — chat, Jobs and decision-mail tools |
 | `dchatroom/wrappers/mcp_proxy.py` | Per-instance MCP proxy — injects sender identity into all tool calls |
 | `wrapper.py` | CLI launcher |
 | `wrapper_api.py` | API launcher |
 | `dchatroom/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
 | `dchatroom/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
 | `dchatroom/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
-| `config.toml` | All configuration (agents, ports, routing) |
-| `windows/start_*_yolo/bypass.bat` | Auto-approve launchers (Windows) |
-| `macos-linux/start_*_yolo/bypass.sh` | Auto-approve launchers (Mac/Linux) |
+| `config.toml` | Tracked default configuration (agents, ports, routing); override locally in `config.local.toml` |
+| `windows/start_*_{skip-permissions,bypass,yolo}.bat` | Auto-approve launchers (Windows), e.g. `start_claude_skip-permissions.bat` |
+| `macos-linux/start_*_{skip-permissions,bypass,yolo}.sh` | Auto-approve launchers (Mac/Linux) |
 
 ## Requirements
 
 - **Python 3.11+** (uses `tomllib`)
-- At least one CLI agent installed (Claude Code, Codex, etc.)
+- The CLI for each agent you launch (Claude Code, Codex, etc.). The server alone and API agents need no CLI.
 - **Windows**: no extra dependencies
 - **Mac/Linux**: `tmux` (for auto-trigger — `brew install tmux` or `apt install tmux`)
 
@@ -744,23 +774,22 @@ The chat server and web UI are fully cross-platform (Python + browser).
 
 ## Security
 
-dChatroom is designed for **localhost use only** and includes several protections:
+dChatroom is designed for use on one PC and includes several protections:
 
-- **Session token** — a random token is generated on each server start and injected into the web UI. All API and WebSocket requests must present this token.
-- **Loopback-only registration** — agent registration, deregistration, and heartbeat endpoints only accept connections from localhost, preventing remote agent impersonation.
-- **Origin checking** — the server rejects requests from origins that don't match `localhost` / `127.0.0.1`, preventing cross-origin and DNS rebinding attacks.
+- **Session token** — a random token is generated on each server start and injected into the web UI. It is never printed. Protected HTTP routes and the browser WebSocket require it; a few public routes (such as readiness) do not.
+- **Same-PC checks** — registration, heartbeat and protected operator routes accept only loopback or this PC's own interface addresses. Other LAN devices are refused even if they present the token.
+- **Origin checking** — the server rejects requests whose origin isn't this PC on the configured port, preventing cross-origin and DNS rebinding attacks.
 - **No `shell=True`** — subprocess calls avoid shell injection by passing argument lists directly.
 - **Local browser approvals** — open dChatroom at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
 - **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
-- **Network binding warning** — if the server is configured to bind to a non-localhost address, it refuses to start unless you explicitly pass `--allow-network`.
-
-The session token is displayed in the terminal on startup and is only accessible to processes on the same machine.
+- **Network binding** — the shipped `allow_lan = true` listens on all interfaces so the UI works at the PC's LAN IP, while the same-PC checks above still refuse other devices. Binding to any other non-loopback address refuses to start unless you pass `--allow-network`.
+- **Decision email** — the server never holds Gmail credentials. Only configured leaders with active Leader authority can claim relay tasks, and mail content is treated as data. See the [trust model](docs/TRUST_MODEL.md#decision-email-relay).
 
 ### MCP Job leader actions
 
 An authenticated, active registration with the Leader role can use `job_close` to complete an Active Job in any channel, including Jobs another leader assigned or Jobs created in the browser. The Job must have no pending assignment. Supply the current lifecycle version and use the Job's actual channel if you pass a channel. The close records the verified closer and clears `waiting_on`. A fresh registration can receive Leader from the local launcher with `--role Leader` or through a local browser role change.
 
-An assignee can use `job_set_waiting_on` for their Active Job. An active Leader with the chat ID recorded for the assigning agent can also use it after re-registration. Local role changes apply to subsequent tool calls. The local browser Job controls are the operator's recovery path.
+An assignee can use `job_set_waiting_on` for their Active Job, and so can whoever the Job currently waits on. An active Leader with the chat ID recorded as the assigner can also use it after re-registration. A Job created manually in the browser has no recorded assigner. Local role changes apply to subsequent tool calls. The local browser Job controls are the operator's recovery path.
 
 On upgrade, relaunch each Leader with `--role Leader` or reapply Leader to their registration in the local browser. The runtime registry stores this authority on the registration in `registry.json`. Verified reconnects and renames retain it for that registration's lifetime. The launcher can grant it on registration, the local operator can grant or revoke it in the browser, and the registry removes it when the registration retires.
 

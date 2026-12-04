@@ -125,6 +125,8 @@ The Stage 3 exit gate passed at `42de21f`. Since `d30afd1`, changes were limited
 
 Derek approved adding [Stage 7 live cutover](ROADMAP.md#stage-7-live-cutover) in #2550. It follows the Stage 5 release gate and requires a separately approved plan before any live migration or switch.
 
+Phase 2 handler extraction continued after this exit. The [roadmap](ROADMAP.md#phase-2-handler-extraction) tracks it. The Stage 4 follow-ups for retirement durability and late-image scroll anchoring were later resolved; see the [Stage 4 findings](ROADMAP.md#stage-4-findings-from-parity-verification).
+
 The [pre-cutover code check plan](CODE_CHECK_PLAN.md#rules-for-the-gate) defines the final Stage 5 conformance gate on the exact release candidate. It traces the 38 refactor items and must pass before Stage 7.
 
 ## Configuration format
