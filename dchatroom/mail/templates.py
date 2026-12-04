@@ -40,12 +40,15 @@ def _context(ctx: dict) -> tuple[str, str]:
 
 
 def _context_card(heading: str, title: str, *, link: str = "", recap: str = "") -> str:
+    heading_html = escape(heading)
+    if link:
+        heading_html = f'<span style="margin-right:8px">{heading_html}</span>{link}'
     if title:
         title = f'<div style="margin-top:4px;font-weight:bold">{escape(title)}</div>'
     return (
         '<div style="margin:0 0 16px;padding:14px;background:#f6f8fa;'
         'border:1px solid #dce4ee;border-radius:8px">'
-        f'<div style="font-size:14px;font-weight:bold;color:#4c3ddf">{escape(heading)}{link}</div>'
+        f'<div style="font-size:14px;font-weight:bold;color:#4c3ddf">{heading_html}</div>'
         f'{title}{recap}</div>'
     )
 
@@ -56,7 +59,7 @@ def _desktop_link(ctx: dict) -> str:
         parsed_url = urlsplit(url)
         if parsed_url.scheme in {"http", "https"} and parsed_url.hostname:
             return (
-                f' <a href="{escape(url)}" style="display:inline-block;margin-left:8px;'
+                f'<a href="{escape(url)}" style="display:inline-block;'
                 'color:#17437d">Open on desktop</a>'
             )
     except ValueError:
