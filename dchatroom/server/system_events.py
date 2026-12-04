@@ -31,7 +31,7 @@ _EVENT_TEXT = {
         "cleared_manual": "Away cleared manually.",
     },
     "schedules": {"dispatched": "Scheduled send dispatched.", "failed": "Scheduled send failed."},
-    "channels": {"archived": "Channel archived automatically.", "restored": "Channel restored automatically."},
+    "channels": {"archived": "Channel archived.", "restored": "Channel restored."},
     "decision_mail": {
         "sent": "Decision email sent.", "resolved": "Decision email resolved.", "cleaned_up": "Decision email cleaned up.",
     },
@@ -50,10 +50,11 @@ def build_system_event(event_key, *, category, action, actor="server", job_id=No
     if text is None or actor not in _ACTORS:
         raise ValueError("Invalid system event category, action or actor.")
     record = {"category": category, "action": action, "actor": actor}
-    for field, value, maximum in (("job_id", job_id, 2**53 - 1), ("decision_id", decision_id, 2**53 - 1),
-                                  ("count", count, 100_000)):
+    for field, value, minimum, maximum in (
+        ("job_id", job_id, 1, 2**53 - 1), ("decision_id", decision_id, 0, 2**53 - 1), ("count", count, 1, 100_000),
+    ):
         if value is not None:
-            if type(value) is not int or not 0 < value <= maximum:
+            if type(value) is not int or not minimum <= value <= maximum:
                 raise ValueError(f"Invalid system event {field}.")
             record[field] = value
     if channel is not None:

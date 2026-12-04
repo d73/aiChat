@@ -55,6 +55,10 @@ class SystemChannelStoreTests(unittest.TestCase):
             self.store.add("system", "forged", uid=event["uid"])
         with self.assertRaises(ValueError):
             self.store.add("system", "forged", channel="system", _system_event=event["system_event"])
+        decision = self.store.append_system_event("sent-first", category="decision_mail", action="sent", decision_id=0)
+        self.assertEqual(decision["system_event"]["decision_id"], 0)
+        archived = self.store.append_system_event("archive", category="channels", action="archived", actor="operator")
+        self.assertEqual(archived["text"], "Channel archived.")
 
     def test_read_only_applies_to_posts_replies_edits_pins_and_clear(self):
         event = self.append("boot")
