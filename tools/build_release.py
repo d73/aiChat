@@ -234,6 +234,7 @@ DISTRIBUTION = (
     "static/style.css",
     "static/timeline.css",
     "static/timeline.js",
+    "static/system-channel.js",
     "static/tokens.css",
     "windows/ensure_venv.bat",
     "windows/launcher.bat",

@@ -9,14 +9,13 @@
 
 const _channelScrollMsg = Object.create(null);  // channel name -> message ID at top of viewport
 
-// Channels display A-Z (case-insensitive), with #general always first.
+const builtInChannels = ['general', 'system'];
+
+// Built-ins are fixed before the sorted ordinary channels.
 function sortedChannelList() {
-    return [...window.channelList].sort((a, b) => {
-        if (a === b) return 0;
-        if (a === 'general') return -1;
-        if (b === 'general') return 1;
-        return a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b);
-    });
+    const ordinary = window.channelList.filter(name => !builtInChannels.includes(name));
+    ordinary.sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()) || a.localeCompare(b));
+    return ['general', ...(window.channelList.includes('system') ? ['system'] : []), ...ordinary];
 }
 
 // ---------------------------------------------------------------------------
@@ -35,7 +34,7 @@ let _groupSignature = '';
 // "general" is always active. Archived wins over inactive. A channel with no
 // messages yet counts as active so a brand-new channel doesn't vanish.
 function channelGroup(name) {
-    if (name === 'general') return 'active';
+    if (builtInChannels.includes(name)) return 'active';
     if (_archivedChannels.includes(name)) return 'archived';
     const last = _channelActivity[name];
     if (_inactiveHours > 0 && last && Date.now() / 1000 - last > _inactiveHours * 3600) return 'inactive';
@@ -79,7 +78,7 @@ function _toggleGroup(group) {
 }
 
 function _sendArchive(name, archived) {
-    if (name === 'general') return;
+    if (builtInChannels.includes(name)) return;
     window.ws.send(JSON.stringify({ type: 'channel_archive', name, archived }));
     if (archived && window.activeChannel === name) switchChannel('general');
 }
@@ -94,7 +93,7 @@ function _getTopVisibleMsgId() {
     if (!scroll || !container) return null;
     const rect = scroll.getBoundingClientRect();
     for (const el of container.children) {
-        if (el.style.display === 'none' || !el.dataset.id) continue;
+        if (el.hidden || el.style.display === 'none' || !el.dataset.id) continue;
         const elRect = el.getBoundingClientRect();
         if (elRect.bottom > rect.top) return el.dataset.id;
     }
@@ -123,6 +122,7 @@ function renderChannelTabs() {
         tab.className = 'channel-tab' + (name === window.activeChannel ? ' active' : '')
             + (group !== 'active' ? ' dimmed' : '');
         tab.dataset.channel = name;
+        if (name === window.activeChannel) tab.setAttribute('aria-current', 'true');
         if (group !== 'active') tab.title = group === 'archived' ? 'Archived' : 'Inactive';
         const needsYou = window.ChannelAttention ? window.ChannelAttention.reason(name) : '';
         if (needsYou) { tab.classList.add('needs-you'); tab.title = needsYou; }
@@ -132,6 +132,7 @@ function renderChannelTabs() {
         label.textContent = '# ' + name;
         tab.appendChild(label);
         showFullChannelNameOnInteraction(tab, label, name);
+        if (name === 'system') window.SystemChannel?.channelLabel(tab, label);
 
         const unread = window.channelUnread[name] || 0;
         if (unread > 0 && name !== window.activeChannel) {
@@ -142,7 +143,7 @@ function renderChannelTabs() {
         }
 
         // Edit + delete icons for non-general tabs (visible on hover via CSS)
-        if (name !== 'general') {
+        if (!builtInChannels.includes(name)) {
             const actions = document.createElement('span');
             actions.className = 'channel-tab-actions';
 
@@ -174,7 +175,7 @@ function renderChannelTabs() {
             if (e.target.closest('.channel-tab-actions')) return;
             if (name === window.activeChannel) {
                 // Second click on active tab -- toggle edit controls
-                tab.classList.toggle('editing');
+                if (!builtInChannels.includes(name)) tab.classList.toggle('editing');
             } else {
                 // Clear any editing state, switch channel
                 document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
@@ -183,6 +184,7 @@ function renderChannelTabs() {
         };
 
         container.appendChild(tab);
+        if (name === 'system') appendSystemDivider(container);
     }
 
     // Re-append inline create if it was open
@@ -211,7 +213,10 @@ function renderChannelSidebar() {
 
     _groupSignature = _computeGroupSignature();
     const groups = _groupedChannels();
-    for (const name of groups.active) list.appendChild(_buildSidebarRow(name, 'active'));
+    for (const name of groups.active) {
+        list.appendChild(_buildSidebarRow(name, 'active'));
+        if (name === 'system') appendSystemDivider(list);
+    }
 
     // Inactive and Archived are collapsible groups, closed by default. A group
     // holding the channel you're viewing stays open so it never disappears.
@@ -242,11 +247,19 @@ function renderChannelSidebar() {
     focusedEditorControl?.focus({ preventScroll: true });
 }
 
+function appendSystemDivider(container) {
+    const divider = document.createElement('span');
+    divider.className = 'system-channel-divider';
+    divider.setAttribute('aria-hidden', 'true');
+    container.appendChild(divider);
+}
+
 function _buildSidebarRow(name, group) {
     const row = document.createElement('button');
     row.className = 'channel-sidebar-row' + (name === window.activeChannel ? ' active' : '')
         + (group !== 'active' ? ' dimmed' : '');
     row.dataset.channel = name;
+    if (name === window.activeChannel) row.setAttribute('aria-current', 'true');
     const needsYou = window.ChannelAttention ? window.ChannelAttention.reason(name) : '';
     if (needsYou) { row.classList.add('needs-you'); row.title = needsYou; }
 
@@ -255,6 +268,7 @@ function _buildSidebarRow(name, group) {
     label.textContent = '# ' + name;
     row.appendChild(label);
     showFullChannelNameOnInteraction(row, label, name);
+    if (name === 'system') window.SystemChannel?.channelLabel(row, label);
 
     const unread = window.channelUnread[name] || 0;
     if (unread > 0 && name !== window.activeChannel) {
@@ -264,7 +278,7 @@ function _buildSidebarRow(name, group) {
         row.appendChild(dot);
     }
 
-    if (name !== 'general') {
+    if (!builtInChannels.includes(name)) {
         const actions = document.createElement('span');
         actions.className = 'channel-sidebar-row-actions';
 
@@ -304,7 +318,7 @@ function _showSidebarRenameDialog(oldName) {
 }
 
 function _sidebarConfirmDelete(name, row, label) {
-    if (name === 'general' || row.classList.contains('confirm-delete')) return;
+    if (builtInChannels.includes(name) || row.classList.contains('confirm-delete')) return;
     const actions = row.querySelector('.channel-sidebar-row-actions');
     const originalText = label.textContent;
     const originalOnclick = row.onclick;
@@ -357,6 +371,7 @@ function _sidebarConfirmDelete(name, row, label) {
 
 function switchChannel(name) {
     if (name === window.activeChannel) return;
+    const focusedList = document.activeElement?.closest('#channel-tabs, #channel-sidebar-list');
     const prevChannel = window.activeChannel;
     // Save top-visible message ID for current channel
     const topId = _getTopVisibleMsgId();
@@ -369,6 +384,7 @@ function switchChannel(name) {
     localStorage.setItem('dchatroom-channel', name);
     filterMessagesByChannel();
     renderChannelTabs();
+    if (focusedList) findChannelEntry(focusedList, name)?.focus({ preventScroll: true });
     if (typeof updateEarlierHistoryControl === 'function') updateEarlierHistoryControl();
     Store.set('activeChannel', name);
     document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -394,6 +410,7 @@ function filterMessagesByChannel() {
         const ch = el.dataset.channel || 'general';
         el.style.display = ch === window.activeChannel ? '' : 'none';
     }
+    if (window.activeChannel === 'system') window.SystemChannel?.applyFilter();
 }
 
 // ---------------------------------------------------------------------------
@@ -478,7 +495,9 @@ function validateChannelInput(value, oldName) {
     if (name.length > 100) return `Channel names can be at most 100 characters (${name.length} entered).`;
     if (/[^A-Za-z0-9._-]/.test(name)) return 'Use only ASCII letters, digits, periods, hyphens, and underscores.';
     const canonical = name.toLowerCase();
-    if (canonical === '.' || canonical === '..') return 'This channel name is reserved.';
+    if (canonical === '.' || canonical === '..' || builtInChannels.includes(canonical)) {
+        return 'This channel name is reserved.';
+    }
     if (canonical.endsWith('.git') || canonical.endsWith('.wiki')) return 'Channel names can’t end in .git or .wiki.';
     if (canonical !== oldName && window.channelList.some(channel => channel.toLowerCase() === canonical)) {
         return 'A channel with this name already exists.';
@@ -498,6 +517,7 @@ function showChannelRenameDialog(oldName) {
 }
 
 function showInlineChannelRename(container, oldName) {
+    if (builtInChannels.includes(oldName)) return;
     const target = findChannelEntry(container, oldName);
     if (target) openChannelEditor(container, target, oldName);
 }
@@ -625,7 +645,7 @@ function openChannelEditor(container, trigger, oldName) {
 // ---------------------------------------------------------------------------
 
 function deleteChannel(name) {
-    if (name === 'general') return;
+    if (builtInChannels.includes(name)) return;
     const tab = findChannelEntry(document.getElementById('channel-tabs'), name);
     if (!tab || tab.classList.contains('confirm-delete')) return;
 

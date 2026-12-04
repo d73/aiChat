@@ -129,7 +129,17 @@ function updateRoomSubtitle() {
     const el = document.getElementById('room-subtitle');
     if (el) el.textContent = `${username}${roomSubtitle ? ' @ ' + roomSubtitle : ''} - # ${activeChannel}`;
 }
-window._setActiveChannel = function(v) { activeChannel = v; updateRoomSubtitle(); };
+window._setActiveChannel = function(v) {
+    activeChannel = v;
+    updateRoomSubtitle();
+    if (v === 'system' && window.SystemChannel) {
+        if (deleteMode) exitDeleteMode();
+        composer?.voice.stopVoice(false);
+        closeSchedulePopover();
+        _clearClearChatConfirm();
+    }
+    window.SystemChannel?.setActive(v === 'system');
+};
 updateRoomSubtitle();
 window._setPendingChannelSwitch = function(v) { pendingChannelSwitch = v; };
 // scrollToBottom is set after function definition (see below)
@@ -269,6 +279,7 @@ function init() {
     fetchRoles();
     connectWebSocket();
     composer.setupInput();
+    window.SystemChannel.setup();
     composer.uploads.setupDragDrop();
     composer.uploads.setupPaste();
     setupScroll();
@@ -570,6 +581,7 @@ function prependEarlierHistory(event) {
     const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
     container.prepend(fragment);
     for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(container, el);
+    if (activeChannel === 'system') window.SystemChannel.applyFilter();
     earlierHistory[channel] = !!event.has_more;
     updateEarlierHistoryControl();
     if (activeChannel === channel) {
@@ -624,6 +636,7 @@ function renderHistoryBatch() {
     const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
     container.appendChild(fragment);
     for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(container, el);
+    if (activeChannel === 'system') window.SystemChannel.applyFilter();
     if (autoScroll) scrollToBottom(true);
     if (pendingHistory.length) {
         scheduleHistoryRender();
@@ -684,6 +697,11 @@ function handleServerEvent(event) {
         const updated = event.message;
         if (updated && updated.id != null) {
             const existing = document.querySelector(`.message[data-id="${updated.id}"]`);
+            if (existing?.dataset.channel === 'system') {
+                updateSystemRow(existing, updated);
+                if (activeChannel === 'system') window.SystemChannel.applyFilter();
+                return;
+            }
             window.DecisionMailIndicators.attach(existing?.querySelector('.bubble-header'), updated);
             if (existing && updated.type === 'decision') {
                 // Update just the choices area within the bubble
@@ -696,7 +714,7 @@ function handleServerEvent(event) {
         }
     } else if (event.type === 'message') {
         if (document.getElementById(`message-${event.data.id}`)) return;
-        if (soundEnabled && mentionsUser(event.data.text) && (document.hidden || !document.hasFocus()) && event.data.type !== 'join' && event.data.type !== 'leave' && event.data.type !== 'summary' && event.data.sender && event.data.sender.toLowerCase() !== username.toLowerCase()) {
+        if (event.data.channel !== 'system' && soundEnabled && mentionsUser(event.data.text) && (document.hidden || !document.hasFocus()) && event.data.type !== 'join' && event.data.type !== 'leave' && event.data.type !== 'summary' && event.data.sender && event.data.sender.toLowerCase() !== username.toLowerCase()) {
             playNotificationSound(event.data.sender);
         }
         appendMessage(event.data);
@@ -1011,7 +1029,7 @@ function colorMentions(textHtml) {
 // Timeline owns rendering and viewport effects. Legacy chat code still owns transport and session state.
 const {
     appendMessage, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
-    repositionScrollAnchor, scrollToMessage, preserveScroll: _preserveScroll,
+    repositionScrollAnchor, scrollToMessage, updateSystemRow, preserveScroll: _preserveScroll,
 } = window.createChatTimeline({
     state: {
         get autoScroll() { return autoScroll; },
@@ -2187,6 +2205,7 @@ function _clearChatOutsideClick(e) {
 }
 
 function clearChat() {
+    if (activeChannel === 'system') return;
     const btn = document.getElementById('clear-chat-btn');
     if (!btn) return;
 
@@ -2593,7 +2612,7 @@ function deleteClick(msgId, event) {
 }
 
 function enterDeleteMode(initialId) {
-    if (deleteMode) return;
+    if (deleteMode || activeChannel === 'system') return;
     deleteMode = true;
     deleteSelected.clear();
     if (initialId != null) deleteSelected.add(initialId);
@@ -2773,6 +2792,7 @@ function handleDeleteBroadcast(ids) {
         // Clean from todos
         delete todos[id];
     }
+    if (activeChannel === 'system') window.SystemChannel.applyFilter();
     // Refresh todos panel if open
     const panel = document.getElementById('pins-panel');
     if (panel && !panel.classList.contains('hidden')) renderTodosPanel();
@@ -4119,7 +4139,10 @@ function initComposer() {
     Object.assign(window, {
         _onChannelSwitchMentions: composer.mentions.switchChannel,
         getMentionCandidates: composer.menus.getMentionCandidates,
-        startReply: composer.replies.startReply,
+        startReply(id, event) {
+            if (activeChannel === 'system' || document.getElementById(`message-${id}`)?.dataset.channel === 'system') return;
+            composer.replies.startReply(id, event);
+        },
         cancelReply: composer.replies.cancelReply,
         uploadImage: composer.uploads.uploadImage,
         sendMessage: composer.sendMessage,
