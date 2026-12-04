@@ -100,7 +100,7 @@
         for (const option of idleOptions) {
             option.addEventListener('change', () => save({ idle_away_minutes: Number(option.value) }));
         }
-        fetch('/api/settings')
+        fetch('/api/settings', { headers: { 'X-Session-Token': window.SESSION_TOKEN } })
             .then(response => response.ok ? response.json() : null)
             .then(settings => {
                 if (awaySettingsReceived) return;

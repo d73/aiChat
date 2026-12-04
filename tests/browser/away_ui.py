@@ -13,8 +13,9 @@ from toolbar_reorder import DEFAULT_ORDER, drag_before, wait_for_order
 
 
 def open_room(page, url):
-    page.goto(url)
-    page.wait_for_function("ws?.readyState === WebSocket.OPEN && document.querySelector('#away-toggle').title")
+    with page.expect_response(lambda response: response.url == f"{url}/api/settings" and response.ok):
+        page.goto(url)
+    page.wait_for_function("ws?.readyState === WebSocket.OPEN")
 
 
 def toolbar_fits(page, narrow):
@@ -56,11 +57,12 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
     banner = first.locator("#away-banner")
     other_moon = second.get_by_role("button", name="Away", exact=True)
     with server(directory, ports) as url:
-        for name in ("prime", "claude", "davinci"):
+        for name in ("alpha", "beta", "gamma"):
             agent = register(url, name, name.title())
             heartbeat(url, agent)
         open_room(first, url)
         open_room(second, url)
+        first.bring_to_front()
         wait_for_order(first, migrated)
         wait_for_order(second, migrated)
         expect(first.locator("#agent-status .status-pill")).to_have_count(3)
@@ -128,7 +130,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         expect(moon).to_have_attribute("aria-pressed", "true")
         assert not any(frame.get("type") == "operator_activity" for frame in activity)
         stale_revision = first.evaluate("""async () => {
-            const response = await fetch('/api/settings');
+            const response = await fetch('/api/settings', {headers: {'X-Session-Token': SESSION_TOKEN}});
             return (await response.json()).away.revision;
         }""")
         assert stale_revision
@@ -144,7 +146,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         first.wait_for_function("true")
         assert sum(frame.get("type") == "operator_activity" for frame in activity) == 1
 
-        settings = first.get_by_role("button", name="Settings")
+        settings = first.get_by_role("button", name="Settings", exact=True)
         settings.click()
         panel = first.get_by_role("complementary", name="Settings")
         panel.get_by_text("Appearance & Layout", exact=True).click()
@@ -160,6 +162,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         expect(group.get_by_role("radio", name="30 min")).to_be_checked()
         first.get_by_role("button", name="Close settings").click()
         first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
+        expect(second.locator('input[name="idle_away_minutes"][value="30"]')).to_be_checked()
         moon.click()
         expect(other_moon).to_have_attribute("aria-pressed", "true")
         assert banner.evaluate("el => getComputedStyle(el).color") != dark
@@ -170,6 +173,17 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
         expect(moon).to_have_attribute("aria-pressed", "true")
 
+        activity.clear()
+        first.evaluate("window.awayTestSocket = ws; ws.close()")
+        first.wait_for_function("ws !== window.awayTestSocket && ws.readyState === WebSocket.OPEN")
+        first.evaluate("saveAppearanceSettings({idle_away_minutes: 30})")
+        first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
+        expect(moon).to_have_attribute("aria-pressed", "true")
+        assert not any(frame.get("type") == "operator_activity" for frame in activity)
+        first.keyboard.press("a")
+        expect(other_moon).to_have_attribute("aria-pressed", "false")
+        moon.press("Enter")
+        expect(other_moon).to_have_attribute("aria-pressed", "true")
         first.reload()
         wait_for_order(first, wrapped_order)
         expect(moon).to_have_attribute("aria-pressed", "true")
