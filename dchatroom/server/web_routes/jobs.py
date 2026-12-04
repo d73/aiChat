@@ -39,6 +39,7 @@ class JobWriteHandlers:
     missing_job: Callable[..., JSONResponse]
     missing_message: Callable[..., JSONResponse]
     broadcast: Callable[[str], Awaitable[None]]
+    on_operator_activity: Callable[[Request], Awaitable[None]] | None = None
 
 
     async def demote_proposal(self, msg_id: int):
@@ -104,11 +105,11 @@ class JobWriteHandlers:
     async def resolve_decision(self, msg_id: int, request: Request):
         """Resolve an inline decision card by recording the chosen option."""
         body = await request.json()
-        return await self.resolve_decision_choice(msg_id, body.get("choice", ""))
+        return await self.resolve_decision_choice(msg_id, body.get("choice", ""), operator_request=request)
 
     async def resolve_decision_choice(
         self, msg_id: int, chosen: str, *, reply_note: str = "", reply_uid: str | None = None,
-        from_decision_mail: bool = False,
+        from_decision_mail: bool = False, operator_request: Request | None = None,
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
@@ -178,6 +179,9 @@ class JobWriteHandlers:
             if reply_uid is not None:
                 raise
             traceback.print_exc()
+        else:
+            if operator_request is not None and self.on_operator_activity is not None:
+                await self.on_operator_activity(operator_request)
         # Broadcast updated decision card so the UI swaps buttons to resolved state
         updated = store.get_by_id(msg_id)
         if updated:
@@ -425,6 +429,8 @@ class JobWriteHandlers:
         )
         if msg is None:
             return self.missing_job(job_id, "job not found")
+        if msg_type == "chat" and self.on_operator_activity is not None:
+            await self.on_operator_activity(request)
         return msg
 
     async def delete_job_message(self, job_id: int, msg_id: int):

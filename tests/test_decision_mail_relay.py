@@ -256,6 +256,42 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(task["kind"], "send")
         self.assertIn("mailto:", task["html"])
 
+    async def test_gmail_reply_does_not_extend_the_operator_idle_deadline(self):
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        check = self.payload("check")
+
+        settings = {"username": "Derek", "away": away.off(), "idle_away_minutes": 5}
+        clock = 100
+        away_state = away.AwayState(settings, lambda: None, clock=lambda: clock)
+        self.browser.on_operator_activity = chat_app._record_operator_http_message
+        delivered = asyncio.Event()
+
+        async def capture(message):
+            if message["text"] == "@asker Deploy":
+                self.assertTrue(message["from_decision_mail"])
+                delivered.set()
+
+        self.messages.on_message(chat_app._on_store_message)
+        with patch.multiple(
+            chat_app, _event_loop=self.loop, store=self.messages, registry=None,
+            agents=Mock(**{"is_available.return_value": False}),
+            router=Router(["asker"]), session_engine=None, room_settings=settings,
+            _away_state=away_state, broadcast=capture,
+        ):
+            clock = 350
+            result = await asyncio.to_thread(self.report, check, "replies",
+                                             replies=[self.reply("inbound", "thread", "2")])
+            self.assertTrue(result["ok"])
+            await asyncio.wait_for(delivered.wait(), timeout=3)
+            self.assertFalse(away_state.tick())
+            clock = 400
+            self.assertTrue(away_state.tick())
+
     async def test_gmail_replies_keep_away_and_next_decision_queues_on_the_next_tick(self):
         self.activate()
         cards = [self.decision(f"@Derek Decision {index}") for index in range(3)]

@@ -102,7 +102,7 @@ _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
 DEFAULT_TOOLBAR_ORDER = (
     "jobs-toggle", "schedules-toggle", "rules-toggle",
-    "pins-toggle", "settings-toggle", "help-btn",
+    "pins-toggle", "away-toggle", "settings-toggle", "help-btn",
 )
 
 # Room settings (persisted to data/settings.json)
@@ -123,6 +123,7 @@ room_settings: dict = {
     "archived_channels": [],
     "inactive_hours": 24,
     "history_limit": 50,
+    "idle_away_minutes": 0,
     "contrast": "normal",
     "toolbar_order": list(DEFAULT_TOOLBAR_ORDER),
     "custom_roles": [],
@@ -321,19 +322,25 @@ def apply_room_subtitle(new: dict):
 
 
 def _normalize_toolbar_order(value: object) -> list[str] | None:
-    if (
-        isinstance(value, list)
-        and len(value) == len(DEFAULT_TOOLBAR_ORDER)
-        and all(isinstance(button, str) for button in value)
-        and set(value) == set(DEFAULT_TOOLBAR_ORDER)
-    ):
+    if not isinstance(value, list) or len(value) not in (len(DEFAULT_TOOLBAR_ORDER) - 1, len(DEFAULT_TOOLBAR_ORDER)):
+        return None
+    if not all(isinstance(button, str) for button in value):
+        return None
+    buttons = set(value)
+    if len(buttons) != len(value):
+        return None
+    expected = set(DEFAULT_TOOLBAR_ORDER)
+    if buttons == expected:
         return value
+    if buttons == expected - {"away-toggle"}:
+        return [*value, "away-toggle"]
     return None
 
 
 def _load_settings():
     global room_settings
     room_settings["away"] = away.off()
+    room_settings["idle_away_minutes"] = 0
     p = _settings_path()
     if p.exists():
         try:
@@ -390,6 +397,7 @@ def _load_settings():
         room_settings["channels"].insert(0, "general")
     _normalise_channel_prefs()
     room_settings["away"] = away.current(room_settings.get("away"), time.time())
+    room_settings["idle_away_minutes"] = away.idle_minutes(room_settings.get("idle_away_minutes")) or 0
 
 
 def _clean_inactive_hours(value) -> int | None:
@@ -429,10 +437,14 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "") -> bo
     return True
 
 
+def _room_settings_with_away() -> dict:
+    return {**room_settings, "away": _away_state.payload()}
+
+
 def _settings_payload() -> dict:
     """Settings as sent to clients: persisted values plus live per-channel activity."""
     return {
-        **room_settings, "away": away.current(room_settings.get("away"), time.time()),
+        **_room_settings_with_away(),
         "channel_activity": _channel_activity(),
     }
 
@@ -451,6 +463,9 @@ def _save_settings():
     p = _settings_path()
     p.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_text(p, json.dumps(room_settings, indent=2))
+
+
+_away_state = away.AwayState(room_settings, lambda: _save_settings())
 
 
 def _rename_channel_references(old_name: str, new_name: str):
@@ -630,6 +645,7 @@ def configure(
     handle_decision_mail_reply=None, matches_decision_mail_reply=None,
 ):
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
+    global _away_state
     global job_watchdog
     watchdog_interval = interval_seconds(cfg)
     config = cfg
@@ -727,6 +743,7 @@ def configure(
     store.on_log_status(_on_log_status)
 
     _load_settings()
+    _away_state = away.AwayState(room_settings, lambda: _save_settings())
     _load_hats()
     _configure_decision_mail(
         data_path, decision_mail_transport, handle_decision_mail_reply, matches_decision_mail_reply,
@@ -848,7 +865,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
     options = {
         "recipient": recipient, "get_username": _watchdog_operator,
         "get_room_title": lambda: room_settings.get("title", "dChatroom"),
-        "is_away": lambda: away.current(room_settings.get("away"), time.time())["on"],
+        "is_away": _away_state.is_on,
         "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
     }
     mail_store = DecisionMailStore(data_path / "decision_mail.json")
@@ -935,17 +952,39 @@ async def _stop_decision_mail():
         set_relay()
 
 
-def _clear_away():
+def _away_operator(request: Request | WebSocket, *, browser_token: str | None = None) -> bool:
+    origin = request.headers.get("origin")
+    if origin and not _origin_allowed(origin, configured_port(config)):
+        return False
+    return verify_operator(
+        request, config, session_token,
+        room_username=_watchdog_operator(), is_host_interface=is_local_client,
+        browser_token=browser_token,
+    ) is not None
+
+
+async def _record_operator_activity(revision: str) -> None:
     try:
-        changed = away.clear(room_settings, _save_settings)
+        changed = _away_state.activity(revision)
     except OSError:
         log.exception("Could not save cleared Away state")
-        return False
-    return changed
+        return
+    if changed:
+        await broadcast_settings()
 
 
-async def _expire_away():
-    if not away.current(room_settings.get("away"), time.time())["on"] and _clear_away():
+async def _record_operator_http_message(request: Request) -> None:
+    if _away_operator(request):
+        await _record_operator_activity(_away_state.revision)
+
+
+async def _check_idle_away() -> None:
+    try:
+        changed = _away_state.tick()
+    except OSError:
+        log.exception("Could not save automatic Away state")
+        return
+    if changed:
         await broadcast_settings()
 
 
@@ -960,8 +999,8 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
     _known_needs: set[str] = set()
 
     def check_room() -> bool:
-        if room_settings.get("away", {}).get("on") and _event_loop is not None and _event_loop.is_running():
-            asyncio.run_coroutine_threadsafe(_expire_away(), _event_loop)
+        if _away_state.awaiting_idle() and _event_loop is not None and _event_loop.is_running():
+            asyncio.run_coroutine_threadsafe(_check_idle_away(), _event_loop)
         # Recovery flags
         try:
             for flag in data_dir.glob("*_recovered"):
@@ -1077,6 +1116,7 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
                 scheduled_work = (
                     (schedules is not None and schedules.has_active())
                     or app.state.decision_mail_runner is not None
+                    or _away_state.awaiting_idle()
                 )
                 if idle.check(len(ws_clients), agents_connected, now, scheduled_work=scheduled_work):
                     log.info("Idle auto-shutdown: no browser or agents connected for %ss",
@@ -1301,12 +1341,7 @@ def _on_session_change(action: str, session: dict):
 async def _record_chat_activity(msg, channel, msg_type, sender, sender_is_agent):
     # Track last active channel for leave/join messages (skip system messages)
     global _last_active_channel
-    cleared_away = (
-        msg.get("from_decision_mail") is not True
-        and away.returned(room_settings.get("away"), msg, _watchdog_operator(), time.time())
-        and _clear_away()
-    )
-    if _unarchive_for_activity(channel, msg_type) or cleared_away:
+    if _unarchive_for_activity(channel, msg_type):
         await broadcast_settings()
     if msg_type not in ("system", "leave", "join"):
         _last_active_channel = channel
@@ -1371,15 +1406,10 @@ async def broadcast_job(action: str, data: dict):
         # path (web UI, MCP, API) fires this callback, so un-archive the job's channel here.
         job = jobs.get(data.get("job_id"))
         message = data.get("message") or {}
-        human_message = {**message, "sender_kind": "agent" if message.get("sender_identity") else "human"}
-        cleared_away = (
-            away.returned(room_settings.get("away"), human_message, _watchdog_operator(), time.time())
-            and _clear_away()
-        )
         unarchived = job and _unarchive_for_activity(
             job.get("channel", ""), message.get("type", "chat"), message.get("sender", ""),
         )
-        if unarchived or cleared_away:
+        if unarchived:
             await broadcast_settings()
     payload = json.dumps({"type": "job", "action": action, "data": data})
     await _broadcast(payload)
@@ -1528,10 +1558,22 @@ async def websocket_endpoint(websocket: WebSocket):
     ) as connected:
         if not connected:
             return
+        def is_operator():
+            return _away_operator(websocket, browser_token=websocket.query_params.get("token", ""))
+
         await _initialize_websocket(websocket)
         while True:
             raw = await websocket.receive_text()
             event = json.loads(raw)
+
+            if not isinstance(event, dict):
+                continue
+
+            if event.get("type") == "operator_activity":
+                revision = event.get("revision")
+                if isinstance(revision, str) and is_operator():
+                    await _record_operator_activity(revision)
+                continue
 
             if event.get("type") == "message":
                 text = event.get("text", "").strip()
@@ -1553,6 +1595,8 @@ async def websocket_endpoint(websocket: WebSocket):
 
                 store.add(sender, text, attachments=attachments, reply_to=reply_to,
                           channel=channel, sender_kind="human")
+                if is_operator():
+                    await _record_operator_activity(_away_state.revision)
 
             elif event.get("type") == "delete":
                 ids = event.get("ids", [])
@@ -1773,14 +1817,10 @@ async def websocket_endpoint(websocket: WebSocket):
                         str(r).strip()[:20] for r in new["custom_roles"]
                         if isinstance(r, str) and r.strip()
                     ][:20]
-                previous_away = room_settings.get("away")
-                if "away" in new:
-                    room_settings["away"] = away.updated(previous_away, new["away"], time.time())
-                try:
+                if ("away" in new or "idle_away_minutes" in new) and is_operator():
+                    _away_state.update_settings(toggle=new.get("away"), minutes=new.get("idle_away_minutes"))
+                else:
                     _save_settings()
-                except OSError:
-                    room_settings["away"] = previous_away or away.off()
-                    raise
                 await broadcast_settings(event.get("typography_request_id"))
 
             elif event.get("type") == "rename_agent":
@@ -1997,6 +2037,7 @@ job_write_handlers = job_routes.JobWriteHandlers(
     ),
     missing_job=_missing_job,
     missing_message=_missing_message,
+    on_operator_activity=_record_operator_http_message,
     broadcast=lambda payload: _broadcast(payload),
 )
 app.include_router(job_routes.build_router(job_write_handlers, missing_job=_missing_job))
@@ -2059,7 +2100,7 @@ runtime_handlers = runtime.RuntimeHandlers(
     get_registry=lambda: registry,
     get_agents=lambda: agents,
     get_router=lambda: router,
-    get_room_settings=lambda: room_settings,
+    get_room_settings=_room_settings_with_away,
     get_ws_clients=lambda: ws_clients,
     get_build_version=lambda: BUILD_VERSION,
 )
