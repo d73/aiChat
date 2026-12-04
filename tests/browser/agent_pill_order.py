@@ -1,4 +1,4 @@
-"""Exercise the agent-pill order in Chromium against a disposable AgentChattr server."""
+"""Exercise the agent-pill order in Chromium against a disposable dChatroom server."""
 
 import argparse
 from contextlib import closing, contextmanager, ExitStack
@@ -332,7 +332,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="agent-pill-order-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+            headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
         )
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         check_browser(page, Path(temporary), args.screenshot)

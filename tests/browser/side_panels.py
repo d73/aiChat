@@ -257,7 +257,7 @@ def check_panels(page, url, screenshots):
     page.locator("#settings-toggle").click()
     expect(profile.locator("summary")).to_be_focused()
     assert all(not section.evaluate("section => section.open") for section in sections)
-    page.evaluate("localStorage.setItem('agentchattr-settings-open-section', 'appearance')")
+    page.evaluate("localStorage.setItem('dchatroom-settings-open-section', 'appearance')")
     page.reload()
     sockets[-1].send(json.dumps({"type": "settings", "data": {"font": "avenir"}}))
     expect(page.locator("body")).to_have_attribute("data-chat-font", "avenir")
@@ -353,12 +353,11 @@ def check_font_scale(page, url, screenshots):
 
     mock_chat_routes(page, connect)
     page.route("**/api/sessions/active", lambda route: route.fulfill(body="null", content_type="application/json"))
-    page.route("**/api/version_check", lambda route: route.fulfill(json={"state": "current"}))
     page.goto(url)
     expect(page.locator("#input")).to_have_css("font-size", "13px")
     page.evaluate("""() => {
         agentConfig = {codex: {label: 'Codex', color: '#60a5fa'}};
-        channelList = ['general', 'agentchattr'];
+        channelList = ['general', 'dchatroom'];
         renderChannelTabs();
         const message = {id: 401, type: 'chat', sender: 'Codex', sender_kind: 'agent',
             channel: 'general', time: '04:20', text: 'The Job review found one item to follow up.'};
@@ -438,7 +437,6 @@ def check_message_toolbar(page, url, screenshots):
     mock_chat_routes(page, connect)
     page.route(re.compile(r"/api/sessions/active(?:\?|$)"),
                lambda route: route.fulfill(body="null", content_type="application/json"))
-    page.route("**/api/version_check", lambda route: route.fulfill(json={"state": "current"}))
     page.goto(url)
 
     for message_id, side in [(701, "other"), (702, "self")]:
@@ -646,7 +644,7 @@ def check_themes(page, url, screenshots):
     sockets[-1].send(json.dumps({"type": "settings", "data": saved}))
     expect(root).to_have_attribute("data-theme", "dark")
     expect(palette.get_by_role("radio", name="Nordic")).to_be_checked()
-    assert page.evaluate("JSON.parse(localStorage.getItem('agentchattr-theme'))") == {
+    assert page.evaluate("JSON.parse(localStorage.getItem('dchatroom-theme'))") == {
         "theme_mode": "dark", "theme_palette": "blue",
     }
     expect(page.locator("#input")).to_have_css("font-size", "18px")
@@ -658,7 +656,7 @@ def check_themes(page, url, screenshots):
     expect(root).to_have_attribute("data-palette", "blue")
     page.unroute(chat_script)
 
-    page.evaluate("localStorage.setItem('agentchattr-theme', '{invalid')")
+    page.evaluate("localStorage.setItem('dchatroom-theme', '{invalid')")
     page.reload()
     expect(root).to_have_attribute("data-theme", "dark")
     expect(root).to_have_attribute("data-palette", "indigo")
@@ -682,7 +680,7 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 1280, "height": 1250})
             url = f"http://127.0.0.1:{server.server_port}/static/index.html"

@@ -67,7 +67,7 @@ test('double-click selects only the target, persists per channel, and preserves 
     // Browsers dispatch two clicks before dblclick.
     target.onclick(); target.onclick(); target.ondblclick();
     assert.deepEqual([...mentions.activeMentions], ['codex']);
-    assert.deepEqual(JSON.parse(storage.get('agentchattr-channel-mentions')).one.agents, ['codex']);
+    assert.deepEqual(JSON.parse(storage.get('dchatroom-channel-mentions')).one.agents, ['codex']);
     assert.equal(all.attrs['aria-pressed'], 'false');
     assert.equal(leaders.attrs['aria-pressed'], 'false');
     assert.equal(workers.attrs['aria-pressed'], 'true');

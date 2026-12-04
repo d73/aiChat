@@ -102,8 +102,6 @@ def check(page, url, screenshots):
             return
         if path == "/api/sessions/active":
             return route.fulfill(json=None, body="null", content_type="application/json")
-        if path == "/api/version_check":
-            return route.fulfill(json={"state": "current"})
         return route.fulfill(json=[] if path.endswith(("/messages", "/roles")) else {})
 
     def capture(name, locator):
@@ -305,7 +303,7 @@ def main():
     thread.start()
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"))
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.set_default_timeout(8000)
             url = f"http://127.0.0.1:{server.server_port}/static/index.html"

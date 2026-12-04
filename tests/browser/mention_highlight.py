@@ -49,7 +49,7 @@ def check_highlights(page, url, screenshots):
     mock_chat_routes(page, connect)
     page.route("**/api/jobs/42/messages", lambda route: route.fulfill(json=job_history))
     page.add_init_script("""(() => {
-        const key = 'agentchattr-mention-alerts';
+        const key = 'dchatroom-mention-alerts';
         if (localStorage.getItem(key) === null) localStorage.setItem(key, 'browser');
         window.sounds = [];
         window.notificationCalls = 0;
@@ -84,7 +84,7 @@ def check_highlights(page, url, screenshots):
         card.get_by_role("button", name=job["title"]).click()
 
     def storage():
-        return page.evaluate("localStorage.getItem('agentchattr-mention-alerts')")
+        return page.evaluate("localStorage.getItem('dchatroom-mention-alerts')")
 
     def expect_direct_mention(bubble, direct=True):
         expect(bubble).to_be_visible()
@@ -214,7 +214,7 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 1280, "height": 840})
             check_highlights(page, f"http://127.0.0.1:{server.server_port}/static/index.html", args.screenshots)

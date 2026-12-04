@@ -23,7 +23,7 @@ function sortedChannelList() {
 // Groups: active / inactive (idle for N hours) / archived (manual)
 // ---------------------------------------------------------------------------
 
-const GROUPS_OPEN_KEY = 'agentchattr-channel-groups-open';
+const GROUPS_OPEN_KEY = 'dchatroom-channel-groups-open';
 const _ARCHIVE_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3.5h12v3H2zM3 6.5V13h10V6.5M6.5 9h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const _RESTORE_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3.5h12v3H2zM3 6.5V13h10V6.5M8 11.5V8.5M6.5 10L8 8.5 9.5 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -366,7 +366,7 @@ function switchChannel(name) {
     if (window._onChannelSwitchMentions) window._onChannelSwitchMentions(prevChannel, name);
     window.channelUnread[name] = 0;
     if (window.ChannelAttention) window.ChannelAttention.clear(name);
-    localStorage.setItem('agentchattr-channel', name);
+    localStorage.setItem('dchatroom-channel', name);
     filterMessagesByChannel();
     renderChannelTabs();
     if (typeof updateEarlierHistoryControl === 'function') updateEarlierHistoryControl();
@@ -689,54 +689,22 @@ function deleteChannel(name) {
 // Sidebar mode toggle + resize grip
 // ---------------------------------------------------------------------------
 
-const SIDEBAR_MODE_KEY = 'agentchattr-channel-sidebar-mode';
-const SIDEBAR_WIDTH_KEY = 'agentchattr-channel-sidebar-w';
+const SIDEBAR_MODE_KEY = 'dchatroom-channel-sidebar-mode';
+const SIDEBAR_WIDTH_KEY = 'dchatroom-channel-sidebar-w';
 
 function setChannelSidebarMode(mode, persist = true) {
     const sidebar = document.getElementById('channel-sidebar');
-    const top = document.getElementById('channel-sidebar-top');
-    const support = document.querySelector('.channel-support');
-    const updatePill = document.getElementById('update-pill');
     if (!sidebar) return;
 
     const on = mode === 'sidebar';
     document.body.classList.toggle('channels-in-sidebar', on);
     sidebar.classList.toggle('hidden', !on);
 
-    // Move support link + update pill into the sidebar top when sidebar is
-    // active, and back to the top bar when it's off. Update pill goes first
-    // so it sits above support when visible.
-    const rightBar = document.querySelector('#channel-bar .channel-bar-right');
-    if (on && top) {
-        if (updatePill && updatePill.parentElement !== top) top.appendChild(updatePill);
-        if (support && support.parentElement !== top) top.appendChild(support);
-    } else if (!on && rightBar) {
-        if (updatePill && updatePill.parentElement !== rightBar) rightBar.appendChild(updatePill);
-        if (support && support.parentElement !== rightBar) rightBar.appendChild(support);
-    }
-
     if (persist) { localStorage.setItem(SIDEBAR_MODE_KEY, mode); if (typeof saveUiPrefs === 'function') saveUiPrefs(); }
     const setting = document.getElementById('setting-channel-sidebar');
     if (setting && setting.value !== mode) setting.value = mode;
 
     if (on) renderChannelSidebar();
-    _updateSupportLabel();
-}
-
-// Swap "Support development" → "Support" when the sidebar is narrow, so the
-// text doesn't truncate. Width threshold tuned to match the pill's padding
-// plus the heart glyph.
-function _updateSupportLabel() {
-    const label = document.querySelector('.channel-support .support-label');
-    if (!label) return;
-    const inSidebar = document.body.classList.contains('channels-in-sidebar');
-    if (!inSidebar) {
-        label.textContent = ' Support development';
-        return;
-    }
-    const panel = document.getElementById('channel-sidebar');
-    const w = panel ? panel.offsetWidth : 200;
-    label.textContent = w < 200 ? ' Support' : ' Support development';
 }
 
 function setupChannelSidebarGrip() {
@@ -766,7 +734,6 @@ function setupChannelSidebarGrip() {
         const newWidth = Math.min(Math.max(startWidth + delta, 140), 400);
         panel.style.setProperty('--channel-sidebar-w', newWidth + 'px');
         panel.style.width = newWidth + 'px';
-        _updateSupportLabel();
     });
 
     document.addEventListener('mouseup', () => {

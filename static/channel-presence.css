@@ -106,95 +106,10 @@
     to { --border-angle: 360deg; }
 }
 
-/* Right-side pills in channel bar */
-.channel-bar-right {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 8px;
-    padding-left: 8px;
-    min-width: 0;
-    overflow: hidden;
-    container-type: inline-size;
-}
-/* Collapse support label to heart-only when the right column gets tight */
-@container (max-width: 170px) {
-    .support-label { display: none; }
-    .channel-support { padding: 3px 6px; }
-}
-
-.channel-support {
-    color: light-dark(#9d174d, #f472b6);
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    text-decoration: none;
-    white-space: nowrap;
-    padding: 3px 10px;
-    border: 1px solid rgba(244, 114, 182, 0.35);
-    border-radius: 10px;
-    background: rgba(244, 114, 182, 0.06);
-    transition: background 0.15s, box-shadow 0.15s;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-
-
-.channel-support.compact { padding: 3px 6px; }
-
-.channel-support:hover {
-    background: rgba(244, 114, 182, 0.14);
-    box-shadow: 0 0 8px rgba(244, 114, 182, 0.15);
-}
-
-/* Update available pill */
-.update-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--info);
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    text-decoration: none;
-    white-space: nowrap;
-    padding: 3px 10px;
-    border: 1px solid color-mix(in srgb, var(--info) 35%, transparent);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--info) 6%, transparent);
-    transition: background 0.15s, box-shadow 0.15s;
-}
-
-.update-pill:hover {
-    background: color-mix(in srgb, var(--info) 14%, transparent);
-    box-shadow: 0 0 8px color-mix(in srgb, var(--info) 15%, transparent);
-}
-
-.update-pill .update-dismiss {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-    border: none;
-    background: none;
-    color: inherit;
-    opacity: 0.5;
-    cursor: pointer;
-    padding: 0;
-    font-size: var(--fs-md);
-    line-height: 1;
-    transition: opacity 0.15s;
-}
-.update-pill.hidden { display: none; }
-
-.update-pill .update-dismiss:hover {
-    opacity: 1;
-}
-
 /* --- Channel bar --- */
 
 #channel-bar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
     padding: 0 16px;
     background: var(--bg-header);
@@ -202,10 +117,6 @@
     flex-shrink: 0;
     min-height: 36px;
     z-index: 1;
-}
-
-.channel-bar-left-spacer {
-    display: none;
 }
 
 .channel-main {
@@ -230,10 +141,6 @@
 }
 
 #channel-tabs::-webkit-scrollbar { display: none; }
-
-#channel-bar .channel-bar-right {
-    container-type: normal;
-}
 
 #channel-tabs .channel-tab,
 #channel-tabs .channel-inline-create {
@@ -692,39 +599,8 @@
     background: var(--accent);
 }
 
-/* When the sidebar is on, hide the top channel bar entirely —
-   support link + update pill get relocated into #channel-sidebar-top. */
 body.channels-in-sidebar #channel-bar {
     display: none;
-}
-
-#channel-sidebar-top {
-    padding: 10px 10px 6px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-#channel-sidebar-top:empty {
-    display: none;
-}
-#channel-sidebar-top .channel-support {
-    justify-content: center;
-    width: 100%;
-    padding: 6px 10px;
-    font-size: var(--fs-sm);
-    max-width: 100%;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-#channel-sidebar-top .channel-support .support-label {
-    display: inline;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-#channel-sidebar-top .update-pill {
-    width: 100%;
-    justify-content: center;
 }
 
 /* --- Mention toggles --- */

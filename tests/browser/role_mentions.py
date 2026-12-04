@@ -97,7 +97,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="role-mentions-", dir=args.work_dir) as work_dir, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+            headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
         )
         check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
         browser.close()

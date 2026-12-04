@@ -1,5 +1,5 @@
 import { createMenus, SLASH_COMMANDS } from './menus.js?v=2';
-import { createMentions } from './mentions.js';
+import { createMentions } from './mentions.js?v=1';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js';
 import { createVoiceInput } from './voice.js';

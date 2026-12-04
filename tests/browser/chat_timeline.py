@@ -79,7 +79,7 @@ def verify(page, url, marked):
     icon_url = icon.evaluate("node => node.href")
     response = page.request.get(icon_url)
     assert response.ok and response.headers["content-type"].startswith("image/svg+xml")
-    send(sockets[0], "settings", data={"title": "agentchattr", "subtitle": ""})
+    send(sockets[0], "settings", data={"title": "dChatroom", "subtitle": ""})
     expect(page).to_have_title("dChatroom")
     send(sockets[0], "settings", data={"title": "Build room", "subtitle": "Stage 4"})
     expect(page).to_have_title("Build room - Stage 4")

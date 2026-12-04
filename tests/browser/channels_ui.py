@@ -14,6 +14,73 @@ from playwright.sync_api import TimeoutError, expect, sync_playwright
 from side_panels import QuietHandler, mock_chat_routes
 
 
+def check_branding_and_preferences(page, url, screenshots):
+    settings = {"title": "dChatroom", "channels": ["general", "work"]}
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+
+    def connect(socket):
+        def send_settings():
+            socket.send(json.dumps({"type": "settings", "data": settings}))
+
+        def handle(raw):
+            frame = json.loads(raw)
+            if frame["type"] == "update_settings":
+                settings["ui_prefs"] = frame["data"]["ui_prefs"]
+                send_settings()
+
+        socket.on_message(handle)
+        send_settings()
+        socket.send(json.dumps({"type": "history_complete", "has_more": {}}))
+
+        def handle(raw):
+            frame = json.loads(raw)
+            if frame["type"] == "update_settings" and "ui_prefs" in frame["data"]:
+                settings.update(frame["data"])
+                send_settings()
+
+        socket.on_message(handle)
+        send_settings()
+        socket.send(json.dumps({"type": "history_complete", "has_more": {}}))
+
+    mock_chat_routes(page, connect)
+    page.route("**/api/sessions/active?*", lambda route: route.fulfill(body="null", content_type="application/json"))
+    page.route("**/api/export", lambda route: route.fulfill(body=b"archive", content_type="application/zip"))
+    page.goto(url)
+    expect(page).to_have_title("dChatroom")
+    expect(page).to_have_title("dChatroom")
+    expect(page.get_by_role("heading", name="dChatroom", exact=True)).to_be_visible()
+    expect(page.get_by_role("img", name="dChatroom", exact=True)).to_be_visible()
+    expect(page.locator("#update-pill, .discord-pill, .channel-support")).to_have_count(0)
+    expect(page.locator("#channel-tabs .active")).to_have_attribute("data-channel", "general")
+    assert page.evaluate("localStorage.getItem('dchatroom-channel-sidebar-mode')") is None
+    if screenshots:
+        page.screenshot(
+            path=screenshots / "dchatroom-header.png", animations="disabled",
+            clip={"x": 0, "y": 0, "width": page.viewport_size["width"], "height": 86},
+        )
+    with page.expect_download() as download:
+        page.evaluate("exportHistory()")
+    assert download.value.suggested_filename == "dchatroom-export.zip"
+
+    page.locator('#channel-tabs [data-channel="work"]').click()
+    page.locator("#settings-toggle").click()
+    sidebar_setting = page.locator("#setting-channel-sidebar")
+    sidebar_setting.locator("xpath=ancestor::details").locator("summary").click()
+    sidebar_setting.select_option("sidebar")
+    expect(page.locator('#channel-sidebar-list [data-channel="work"]')).to_be_visible()
+    page.wait_for_function("localStorage.getItem('dchatroom-channel-sidebar-mode') === 'sidebar'")
+    assert page.evaluate("localStorage.getItem('dchatroom-channel')") == "work"
+    expect(page.locator("#channel-bar")).to_be_hidden()
+    page.wait_for_function("_serverUiPrefs.sidebar_mode === 'sidebar'")
+    page.evaluate("localStorage.removeItem('dchatroom-channel-sidebar-mode')")
+    page.reload()
+    expect(page.locator("#channel-sidebar-list .active")).to_have_attribute("data-channel", "work")
+    assert settings["ui_prefs"]["sidebar_mode"] == "sidebar"
+    assert page.evaluate("localStorage.getItem('dchatroom-channel-sidebar-mode')") == "sidebar"
+    assert all("/api/version_check" not in request for request in requests)
+
+
 def check_channels(page, url, mode, screenshots=None):
     channels = ["zeta", "work", "general"]
     actions = []
@@ -185,18 +252,21 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
             url = f"http://127.0.0.1:{assets.server_port}/static/index.html"
             screenshot_path = os.environ.get("DCHATROOM_CHANNEL_TEST_SCREENSHOTS")
             screenshots = Path(screenshot_path) if screenshot_path else None
+            page = browser.new_page(viewport={"width": 1100, "height": 740})
+            check_branding_and_preferences(page, url, screenshots)
+            page.close()
             for mode in ("top", "sidebar"):
                 for width in (650, 1100):
                     page = browser.new_page(viewport={"width": width, "height": 740})
                     check_channels(page, url, mode, screenshots)
                     page.close()
             browser.close()
-        print("PASS: channel validation, ordering, attention, rename/delete, and full-name access in tabs and sidebar")
+        print("PASS: dChatroom branding, preference persistence, and channel actions in tabs and sidebar")
     finally:
         assets.shutdown()
         assets.server_close()

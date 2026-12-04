@@ -24,7 +24,7 @@ function startClient(localStorage, sessionStorage = makeStorage()) {
 }
 
 test('reconnecting sends only the edited agent and accepts other agents’ newer colors', () => {
-    const localStorage = makeStorage([['agentchattr-color-overrides', '{"claude":"#111111","codex":"#222222"}']]);
+    const localStorage = makeStorage([['dchatroom-color-overrides', '{"claude":"#111111","codex":"#222222"}']]);
     const { ctx, ws, sent, colors } = startClient(localStorage);
     ctx.setAgentColorOverride('codex', '#444444');
     assert.equal(sent.length, 0);
@@ -38,7 +38,7 @@ test('reconnecting sends only the edited agent and accepts other agents’ newer
 });
 
 test('reset survives a reload before acknowledgement and preserves other agents', () => {
-    const localStorage = makeStorage([['agentchattr-color-overrides', '{"claude":"#111111","codex":"#222222"}']]);
+    const localStorage = makeStorage([['dchatroom-color-overrides', '{"claude":"#111111","codex":"#222222"}']]);
     const sessionStorage = makeStorage();
     const first = startClient(localStorage, sessionStorage);
     first.ws.readyState = 1;
@@ -52,7 +52,7 @@ test('reset survives a reload before acknowledgement and preserves other agents'
     assert.deepEqual(reloaded.colors(), { claude: '#333333' });
     assert.deepEqual(reloaded.sent[0].changes, { codex: null });
     reloaded.ctx.handleAgentColorsSaved({ request_id: 1, data: { claude: '#333333' } });
-    assert.equal(sessionStorage.getItem('agentchattr-agent-color-changes'), '{}');
+    assert.equal(sessionStorage.getItem('dchatroom-agent-color-changes'), '{}');
 });
 
 test('acknowledging one edit keeps a newer queued edit for the same agent', () => {
