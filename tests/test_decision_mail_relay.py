@@ -64,7 +64,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         )
         self.coordinator = self.make_coordinator()
 
-    def make_coordinator(self, *, reply_check_seconds=None):
+    def make_coordinator(self, *, reply_check_seconds=None, reply_check_max_age_seconds=None):
         resolver = bind_decision_resolver(
             self.browser.resolve_decision_choice, lambda: self.loop, self.messages,
         )
@@ -81,6 +81,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             notify_message=self.message_updates.append,
             get_room_title=lambda: 'Launch <room>\nFriday',
             reply_check_seconds=reply_check_seconds,
+            reply_check_max_age_seconds=reply_check_max_age_seconds,
             select_attachment_leader=lambda: self.attachment_leader,
             allows_attachments=lambda identity: identity == self.attachment_leader,
         )
@@ -824,6 +825,133 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.wakes, wakes)
         self.assertEqual([task.task_id for task in self.coordinator.store.relay_tasks()], [active["task_id"]])
         self.assertTrue(self.report(active, "replies", replies=[])["ok"])
+
+    def test_reply_check_cutoff_uses_original_send_time_of_persisted_request(self):
+        self.activate()
+        card = self.decision()
+        self.now += 900
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        sent_at = self.now
+        self.coordinator = self.make_coordinator(
+            reply_check_seconds=3600, reply_check_max_age_seconds=43200,
+        )
+        entry = self.coordinator.store.get(card["id"])
+        self.assertEqual(entry.emailed_at, sent_at)
+
+        self.now = sent_at + 43199
+        self.coordinator.tick()
+        check = self.payload("check")
+        self.assertEqual([target["thread_id"] for target in check["targets"]], ["thread"])
+
+        self.now += 1
+        self.assertFalse(self.coordinator.claim(self.leader, check["task_id"])["ok"])
+        wakes = list(self.wakes)
+        self.coordinator.tick()
+        self.assertEqual(self.wakes, wakes)
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.assertEqual(self.coordinator.store.get(card["id"]), entry)
+        self.assertTrue(self.coordinator.scope_is_current(entry))
+
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600)
+        self.coordinator.tick()
+        self.assertTrue(self.payload("check")["ok"])
+
+    def test_cutoff_filters_queued_staggered_batch_at_claim_and_next_schedule(self):
+        self.coordinator = self.make_coordinator(
+            reply_check_seconds=3600, reply_check_max_age_seconds=43200,
+        )
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "older-request", "older-thread")
+        sent_at = self.now
+        self.now += 7200
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "newer-request", "newer-thread")
+        self.assertTrue(self.report(self.payload("check"), "replies", replies=[])["ok"])
+
+        self.now = sent_at + 43199
+        self.coordinator.tick()
+        self.assertEqual(len(self.payload("check")["targets"]), 2)
+        self.now += 1
+        check = self.payload("check")
+        self.assertEqual([target["thread_id"] for target in check["targets"]], ["newer-thread"])
+        excluded = self.reply("expired-reply", "older-thread", "1")
+        with patch.object(self.coordinator, "apply_reply") as apply_reply:
+            self.assertTrue(self.report(check, "replies", replies=[excluded])["ok"])
+            apply_reply.assert_not_called()
+
+        self.now = sent_at + 46800
+        self.coordinator.tick()
+        next_check = self.payload("check")
+        self.assertEqual([target["thread_id"] for target in next_check["targets"]], ["newer-thread"])
+        self.assertTrue(self.report(next_check, "replies", replies=[])["ok"])
+
+        self.now = sent_at + 50400
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+
+    def test_expired_unclaimed_queued_check_does_not_wake_a_leader(self):
+        self.coordinator = self.make_coordinator(
+            reply_check_seconds=3600, reply_check_max_age_seconds=43200,
+        )
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        sent_at = self.now
+        self.now = sent_at + 43000
+        self.leader = None
+        self.coordinator.tick()
+        task, = self.coordinator.store.relay_tasks()
+        self.assertIsNone(task.claim_id)
+        wakes = list(self.wakes)
+
+        self.leader = "first-leader"
+        self.now = sent_at + 43200
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.assertEqual(self.wakes, wakes)
+
+    def test_check_retry_does_not_wake_a_leader_after_cutoff(self):
+        self.coordinator = self.make_coordinator(
+            reply_check_seconds=3600, reply_check_max_age_seconds=43200,
+        )
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        self.now += 43199
+        self.coordinator.tick()
+        task, = self.coordinator.store.relay_tasks()
+        self.assertIsNotNone(task.claim_id)
+        wakes = list(self.wakes)
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.assertEqual(self.wakes, wakes)
+
+    def test_cutoff_is_rechecked_after_selecting_the_leader(self):
+        self.coordinator = self.make_coordinator(
+            reply_check_seconds=3600, reply_check_max_age_seconds=43200,
+        )
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        self.now += 43199
+        wakes = list(self.wakes)
+
+        def select_leader():
+            self.now += 1
+            return self.leader
+
+        self.coordinator.select_leader = select_leader
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.assertEqual(self.wakes, wakes)
 
     async def test_native_and_clickable_replies_dedup_and_wake_only_the_asker(self):
         self.activate()

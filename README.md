@@ -184,9 +184,12 @@ Optional. When a decision card addressed to you goes unanswered, dChatroom email
   gmail_leaders = ["claude", "prime"]  # exact chat names of leaders with Gmail access
   # reply_from = "you@example.com"  # optional exact From address for replies
   # gmail_html_only_leaders = []  # optional subset of gmail_leaders verified for single-part HTML
+  # reply_check_max_age_seconds = 43200  # optional 12-hour cutoff for scheduled reply checks
   ```
 
   `recipient` receives requests and confirmations. Use Gmail’s Reply button on the request to send a choice number, optionally with a note, or to write your own answer. Set `reply_from` to the exact From address if you reply from a different address. If omitted, replies must come from `recipient`.
+
+  To stop scheduled relay checks 12 hours after each request was sent, add `reply_check_max_age_seconds = 43200` under `[decision_email]` in `config.local.toml`. This applies to pending email requests as well. Omit the setting to follow the existing reply-check schedule for the full decision lifetime. You can still answer a pending card in dChatroom after the cutoff.
 
 ### Activity indicators
 Status pills indicate agent activity and requests for attention based on the visible terminal. The Windows wrapper reads the console and uses a short quiet-period debounce; the Unix wrapper captures the tmux pane. Both check live prompt and status patterns before falling back to screen changes. These are heuristics, not guaranteed agent state.

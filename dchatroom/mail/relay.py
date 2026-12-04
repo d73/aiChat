@@ -43,11 +43,12 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None,
         select_cleanup_leader=lambda: None, allows_cleanup=lambda _identity: False,
         select_attachment_leader=lambda: None, allows_attachments=lambda _identity: False,
-        reply_check_seconds: int | None = None, **kwargs,
+        reply_check_seconds: int | None = None, reply_check_max_age_seconds: int | None = None, **kwargs,
     ):
         super().__init__(store, messages, jobs, None, **kwargs)
         self.reply_from = self.recipient if reply_from is None else reply_from
         self.reply_check_seconds = reply_check_seconds
+        self.reply_check_max_age_seconds = reply_check_max_age_seconds
         self.select_leader = select_leader
         self.wake_leader = wake_leader
         self.apply_reply = apply_reply
@@ -71,6 +72,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 if should_stop():
                     break
                 if not self._task_current(task, now):
+                    self.store.finish_relay_task(task.task_id)
+                elif task.kind == "check" and not self._check_targets(now, task.target_ids):
                     self.store.finish_relay_task(task.task_id)
                 elif (task.lease_until <= now or self._needs_attachment_snapshot(task)) and task.retry_at <= now:
                     if task.kind in CLEANUP_KINDS and task.cleanup_attempts >= MAX_CLEANUP_ATTEMPTS:
@@ -122,11 +125,16 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         )
         self.store.put_relay_task(task)
 
+    def _within_reply_check_window(self, entry, now):
+        return (self.reply_check_max_age_seconds is None
+                or (entry.emailed_at is not None and now < entry.emailed_at + self.reply_check_max_age_seconds))
+
     def _check_targets(self, now, target_ids=None):
         return [
             entry for entry in self.store.entries()
             if entry.thread_id and entry.emailed_at is not None
             and (target_ids is None or entry.msg_id in target_ids)
+            and self._within_reply_check_window(entry, now)
             and self.scope_is_current(entry, now)
         ]
 
@@ -195,6 +203,9 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             self._set_attachment_hold(task.msg_id, None)
         # The lease is durable before the wake. Exceptions leave it in place
         # because a wake may already have reached the selected leader.
+        if task.kind == "check" and not self._check_targets(self.clock(), task.target_ids):
+            self.store.finish_relay_task(task.task_id)
+            return
         try:
             self.wake_leader(owner, task.task_id)
         except Exception as error:
@@ -222,6 +233,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             }
             if task.kind == "check":
                 targets = self._check_targets(self.clock(), task.target_ids)
+                if not targets:
+                    return _error("No decision email replies are eligible for this check")
                 result["expected_sender"] = self.reply_from
                 result["targets"] = [{
                     "thread_id": entry.thread_id, "token": entry.token,
@@ -526,9 +539,10 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if any(_CONFIRM.fullmatch(line) for line in lines):
             return
         matches = []
+        now = self.clock()
         for msg_id in task.target_ids:
             entry = self.store.get(msg_id)
-            if entry is None or not matches_reply(entry, message):
+            if entry is None or not self._within_reply_check_window(entry, now) or not matches_reply(entry, message):
                 continue
             own_subject = (
                 subject == entry.expected_subject if entry.expected_subject is not None

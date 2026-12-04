@@ -90,17 +90,18 @@ def configure(config, session_token=""):
         with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
             original_configure(config, session_token)
         warning.assert_called_once_with("Decision email disabled. reply_from must be one bare email address")
-    elif mode == "invalid_reply_check_seconds":
-        assert config["decision_email"]["reply_check_seconds"] is True
+    elif mode in ("invalid_reply_check_seconds", "invalid_reply_check_max_age_seconds"):
+        key = mode.removeprefix("invalid_")
         with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
             original_configure(config, session_token)
-        warning.assert_called_once_with("Decision email disabled. reply_check_seconds must be a positive integer")
+        warning.assert_called_once_with(f"Decision email disabled. {{key}} must be a positive integer")
     else:
         original_configure(config, session_token)
     assert "dchatroom.mail.gmail" not in sys.modules
     room.room_settings["username"] = "Derek"
     if mode == "fake":
         assert coordinator.reply_check_seconds == 60
+        assert coordinator.reply_check_max_age_seconds == 43200
         fake_now = room.time.time()
         coordinator.clock = lambda: fake_now
         room.app.state.decision_mail_store.ensure_enabled(fake_now - 2_500)
@@ -135,8 +136,11 @@ class RelayStartupTests(LocalServerTestCase):
             local.append('reply_from = "irrelevant-private@example.test,second@example.test"')
         if mode == "invalid_reply_check_seconds":
             local.append("reply_check_seconds = true")
+        if mode == "invalid_reply_check_max_age_seconds":
+            local.append("reply_check_max_age_seconds = 0")
         if mode == "fake":
             local.append("reply_check_seconds = 60")
+            local.append("reply_check_max_age_seconds = 43200")
         if mode == "invalid_html_only":
             local.append('gmail_html_only_leaders = "relay-leader"')
         if mode == "unlisted_html_only":
@@ -183,6 +187,11 @@ class RelayStartupTests(LocalServerTestCase):
 
     def test_boolean_local_reply_check_interval_leaves_decision_email_off(self):
         self.start("invalid_reply_check_seconds")
+        self.assertEqual(self.get("/api/decision-mail"), {})
+        self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
+
+    def test_zero_local_reply_check_max_age_leaves_decision_email_off(self):
+        self.start("invalid_reply_check_max_age_seconds")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 

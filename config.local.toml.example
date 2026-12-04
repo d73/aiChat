@@ -33,6 +33,8 @@
 # Optional fixed reply-check interval in seconds while mail is pending.
 # Without it, checks run every five minutes for the first hour, then every 15 minutes.
 # reply_check_seconds = 60
+# Optional maximum age for scheduled reply checks, in positive seconds from each request's send time.
+# reply_check_max_age_seconds = 43200
 
 # --- Example: Qwen via llama-server ---
 # [agents.qwen]
