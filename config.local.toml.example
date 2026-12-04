@@ -26,6 +26,9 @@
 # gmail_leaders = ["claude", "prime"]
 # Optional subset of gmail_leaders verified for single-part HTML sends. Omit for multipart.
 # gmail_html_only_leaders = []
+# Optional fixed reply-check interval in seconds while mail is pending.
+# Without it, checks run every five minutes for the first hour, then every 15 minutes.
+# reply_check_seconds = 60
 
 # --- Example: Qwen via llama-server ---
 # [agents.qwen]
