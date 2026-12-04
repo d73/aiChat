@@ -25,6 +25,7 @@
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=2">
+    <link rel="stylesheet" href="/static/visible-controls.css">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
     <link rel="stylesheet" href="/static/jobs.css?v=243">
@@ -46,6 +47,7 @@
             </div>
             <div class="header-right">
                 <div id="agent-status"></div>
+                <div class="room-header-actions">
                 <div id="header-toolbar" role="group" aria-label="Header actions">
                     <button type="button" class="settings-btn" data-reorderable id="settings-toggle" onclick="toggleSettings()" title="Settings" aria-label="Settings" aria-controls="settings-bar" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -94,6 +96,22 @@
                             <text x="8" y="11" text-anchor="middle" fill="currentColor" font-size="9" font-weight="700">?</text>
                         </svg>
                     </button>
+                </div>
+                    <div class="room-menu">
+                        <button id="room-menu-button" type="button" class="settings-btn" aria-label="Room menu" title="Room menu" aria-controls="room-menu-actions" aria-expanded="false">
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="8" cy="13" r="1.3"/></svg>
+                        </button>
+                        <div id="room-menu-actions" role="group" aria-label="Room menu" hidden>
+                            <button type="button" id="room-menu-settings">
+                                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12"/><circle cx="6" cy="4" r="1.5" fill="var(--bg)"/><circle cx="10" cy="8" r="1.5" fill="var(--bg)"/><circle cx="5" cy="12" r="1.5" fill="var(--bg)"/></svg>
+                                Settings
+                            </button>
+                            <button type="button" id="room-menu-show-controls">
+                                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v4h4M3 7a5.3 5.3 0 1 1 .6 4"/></svg>
+                                Show all controls
+                            </button>
+                        </div>
+                    </div>
                 </div>
                 <span id="header-toolbar-order-status" class="visually-hidden" role="status"></span>
             </div>
@@ -302,6 +320,42 @@
                     <details class="settings-section" name="settings-sections" data-section="appearance">
                         <summary>Appearance &amp; Layout</summary>
                         <div class="settings-section-fields">
+                            <section id="visible-controls" aria-labelledby="visible-controls-title">
+                                <div class="visible-controls-heading">
+                                    <h3 id="visible-controls-title">Visible controls</h3>
+                                    <button type="button" id="visible-controls-show-all" class="decision-choice">Show all</button>
+                                </div>
+                                <fieldset>
+                                    <legend>Header toolbar</legend>
+                                    <div class="visible-control-options">
+                                        <label><input type="checkbox" value="settings-toggle" checked>Settings</label>
+                                        <label><input type="checkbox" value="jobs-toggle" checked>Jobs</label>
+                                        <label><input type="checkbox" value="rules-toggle" checked>Rules</label>
+                                        <label><input type="checkbox" value="schedules-toggle" checked>Scheduled tasks</label>
+                                        <label><input type="checkbox" value="pins-toggle" checked>Pinned messages</label>
+                                        <label><input type="checkbox" value="away-toggle" checked>Away</label>
+                                        <label><input type="checkbox" value="help-btn" checked>Help</label>
+                                    </div>
+                                </fieldset>
+                                <fieldset>
+                                    <legend>Composer</legend>
+                                    <div class="visible-control-options">
+                                        <label><input type="checkbox" value="session-launch-btn" checked>Start a session</label>
+                                        <label><input type="checkbox" value="mic" checked>Voice typing</label>
+                                        <label><input type="checkbox" value="schedule-btn" checked>Schedule message</label>
+                                        <label><input type="checkbox" value="composer-hints" checked>Composer hints</label>
+                                    </div>
+                                </fieldset>
+                                <fieldset>
+                                    <legend>Other optional controls</legend>
+                                    <div class="visible-control-options">
+                                        <label><input type="checkbox" value="add-channel" checked>Add channel</label>
+                                        <label><input type="checkbox" value="clear-chat-btn" checked>Clear Chat</label>
+                                    </div>
+                                </fieldset>
+                                <p id="visible-controls-recovery" role="status" hidden><strong>Settings button hidden.</strong> This panel stays open until you close it. Open it anytime from the <strong>Room menu</strong>. The panel won’t reopen automatically while the button is hidden.</p>
+                                <p id="visible-controls-error" role="alert"></p>
+                            </section>
                             <div class="theme-mode-field">
                                 <span id="theme-mode-label" class="theme-field-label">Mode</span>
                                 <div class="theme-mode-options" role="radiogroup" aria-labelledby="theme-mode-label">
@@ -625,7 +679,7 @@
                     </div>
                 </div>
             </div>
-            <div class="input-hint">
+            <div id="composer-hints" class="input-hint">
                 Enter to send &middot; Shift+Enter for newline &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
             </div>
         </footer>
@@ -647,11 +701,12 @@
     <script src="/static/rules-panel.js?v=229"></script>
     <script src="/static/mention-alerts.js?v=4"></script>
     <script src="/static/channel-attention.js?v=3"></script>
-    <script src="/static/horizontal-reorder.js?v=4"></script>
-    <script src="/static/header-toolbar.js?v=3"></script>
+    <script src="/static/horizontal-reorder.js?v=5"></script>
+    <script src="/static/header-toolbar.js?v=4"></script>
+    <script src="/static/visible-controls.js"></script>
     <script src="/static/timeline.js?v=7"></script>
     <script type="module" src="/static/composer/index.js?v=5"></script>
     <script src="/static/presence-ui.js?v=1"></script>
-    <script src="/static/chat.js?v=320"></script>
+    <script src="/static/chat.js?v=321"></script>
 </body>
 </html>

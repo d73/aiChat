@@ -35,6 +35,48 @@ class SettingsLoadTests(unittest.TestCase):
     def corrupt_copies(self):
         return sorted(p.name for p in Path(self._tmp.name).glob("settings.json.corrupt-*"))
 
+    def test_hidden_controls_loads_allowlisted_ids_and_resets_to_visible(self):
+        self.path.write_text(json.dumps({
+            "hidden_controls": ["jobs-toggle", "room-menu-button", {"id": "mic"}, "jobs-toggle", "add-channel"],
+        }), "utf-8")
+        app._load_settings()
+        self.assertEqual(app.room_settings["hidden_controls"], ["jobs-toggle", "add-channel"])
+        self.path.write_text(json.dumps({"hidden_controls": "jobs-toggle"}), "utf-8")
+        app._load_settings()
+        self.assertEqual(app.room_settings["hidden_controls"], [])
+        self.path.write_text(json.dumps({"hidden_controls": ["settings-toggle"]}), "utf-8")
+        app._load_settings()
+        self.path.unlink()
+        app._load_settings()
+        self.assertEqual(app.room_settings["hidden_controls"], [])
+
+    def test_hidden_controls_only_accepts_operator_updates_and_keeps_other_preferences(self):
+        app.room_settings.update(channels=["general"], hidden_controls=["mic"], font_size=19,
+                                 ui_prefs={"sidebar_mode": "sidebar"})
+
+        def edit(value, request_id):
+            return {
+                "type": "update_settings", "data": {"hidden_controls": value},
+                "typography_request_id": request_id,
+            }
+
+        with mock.patch.object(app, "_away_operator", return_value=False):
+            rejected = self.exchange_settings_frames([edit(["jobs-toggle"], "reject")])
+        self.assertEqual(rejected[-1]["data"]["hidden_controls"], ["mic"])
+
+        with mock.patch.object(app, "_away_operator", return_value=True):
+            frames = self.exchange_settings_frames([
+                edit(["settings-toggle", "room-menu-button", "settings-toggle", 2], "hide"),
+                edit("mic", "bad"),
+                edit([], "show-all"),
+            ])
+        updates = [frame for frame in frames if frame.get("typography_request_id")]
+        self.assertEqual([frame["data"]["hidden_controls"] for frame in updates],
+                         [["settings-toggle"], ["settings-toggle"], []])
+        saved = json.loads(self.path.read_text("utf-8"))
+        self.assertEqual((saved["hidden_controls"], saved["font_size"]), ([], 19))
+        self.assertEqual(saved["ui_prefs"], {"sidebar_mode": "sidebar"})
+
     def test_corrupt_file_is_kept_and_defaults_are_used(self):
         self.path.write_text('{"title": "mine", "channels": ["general", "x"', "utf-8")
         with self.assertLogs(app.log, level="WARNING"):
