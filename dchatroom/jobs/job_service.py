@@ -165,7 +165,7 @@ class AssignmentRepository(Protocol):
     def assign(
         self, job_id: int | None, *, channel: str, assigned_by: str, assigned_by_identity_id: str,
         assignee_name: str, assignee_identity_id: str, instructions: str, title: str | None,
-        spec: str | None,
+        spec: str | None, decision_cards: list[dict] | None = None,
     ) -> dict | None: ...
 
     def accept(
@@ -193,13 +193,13 @@ class JobAssignmentService:
 
     def assign(
         self, job_id: int | None, channel: str | None, *, actor: dict, recipient: dict,
-        instructions: str, title: str | None, spec: str | None,
+        instructions: str, title: str | None, spec: str | None, decision_cards: list[dict] | None = None,
     ) -> dict | None:
         return self._repository.assign(
             job_id, channel=self._channel(job_id, channel),
             assigned_by=actor["name"], assigned_by_identity_id=actor["identity_id"],
             assignee_identity_id=recipient["identity_id"], assignee_name=recipient["name"],
-            instructions=instructions, title=title, spec=spec,
+            instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
         )
 
     def decide(

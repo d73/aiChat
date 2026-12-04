@@ -76,7 +76,8 @@ class DecisionRequestCleanup:
         if not card or card.get("uid") != request.message_uid or card.get("type") != "decision":
             return False
         metadata = card.get("metadata")
-        return isinstance(metadata, dict) and metadata.get("resolved") is True
+        return (isinstance(metadata, dict) and metadata.get("resolved") is True
+                and not metadata.get("closed_by_job"))
 
     def _action(self, request, job):
         if job is None:

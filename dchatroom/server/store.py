@@ -14,6 +14,7 @@ from pathlib import Path
 from dchatroom.common.attachment_storage import UPLOAD_URL_PREFIX, upload_references
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, normalize_channel_name
+from dchatroom.common.decision_cards import closed_decision_card, ordinary_decision
 from dchatroom.common.rotation import (
     DAY, archive_records, archived_attachment_messages, archived_id, archived_system_event,
     archived_system_index, recover_rotation, rotation_pending,
@@ -464,6 +465,29 @@ class MessageStore:
     def get_by_id(self, msg_id: int) -> dict | None:
         with self._lock:
             return self._message_row(msg_id)[1]
+
+    def close_job_decisions(self, channel, links, owner):
+        """Commit all matching pending cards in one log replacement."""
+        with self._lock:
+            originals, updated = [], []
+            try:
+                for link in links:
+                    position, card = self._message_row(link["message_id"])
+                    if (not ordinary_decision(card) or card["uid"] != link["message_uid"]
+                            or card.get("channel", "general") != channel
+                            or card["metadata"].get("resolved") or card["metadata"].get("chosen")):
+                        continue
+                    originals.append((position, card))
+                    closed = closed_decision_card(card, owner)
+                    self._save_message(position, closed)
+                    updated.append(closed)
+                if updated:
+                    self._rewrite()
+            except OSError:
+                for position, card in originals:
+                    self._save_message(position, card)
+                raise
+            return updated
 
     def _archived_system_locked(self):
         if self._archived_system is None:

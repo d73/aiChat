@@ -5,16 +5,20 @@ import logging
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+from dchatroom.common.decision_cards import closed_decision_card, ordinary_decision
 
 from dchatroom.jobs.job_reopen import ReopenConflict
 from dchatroom.jobs.job_watchdog import JobWatchdog, WatchdogConflict
-from dchatroom.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError, normalize_waiting_on
+from dchatroom.jobs.jobs import (
+    AssignmentConflict, DecisionReconciliationPending, JobStore, WaitPermissionError, normalize_waiting_on,
+)
 from dchatroom.server.agents import AgentTrigger, PROPOSAL_WRITER_BASES
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.store import MessageStore
@@ -118,6 +122,7 @@ class JobWriteHandlers:
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
+        jobs = self.get_jobs()
         if not chosen:
             return JSONResponse({"error": "choice is required"}, status_code=400)
         # Atomic check + resolve under lock to prevent double-click race
@@ -125,7 +130,8 @@ class JobWriteHandlers:
         channel = "general"
         sender = ""
         sender_identity = None
-        with store._lock:
+        guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
+        with guard as pending_owner, store._lock:
             position, msg = store._message_row(msg_id)
             if not msg:
                 error = ("message not found", 404)
@@ -139,6 +145,13 @@ class JobWriteHandlers:
                     error = ("invalid decision metadata", 400)
                 elif "job_reopen" in meta:
                     error = ("use the bound Job reopen decision endpoint", 409)
+                elif meta.get("closed_by_job"):
+                    return JSONResponse({"error": "decision closed by Job", "message": msg}, status_code=409)
+                elif owner := pending_owner(msg):
+                    return JSONResponse(
+                        {"error": "decision closed by Job", "message": closed_decision_card(msg, owner)},
+                        status_code=409,
+                    )
                 elif meta.keys() - {"choices", "resolved", "chosen"}:
                     error = ("this decision has no active handler", 409)
                 elif meta.get("resolved"):
@@ -300,17 +313,31 @@ class JobWriteHandlers:
                     or meta.get("source_msg_uid", source["uid"]) != source["uid"]):
                 return JSONResponse({"error": "proposal source message not found in this channel"}, status_code=409)
         candidate_uid = str(uuid.uuid4())
+        decision_cards = []
+        for card in (source, anchor):
+            if ordinary_decision(card):
+                if self.operator_for(request) is None:
+                    return JSONResponse({"error": "Local browser session required"}, status_code=403)
+                if (card is anchor and body.get("anchor_msg_uid", card["uid"]) != card["uid"]):
+                    return JSONResponse({"error": "Decision card anchor is stale"}, status_code=409)
+                link = {"message_id": card["id"], "message_uid": card["uid"]}
+                if link not in decision_cards:
+                    decision_cards.append(link)
         result = self._get_source_job(source) if source else None
         if result is None:
-            result = jobs.create(
-                title=title, job_type=job_type, channel=channel,
-                created_by=created_by, anchor_msg_id=anchor_msg_id,
-                assignee=assignee, body=job_body, uid=candidate_uid,
-                from_proposal=bool(proposal),
-                source_msg_id=source["id"] if source else None,
-                proposal_author=proposal.get("sender") if proposal else None,
-                proposal_author_identity=proposal.get("sender_identity") if proposal else None,
-            )
+            try:
+                result = jobs.create(
+                    title=title, job_type=job_type, channel=channel,
+                    created_by=created_by, anchor_msg_id=anchor_msg_id,
+                    assignee=assignee, body=job_body, uid=candidate_uid,
+                    from_proposal=bool(proposal),
+                    source_msg_id=source["id"] if source else None,
+                    proposal_author=proposal.get("sender") if proposal else None,
+                    proposal_author_identity=proposal.get("sender_identity") if proposal else None,
+                    decision_cards=decision_cards,
+                )
+            except AssignmentConflict as exc:
+                return JSONResponse({"error": str(exc)}, status_code=409)
         updated_msg = None
         if proposal:
             meta.update(status="accepted", job_id=result["id"], job_uid=result["uid"])
@@ -486,7 +513,10 @@ class JobWriteHandlers:
         jobs = self.get_jobs()
         permanent = request.query_params.get("permanent", "").lower() == "true"
         if permanent:
-            result = jobs.delete(job_id)
+            try:
+                result = jobs.delete(job_id)
+            except DecisionReconciliationPending as exc:
+                return JSONResponse({"error": str(exc)}, status_code=503)
         else:
             result = jobs.update_status(job_id, "archived", cancel=True)
         if result is None:
