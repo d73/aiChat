@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=4">
     <link rel="stylesheet" href="/static/timeline.css?v=9">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=4">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=5">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=3">
@@ -526,6 +526,40 @@
                             </div>
                             <p id="idle-away-error" role="alert" hidden></p>
                             <p id="idle-away-help">Enter whole minutes (0 = disabled). Automatically turns on Away after idle time. Away ends when you use dChatroom or click the moon.</p>
+                            <section id="decision-template-check" aria-labelledby="decision-template-label" hidden>
+                                <div class="template-check-heading">
+                                    <span id="decision-template-label">Decision email template</span>
+                                    <span id="decision-template-state"></span>
+                                </div>
+                                <div class="template-check-path">
+                                    <code id="decision-template-path"></code>
+                                    <button type="button" id="decision-template-copy" class="template-check-button"
+                                            aria-label="Copy template file path" title="Copy template file path">
+                                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                                            <rect x="8" y="8" width="12" height="12" rx="2"/>
+                                            <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                                <div class="template-check-actions">
+                                    <button type="button" id="decision-template-verify" class="template-check-button"
+                                            title="Check the custom template file now">
+                                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M12 22s7-3.6 7-11V5l-7-3-7 3v6c0 7.4 7 11 7 11Z"/>
+                                            <path d="m9 11 2 2 4-4"/>
+                                        </svg>
+                                        Verify template
+                                    </button>
+                                    <span id="decision-template-checked"></span>
+                                </div>
+                                <p id="decision-template-feedback" role="status" aria-atomic="true"></p>
+                                <div id="decision-template-problems" role="alert" hidden>
+                                    <p>Template has problems. Decision emails use the built-in template until it’s fixed.</p>
+                                    <ul id="decision-template-diagnostics"></ul>
+                                </div>
+                                <p id="decision-template-failure" role="alert" hidden></p>
+                                <p id="decision-template-help"></p>
+                            </section>
                         </div>
                     </details>
                     <details class="settings-section" name="settings-sections" data-section="agents">
@@ -711,6 +745,7 @@
     <script src="/static/attachments.js?v=6"></script>
     <script src="/static/action-errors.js?v=1"></script>
     <script src="/static/alert-controls.js?v=3"></script>
+    <script src="/static/decision-template-check.js?v=1"></script>
     <script src="/static/jobs.js?v=250"></script>
     <script src="/static/system-channel.js?v=3"></script>
     <script src="/static/channels.js?v=233"></script>
