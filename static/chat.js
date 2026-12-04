@@ -24,13 +24,13 @@ let todoSummaries = {};  // { msg_id: { id, status, sender, text, time, timestam
 let rules = [];  // array of rule objects from server
 let _agentConfigReady = false;  // true once the server's agent list has arrived (it may legitimately be empty)
 let lastMessageDate = null;  // track date for dividers (general channel)
-let lastMessageDates = {};  // { channel: dateString } for per-channel dividers
+let lastMessageDates = Object.create(null);  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
 let activeChannel = localStorage.getItem('agentchattr-channel') || 'general';
 
 let channelList = ['general'];
 let _savedInactiveHours = null;   // last idle threshold (hours) received from the server
-let channelUnread = {};  // { channelName: count }
+let channelUnread = Object.create(null);  // { channelName: count }
 let agentHats = {};  // { agent_name: svg_string }
 window.customRoles = [];  // saved custom roles from settings
 const COLOR_CACHE_KEY = 'agentchattr-color-overrides';
@@ -122,7 +122,7 @@ let schedulesList = [];  // array of schedule objects from server
 Object.defineProperty(window, 'SESSION_TOKEN', { get() { return SESSION_TOKEN; } });
 Object.defineProperty(window, 'activeChannel', { get() { return activeChannel; } });
 Object.defineProperty(window, 'channelList', { get() { return channelList; }, set(v) { channelList = v; } });
-Object.defineProperty(window, 'channelUnread', { get() { return channelUnread; }, set(v) { channelUnread = v; } });
+Object.defineProperty(window, 'channelUnread', { get() { return channelUnread; }, set(v) { channelUnread = Object.assign(Object.create(null), v); } });
 let roomSubtitle = '';
 function updateRoomSubtitle() {
     const el = document.getElementById('room-subtitle');
@@ -365,6 +365,13 @@ function renderMarkdown(text) {
     // Markdown consumes backslashes before punctuation, including the ampersand
     // in &lt;. Escape every path backslash so it survives parsing literally.
     text = text.replace(/\x00P(\d+)\x00/g, (_, i) => pathSlots[parseInt(i)].replace(/\\/g, '\\\\'));
+    // Preserve underscores in known channel references before Markdown reads them as emphasis.
+    text = text.replace(/^(?: {4}| {0,3}\t)[^\n]*|(^|[^\S\n])#([A-Za-z0-9._-]+)/gm,
+        (match, prefix, candidate) => {
+            if (!candidate?.includes('_')) return match;
+            const name = knownChannelHashtag(candidate);
+            return name ? prefix + '#' + name.replace(/_/g, '\\_') + candidate.slice(name.length) : match;
+        });
     // Code has its own Markdown escaping rules; restore it without changes.
     text = text.replace(/\x00C(\d+)\x00/g, (_, i) => codeSlots[parseInt(i)]);
     // Parse markdown, then color @mentions, URLs, and file paths in the output
@@ -516,7 +523,7 @@ let pendingLiveEvents = [];
 let historyScheduled = false;
 let historyGeneration = 0;
 let historyNeedsReset = false;
-let earlierHistory = {};  // channel -> whether the server has more saved messages
+let earlierHistory = Object.create(null);  // channel -> whether the server has more saved messages
 const earlierRequests = new Map();
 
 function updateEarlierHistoryControl() {
@@ -537,7 +544,7 @@ function resetEarlierHistory(channel) {
     } else {
         for (const request of earlierRequests.values()) clearTimeout(request.timer);
         earlierRequests.clear();
-        earlierHistory = {};
+        earlierHistory = Object.create(null);
     }
     updateEarlierHistoryControl();
 }
@@ -575,7 +582,7 @@ function prependEarlierHistory(event) {
     const fragment = document.createDocumentFragment();
     const existingDivider = [...container.children].find(el => el.classList.contains('date-divider') && (el.dataset.channel || 'general') === channel);
     const tailDates = lastMessageDates;
-    lastMessageDates = {};
+    lastMessageDates = Object.create(null);
     const seen = new Set();
     try {
         for (const msg of event.messages || []) {
@@ -634,7 +641,7 @@ function renderHistoryBatch() {
         // would retain deleted messages and skip updated versions of existing ones.
         container.replaceChildren();
         lastMessageDate = null;
-        lastMessageDates = {};
+        lastMessageDates = Object.create(null);
         historyNeedsReset = false;
     }
     const fragment = document.createDocumentFragment();
@@ -688,7 +695,7 @@ function handleServerEvent(event) {
         return;
     }
     if (event.type === 'history_complete') {
-        earlierHistory = event.has_more || {};
+        earlierHistory = Object.assign(Object.create(null), event.has_more);
         historyReceived = true;
         scheduleHistoryRender();
         return;
@@ -879,7 +886,7 @@ function handleServerEvent(event) {
             // Full clear (all channels)
             document.getElementById('messages').innerHTML = '';
             lastMessageDate = null;
-            lastMessageDates = {};
+            lastMessageDates = Object.create(null);
         }
         dayFloatRefresh();
         requestAnimationFrame(() => {
@@ -2848,16 +2855,26 @@ function closeImageModal() {
     if (modal) modal.classList.add('hidden');
 }
 
+function knownChannelHashtag(candidate) {
+    const lower = candidate.toLowerCase();
+    let length = 0;
+    for (const channel of channelList) {
+        if (channel.length <= length || !lower.startsWith(channel) || /^[0-9]+$/.test(channel)) continue;
+        if (/^\.*$/.test(lower.slice(channel.length))) length = channel.length;
+    }
+    return candidate.slice(0, length);
+}
+
 // Style #hashtags in rendered message text
 function styleHashtags(html) {
     // Visible text only: attributes (hex colors in style="..."), links and code are left alone.
-    return mapTextOutsideSkipped(html, (text) => text.replace(/((?:^|\s))(#([a-zA-Z][a-zA-Z0-9_-]{0,39}))\b/g,
-        (match, prefix, fullHash, tag) => {
-            const lower = tag.toLowerCase();
-            if (['clear', 'off', 'none', 'end'].includes(lower)) {
-                return `${prefix}<span class="msg-hashtag" style="opacity:0.5">#${tag}</span>`;
-            }
-            return `${prefix}<span class="msg-hashtag">#${tag}</span>`;
+    return mapTextOutsideSkipped(html, (text) => text.replace(/(^|\s)#([A-Za-z0-9._-]+)/g,
+        (match, prefix, candidate) => {
+            const known = knownChannelHashtag(candidate);
+            const tag = known || candidate.replace(/\.+$/, '');
+            if (!known && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(tag)) return match;
+            const dim = ['clear', 'off', 'none', 'end'].includes(tag.toLowerCase()) ? ' style="opacity:0.5"' : '';
+            return `${prefix}<span class="msg-hashtag"${dim}>#${tag}</span>${candidate.slice(tag.length)}`;
         }));
 }
 

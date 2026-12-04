@@ -17,6 +17,7 @@ from unittest.mock import Mock, patch
 import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from websockets.sync.client import connect
 
 from dchatroom.wrappers import wrapper
 from dchatroom.server.agents import take_identity_trigger
@@ -57,11 +58,9 @@ class McpWakeParityTests(LocalServerTestCase):
         shutil.copyfile(ROOT / "config.toml", config_dir / "config.toml")
         with ExitStack() as stack:
             self.web, self.mcp = [port.getsockname()[1] for port in reserve_ports(stack, 2)]
-        server = self.start_server(
-            self.data.name, self.web, self.mcp,
-            before_run=_LOOPBACK_CONFIG.format(config_dir=str(config_dir)),
-        )
-        self.wait_for_readiness(self.web, server, 200)
+        self.server_config = _LOOPBACK_CONFIG.format(config_dir=str(config_dir))
+        self.server = self.start_server(self.data.name, self.web, self.mcp, before_run=self.server_config)
+        self.wait_for_readiness(self.web, self.server, 200)
 
     def tool(self, name, agent=None, **arguments):
         async def call():
@@ -198,6 +197,59 @@ class McpWakeParityTests(LocalServerTestCase):
             [(row["text"], row["sender"], row["sender_identity"]) for row in rows],
             [("first", writer["name"], writer["identity_id"]), ("second", reader["name"], reader["identity_id"])],
         )
+
+    def test_expanded_channel_routing_and_restart(self):
+        name = ".release_v2-" + "x" * 88
+        renamed = "__next.release"
+        writer = wrapper._register_instance(self.web, "claude", name="channel-writer")
+        reader = wrapper._register_instance(self.web, "codex", name="channel-reader")
+        web = base_url(self.web)
+        page = self.client.get(web)
+        page.raise_for_status()
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)[1]
+        headers = {"X-Session-Token": token}
+
+        def receive(socket, event_type, *, channel=None):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                frame = json.loads(socket.recv(timeout=max(0, deadline - time.monotonic())))
+                if frame["type"] == event_type and (channel is None or channel in frame["data"]["channels"]):
+                    return frame
+            self.fail(f"No {event_type} frame for {channel}")
+
+        with connect(f"ws://127.0.0.1:{self.web}/ws?token={token}") as socket:
+            socket.send(json.dumps({"type": "channel_create", "name": name.upper()}))
+            receive(socket, "settings", channel=name)
+            text = f"@{reader['name']} check the channel"
+            sent = self.tool("chat_send", writer, sender=writer["name"], message=text, channel=name.upper())
+            read = json.loads(self.tool("chat_read", reader, sender=reader["name"], channel=name.upper(), limit=1))
+            self.assertEqual(sent, f"Sent (id={read[0]['id']})")
+            self.assertEqual((read[0]["channel"], read[0]["text"]), (name, text))
+
+            deadline = time.monotonic() + 5
+            wake = None
+            while time.monotonic() < deadline and not wake:
+                wake = take_identity_trigger(self.data, reader["identity_id"])
+                if not wake:
+                    time.sleep(0.05)
+            self.assertIsNotNone(wake)
+            self.assertEqual(json.loads(wake)["channel"], name)
+
+            created = self.client.post(f"{web}/api/jobs", headers=headers, json={"title": "Verify channel", "channel": name})
+            created.raise_for_status()
+            job_id = created.json()["id"]
+            socket.send(json.dumps({"type": "channel_rename", "old_name": name, "new_name": renamed.upper()}))
+            rename = receive(socket, "channel_renamed", channel=renamed)
+            self.assertEqual((rename["old_name"], rename["new_name"]), (name, renamed))
+
+        self.stop_server(self.server[0])
+        self.server = self.start_server(self.data.name, self.web, self.mcp, before_run=self.server_config)
+        self.wait_for_readiness(self.web, self.server, 200)
+        self.assertEqual(json.loads(self.tool("chat_channels")), ["general", renamed])
+        rows = json.loads(self.tool("chat_read", channel=renamed.upper()))
+        self.assertIn(text, [row["text"] for row in rows])
+        job = json.loads(self.tool("chat_read", job_id=job_id))[0]
+        self.assertEqual(job["channel"], renamed)
 
     def test_wrapper_registration_and_mcp_channel_presence(self):
         self.assertEqual(self.tool("chat_who"), "Nobody online.")

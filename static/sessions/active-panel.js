@@ -1,6 +1,6 @@
 export function createActiveSessionPanel(hub, store) {
     let activeSession = null;
-    let activeSessionsByChannel = {};
+    let activeSessionsByChannel = Object.create(null);
     let sessionIndicatorTargetChannel = null;
 
     async function fetchAllActiveSessions() {
@@ -8,7 +8,7 @@ export function createActiveSessionPanel(hub, store) {
             const res = await fetch('/api/sessions/active-all', { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
             if (res.ok) {
                 const sessions = await res.json();
-                activeSessionsByChannel = {};
+                activeSessionsByChannel = Object.create(null);
                 (sessions || []).forEach(session => {
                     const channel = session?.channel || 'general';
                     activeSessionsByChannel[channel] = session;

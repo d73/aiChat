@@ -3,17 +3,18 @@
 import json
 import os
 import re
+import time
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError, expect, sync_playwright
 
 from side_panels import QuietHandler, mock_chat_routes
 
 
-def check_channels(page, url, mode):
+def check_channels(page, url, mode, screenshots=None):
     channels = ["zeta", "work", "general"]
     actions = []
     sockets = []
@@ -32,7 +33,11 @@ def check_channels(page, url, mode):
 
         def handle(raw):
             frame = json.loads(raw)
-            if frame["type"] == "channel_rename":
+            if frame["type"] == "channel_create":
+                actions.append(frame)
+                channels.append(frame["name"])
+                send({"type": "settings", "data": settings()})
+            elif frame["type"] == "channel_rename":
                 actions.append(frame)
                 old, new = frame["old_name"], frame["new_name"]
                 channels[channels.index(old)] = new
@@ -47,8 +52,17 @@ def check_channels(page, url, mode):
         send({"type": "history_complete", "has_more": {}})
 
     mock_chat_routes(page, connect)
+    marked = Path(__file__).resolve().parents[1] / "fixtures" / "marked-12.0.2.min.js"
+    page.route("https://cdn.jsdelivr.net/npm/marked/marked.min.js", lambda route: route.fulfill(
+        path=marked, content_type="application/javascript",
+    ))
+    page.route("**/api/sessions/active?*", lambda route: route.fulfill(body="null", content_type="application/json"))
+    page.route("**/api/sessions/active-all", lambda route: route.fulfill(json=[]))
     page.goto(url)
-    page.wait_for_function("soundEnabled")
+    try:
+        page.wait_for_function("soundEnabled", timeout=8_000)
+    except TimeoutError as error:
+        raise AssertionError(f"Chat failed to initialize: {errors}") from error
     sidebar = mode == "sidebar"
     container = page.locator("#channel-sidebar-list" if sidebar else "#channel-tabs")
     entry = ".channel-sidebar-row" if sidebar else ".channel-tab"
@@ -59,7 +73,7 @@ def check_channels(page, url, mode):
     ]
     send({"type": "message", "data": {
         "id": 55, "type": "chat", "sender": "codex", "text": "@Reviewer please review",
-        "channel": "work", "timestamp": 1796148000,
+        "channel": "work", "timestamp": time.time(),
     }})
     expect(work).to_have_attribute("title", "Needs your input: unread mention of you")
     work.press("Enter")
@@ -95,6 +109,72 @@ def check_channels(page, url, mode):
     expect(renamed).to_have_count(0)
     expect(container.locator(f'{entry}[data-channel="general"]')).to_have_class(re.compile(r"\bactive\b"))
     assert actions[-1] == {"type": "channel_delete", "name": "review-notes"}
+
+    add = page.locator("#channel-sidebar-add" if sidebar else "#channel-add-btn")
+    add.press("Enter")
+    editor = container.get_by_role("textbox", name="Channel name")
+    alert = page.locator("#channel-input-error")
+    for name, message in [
+        ("team/release.v2", "Slashes aren’t allowed in channel names."),
+        ("ZETA", "A channel with this name already exists."),
+        ("x" * 101, "Channel names can be at most 100 characters (101 entered)."),
+        ("release.WIKI", "Channel names can’t end in .git or .wiki."),
+    ]:
+        editor.fill(name)
+        editor.press("Enter")
+        expect(editor).to_have_value(name)
+        expect(editor).to_be_focused()
+        expect(editor).to_have_attribute("aria-invalid", "true")
+        expect(alert).to_have_text(message)
+        if screenshots and name == "x" * 101:
+            page.screenshot(animations="disabled", path=screenshots / f"{mode}-{page.viewport_size['width']}-error.png")
+    editor.press("Escape")
+    expect(add).to_be_focused()
+    expect(alert).to_have_count(0)
+
+    long_name = ".config_" + "x" * 92
+    for name in ("__proto__", "constructor", "123", long_name):
+        add.press("Enter")
+        editor.fill(name.upper())
+        editor.press("Enter")
+        expect(container.locator(f'{entry}[data-channel="{name}"]')).to_have_class(re.compile(r"\bactive\b"))
+        assert actions[-1] == {"type": "channel_create", "name": name}
+
+    toolbar = page.locator("#header-toolbar").bounding_box()
+    assert toolbar["x"] + toolbar["width"] <= page.viewport_size["width"]
+    assert 'class="msg-hashtag"' in page.evaluate("(name) => styleHashtags('#' + name)", long_name)
+    long_entry = container.get_by_role("button", name="# " + long_name, exact=True)
+    tooltip = page.locator(".channel-name-tooltip")
+    long_entry.hover()
+    expect(tooltip).to_have_text("# " + long_name)
+    tooltip_rect = tooltip.bounding_box()
+    assert 0 <= tooltip_rect["x"] <= page.viewport_size["width"] - tooltip_rect["width"]
+    if screenshots:
+        page.screenshot(animations="disabled", path=screenshots / f"{mode}-{page.viewport_size['width']}-long.png")
+    tooltip.hover()
+    expect(tooltip).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(tooltip).to_have_count(0)
+    page.mouse.move(0, 0)
+    long_entry.press("Tab")
+    page.keyboard.press("Shift+Tab")
+    expect(long_entry).to_be_focused()
+    expect(tooltip).to_have_text("# " + long_name)
+    long_entry.press("Escape")
+    expect(tooltip).to_have_count(0)
+
+    open_action(long_entry, "Rename")
+    editor.fill("team/channel")
+    editor.press("Enter")
+    expect(alert).to_have_text("Slashes aren’t allowed in channel names.")
+    if screenshots:
+        page.screenshot(animations="disabled", path=screenshots / f"{mode}-{page.viewport_size['width']}-rename.png")
+    editor.fill(".Config")
+    editor.press("Enter")
+    expect(container.locator(f'{entry}[data-channel=".config"]')).to_have_class(re.compile(r"\bactive\b"))
+    styled = page.evaluate("styleHashtags(renderMarkdown('See #.CONFIG. #__proto__ #123 #.config-extra'))")
+    assert styled == ('See <span class="msg-hashtag">#.CONFIG</span>. '
+                      '<span class="msg-hashtag">#__proto__</span> #123 #.config-extra')
     assert not errors, errors
 
 
@@ -108,10 +188,15 @@ def main():
                 headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
             )
             url = f"http://127.0.0.1:{assets.server_port}/static/index.html"
-            check_channels(browser.new_page(viewport={"width": 650, "height": 740}), url, "top")
-            check_channels(browser.new_page(viewport={"width": 1100, "height": 740}), url, "sidebar")
+            screenshot_path = os.environ.get("DCHATROOM_CHANNEL_TEST_SCREENSHOTS")
+            screenshots = Path(screenshot_path) if screenshot_path else None
+            for mode in ("top", "sidebar"):
+                for width in (650, 1100):
+                    page = browser.new_page(viewport={"width": width, "height": 740})
+                    check_channels(page, url, mode, screenshots)
+                    page.close()
             browser.close()
-        print("PASS: channel ordering, attention, and keyboard rename/delete in tabs and sidebar")
+        print("PASS: channel validation, ordering, attention, rename/delete, and full-name access in tabs and sidebar")
     finally:
         assets.shutdown()
         assets.server_close()

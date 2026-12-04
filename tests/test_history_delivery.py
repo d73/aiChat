@@ -114,6 +114,33 @@ class HistoryDeliveryTests(unittest.TestCase):
             dict(original, channel='renamed'), dict(reply, channel='renamed'),
         ])
 
+    def test_expanded_channel_names_on_create_and_rename(self):
+        valid = ['A', 'b' * 20, 'c' * 64, 'D' * 100, '.Config', '_release.v2', '123', '__proto__']
+        invalid = [
+            '', 'a' * 101, 'team/channel', 'team\\channel', '.', '..',
+            'release.GIT', 'release.WiKi', 'bad name', 'K', 'line\n', 42,
+        ]
+        self.stack.enter_context(patch.object(app, '_save_settings'))
+        self.stack.enter_context(patch('dchatroom.server.mcp_bridge.migrate_cursors_rename'))
+        events = [{'type': 'channel_create', 'name': name} for name in valid + invalid]
+        events += [{'type': 'channel_create', 'name': '.CONFIG'}]
+        events += [
+            {'type': 'channel_rename', 'old_name': 'work', 'new_name': name}
+            for name in [*invalid, '.CONFIG', 'General']
+        ]
+        events += [{'type': 'channel_rename', 'old_name': 'Work', 'new_name': 'Next.Release_v2'}]
+        self.messages.add('Ben', 'Keep this history', channel='work')
+
+        frames = self.read_connection(events=events)
+
+        [rename] = [frame for frame in frames if frame['type'] == 'channel_renamed']
+        self.assertEqual(rename['new_name'], 'next.release_v2')
+        self.assertEqual(
+            self.settings['channels'], ['general', 'next.release_v2', *[name.lower() for name in valid]],
+        )
+        self.assertEqual(self.messages.get_recent(10, channel='next.release_v2')[0]['text'], 'Keep this history')
+        self.assertEqual(self.messages.get_recent(10, channel='work'), [])
+
     def test_channel_create_archive_restore_and_delete_broadcast_settings(self):
         keep = self.messages.add('Ben', 'Keep general history', channel='general')
         self.messages.add('Ben', 'Remove only this channel', channel='work')

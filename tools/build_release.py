@@ -18,6 +18,7 @@ DISTRIBUTION = (
     "dchatroom/__init__.py",
     "dchatroom/common/__init__.py",
     "dchatroom/common/atomic_io.py",
+    "dchatroom/common/channel_names.py",
     "dchatroom/common/attachment_storage.py",
     "dchatroom/common/config_loader.py",
     "dchatroom/common/loop_guard_state.py",

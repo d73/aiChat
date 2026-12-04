@@ -7,7 +7,7 @@
 // State (local to channels)
 // ---------------------------------------------------------------------------
 
-const _channelScrollMsg = {};  // channel name -> message ID at top of viewport
+const _channelScrollMsg = Object.create(null);  // channel name -> message ID at top of viewport
 
 // Channels display A-Z (case-insensitive), with #general always first.
 function sortedChannelList() {
@@ -27,7 +27,7 @@ const GROUPS_OPEN_KEY = 'agentchattr-channel-groups-open';
 const _ARCHIVE_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3.5h12v3H2zM3 6.5V13h10V6.5M6.5 9h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const _RESTORE_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3.5h12v3H2zM3 6.5V13h10V6.5M8 11.5V8.5M6.5 10L8 8.5 9.5 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-let _channelActivity = {};   // channel -> newest message time (epoch seconds)
+let _channelActivity = Object.create(null);   // channel -> newest message time (epoch seconds)
 let _archivedChannels = [];
 let _inactiveHours = 24;     // 0 = never mark channels inactive
 let _groupSignature = '';
@@ -57,7 +57,7 @@ function _computeGroupSignature() {
 function setChannelPrefs(prefs) {
     if (Array.isArray(prefs.archived)) _archivedChannels = prefs.archived;
     if (Number.isFinite(prefs.inactiveHours)) _inactiveHours = prefs.inactiveHours;
-    if (prefs.activity && typeof prefs.activity === 'object') _channelActivity = { ...prefs.activity };
+    if (prefs.activity && typeof prefs.activity === 'object') _channelActivity = Object.assign(Object.create(null), prefs.activity);
 }
 
 // Called for each message; a new message pulls an idle channel back to active.
@@ -110,7 +110,9 @@ function renderChannelTabs() {
     if (!container) return;
 
     // Preserve inline create input if it exists
+    hideChannelName();
     const existingCreate = container.querySelector('.channel-inline-create');
+    const focusedEditorControl = existingCreate?.contains(document.activeElement) ? document.activeElement : null;
     const scrollLeft = container.scrollLeft;
     container.innerHTML = '';
 
@@ -129,6 +131,7 @@ function renderChannelTabs() {
         label.className = 'channel-tab-label';
         label.textContent = '# ' + name;
         tab.appendChild(label);
+        showFullChannelNameOnInteraction(tab, label, name);
 
         const unread = window.channelUnread[name] || 0;
         if (unread > 0 && name !== window.activeChannel) {
@@ -184,10 +187,11 @@ function renderChannelTabs() {
 
     // Re-append inline create if it was open
     if (existingCreate) {
-        container.appendChild(existingCreate);
+        restoreChannelEditor(container, existingCreate);
     }
 
     container.scrollLeft = scrollLeft;
+    focusedEditorControl?.focus({ preventScroll: true });
     renderChannelSidebar();
 }
 
@@ -200,7 +204,9 @@ function renderChannelSidebar() {
     if (!list) return;
 
     // Preserve inline create/rename if present
+    hideChannelName();
     const existingCreate = list.querySelector('.channel-inline-create');
+    const focusedEditorControl = existingCreate?.contains(document.activeElement) ? document.activeElement : null;
     list.innerHTML = '';
 
     _groupSignature = _computeGroupSignature();
@@ -232,7 +238,8 @@ function renderChannelSidebar() {
         if (expanded) for (const name of names) list.appendChild(_buildSidebarRow(name, group));
     }
 
-    if (existingCreate) list.appendChild(existingCreate);
+    if (existingCreate) restoreChannelEditor(list, existingCreate);
+    focusedEditorControl?.focus({ preventScroll: true });
 }
 
 function _buildSidebarRow(name, group) {
@@ -247,6 +254,7 @@ function _buildSidebarRow(name, group) {
     label.className = 'channel-sidebar-row-label';
     label.textContent = '# ' + name;
     row.appendChild(label);
+    showFullChannelNameOnInteraction(row, label, name);
 
     const unread = window.channelUnread[name] || 0;
     if (unread > 0 && name !== window.activeChannel) {
@@ -292,7 +300,7 @@ function _buildSidebarRow(name, group) {
 
 function _showSidebarRenameDialog(oldName) {
     const list = document.getElementById('channel-sidebar-list');
-    if (list) showInlineChannelRename(list, '.channel-sidebar-row', oldName);
+    if (list) showInlineChannelRename(list, oldName);
 }
 
 function _sidebarConfirmDelete(name, row, label) {
@@ -392,145 +400,224 @@ function filterMessagesByChannel() {
 // Create
 // ---------------------------------------------------------------------------
 
+let channelNameTooltip = null;
+let channelNameAnchor = null;
+let channelNameHideTimer = null;
+let closeChannelEditor = null;
+
+function placeChannelPopover(popover, anchor) {
+    const rect = anchor.getBoundingClientRect();
+    const margin = 8;
+    const left = Math.min(rect.left, window.innerWidth - popover.offsetWidth - margin);
+    const below = rect.bottom + 4;
+    const above = rect.top - popover.offsetHeight - 4;
+    popover.style.left = `${Math.max(margin, left)}px`;
+    popover.style.top = `${below + popover.offsetHeight <= window.innerHeight - margin
+        ? below : Math.max(margin, above)}px`;
+}
+
+function hideChannelName() {
+    clearTimeout(channelNameHideTimer);
+    channelNameTooltip?.remove();
+    channelNameTooltip = null;
+    channelNameAnchor = null;
+}
+
+function showFullChannelNameOnInteraction(item, label, name) {
+    item.setAttribute('aria-label', label.textContent);
+    const hide = () => {
+        if (channelNameAnchor === item) hideChannelName();
+    };
+    const hideUnlessInteractive = () => {
+        if (channelNameAnchor === item && !item.matches(':hover, :focus-visible')
+                && !channelNameTooltip.matches(':hover')) hide();
+    };
+    const show = () => {
+        clearTimeout(channelNameHideTimer);
+        if (channelNameAnchor === item || label.scrollWidth <= label.clientWidth || item.matches('.confirm-delete')) return;
+        hideChannelName();
+        channelNameAnchor = item;
+        channelNameTooltip = document.createElement('div');
+        channelNameTooltip.className = 'channel-popover channel-name-tooltip';
+        channelNameTooltip.setAttribute('aria-hidden', 'true');
+        channelNameTooltip.textContent = '# ' + name;
+        channelNameTooltip.addEventListener('mouseleave', hideUnlessInteractive);
+        document.body.appendChild(channelNameTooltip);
+        placeChannelPopover(channelNameTooltip, item);
+    };
+
+    item.addEventListener('mouseenter', show);
+    item.addEventListener('mouseleave', () => {
+        if (channelNameAnchor === item) channelNameHideTimer = setTimeout(hideUnlessInteractive, 120);
+    });
+    item.addEventListener('focus', () => {
+        if (item.matches(':focus-visible')) show();
+    });
+    item.addEventListener('blur', hideUnlessInteractive);
+}
+
+function findChannelEntry(container, name) {
+    return [...container.querySelectorAll('.channel-tab, .channel-sidebar-row')]
+        .find(entry => entry.dataset.channel === name);
+}
+
+function restoreChannelEditor(container, wrapper) {
+    const target = findChannelEntry(container, wrapper.dataset.renameChannel);
+    if (!target) {
+        container.appendChild(wrapper);
+        return;
+    }
+    target.hidden = true;
+    target.insertAdjacentElement('afterend', wrapper);
+}
+
+function validateChannelInput(value, oldName) {
+    const name = value.replace(/^ +| +$/g, '');
+    if (!name) return 'Enter a channel name.';
+    if (name.includes('/') || name.includes('\\')) return 'Slashes aren’t allowed in channel names.';
+    if (name.length > 100) return `Channel names can be at most 100 characters (${name.length} entered).`;
+    if (/[^A-Za-z0-9._-]/.test(name)) return 'Use only ASCII letters, digits, periods, hyphens, and underscores.';
+    const canonical = name.toLowerCase();
+    if (canonical === '.' || canonical === '..') return 'This channel name is reserved.';
+    if (canonical.endsWith('.git') || canonical.endsWith('.wiki')) return 'Channel names can’t end in .git or .wiki.';
+    if (canonical !== oldName && window.channelList.some(channel => channel.toLowerCase() === canonical)) {
+        return 'A channel with this name already exists.';
+    }
+    return '';
+}
+
 function showChannelCreateDialog() {
-    // Route the inline create into the sidebar list when sidebar mode is on,
-    // otherwise into the top-bar tabs — keeps the input visible either way.
     const inSidebar = document.body.classList.contains('channels-in-sidebar');
-    const tabs = inSidebar
-        ? document.getElementById('channel-sidebar-list')
-        : document.getElementById('channel-tabs');
-    // Remove existing inline create if any
-    tabs.querySelector('.channel-inline-create')?.remove();
-
-    // Hide the + button while creating
-    const addBtn = inSidebar
-        ? document.getElementById('channel-sidebar-add')
-        : document.getElementById('channel-add-btn');
-    if (addBtn) addBtn.style.display = 'none';
-
-    const wrapper = document.createElement('div');
-    wrapper.className = 'channel-inline-create';
-
-    const prefix = document.createElement('span');
-    prefix.className = 'channel-input-prefix';
-    prefix.textContent = '#';
-    wrapper.appendChild(prefix);
-
-    const input = document.createElement('input');
-    input.type = 'text';
-    input.maxLength = 20;
-    input.placeholder = 'channel-name';
-    wrapper.appendChild(input);
-
-    const cleanup = () => { wrapper.remove(); if (addBtn) addBtn.style.display = ''; };
-
-    const confirm = document.createElement('button');
-    confirm.className = 'confirm-btn';
-    confirm.innerHTML = '&#10003;';
-    confirm.title = 'Create';
-    confirm.onclick = () => { _submitInlineCreate(input, wrapper); if (addBtn) addBtn.style.display = ''; };
-    wrapper.appendChild(confirm);
-
-    const cancel = document.createElement('button');
-    cancel.className = 'cancel-btn';
-    cancel.innerHTML = '&#10005;';
-    cancel.title = 'Cancel';
-    cancel.onclick = cleanup;
-    wrapper.appendChild(cancel);
-
-    input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); _submitInlineCreate(input, wrapper); if (addBtn) addBtn.style.display = ''; }
-        if (e.key === 'Escape') cleanup();
-    });
-    input.addEventListener('input', () => {
-        input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
-    });
-
-    tabs.appendChild(wrapper);
-    input.focus();
+    const container = document.getElementById(inSidebar ? 'channel-sidebar-list' : 'channel-tabs');
+    const addButton = document.getElementById(inSidebar ? 'channel-sidebar-add' : 'channel-add-btn');
+    openChannelEditor(container, addButton);
 }
-
-function _submitInlineCreate(input, wrapper) {
-    const name = input.value.trim().toLowerCase();
-    if (!name || !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(name)) return;
-    if (window.channelList.includes(name)) { input.focus(); return; }
-    window._setPendingChannelSwitch(name);
-    window.ws.send(JSON.stringify({ type: 'channel_create', name }));
-    wrapper.remove();
-}
-
-// ---------------------------------------------------------------------------
-// Rename
-// ---------------------------------------------------------------------------
 
 function showChannelRenameDialog(oldName) {
-    showInlineChannelRename(document.getElementById('channel-tabs'), '.channel-tab', oldName);
+    showInlineChannelRename(document.getElementById('channel-tabs'), oldName);
 }
 
-function showInlineChannelRename(container, entrySelector, oldName) {
-    container.querySelector('.channel-inline-create')?.remove();
-    const target = container.querySelector(`${entrySelector}[data-channel="${oldName}"]`);
+function showInlineChannelRename(container, oldName) {
+    const target = findChannelEntry(container, oldName);
+    if (target) openChannelEditor(container, target, oldName);
+}
 
-    const wrapper = document.createElement('div');
+function openChannelEditor(container, trigger, oldName) {
+    closeChannelEditor?.();
+    hideChannelName();
+
+    const wrapper = document.createElement('form');
     wrapper.className = 'channel-inline-create';
+    if (oldName) wrapper.dataset.renameChannel = oldName;
 
     const prefix = document.createElement('span');
     prefix.className = 'channel-input-prefix';
     prefix.textContent = '#';
-    wrapper.appendChild(prefix);
+    prefix.setAttribute('aria-hidden', 'true');
 
     const input = document.createElement('input');
     input.type = 'text';
-    input.maxLength = 20;
-    input.value = oldName;
-    wrapper.appendChild(input);
-
-    const cleanup = () => {
-        wrapper.remove();
-        if (target) target.style.display = '';
-    };
+    input.setAttribute('aria-label', 'Channel name');
+    input.placeholder = 'Channel name';
+    input.value = oldName || '';
 
     const confirm = document.createElement('button');
+    confirm.type = 'submit';
     confirm.className = 'confirm-btn';
-    confirm.innerHTML = '&#10003;';
-    confirm.title = 'Rename';
-    confirm.onclick = () => {
-        const newName = input.value.trim().toLowerCase();
-        if (!newName || !/^[a-z0-9][a-z0-9\-]{0,19}$/.test(newName)) return;
-        if (newName !== oldName) {
-            window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: newName }));
-            if (window.activeChannel === oldName) {
-                window._setActiveChannel(newName);
-                localStorage.setItem('agentchattr-channel', newName);
-                Store.set('activeChannel', newName);
-            }
-        }
-        cleanup();
-    };
-    wrapper.appendChild(confirm);
+    confirm.textContent = '✓';
+    confirm.title = oldName ? 'Rename' : 'Create';
+    confirm.setAttribute('aria-label', confirm.title);
 
     const cancel = document.createElement('button');
+    cancel.type = 'button';
     cancel.className = 'cancel-btn';
-    cancel.innerHTML = '&#10005;';
+    cancel.textContent = '✕';
     cancel.title = 'Cancel';
-    cancel.onclick = cleanup;
-    wrapper.appendChild(cancel);
+    cancel.setAttribute('aria-label', cancel.title);
 
-    input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') { e.preventDefault(); confirm.click(); }
-        if (e.key === 'Escape') cleanup();
+    const count = document.createElement('span');
+    count.className = 'channel-input-count';
+    count.hidden = true;
+    count.id = 'channel-input-count';
+
+    const error = document.createElement('div');
+    error.className = 'channel-popover channel-input-error';
+    error.id = 'channel-input-error';
+    error.setAttribute('role', 'alert');
+    error.hidden = true;
+
+    const updateFeedback = (message = '') => {
+        const length = input.value.replace(/^ +| +$/g, '').length;
+        count.textContent = `${length}/100`;
+        count.hidden = length < 80;
+        if (!count.hidden) wrapper.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const descriptions = [];
+        if (message) descriptions.push(error.id);
+        if (!count.hidden) descriptions.push(count.id);
+        if (descriptions.length) input.setAttribute('aria-describedby', descriptions.join(' '));
+        else input.removeAttribute('aria-describedby');
+        if (message) input.setAttribute('aria-invalid', 'true');
+        else input.removeAttribute('aria-invalid');
+        error.hidden = !message;
+        if (error.textContent !== message) error.textContent = message;
+        repositionError();
+    };
+
+    const repositionError = () => {
+        if (!error.hidden) placeChannelPopover(error, input);
+    };
+
+    closeChannelEditor = () => {
+        wrapper.remove();
+        error.remove();
+        window.removeEventListener('resize', repositionError);
+        document.removeEventListener('scroll', repositionError, true);
+        const focusTarget = oldName ? findChannelEntry(container, oldName) : trigger;
+        if (focusTarget) {
+            focusTarget.hidden = false;
+            focusTarget.focus();
+        }
+        closeChannelEditor = null;
+    };
+
+    cancel.onclick = () => closeChannelEditor();
+    wrapper.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        closeChannelEditor();
     });
-    input.addEventListener('input', () => {
-        input.value = input.value.toLowerCase().replace(/[^a-z0-9\-]/g, '');
+    input.addEventListener('input', () => updateFeedback(
+        input.hasAttribute('aria-invalid') ? validateChannelInput(input.value, oldName) : '',
+    ));
+    wrapper.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const message = validateChannelInput(input.value, oldName);
+        if (message) {
+            updateFeedback(message);
+            input.focus();
+            return;
+        }
+        const name = input.value.trim().toLowerCase();
+        if (oldName && name !== oldName) {
+            window.ws.send(JSON.stringify({ type: 'channel_rename', old_name: oldName, new_name: name }));
+        } else if (!oldName) {
+            window._setPendingChannelSwitch(name);
+            window.ws.send(JSON.stringify({ type: 'channel_create', name }));
+        }
+        closeChannelEditor();
     });
 
-    if (target) {
-        target.style.display = 'none';
-        target.insertAdjacentElement('afterend', wrapper);
-    } else {
-        container.appendChild(wrapper);
-    }
-    input.select();
+    wrapper.append(prefix, input, count, confirm, cancel);
+    document.body.appendChild(error);
+    window.addEventListener('resize', repositionError);
+    document.addEventListener('scroll', repositionError, true);
+    trigger.hidden = true;
+    restoreChannelEditor(container, wrapper);
+    wrapper.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    updateFeedback();
+    input.focus();
+    if (oldName) input.select();
 }
 
 // ---------------------------------------------------------------------------
@@ -539,7 +626,7 @@ function showInlineChannelRename(container, entrySelector, oldName) {
 
 function deleteChannel(name) {
     if (name === 'general') return;
-    const tab = document.querySelector(`.channel-tab[data-channel="${name}"]`);
+    const tab = findChannelEntry(document.getElementById('channel-tabs'), name);
     if (!tab || tab.classList.contains('confirm-delete')) return;
 
     const label = tab.querySelector('.channel-tab-label');
@@ -732,6 +819,14 @@ function _channelsInit() {
 
     requestAnimationFrame(_syncClearChatWidth);
     window.addEventListener('resize', _syncClearChatWidth);
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') hideChannelName();
+    });
+    window.addEventListener('resize', hideChannelName);
+    document.addEventListener('scroll', () => {
+        if (channelNameTooltip) placeChannelPopover(channelNameTooltip, channelNameAnchor);
+    }, true);
 
     // Dismiss channel edit controls when clicking outside channel bar
     document.addEventListener('click', (e) => {

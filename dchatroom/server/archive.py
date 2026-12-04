@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 import zipfile
+from dchatroom.common.channel_names import normalize_channel_name
 from dchatroom.common.rotation import history_maintenance_lock as _import_lock
 
 SCHEMA_VERSION = 1
@@ -236,20 +237,21 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
             existing_rule_uids.add(_ensure_uid(r))
 
     # Helper: resolve channel
-    def resolve_channel(ch: str) -> str:
+    def resolve_channel(ch: object) -> str | None:
         if not ch:
             return "general"
-        if ch in channel_list:
+        if isinstance(ch, str) and ch in channel_list:
             return ch
-        # Try to auto-create
-        if len(channel_list) < max_channels:
-            if re.match(r'^[a-z0-9][a-z0-9-]{0,29}$', ch):
-                channel_list.append(ch)
-                report["channels"]["created"].append(ch)
-                return ch
-        # Remap to general
+        name = normalize_channel_name(ch)
+        if name is not None:
+            if name in channel_list:
+                return name
+            if len(channel_list) < max_channels:
+                channel_list.append(name)
+                report["channels"]["created"].append(name)
+                return name
         report["channels"]["remapped"].append({"from": ch, "to": "general", "reason": "invalid_or_full"})
-        return "general"
+        return None
 
     imported_jobs = []
     if "jobs.json" in zf.namelist() and jobs_store:
@@ -280,7 +282,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
             if msg_uid in message_ids_by_uid:
                 msg_report["duplicates"] += 1
                 continue
-            channel = resolve_channel(msg.get("channel", "general"))
+            channel = resolve_channel(msg.get("channel", "general")) or "general"
             metadata = msg.get("metadata")
             if msg.get("type") == "job_created" and isinstance(metadata, dict):
                 job_id = metadata.get("job_id")
@@ -354,7 +356,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
                     _job_id_remap[old_id] = existing_job_ids[job_uid]
                 job_report["duplicates"] += 1
                 continue
-            channel = resolve_channel(job.get("channel", "general"))
+            channel = resolve_channel(job.get("channel", "general")) or "general"
             history = []
             for key in ("imported_lifecycle_events", "lifecycle_events"):
                 records = job.get(key, [])
@@ -513,7 +515,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
             # Resolve through channel resolver (creates if valid and capacity allows)
             channel = resolve_channel(raw_channel)
             # Skip summaries for remapped channels (don't overwrite general with wrong summary)
-            if channel != raw_channel and raw_channel not in channel_list:
+            if channel is None:
                 summary_report["skipped"] += 1
                 warnings.append(f"summary for '{raw_channel}' skipped (channel unavailable)")
                 continue

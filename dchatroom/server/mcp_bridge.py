@@ -19,6 +19,7 @@ from dchatroom.common.role_labels import is_leader_role
 from dchatroom.common.rotation import missing_record
 
 from dchatroom.common.attachment_storage import copy_image_attachment
+from dchatroom.common.channel_names import match_channel_name
 
 from dchatroom.common.atomic_io import atomic_write_text
 
@@ -359,6 +360,7 @@ def chat_send(
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
             " [suggestion]" if msg_type == "suggestion" else "")
 
+    channel = _canonical_channel_reference(channel)
     # Determine message type and metadata based on choices
     msg_type = "chat"
     metadata = None
@@ -802,7 +804,7 @@ def chat_read(
             out.append(entry)
         return json.dumps(out, ensure_ascii=False)
 
-    ch = channel if channel else None
+    ch = _canonical_channel_reference(channel) if channel else None
     # Remember the channel this agent just read so chat_send without an
     # explicit channel defaults here instead of falling back to "general".
     # Only record when a specific channel was requested — broad reads
@@ -871,7 +873,7 @@ def chat_resync(
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=True)
     if err:
         return err
-    ch = channel if channel else None
+    ch = _canonical_channel_reference(channel) if channel else None
     msgs = store.get_recent(limit, channel=ch)
     _update_cursor(sender, msgs, ch, authenticated)
     serialized = _serialize_messages(msgs)
@@ -1089,6 +1091,11 @@ def chat_claim(sender: str, name: str = "", ctx: Context | None = None) -> str:
     return json.dumps({"confirmed_name": confirmed, "label": result.get("label", ""), "base": result.get("base", "")})
 
 
+def _canonical_channel_reference(channel: str) -> str:
+    channels = (room_settings or {}).get("channels", ["general"])
+    return match_channel_name(channel, channels) or channel
+
+
 def chat_channels() -> str:
     """List all available channels. Returns a JSON array of channel names."""
     channels = room_settings.get("channels", ["general"]) if room_settings else ["general"]
@@ -1112,7 +1119,7 @@ def chat_summary(
     if err:
         return err
     action = action.strip().lower()
-    channel = (channel or "general").strip()
+    channel = _canonical_channel_reference((channel or "general").strip())
 
     if action == "read":
         entry = summaries.get(channel)
