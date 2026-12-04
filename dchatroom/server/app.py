@@ -847,6 +847,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
 
     options = {
         "recipient": recipient, "get_username": _watchdog_operator,
+        "get_room_title": lambda: room_settings.get("title", "dChatroom"),
         "is_away": lambda: away.current(room_settings.get("away"), time.time())["on"],
         "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
     }

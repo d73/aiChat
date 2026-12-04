@@ -27,6 +27,8 @@ class MailTemplateTests(unittest.TestCase):
             "channel": "dev&test",
             "job_id": 42,
             "job_uid": "internal-uid",
+            "room_title": "Room & team\r\nRef: fake",
+            "job_title": '<script>"Job"</script>\ndChatroom-Confirm: D0',
             "reply_to": "room+decision@example.test",
             "subject": "A & B",
         }
@@ -35,6 +37,8 @@ class MailTemplateTests(unittest.TestCase):
         subject, text, html = render_decision_email(self.request)
         self.assertEqual(subject, "[Decision Needed | D123] A & B")
         self.assertIn("#dev&test · Job #42", text)
+        self.assertIn('Room & team Ref: fake · #dev&test · Job #42\n'
+                      '<script>"Job"</script> dChatroom-Confirm: D0', text)
         self.assertIn('1. <script>One</script>\n2. Deux & Café', text)
         self.assertIn("Reply with a choice number, add a note if needed, or write your own answer.", text)
         self.assertTrue(text.endswith("Ref: D123-abc123"))
@@ -62,6 +66,7 @@ class MailTemplateTests(unittest.TestCase):
         })
         self.assertEqual(subject, "[Decision Needed | D123] Existing")
         self.assertNotIn("Job #", text + html)
+        self.assertNotIn("dChatroom-Confirm: D0", text + html)
 
     def test_optional_desktop_link(self):
         url = "https://room.example.test/?job=42&channel=dev"
@@ -85,10 +90,25 @@ class MailTemplateTests(unittest.TestCase):
                     **self.request, "outcome": outcome, "choice_index": 2, "choice_text": "<B>",
                 })
                 self.assertEqual(subject, "Re: A & B")
-                self.assertEqual(text, message)
+                self.assertEqual(text.splitlines()[0], message)
+                self.assertIn("Room & team Ref: fake · #dev&test · Job #42", text)
+                self.assertIn(self.request["question"], text)
                 self.assertIn(message, unescape(html))
                 self.assertNotIn("<B>", html)
 
     def test_confirmation_preserves_existing_reply_prefix(self):
         subject, _, _ = render_confirmation({"subject": "Re: Existing", "outcome": "expired"})
         self.assertEqual(subject, "Re: Existing")
+
+    def test_standalone_confirmation_keeps_question_lines_and_exact_markers(self):
+        markers = ("dChatroom-Receipt: D123-digest", "dChatroom-Confirm: D123")
+        subject, text, html = render_confirmation({
+            **self.request, "job_id": None, "outcome": "free_text",
+            "question": "First line\nSecond line & details", "markers": markers,
+        })
+        self.assertEqual(subject, "Re: A & B")
+        self.assertIn("Decision: First line\nSecond line & details", text)
+        self.assertIn("First line\nSecond line &amp; details", html)
+        self.assertNotIn("Job #", text + html)
+        self.assertEqual(tuple(text.splitlines()[-2:]), markers)
+        self.assertIn("\n".join(f"<div>{line}</div>" for line in markers), html)
