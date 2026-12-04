@@ -240,7 +240,7 @@ class JobWatchdogTests(unittest.TestCase):
             async def read_body():
                 return body
 
-            return await app.apply_job_watchdog_action(self.job_id, SimpleNamespace(
+            return await app.job_write_handlers.apply_job_watchdog_action(self.job_id, SimpleNamespace(
                 headers=headers, client=SimpleNamespace(host=host), json=read_body,
             ))
 

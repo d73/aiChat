@@ -88,7 +88,7 @@ class SuggestionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         message = self.jobs.add_message(self.job_id, self.author["name"], "Suggestion",
                                         msg_type="suggestion", sender_identity=author_identity)
         request = Mock(json=AsyncMock(return_value={"resolution": "accepted"}))
-        result = await app.resolve_job_message(self.job_id, message["id"], request)
+        result = await app.job_write_handlers.resolve_job_message(self.job_id, message["id"], request)
         self.assertEqual(result, {"ok": True, "resolution": "accepted"})
         self.assertEqual(self.jobs.get(self.job_id)["messages"][message["id"]]["resolved"], "accepted")
 

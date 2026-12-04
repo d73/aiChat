@@ -46,7 +46,7 @@ def answer(question):
     request = Mock()
     async def body(): return {'choice': 'Blue'}
     request.json = body
-    return asyncio.run(app.resolve_decision(question['id'], request))
+    return asyncio.run(app.job_write_handlers.resolve_decision(question['id'], request))
 
 
 class SessionChoiceTests(unittest.TestCase):

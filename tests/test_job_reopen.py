@@ -154,14 +154,14 @@ class JobReopenIntegrationTests(unittest.TestCase):
         with patch.multiple(app, jobs=self.jobs, store=messages, config=config, session_token="browser-session"):
             request = Mock(headers=headers, client=SimpleNamespace(host="127.0.0.1"),
                            json=AsyncMock(return_value=body))
-            created = asyncio.run(app.create_job_reopen_request(self.closed["id"], request))
-            self.assertEqual(asyncio.run(app.create_job_reopen_request(self.closed["id"], request)), created)
+            created = asyncio.run(app.job_write_handlers.create_job_reopen_request(self.closed["id"], request))
+            self.assertEqual(asyncio.run(app.job_write_handlers.create_job_reopen_request(self.closed["id"], request)), created)
             msg = messages.get_by_id(created["card_msg_id"])
             self.assertEqual(msg["metadata"]["job_reopen"]["request_id"], created["request"]["id"])
             self.assertEqual(json.loads(mcp_bridge._serialize_messages([msg]))[0]["job_reopen"],
                              msg["metadata"]["job_reopen"])
             generic_click = Mock(json=AsyncMock(return_value={"choice": "Approve"}))
-            self.assertEqual(asyncio.run(app.resolve_decision(msg["id"], generic_click)).status_code, 409)
+            self.assertEqual(asyncio.run(app.job_write_handlers.resolve_decision(msg["id"], generic_click)).status_code, 409)
             request.json.return_value = {**body, "decision": "approve"}
             rid = created["request"]["id"]
             rejected = [
@@ -173,15 +173,15 @@ class JobReopenIntegrationTests(unittest.TestCase):
                 with self.subTest(peer=peer, header_names=sorted(rejected_headers)):
                     request.client.host = peer
                     request.headers = rejected_headers
-                    response = asyncio.run(app.decide_job_reopen_request(self.closed["id"], rid, request))
+                    response = asyncio.run(app.job_write_handlers.decide_job_reopen_request(self.closed["id"], rid, request))
                     self.assertEqual(response.status_code, 403)
             request.client.host = "::1"
             request.headers = headers
             request.json.return_value = {**body, "expected_version": body["expected_version"] - 1,
                                          "decision": "approve"}
-            self.assertEqual(asyncio.run(app.decide_job_reopen_request(self.closed["id"], rid, request)).status_code, 409)
+            self.assertEqual(asyncio.run(app.job_write_handlers.decide_job_reopen_request(self.closed["id"], rid, request)).status_code, 409)
             request.json.return_value = {**body, "decision": "approve"}
-            result = asyncio.run(app.decide_job_reopen_request(self.closed["id"], rid, request))
+            result = asyncio.run(app.job_write_handlers.decide_job_reopen_request(self.closed["id"], rid, request))
             self.assertEqual(result["request"]["approval_basis"], "owner")
             vote = result["request"]["decisions"][-1]
             audit = JobStore(self.path).get(self.closed["id"])["lifecycle_events"][-1]
@@ -196,7 +196,7 @@ class JobReopenIntegrationTests(unittest.TestCase):
                        json=AsyncMock(return_value=body))
         with patch.multiple(app, jobs=self.jobs, config={}, session_token="fixture-session",
                             room_settings={"username": "room-owner"}):
-            result = asyncio.run(app.decide_job_reopen_request(self.closed["id"], reopen["id"], request))
+            result = asyncio.run(app.job_write_handlers.decide_job_reopen_request(self.closed["id"], reopen["id"], request))
         vote = result["request"]["decisions"][-1]
         self.assertEqual((vote["actor"], vote["source"]), ("room-owner", "local-browser"))
 

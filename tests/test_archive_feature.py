@@ -293,7 +293,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
             for resolution in resolved:
                 message = self.source_jobs.add_message(job["id"], "codex", resolution, msg_type="suggestion")
                 request = Mock(json=AsyncMock(return_value={"resolution": resolution}))
-                self.assertEqual(asyncio.run(app.resolve_job_message(job["id"], message["id"], request)),
+                self.assertEqual(asyncio.run(app.job_write_handlers.resolve_job_message(job["id"], message["id"], request)),
                                  {"ok": True, "resolution": resolution})
         self.source_jobs.add_message(job["id"], "codex", "Pending", msg_type="suggestion")
 
