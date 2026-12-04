@@ -82,6 +82,7 @@ async function uploadAttachment(file) {
 }
 
 async function uploadFiles(files, job = false) {
+    if (!job && activeChannel === 'system') return;
     const destination = job ? activeJobId : activeChannel;
     const errors = [];
     for (const file of files) {

@@ -18,8 +18,8 @@
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="/static/channel-presence.css?v=3">
-    <link rel="stylesheet" href="/static/timeline.css?v=7">
+    <link rel="stylesheet" href="/static/channel-presence.css?v=4">
+    <link rel="stylesheet" href="/static/timeline.css?v=8">
     <link rel="stylesheet" href="/static/composer.css?v=1">
     <link rel="stylesheet" href="/static/settings-panels.css?v=3">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
@@ -159,6 +159,7 @@
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
             </aside>
             <main id="timeline" tabindex="-1">
+                <div id="system-activity-filters" role="group" aria-label="Activity categories" hidden></div>
                 <div id="day-float" aria-hidden="true"><span></span></div>
                 <div id="loading-indicator">
                     <div class="loading-spinner"></div>
@@ -571,7 +572,7 @@
         <span id="unread-message-status" class="visually-hidden" role="status"></span>
         <span id="connection-status" class="visually-hidden" role="status"></span>
 
-        <footer>
+        <footer id="chat-composer">
             <div id="mention-toggles-row">
                 <div id="mention-toggles"></div>
                 <span id="agent-pill-order-status" class="visually-hidden" role="status"></span>
@@ -684,6 +685,10 @@
                 Enter to send &middot; Shift+Enter for newline &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
             </div>
         </footer>
+        <div id="system-readonly-note" hidden>
+            <span class="system-lock"></span>
+            <span>#system is read-only. dChatroom writes these entries automatically.</span>
+        </div>
     </div>
 
     <div id="dropzone" class="hidden">
@@ -694,20 +699,21 @@
     <script src="/static/core.js?v=223"></script>
     <script src="/static/store.js?v=223"></script>
     <script type="module" src="/static/sessions.js?v=225"></script>
-    <script src="/static/attachments.js?v=5"></script>
+    <script src="/static/attachments.js?v=6"></script>
     <script src="/static/action-errors.js?v=1"></script>
     <script src="/static/alert-controls.js?v=1"></script>
     <script src="/static/jobs.js?v=249"></script>
-    <script src="/static/channels.js?v=232"></script>
+    <script src="/static/system-channel.js?v=1"></script>
+    <script src="/static/channels.js?v=233"></script>
     <script src="/static/rules-panel.js?v=229"></script>
     <script src="/static/mention-alerts.js?v=4"></script>
-    <script src="/static/channel-attention.js?v=3"></script>
+    <script src="/static/channel-attention.js?v=4"></script>
     <script src="/static/horizontal-reorder.js?v=5"></script>
     <script src="/static/header-toolbar.js?v=5"></script>
     <script src="/static/visible-controls.js?v=1"></script>
-    <script src="/static/timeline.js?v=7"></script>
-    <script type="module" src="/static/composer/index.js?v=5"></script>
+    <script src="/static/timeline.js?v=8"></script>
+    <script type="module" src="/static/composer/index.js?v=6"></script>
     <script src="/static/presence-ui.js?v=1"></script>
-    <script src="/static/chat.js?v=322"></script>
+    <script src="/static/chat.js?v=323"></script>
 </body>
 </html>

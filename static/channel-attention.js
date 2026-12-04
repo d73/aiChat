@@ -72,6 +72,7 @@
     function noteMessage(msg, options = {}) {
         if (!msg) return;
         const channel = msg.channel || 'general';
+        if (channel === 'system') return;
         const me = String(window.username || '').toLowerCase();
         const own = String(msg.sender || '').toLowerCase() === me;
         if (Number.isInteger(msg.id) && msg.id > (newestId.get(channel) || 0)) newestId.set(channel, msg.id);
@@ -114,7 +115,7 @@
 
     // Empty string = no attention needed; otherwise the tooltip explaining why.
     function reason(channel) {
-        if (mode() === 'off' || channel === window.activeChannel) return '';
+        if (channel === 'system' || mode() === 'off' || channel === window.activeChannel) return '';
         const parts = [];
         if (waitingChannels.has(channel)) parts.push('an agent is waiting on you');
         if (mentionedIn.has(channel)) parts.push('unread mention of you');
