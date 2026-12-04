@@ -209,14 +209,17 @@
             wrap: true,
             status,
             move(button, anchor, after) {
-                const buttons = reorderableButtons();
+                const all = reorderableButtons();
+                const buttons = all.filter(item => !item.hasAttribute('data-hidden-control'));
                 const from = buttons.indexOf(button);
                 if (from < 0 || button === anchor || !buttons.includes(anchor)) return false;
                 buttons.splice(from, 1);
                 const to = buttons.indexOf(anchor) + Number(after);
                 if (from === to) return false;
                 buttons.splice(to, 0, button);
-                const order = buttons.map(item => item.id);
+                let visibleIndex = 0;
+                const order = all.map(item => item.hasAttribute('data-hidden-control')
+                    ? item.id : buttons[visibleIndex++].id);
                 apply(order);
                 save({ toolbar_order: order });
                 return true;

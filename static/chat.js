@@ -275,6 +275,7 @@ function init() {
     setupSidePanelGrips();
     setupSettingsKeys();
     setupThemeSettings();
+    window.VisibleControls.setup(saveAppearanceSettings, openSettingsFromRoomMenu, closeHiddenPanels);
     presenceUi.setup();
     window.HeaderToolbar.setup(saveAppearanceSettings, (data, requestId) => {
         if (ws?.readyState !== WebSocket.OPEN) throw new Error('The room is reconnecting. Try again shortly.');
@@ -289,7 +290,7 @@ function init() {
     if (window.ChannelAttention) window.ChannelAttention.setup();
     setupKeyboardShortcuts();
     RulesPanel.init();
-    Jobs.init(restoreSidePanel, revealLinkedJobPanel);
+    Jobs.init(() => window.VisibleControls.afterSettings(restoreSidePanel), revealLinkedJobPanel);
     Sessions.init();
     Channels.init();
 }
@@ -1902,6 +1903,7 @@ function applySettings(data, appearanceRequestId) {
         if (document.activeElement !== nameInput) nameInput.value = username;
     }
     // Older settings snapshots must not roll back newer local edits.
+    const pendingVisibility = pendingAppearanceSettings.get('hidden_controls');
     for (const [key, pending] of pendingAppearanceSettings) {
         if (pending.requestId === appearanceRequestId) pendingAppearanceSettings.delete(key);
     }
@@ -1934,6 +1936,12 @@ function applySettings(data, appearanceRequestId) {
     }
     if (data.toolbar_order && !pendingAppearanceSettings.has('toolbar_order')) {
         window.HeaderToolbar.apply(data.toolbar_order);
+    }
+    if (!pendingAppearanceSettings.has('hidden_controls')) {
+        if (window.VisibleControls?.apply(data.hidden_controls) && _helpOpen) _helpResizeHandler();
+        if (Array.isArray(data.hidden_controls) && pendingVisibility && pendingVisibility.requestId === appearanceRequestId) {
+            window.VisibleControls?.confirm(pendingVisibility.value, data.hidden_controls);
+        }
     }
     if (data.ui_prefs && typeof data.ui_prefs === 'object') {
         applyUiPrefs(data.ui_prefs);
@@ -2038,8 +2046,26 @@ window.closeSidePanels = closeSidePanels;
 function closeSidePanel(name) {
     window._preserveScroll(() => {
         setSidePanelOpen(name, false, { remember: true });
-        document.getElementById(name + '-toggle')?.focus();
+        const button = document.getElementById(name + '-toggle');
+        const target = button?.hasAttribute('data-hidden-control') ? document.getElementById('room-menu-button') : button;
+        target?.focus();
     });
+}
+
+function closeHiddenPanels(ids) {
+    for (const [name, panelId] of Object.entries(SIDE_PANELS)) {
+        if (name === 'settings' || !ids.includes(name + '-toggle')) continue;
+        const panel = document.getElementById(panelId);
+        if (panel.classList.contains('hidden')) continue;
+        if (panel.contains(document.activeElement)) document.getElementById('room-menu-button').focus();
+        setSidePanelOpen(name, false, { remember: true });
+    }
+}
+
+function openSettingsFromRoomMenu() {
+    const bar = document.getElementById('settings-bar');
+    if (bar.classList.contains('hidden')) toggleSettings();
+    else bar.querySelector('.settings-section summary').focus({ preventScroll: true });
 }
 
 function toggleSidePanel(name, onOpen, { restore = false, forceOpen } = {}) {
@@ -2061,6 +2087,7 @@ function restoreSidePanel() {
     let panel;
     try { panel = localStorage.getItem(SIDE_PANEL_KEY); } catch { return; }
     if (!Object.hasOwn(SIDE_PANELS, panel)) return;
+    if (document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) return;
     const options = { restore: true };
     switch (panel) {
         case 'jobs': window.toggleJobsPanel(options); break;
@@ -3806,10 +3833,11 @@ function _openHelpAnchored(cardDefs) {
     cardDefs.forEach(function(def) {
         var anchorEl = document.querySelector(def.anchor);
         if (!anchorEl) return;
-        var rect = anchorEl.getBoundingClientRect();
         var spot = document.createElement('div');
         spot.className = 'hg-spotlight';
         spot.dataset.anchor = def.anchor;
+        spot.hidden = !anchorEl.getClientRects().length;
+        var rect = anchorEl.getBoundingClientRect();
         var pad = 4;
         spot.style.left = (rect.left - pad) + 'px';
         spot.style.top = (rect.top - pad) + 'px';
@@ -3883,7 +3911,7 @@ function _drawHelpArrows() {
         var cardEl = item.el;
         var def = item.def;
         var anchorEl = document.querySelector(def.anchor);
-        if (!anchorEl) return;
+        if (!anchorEl?.getClientRects().length) return;
 
         var cardRect = cardEl.getBoundingClientRect();
         var anchorRect = anchorEl.getBoundingClientRect();
@@ -4000,7 +4028,8 @@ function _helpResizeHandler() {
         var spots = document.querySelectorAll('.hg-spotlight');
         spots.forEach(function(spot) {
             var anchorEl = document.querySelector(spot.dataset.anchor);
-            if (!anchorEl) return;
+            spot.hidden = !anchorEl?.getClientRects().length;
+            if (spot.hidden) return;
             var r = anchorEl.getBoundingClientRect();
             var pad = 4;
             spot.style.left = (r.left - pad) + 'px';
