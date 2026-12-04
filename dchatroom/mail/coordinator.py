@@ -294,7 +294,7 @@ class DecisionMailCoordinator:
             self.get_room_title(), entry, message, self.jobs, fallback_channel=fallback_channel,
         )
 
-    def _render_request(self, entry, message, choices):
+    def _render_request(self, entry, message, choices, *, attachment_names=None):
         question = message["text"]
         context = {
             **self._email_context(entry, message),
@@ -304,6 +304,8 @@ class DecisionMailCoordinator:
         if self.desktop_origin and "job_id" in context:
             query = urlencode({"job": context["job_id"]})
             context["job_url"] = f"{self.desktop_origin}/?{query}"
+        if attachment_names:
+            context["attachment_names"] = attachment_names
         return self.renderer(context)
 
 

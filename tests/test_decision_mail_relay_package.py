@@ -1,6 +1,8 @@
 """Exercise a built release with real MCP sessions and a fake Gmail connector."""
 
 import asyncio
+from base64 import b64decode
+from hashlib import sha256
 import json
 import re
 import time
@@ -25,6 +27,9 @@ from test_decision_mail_mcp import FakeConnector, TO, sent_content
 from test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
+PNG_FIXTURE = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j6Y4AAAAASUVORK5CYII=")
+UPLOAD_NAME = "b" * 32 + ".png"
+
 _SERVER = """
 import time
 from dchatroom.common import config_loader
@@ -46,9 +51,15 @@ def configure(config, session_token=""):
     room.app.state.decision_mail_store.ensure_enabled(now - 3_000)
     room.app.state.decision_mail_runner.interval = 0.2
     relay.FAST_CHECK_SECONDS = 0.1
+    attachments = None
+    if attachment_png:
+        room.store.upload_dir.mkdir(parents=True, exist_ok=True)
+        (room.store.upload_dir / upload_name).write_bytes(attachment_png)
+        attachments = [{"url": "/uploads/" + upload_name, "name": "Review preview.png",
+                        "size": len(attachment_png), "kind": "image", "media_type": "image/png"}]
     room.store.add(
         "asker", "@Derek Pick a deployment window", msg_type="decision", sender_kind="agent",
-        timestamp=now - 2_000, metadata={"choices": ["Wait", "Deploy"]},
+        timestamp=now - 2_000, metadata={"choices": ["Wait", "Deploy"]}, attachments=attachments,
     )
 
 config_loader.load_config = load_config
@@ -86,7 +97,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             time.sleep(0.05)
         self.fail("No decision mail wake arrived for the configured leader")
 
-    def start_release(self, recipient, reply_from):
+    def start_release(self, recipient, reply_from, *, attached=False):
         self.recipient = recipient
         self.expected_sender = reply_from if reply_from is not None else recipient
         output = Path(build_release.build())
@@ -98,6 +109,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
                     "/secrets/gmail.env", "/secrets/gmail.env.example",
                 )
                 self.assertFalse(any(name.endswith(obsolete) for name in names))
+                self.assertEqual(sum(name.endswith("/dchatroom/mail/attachments.py") for name in names), 1)
                 archive.extractall(self.temp)
             checkout = self.temp / output.stem
         finally:
@@ -119,10 +131,13 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         ]
         if reply_from is not None:
             local.append(f"reply_from = {json.dumps(reply_from)}")
+        if attached:
+            local.append(f"gmail_attachment_leaders = [{json.dumps(self.leader['name'])}]")
         (checkout / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
         with ExitStack() as stack:
             self.web, self.mcp = (listener.getsockname()[1] for listener in reserve_ports(stack, 2))
-        bootstrap = _SERVER
+        png = PNG_FIXTURE if attached else None
+        bootstrap = f"attachment_png = {png!r}\nupload_name = {UPLOAD_NAME!r}\n" + _SERVER
         with patch.object(test_readiness, "ROOT", checkout):
             server = self.start_server("relay", self.web, self.mcp, before_run=bootstrap)
         self.wait_for_readiness(self.web, server, 200)
@@ -141,6 +156,10 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         result = connector.send_email(
             to=claim["to"], subject=claim["subject"], response_fields=["id", "thread_id"],
             reply_message_id=claim["reply_message_id"],
+            attachments=[{
+                "content": f"sha256:{record['sha256']}:{record['path']}",
+                "filename": record["filename"], "mimeType": record["mime_type"],
+            } for record in claim.get("attachments", [])],
             payload={"mime_type": "multipart/alternative", "parts": [
                 {"mime_type": "text/plain", "body": {"content": claim["text"]}},
                 {"mime_type": "text/html", "body": {"content": claim["html"]}},
@@ -156,6 +175,53 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
 
     def test_packaged_alias_routes_native_and_clickable_replies_and_validates_from(self):
         self.verify_reply_paths("owner+decisions@example.test", reply_from=TO)
+
+    def test_packaged_attachment_is_one_regular_png_and_native_reply_resolves(self):
+        self.start_release(TO, None, attached=True)
+        self.assertFalse(self.tool("claim", self.leader, task_id="unknown")["ok"])
+        task_id = self.take_wake()
+        rejected = self.tool("claim", self.worker, task_id=task_id)
+        self.assertFalse(rejected["ok"])
+        self.assertNotIn("attachments", rejected)
+        request = self.tool("claim", self.leader, task_id=task_id)
+        record, = request["attachments"]
+        self.assertEqual(record, {
+            "path": str((self.temp / "relay-uploads" / UPLOAD_NAME).resolve()),
+            "filename": "Review_preview.png", "size": len(PNG_FIXTURE),
+            "sha256": sha256(PNG_FIXTURE).hexdigest(), "mime_type": "image/png",
+        })
+        self.assertIn("sha256:<sha256>:<absolute path>", request["instructions"])
+        self.assertIn("regular, non-inline attachments", request["instructions"])
+        self.assertIn(
+            "Send one Gmail message using only the supplied recipient, subject, "
+            "the supplied text/plain and text/html alternatives, and all verified PNGs",
+            request["instructions"],
+        )
+        self.assertIn("Attached: Review_preview.png", request["text"])
+        self.assertIn("Attached: Review_preview.png", request["html"])
+        self.assertIn("mailto:", request["html"])
+        connector = FakeConnector()
+        sent = self.fake_send(connector, request)
+        self.assertEqual(len(connector.outbox), 1)
+        self.assertEqual(connector.attachment_batches, [[("Review_preview.png", PNG_FIXTURE)]])
+        check = self.tool("claim", self.leader, task_id=self.take_wake())
+        self.assertEqual(check["kind"], "check")
+        self.assertNotIn("attachments", check)
+        reply = sent_content("native-choice", sent["thread_id"], "2")
+        connector.visible.append(reply)
+        self.assertTrue(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload={
+            "replies": [{**reply, "sender": TO}],
+        })["ok"])
+        confirmation = self.tool("claim", self.leader, task_id=self.take_wake())
+        self.assertEqual(confirmation["kind"], "confirm")
+        self.assertNotIn("attachments", confirmation)
+        state = self.client.get(self.origin + "/api/decision-mail", headers=self.headers).json()
+        card_id, = state
+        self.assertEqual(state[card_id]["status"], "resolved_via_email")
+        card = self.client.get(f"{self.origin}/api/messages/{card_id}", headers=self.headers).json()
+        self.assertEqual(card["metadata"]["chosen"], "Deploy")
+        tracking = (self.data / "decision_mail.json").read_text(encoding="utf-8")
+        self.assertNotIn(UPLOAD_NAME, tracking)
 
     def verify_reply_paths(self, recipient, *, reply_from=None):
         self.start_release(recipient, reply_from)
