@@ -55,14 +55,20 @@
 
 .viewing-system .message.system-activity-row {
     display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: 12px;
-    align-items: baseline;
-    justify-content: start;
+    grid-template-columns: 64px 112px minmax(0, 1fr);
+    column-gap: 12px;
+    align-items: center;
     padding: 5px 0;
     color: var(--text);
     font-style: normal;
     text-align: start;
+}
+
+@media (max-width: 479px) {
+    .viewing-system .message.system-activity-row {
+        grid-template-columns: 52px 96px minmax(0, 1fr);
+        column-gap: 8px;
+    }
 }
 
 .system-event-time {
@@ -72,16 +78,15 @@
 }
 
 .system-event-content {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 3px 7px;
     min-width: 0;
+    overflow-wrap: anywhere;
 }
 
-.system-event-content .msg-text { overflow-wrap: anywhere; }
 .system-event-outcome { font-weight: 600; }
-.system-event-sender { color: var(--text-dim); }
+.system-event-sender {
+    color: var(--text-dim);
+    overflow-wrap: anywhere;
+}
 
 .system-event-category {
     display: inline-flex;
@@ -90,9 +95,11 @@
     color: var(--text-dim);
     font-size: var(--fs-xs);
     text-transform: uppercase;
+    overflow-wrap: anywhere;
 }
 
 .system-event-category svg {
+    flex-shrink: 0;
     box-sizing: content-box;
     padding: 2px;
     border-radius: 4px;
@@ -101,11 +108,14 @@
 }
 
 .system-event-link {
+    max-width: 100%;
     border: 0;
     padding: 0;
     background: transparent;
     color: var(--accent-ink);
     font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
     text-decoration: underline;
     cursor: pointer;
 }

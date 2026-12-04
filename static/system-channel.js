@@ -4,7 +4,7 @@ window.SystemChannel = (() => {
         ['server', ['Server', '<path d="M8 2v6m3.6-4.4a5 5 0 1 1-7.2 0"/>']],
         ['jobs', ['Jobs', '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="m5 8 2 2 4-4"/>']],
         ['away', ['Away', '<path d="M13 10A6 6 0 0 1 6 3a5.5 5.5 0 1 0 7 7Z"/>']],
-        ['decision_mail', ['Decision email', '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>']],
+        ['decision_mail', ['Decision email', '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>', 'Decision']],
         ['agents', ['Agents', '<path d="M2 5h11m-3-3 3 3-3 3m4 3H3m3-3-3 3 3 3"/>']],
         ['schedules', ['Schedules', '<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1"/>']],
         ['channels', ['Channels', '<path d="M6 2 4 14m8-12-2 12M2 6h12M2 10h12"/>']],
@@ -76,7 +76,7 @@ window.SystemChannel = (() => {
             event.preventDefault();
             activate();
         });
-        container.appendChild(link);
+        container.append(' ', link);
     }
 
     async function openDecision(id) {
@@ -113,7 +113,6 @@ window.SystemChannel = (() => {
         clock.textContent = message.time || '';
         const content = document.createElement('div');
         content.className = 'system-event-content';
-        row.append(clock, content);
 
         if (!category) {
             const sender = document.createElement('span');
@@ -122,7 +121,8 @@ window.SystemChannel = (() => {
             const text = document.createElement('div');
             text.className = 'msg-text';
             text.innerHTML = renderMarkdown(message.text || '');
-            content.append(sender, text);
+            row.append(clock, sender, content);
+            content.appendChild(text);
             if (Array.isArray(message.attachments) && message.attachments.length) {
                 const attachments = document.createElement('div');
                 attachments.className = 'msg-attachments';
@@ -135,11 +135,12 @@ window.SystemChannel = (() => {
         const tag = document.createElement('span');
         tag.className = 'system-event-category';
         tag.innerHTML = svg(category[1]);
-        tag.append(category[0]);
+        tag.append(category[2] || category[0]);
         const outcome = document.createElement('span');
         outcome.className = 'msg-text system-event-outcome';
         outcome.textContent = message.text;
-        content.append(tag, outcome);
+        row.append(clock, tag, content);
+        content.appendChild(outcome);
 
         const { job_id: job, decision_id: decision, channel } = event;
         if (Number.isSafeInteger(job) && job > 0) {
