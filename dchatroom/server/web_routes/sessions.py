@@ -1,23 +1,29 @@
 """Session, rule, and schedule routes."""
 
+from collections.abc import Awaitable, Callable
 from types import ModuleType
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
+
+from dchatroom.server.web_routes import rules
 
 
-def build_router(handlers: ModuleType) -> APIRouter:
+def build_router(
+    handlers: ModuleType,
+    *,
+    missing_message: Callable[[int], JSONResponse],
+    broadcast: Callable[[str], Awaitable[None]],
+    refresh_interval: Callable[[], int],
+) -> APIRouter:
     router = APIRouter()
     router.add_api_route("/api/schedules", handlers.get_schedules, methods=["GET"])
     router.add_api_route("/api/schedules", handlers.create_schedule, methods=["POST"])
     router.add_api_route("/api/schedules/{schedule_id}", handlers.delete_schedule, methods=["DELETE"])
     router.add_api_route("/api/schedules/{schedule_id}/toggle", handlers.toggle_schedule, methods=["PATCH"])
-    router.add_api_route("/api/messages/{msg_id}/resolve_rule_proposal", handlers.resolve_rule_proposal, methods=["POST"])
-    router.add_api_route("/api/messages/{msg_id}/demote_rule_proposal", handlers.demote_rule_proposal, methods=["POST"])
-    router.add_api_route("/api/rules", handlers.get_rules, methods=["GET"])
-    router.add_api_route("/api/rules/active", handlers.get_active_rules, methods=["GET"])
-    router.add_api_route("/api/rules/remind", handlers.remind_agents, methods=["POST"])
-    router.add_api_route("/api/rules/agent_sync/{agent_name}", handlers.report_rule_sync, methods=["POST"])
-    router.add_api_route("/api/rules/freshness", handlers.get_rules_freshness, methods=["GET"])
+    rules.add_routes(
+        router, missing_message=missing_message, broadcast=broadcast, refresh_interval=refresh_interval,
+    )
     router.add_api_route("/api/sessions/templates", handlers.get_session_templates, methods=["GET"])
     router.add_api_route("/api/sessions/active", handlers.get_active_session, methods=["GET"])
     router.add_api_route("/api/sessions/active-all", handlers.get_all_active_sessions, methods=["GET"])

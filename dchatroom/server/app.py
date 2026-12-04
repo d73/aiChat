@@ -52,7 +52,7 @@ from dchatroom.common.config_loader import configured_port
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
-from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, runtime, sessions
+from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, sessions
 
 log = logging.getLogger(__name__)
 
@@ -641,6 +641,8 @@ def configure(cfg: dict, session_token: str = ""):
         legacy_decisions.rename(rules_path)
     rules = RuleStore(str(rules_path))
     rules.on_change(_on_rule_change)
+    app.state.rule_store = rules
+    app.state.rule_message_store = store
 
     summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
 
@@ -1958,9 +1960,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 continue
 
             elif event.get("type") == "rule_remind":
-                rules.set_remind()
-                remind_data = json.dumps({"type": "rules_remind", "data": {}})
-                await _broadcast(remind_data)
+                await rule_routes.remind_rules(rules, _broadcast)
                 continue
 
             elif event.get("type") == "load_earlier":
@@ -2411,63 +2411,6 @@ async def toggle_schedule(schedule_id: str):
     return JSONResponse(result)
 
 
-async def resolve_rule_proposal(msg_id: int, request: Request):
-    """Activate or dismiss a rule proposal."""
-    msg = store.get_by_id(msg_id)
-    if not msg:
-        return _missing_message(msg_id)
-    if msg.get("type") != "rule_proposal":
-        return JSONResponse({"error": "not a rule proposal"}, status_code=400)
-    body = await request.json()
-    action = body.get("action", "")
-    meta = dict(msg.get("metadata") or {})
-    rule_id = meta.get("rule_id")
-
-    if action == "activate" and rule_id is not None:
-        if not rules.activate(int(rule_id)):
-            return JSONResponse({"error": "Rule no longer exists."}, status_code=409)
-        meta["status"] = "activated"
-    elif action == "draft" and rule_id is not None:
-        if not rules.make_draft(int(rule_id)):
-            return JSONResponse({"error": "Rule no longer exists."}, status_code=409)
-        meta["status"] = "drafted"
-    elif action == "dismiss" and rule_id is not None:
-        rules.delete(int(rule_id))
-        meta["status"] = "dismissed"
-    else:
-        return JSONResponse({"error": "invalid action"}, status_code=400)
-
-    updated = store.update_message(msg_id, {"metadata": meta})
-    if updated:
-        # Broadcast the updated message so all clients re-render the card
-        payload = json.dumps({"type": "edit", "message": updated})
-        await _broadcast(payload)
-    return updated or {"ok": True}
-
-
-async def demote_rule_proposal(msg_id: int):
-    """Demote a rule_proposal message back to a regular chat message and delete the rule."""
-    msg = store.get_by_id(msg_id)
-    if not msg:
-        return _missing_message(msg_id)
-    if msg.get("type") != "rule_proposal":
-        return JSONResponse({"error": "not a rule proposal"}, status_code=400)
-    meta = msg.get("metadata", {})
-    rule_id = meta.get("rule_id")
-    if rule_id is not None:
-        rules.delete(int(rule_id))
-    text = meta.get("text", msg.get("text", ""))
-    updated = store.update_message(msg_id, {
-        "type": "chat",
-        "text": text,
-        "metadata": {},
-    })
-    if updated:
-        payload = json.dumps({"type": "edit", "message": updated})
-        await _broadcast(payload)
-    return updated or {"ok": True}
-
-
 async def trigger_agent_silent(request: Request):
     """Silently trigger an agent with a message (no chat message posted)."""
     body = await request.json()
@@ -2539,46 +2482,6 @@ async def set_agent_role(agent_name: str, request: Request):
         return JSONResponse({"error": "Could not save agent role"}, status_code=500)
     await broadcast_status()
     return JSONResponse({"ok": True, "role": role})
-
-
-# --- Rules API ---
-
-async def get_rules():
-    """Get all rules (all states)."""
-    return JSONResponse(rules.list_all())
-
-
-async def get_active_rules():
-    """Get compact active rules for agent injection."""
-    data = rules.active_list()
-    data["refresh_interval"] = room_settings.get("rules_refresh_interval", 10)
-    return JSONResponse(data)
-
-
-async def remind_agents():
-    """Set remind flag — agents get rules on next trigger."""
-    rules.set_remind()
-    remind_data = json.dumps({"type": "rules_remind", "data": {}})
-    await _broadcast(remind_data)
-    return JSONResponse({"ok": True})
-
-
-async def report_rule_sync(agent_name: str, request: Request):
-    """Wrapper reports that an agent has seen rules at a given epoch."""
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse({"error": "invalid json"}, status_code=400)
-    epoch = body.get("epoch", 0)
-    rules.report_agent_sync(agent_name, epoch)
-    # Clear remind flag once any agent has seen the updated rules
-    rules.clear_remind()
-    return JSONResponse({"ok": True})
-
-
-async def get_rules_freshness():
-    """Get per-agent sync status."""
-    return JSONResponse(rules.agent_freshness())
 
 
 def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
@@ -3106,5 +3009,12 @@ job_write_handlers = job_routes.JobWriteHandlers(
     broadcast=lambda payload: _broadcast(payload),
 )
 app.include_router(job_routes.build_router(job_write_handlers, missing_job=_missing_job))
-for route_area in (messaging, identity, sessions, runtime):
+for route_area in (messaging, identity):
     app.include_router(route_area.build_router(legacy_handlers))
+app.include_router(sessions.build_router(
+    legacy_handlers,
+    missing_message=_missing_message,
+    broadcast=_broadcast,
+    refresh_interval=lambda: room_settings.get("rules_refresh_interval", 10),
+))
+app.include_router(runtime.build_router(legacy_handlers))
