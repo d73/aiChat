@@ -28,13 +28,12 @@ from dchatroom.server import agent_status
 from dchatroom.server.store import MessageStore
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.summaries import SummaryStore
-from dchatroom.jobs.jobs import JobStore, normalize_waiting_on
+from dchatroom.jobs.jobs import JobStore
 from dchatroom.jobs.job_service import JobService
-from dchatroom.jobs.job_watchdog import JobWatchdog, WatchdogConflict, interval_seconds
-from dchatroom.jobs.job_reopen import ReopenConflict
+from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.server.schedules import ScheduleStore, parse_schedule_spec
 from dchatroom.server.router import Router
-from dchatroom.server.agents import AgentTrigger, PROPOSAL_WRITER_BASES
+from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
 from dchatroom.common.role_labels import PRESET_ROLES, validate_role_label
 from dchatroom.sessions.session_store import InvalidInlineTemplate, SessionStore, validate_inline_template, validate_session_template
@@ -2412,137 +2411,6 @@ async def toggle_schedule(schedule_id: str):
     return JSONResponse(result)
 
 
-async def demote_proposal(msg_id: int):
-    """Demote a proposal-style message back to a regular chat message."""
-    msg = store.get_by_id(msg_id)
-    if not msg:
-        return _missing_message(msg_id)
-    msg_type = msg.get("type")
-    if msg_type not in {"job_proposal", "session_draft"}:
-        return JSONResponse({"error": "not a proposal"}, status_code=400)
-    meta = msg.get("metadata", {})
-    updated_fields = {"type": "chat", "metadata": {}}
-
-    if msg_type == "job_proposal":
-        body_text = meta.get("body", "")
-        title = meta.get("title", "")
-        plain_text = f"**{title}**\n\n{body_text}" if title else body_text or msg.get("text", "")
-        updated_fields["text"] = plain_text
-    else:
-        tmpl = meta.get("template")
-        errors = meta.get("errors", []) or []
-        proposed_by = meta.get("proposed_by") or msg.get("sender", "system")
-        parts = []
-
-        if isinstance(tmpl, dict):
-            name = str(tmpl.get("name", "")).strip()
-            desc = str(tmpl.get("description", "")).strip()
-            if name:
-                parts.append(f"**{name}**")
-            if desc:
-                parts.append(desc)
-            phases = tmpl.get("phases") or []
-            if phases:
-                lines = []
-                for i, ph in enumerate(phases, 1):
-                    ph_name = ph.get("name", f"Round {i}")
-                    participants = ", ".join(ph.get("participants", []))
-                    line = f"{i}. {ph_name}"
-                    if participants:
-                        line += f" -- {participants}"
-                    prompt = (ph.get("prompt") or "").strip()
-                    if prompt:
-                        line += f"\n   {prompt}"
-                    lines.append(line)
-                parts.append("\n".join(lines))
-        else:
-            label = str(msg.get("text", "")).strip() or "Session draft"
-            parts.append(label)
-            if errors:
-                parts.append("\n".join(f"- {e}" for e in errors))
-
-        updated_fields["sender"] = proposed_by
-        updated_fields["text"] = "\n\n".join(p for p in parts if p).strip()
-
-    updated = store.update_message(msg_id, updated_fields)
-    if updated:
-        # Broadcast the updated message to all clients
-        payload = json.dumps({"type": "edit", "message": updated})
-        await _broadcast(payload)
-    return updated or {"ok": True}
-
-
-async def resolve_decision(msg_id: int, request: Request):
-    """Resolve an inline decision card by recording the chosen option."""
-    body = await request.json()
-    chosen = body.get("choice", "")
-    if not chosen:
-        return JSONResponse({"error": "choice is required"}, status_code=400)
-    # Atomic check + resolve under lock to prevent double-click race
-    error = None
-    channel = "general"
-    sender = ""
-    sender_identity = None
-    with store._lock:
-        position, msg = store._message_row(msg_id)
-        if not msg:
-            error = ("message not found", 404)
-        elif msg.get("type") != "decision":
-            error = ("not a decision message", 400)
-        else:
-            meta = msg.get("metadata") or {}
-            if not isinstance(meta, dict):
-                error = ("invalid decision metadata", 400)
-            elif "job_reopen" in meta:
-                error = ("use the bound Job reopen decision endpoint", 409)
-            elif meta.keys() - {"choices", "resolved", "chosen"}:
-                error = ("this decision has no active handler", 409)
-            elif meta.get("resolved"):
-                error = ("already resolved", 400)
-            else:
-                valid_choices = meta.get("choices", [])
-                if valid_choices and chosen not in valid_choices:
-                    error = (f"invalid choice. Valid: {valid_choices}", 400)
-                else:
-                    previous = dict(msg)
-                    meta = dict(meta)
-                    meta["resolved"] = True
-                    meta["chosen"] = chosen
-                    msg["metadata"] = meta
-                    channel = msg.get("channel", "general")
-                    sender = msg.get("sender", "")
-                    if msg.get("sender_kind") == "agent":
-                        sender_identity = msg.get("sender_identity")
-                    try:
-                        store._save_message(position, msg)
-                        store._rewrite()
-                    except OSError as exc:
-                        store._save_message(position, previous)
-                        raise OSError(exc.errno, f"Could not save decision: {exc}", str(store._path.resolve())) from exc
-    if error == ("message not found", 404):
-        return _missing_message(msg_id)
-    if error:
-        return JSONResponse({"error": error[0]}, status_code=error[1])
-    # Post the chosen answer as a regular chat message tagged @sender
-    username = room_settings.get("username", "user")
-    metadata = None
-    if sender_identity and registry:
-        instance = registry.get_active_instance_by_identity(sender_identity)
-        sender = instance["name"] if instance else ""
-        metadata = {"decision_author_identity": sender_identity}
-    reply_text = f"@{sender} {chosen}" if sender else chosen
-    try:
-        store.add(username, reply_text, reply_to=msg_id, channel=channel,
-                  sender_kind="human", metadata=metadata)
-    except Exception:
-        import traceback; traceback.print_exc()
-    # Broadcast updated decision card so the UI swaps buttons to resolved state
-    updated = store.get_by_id(msg_id)
-    if updated:
-        await _broadcast(json.dumps({"type": "message_update", "message": updated}))
-    return {"ok": True, "chosen": chosen}
-
-
 async def resolve_rule_proposal(msg_id: int, request: Request):
     """Activate or dismiss a rule proposal."""
     msg = store.get_by_id(msg_id)
@@ -2600,32 +2468,6 @@ async def demote_rule_proposal(msg_id: int):
     return updated or {"ok": True}
 
 
-async def request_job_proposal(request: Request):
-    """Request a proposal from one instance of the chosen writer type."""
-    body = await request.json()
-    if not isinstance(body, dict) or body.get("writer_base") not in PROPOSAL_WRITER_BASES:
-        return JSONResponse({"error": "unknown proposal writer type"}, status_code=400)
-    source_id = body.get("source_msg_id")
-    source = store.get_by_id(source_id) if type(source_id) is int and source_id >= 0 else None
-    if not source:
-        return _missing_message(source_id, "source message not found")
-    channel = source.get("channel", "general")
-    prompt = (
-        f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond "
-        f"- conversion request: read message #{source_id} and call chat_propose_job "
-        f"with channel={channel!r}, source_msg_id={source_id}, title (max 80 chars) "
-        "and body (max 500 chars)."
-    )
-    try:
-        dispatched = agents.queue_proposal_writer(
-            base=body["writer_base"], channel=channel, prompt=prompt, source_msg_id=source_id,
-        )
-    except OSError:
-        log.exception("Could not queue proposal for message %s", source_id)
-        return JSONResponse({"error": "could not queue proposal request"}, status_code=503)
-    return {"status": "dispatched" if dispatched else "queued"}
-
-
 async def trigger_agent_silent(request: Request):
     """Silently trigger an agent with a message (no chat message posted)."""
     body = await request.json()
@@ -2638,7 +2480,7 @@ async def trigger_agent_silent(request: Request):
 
     custom_prompt = body.get("prompt", "").strip()
     if source_msg_id is not None:
-        source = _job_source_message(source_msg_id)
+        source = job_routes.job_source_message(store, source_msg_id)
         if source is None or source.get("channel", "general") != channel:
             return JSONResponse({"error": "source message not found in this channel"}, status_code=400)
         if not custom_prompt:
@@ -2665,263 +2507,8 @@ async def trigger_agent_silent(request: Request):
     return {"ok": True, "triggered": targets}
 
 
-def _job_source_message(msg_id):
-    return store.get_by_id(msg_id) if type(msg_id) is int and msg_id >= 0 else None
-
-
-def _get_source_job(source):
-    source_id = source["id"]
-    job = jobs.get_for_source(source_id)
-    if job is not None:
-        return job
-
-    # Read legacy links only from a stored direct anchor or a proposal's
-    # explicit source reference. A bare proposal-card ID has no source link.
-    channel = source.get("channel", "general")
-    for job in jobs.list_all(channel=channel):
-        if job.get("source_msg_id") is not None:
-            continue
-        anchor = _job_source_message(job.get("anchor_msg_id"))
-        if anchor is None or anchor.get("channel", "general") != channel:
-            continue
-        if anchor.get("type") == "job_proposal":
-            metadata = anchor.get("metadata") or {}
-            if metadata.get("source_msg_uid", source["uid"]) != source["uid"]:
-                continue
-            saved_source = metadata.get("source_msg_id")
-        else:
-            saved_source = anchor["id"]
-        if type(saved_source) is int and saved_source == source_id:
-            return jobs.bind_existing_source(job["id"], job["uid"], source_id)
-    return None
-
-
-def _post_job_breadcrumb(job):
-    store.add(job["created_by"], f"Job created: {job['title']}", msg_type="job_created",
-              channel=job["channel"], metadata={"job_id": job["id"]}, sender_kind="human")
-
-
-async def create_job(request: Request):
-    """Create a new job."""
-    body = await request.json()
-    title = body.get("title", "").strip()
-    if not title:
-        return JSONResponse({"error": "title required"}, status_code=400)
-    job_type = body.get("type", "job")
-    channel = body.get("channel", "general")
-    created_by = body.get("created_by", "user")
-    anchor_msg_id = body.get("anchor_msg_id")
-    assignee = body.get("assignee", "")
-    job_body = body.get("body", "")
-    anchor = store.get_by_id(anchor_msg_id) if type(anchor_msg_id) is int and anchor_msg_id >= 0 else None
-    proposal = anchor if isinstance(anchor, dict) and anchor.get("type") == "job_proposal" else None
-    if proposal and proposal.get("channel", "general") != channel:
-        return JSONResponse({"error": "proposal is in a different channel"}, status_code=409)
-    meta = dict(proposal.get("metadata") or {}) if proposal else {}
-    if proposal:
-        author_identity = proposal.get("sender_identity")
-        if author_identity:
-            writer = registry.get_active_instance_by_identity(author_identity) if registry else None
-            assignee = writer["name"] if writer else ""
-        else:
-            assignee = proposal.get("sender", "")
-    if meta.get("status") == "accepted":
-        linked_id = meta.get("job_id")
-        existing = jobs.get(linked_id) if type(linked_id) is int else None
-        if existing is not None and existing["uid"] == meta.get("job_uid"):
-            return existing
-        existing = jobs.get_for_proposal(anchor_msg_id)
-        if existing is not None:
-            return existing
-        return JSONResponse({"error": "the proposal's Job was already accepted"}, status_code=409)
-
-    source = None
-    if proposal and "source_msg_id" in meta:
-        source = _job_source_message(meta["source_msg_id"])
-        if (source is None or source.get("channel", "general") != channel
-                or meta.get("source_msg_uid", source["uid"]) != source["uid"]):
-            return JSONResponse({"error": "proposal source message not found in this channel"}, status_code=409)
-    candidate_uid = str(uuid.uuid4())
-    result = _get_source_job(source) if source else None
-    if result is None:
-        result = jobs.create(
-            title=title, job_type=job_type, channel=channel,
-            created_by=created_by, anchor_msg_id=anchor_msg_id,
-            assignee=assignee, body=job_body, uid=candidate_uid,
-            from_proposal=bool(proposal),
-            source_msg_id=source["id"] if source else None,
-            proposal_author=proposal.get("sender") if proposal else None,
-            proposal_author_identity=proposal.get("sender_identity") if proposal else None,
-        )
-    updated_msg = None
-    if proposal:
-        meta.update(status="accepted", job_id=result["id"], job_uid=result["uid"])
-        updated_msg = store.update_message(anchor_msg_id, {"metadata": meta})
-    if result["uid"] == candidate_uid:
-        _post_job_breadcrumb(result)
-    if updated_msg:
-        await _broadcast(json.dumps({"type": "edit", "message": updated_msg}))
-    return result
-
-
 def _missing_job(job_id, fallback="not found"):
     return JSONResponse({"error": missing_record(jobs, "Job", job_id, fallback)}, status_code=404)
-
-
-async def update_job(job_id: int, request: Request):
-    """Update a job's status, title, assignee, or waiting-on recipient."""
-    body = await request.json()
-    if "waiting_on" in body:
-        try:
-            waiting_on = normalize_waiting_on(body["waiting_on"])
-        except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
-    result = None
-    if "status" in body:
-        result = jobs.update_status(job_id, body["status"])
-        if result is None:
-            return _missing_job(job_id, "not found or invalid transition")
-    if "title" in body:
-        result = jobs.update_title(job_id, body["title"])
-    if "assignee" in body:
-        result = jobs.update_assignee(job_id, body["assignee"])
-    if "waiting_on" in body:
-        result = jobs.update_waiting_on(job_id, waiting_on)
-    if result is None:
-        return _missing_job(job_id, "not found or invalid")
-    return result
-
-
-async def apply_job_watchdog_action(job_id: int, request: Request):
-    actor = verify_operator(request, config, session_token, room_username=room_settings.get("username", "user"))
-    if actor is None:
-        return JSONResponse({"error": "Local browser session required"}, status_code=403)
-    try:
-        body = await request.json()
-    except ValueError:
-        return JSONResponse({"error": "Expected a watchdog action object"}, status_code=400)
-    if not isinstance(body, dict) or body.get("action") not in ("snooze", "reping"):
-        return JSONResponse({"error": "Invalid watchdog action"}, status_code=400)
-    action, minutes = body["action"], body.get("minutes")
-    if action == "snooze" and (type(minutes) is not int or minutes not in (15, 30, 60)):
-        return JSONResponse({"error": "Snooze duration must be 15, 30, or 60 minutes"}, status_code=400)
-    try:
-        result = job_watchdog.action(job_id, action, minutes)
-    except WatchdogConflict as exc:
-        return JSONResponse({"error": str(exc)}, status_code=409)
-    if result is None:
-        return _missing_job(job_id)
-    return result
-
-
-async def create_job_reopen_request(job_id: int, request: Request):
-    try:
-        body = await request.json()
-    except ValueError:
-        return JSONResponse({"error": "Expected JSON for the reopen request"}, status_code=400)
-    if not isinstance(body, dict):
-        return JSONResponse({"error": "Expected a reopen request object"}, status_code=400)
-    try:
-        result = jobs.request_reopen(job_id, expected_uid=body.get("job_uid"),
-                                     expected_version=body.get("expected_version"),
-                                     requester="local-browser", reason=body.get("reason"))
-    except ReopenConflict as exc:
-        return JSONResponse({"error": str(exc)}, status_code=409)
-    except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
-    reopen = result["request"]
-    job = result["job"]
-    card = store.add(
-        "system", f"Job #{job_id} reopen request: {reopen['reason']}",
-        msg_type="decision", channel=job["channel"], sender_kind="system",
-        metadata={"choices": ["Approve", "Decline", "Needs clarification"],
-                  "job_reopen": {"job_id": job_id, "job_uid": reopen["job_uid"],
-                                 "expected_version": reopen["job_version"], "request_id": reopen["id"]}},
-        uid=f"job-reopen-{reopen['id']}", once=True,
-    )
-    return {**result, "card_msg_id": card["id"]}
-
-
-async def decide_job_reopen_request(job_id: int, request_id: str, request: Request):
-    actor = verify_operator(request, config, session_token, room_username=room_settings.get("username", "user"))
-    if actor is None:
-        return JSONResponse({"error": "Local browser session required"}, status_code=403)
-    try:
-        body = await request.json()
-    except ValueError:
-        return JSONResponse({"error": "Expected JSON for the reopen decision"}, status_code=400)
-    if not isinstance(body, dict) or body.get("decision") not in ("approve", "decline", "clarify"):
-        return JSONResponse({"error": "Invalid reopen decision"}, status_code=400)
-    try:
-        result = jobs.decide_reopen(job_id, request_id, expected_uid=body.get("job_uid"),
-                                    expected_version=body.get("expected_version"), actor=actor,
-                                    role="owner", decision=body["decision"], source="local-browser")
-    except ReopenConflict as exc:
-        return JSONResponse({"error": str(exc)}, status_code=409)
-    return result
-
-
-async def reorder_jobs(request: Request):
-    """Reorder jobs within a status group (globally, not per-channel)."""
-    body = await request.json()
-    status = body.get("status", "open")
-    ordered_ids = body.get("ordered_ids", [])
-    if not isinstance(ordered_ids, list) or len(ordered_ids) == 0:
-        return JSONResponse({"error": "ordered_ids required"}, status_code=400)
-    updated = jobs.reorder(status=status, ordered_ids=ordered_ids)
-    return {"ok": True, "updated": len(updated)}
-
-
-async def post_job_message(job_id: int, request: Request):
-    """Post a message to a job."""
-    body = await request.json()
-    text = body.get("text", "").strip()
-    sender = body.get("sender", "user")
-    attachments = body.get("attachments", [])
-    if not text and not attachments:
-        return JSONResponse({"error": "text or attachments required"}, status_code=400)
-    msg_type = body.get("type", "chat")
-    msg = await app.state.job_service.post_message(job_id, sender, text, attachments=attachments, msg_type=msg_type)
-    if msg is None:
-        return _missing_job(job_id, "job not found")
-    return msg
-
-
-async def delete_job_message(job_id: int, msg_id: int):
-    """Soft-delete a message in a job thread."""
-    result = jobs.delete_message(job_id, msg_id)
-    if result is None:
-        return _missing_job(job_id)
-    return {"ok": True, **result}
-
-
-async def resolve_job_message(job_id: int, msg_index: int, request: Request):
-    """Resolve a suggestion message (accept/dismiss)."""
-    body = await request.json()
-    resolution = body.get("resolution", "dismissed")
-    try:
-        result = jobs.resolve_message(job_id, msg_index, resolution)
-    except IndexError:
-        return JSONResponse({"error": "invalid message index"}, status_code=400)
-    if result is None:
-        return _missing_job(job_id)
-    author_identity, channel = result
-    if resolution == "accepted" and author_identity:
-        agents.notify_suggestion_accepted(author_identity, channel, job_id)
-
-    return {"ok": True, "resolution": resolution}
-
-
-async def delete_job(job_id: int, request: Request):
-    """Delete or archive a job. ?permanent=true for real delete."""
-    permanent = request.query_params.get("permanent", "").lower() == "true"
-    if permanent:
-        result = jobs.delete(job_id)
-    else:
-        result = jobs.update_status(job_id, "archived", cancel=True)
-    if result is None:
-        return _missing_job(job_id)
-    return result
 
 
 async def get_roles():
@@ -3504,6 +3091,20 @@ async def serve_upload(filename: str):
 # Bind the legacy handlers at the composition root while feature workers move
 # their implementations behind these routers. The routers never import app.
 legacy_handlers = sys.modules[__name__]
-app.include_router(job_routes.build_router(legacy_handlers, missing_job=_missing_job))
+job_write_handlers = job_routes.JobWriteHandlers(
+    get_store=lambda: store,
+    get_jobs=lambda: jobs,
+    get_registry=lambda: registry,
+    get_agents=lambda: agents,
+    get_watchdog=lambda: job_watchdog,
+    get_username=lambda: room_settings.get("username", "user"),
+    operator_for=lambda request: verify_operator(
+        request, config, session_token, room_username=room_settings.get("username", "user"),
+    ),
+    missing_job=_missing_job,
+    missing_message=_missing_message,
+    broadcast=lambda payload: _broadcast(payload),
+)
+app.include_router(job_routes.build_router(job_write_handlers, missing_job=_missing_job))
 for route_area in (messaging, identity, sessions, runtime):
     app.include_router(route_area.build_router(legacy_handlers))

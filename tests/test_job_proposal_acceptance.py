@@ -20,6 +20,7 @@ from dchatroom.server.store import MessageStore
 
 class BrowserRequest:
     def __init__(self, payload, headers=None):
+        self.app = app.app
         self.payload = payload
         self.headers = headers or {}
 
@@ -57,7 +58,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         return self.messages.get_recent(1)[0]
 
     def accept(self, proposal):
-        return asyncio.run(app.create_job(BrowserRequest({
+        return asyncio.run(app.job_write_handlers.create_job(BrowserRequest({
             "title": "Keep row visible", "channel": proposal["channel"], "anchor_msg_id": proposal["id"],
         })))
 
@@ -161,7 +162,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
             patch.object(app.app.state, "job_service", service, create=True),
             patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service, router=router, agents=agents),
         ):
-            response = asyncio.run(app.post_job_message(job["id"], BrowserRequest({
+            response = asyncio.run(app.job_write_handlers.post_job_message(job["id"], BrowserRequest({
                 "sender": "Derek", "text": "@reviewer HTTP check",
             })))
             self.assertEqual(response["text"], "@reviewer HTTP check")

@@ -79,7 +79,7 @@ class ProposalWriterQueueTests(unittest.TestCase):
         self.status["writing"]["busy"] = True
         self.status["c3"]["busy"] = True
         with patch.multiple(app, store=store, agents=self.trigger):
-            self.assertEqual(asyncio.run(app.request_job_proposal(request)), {"status": "queued"})
+            self.assertEqual(asyncio.run(app.job_write_handlers.request_job_proposal(request)), {"status": "queued"})
         [pending] = (self.root / "proposal_writer_queue").glob("*.json")
         record = json.loads(pending.read_text(encoding="utf-8"))
         self.assertEqual(record["channel"], "review")
