@@ -155,6 +155,27 @@ window.createChatTimeline = function createChatTimeline({
 
     function renderSystem(el, msg) {
         el.classList.add('system-msg');
+        if (msg.metadata?.agent_status === true) {
+            const card = document.createElement('div');
+            card.className = 'status-snapshot';
+            card.innerHTML = '<div class="status-snapshot-heading"><strong>dChatroom</strong> <span>System</span></div>';
+            const request = document.getElementById(`message-${msg.reply_to}`);
+            if (request) {
+                const quote = document.createElement('button');
+                quote.type = 'button';
+                quote.className = 'reply-quote';
+                quote.title = 'Jump to status request';
+                quote.textContent = request.dataset.rawText || 'Status request';
+                quote.addEventListener('click', () => scrollToMessage(msg.reply_to));
+                card.appendChild(quote);
+            }
+            const text = document.createElement('div');
+            text.className = 'msg-text';
+            text.textContent = msg.text;
+            card.appendChild(text);
+            el.appendChild(card);
+            return;
+        }
         el.innerHTML = `<span class="msg-text">${escapeHtml(msg.text)}</span>`;
     }
 

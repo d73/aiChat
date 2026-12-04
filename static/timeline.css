@@ -695,6 +695,40 @@ main#timeline {
     text-align: center;
 }
 
+.status-snapshot {
+    width: min(100%, 42rem);
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-style: normal;
+    text-align: left;
+}
+
+.status-snapshot-heading span {
+    margin-inline-start: 4px;
+    color: var(--text-dim);
+}
+
+.status-snapshot .reply-quote {
+    background: none;
+    border: 0;
+    border-left: 2px solid var(--white-15);
+    display: block;
+    max-width: 100%;
+    margin-top: 4px;
+    text-align: left;
+}
+
+.status-snapshot .reply-quote:hover {
+    border-left-color: var(--accent);
+}
+
+.status-snapshot .msg-text {
+    margin-top: 4px;
+    white-space: pre-line;
+}
+
 /* Proposal cards */
 .message.proposal-msg {
     justify-content: center;

@@ -1,5 +1,6 @@
 export const SLASH_COMMANDS = [
     { cmd: '/ping', desc: 'Check an agent or all agents — tag a target (e.g. /ping @claude)', needsMention: true },
+    { cmd: '/status', desc: 'One-line agent status — tag a target (e.g. /status @all)', needsMention: true },
     { cmd: '/summary', desc: 'Summarize recent messages — tag an agent (e.g. /summary @claude)', needsMention: true },
     { cmd: '/summarise', desc: 'Summarize recent messages — tag an agent (e.g. /summarise @claude)', needsMention: true, hidden: true },
     { cmd: '/continue', desc: 'Resume after loop guard pauses' },

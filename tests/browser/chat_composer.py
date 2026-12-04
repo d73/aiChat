@@ -141,7 +141,7 @@ def verify(page, url, marked):
     assert stored["general"]["agents"] == ["c2"], stored
     slash_menu = page.locator("#slash-menu")
     input_box.fill("/")
-    expect(slash_menu.locator(".slash-cmd")).to_have_text(["/ping", "/summary", "/continue", "/clear"])
+    expect(slash_menu.locator(".slash-cmd")).to_have_text(["/ping", "/status", "/summary", "/continue", "/clear"])
     for removed in ("/hat", "/art", "/roast", "/poetry", "/poetry h"):
         input_box.fill(removed)
         expect(slash_menu).to_be_hidden()
@@ -161,9 +161,35 @@ def verify(page, url, marked):
     input_box.fill("/artchallenge Night sky")
     input_box.press("Enter")
     assert sent()[-1]["text"] == "@c2 /artchallenge Night sky", sent()
+
+    before_status = len(sent())
+    input_box.fill("/status")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("/status @")
+    assert len(sent()) == before_status
+    input_box.fill("/status @all")
+    input_box.press("Tab")
+    expect(input_box).to_have_value("/status @all ")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("")
+    assert sent()[-1]["text"] == "/status @all", sent()
+
+    send(sockets[-1], "message", data=message(12, "/status @all", sender_kind="human"))
+    send(sockets[-1], "message", data=message(
+        13, "c2 · Idle for <1 min\nc10 · Working · details pending", "system",
+        sender="system", reply_to=12, metadata={"agent_status": True},
+    ))
+    card = page.locator("#message-13 .status-snapshot")
+    expect(card.get_by_text("dChatroom")).to_be_visible()
+    expect(card.get_by_role("button", name="/status @all")).to_be_visible()
+    expect(card.locator(".msg-text")).to_have_css("white-space", "pre-line")
+    assert card.locator(".msg-text").text_content().splitlines() == [
+        "c2 · Idle for <1 min", "c10 · Working · details pending",
+    ]
     assert not errors, errors
     print("PASS: retired slash suggestions are gone, operational commands and mention toggles still work")
     print("PASS: pasted file upload, authenticated multipart request, attachment payload, and sticky mentions")
+    print("PASS: explicit status targets, menu order, and a linked, multiline system snapshot")
 
 
 def main():

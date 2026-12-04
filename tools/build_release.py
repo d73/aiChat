@@ -34,6 +34,7 @@ DISTRIBUTION = (
     "dchatroom/jobs/jobs.py",
     "dchatroom/paths.py",
     "dchatroom/server/__init__.py",
+    "dchatroom/server/agent_status.py",
     "dchatroom/server/agents.py",
     "dchatroom/server/app.py",
     "dchatroom/server/archive.py",

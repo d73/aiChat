@@ -1,0 +1,194 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+
+from dchatroom.jobs.job_lifecycle import ACTIVE, TODO
+from dchatroom.jobs.jobs import JobStore
+from dchatroom.jobs.job_service import JobService
+from dchatroom.server import app, mcp_bridge
+from dchatroom.server.agent_status import USAGE, build_snapshot
+from dchatroom.server.store import MessageStore
+from dchatroom.server.summaries import SummaryStore
+
+
+class PresenceTests(unittest.TestCase):
+    def test_expiry_unknown_and_reconnect_do_not_create_idle_time(self):
+        name = "status-presence-fixture"
+        self.addCleanup(mcp_bridge.purge_identity, name)
+        now = 100
+        with patch.object(mcp_bridge, "time", SimpleNamespace(monotonic=lambda: now)):
+            snapshot = lambda: mcp_bridge.capture_status_presence([name])[name]
+            mcp_bridge.start_registration_presence(name, activity_known=False)
+            mcp_bridge.set_active(name, False)
+            self.assertIsNone(snapshot().active)
+            mcp_bridge.set_activity_known(name, True)
+            mcp_bridge.set_active(name, False)
+            self.assertIs(snapshot().active, False)
+            self.assertIsNone(snapshot().idle_seconds)
+
+            mcp_bridge.set_active(name, True)
+            now += mcp_bridge.ACTIVITY_TIMEOUT + 1
+            self.assertFalse(mcp_bridge.is_active(name))
+            self.assertIsNone(snapshot().active)
+            self.assertIsNone(snapshot().idle_seconds)
+
+            mcp_bridge._touch_presence(name)
+            mcp_bridge.set_active(name, False)
+            now += 1
+            mcp_bridge.set_active(name, False)
+            self.assertEqual(snapshot().idle_seconds, 1)
+            now += mcp_bridge.PRESENCE_TIMEOUT
+            self.assertFalse(snapshot().online)
+            mcp_bridge._touch_presence(name)
+            self.assertIsNone(snapshot().active)
+            mcp_bridge.set_active(name, False)
+            self.assertIsNone(snapshot().idle_seconds)
+            mcp_bridge.start_registration_presence(name, activity_known=True)
+            self.assertIsNone(snapshot().active)
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_blockers_outrank_work_and_job_details_use_visible_headers(self):
+        def job(job_id, assignee, *, waiting_on=None, stalled=False, channel="ops"):
+            return {
+                "id": job_id, "assignee": assignee, "waiting_on": waiting_on,
+                "channel": channel, "title": "Work item", "watchdog": {"stalled": stalled},
+                "lifecycle": {"core_id": ACTIVE},
+            }
+
+        presence = mcp_bridge.StatusPresence
+        states = {
+            "offline": presence(False, active=True),
+            "input": presence(True, True, needs_input=True),
+            "waiting": presence(True, True),
+            "incoming": presence(True, False),
+            "stalled": presence(True),
+            "work": presence(True),
+            "busy": presence(True, True),
+            "unknown": presence(True),
+            "idle": presence(True, False),
+            "recent": presence(True, False, idle_seconds=59),
+            "long": presence(True, False, idle_seconds=725),
+        }
+        todo = job(7, "busy")
+        todo["lifecycle"]["core_id"] = TODO
+        jobs = [job(1, "offline"), job(2, "input", stalled=True),
+                job(3, "waiting", waiting_on="incoming", channel="other"),
+                job(4, "stalled", stalled=True), job(5, "work"), todo]
+        text, wakes = build_snapshot(states, states, jobs, "ops")
+        self.assertEqual(text.splitlines(), [
+            "offline · Offline",
+            "input · Awaiting your input · Stalled · #2",
+            "waiting · Waiting on incoming · #3 · #other",
+            "incoming · Action needed on #3 · #other",
+            "stalled · Stalled · #4",
+            "work · Working on #5 · Work item",
+            "busy · Working · details pending",
+            "unknown · Status unavailable",
+            "idle · Idle",
+            "recent · Idle for <1 min",
+            "long · Idle for 12 min",
+        ])
+        self.assertEqual(wakes, ["busy"])
+
+
+class CommandTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.store = MessageStore(str(root / "messages.jsonl"))
+        self.jobs = JobStore(str(root / "jobs.json"))
+        self.summaries = SummaryStore(str(root / "summaries.json"))
+        self.summaries.write("ops", "Existing channel summary", "idle")
+        self.changes = []
+        self.store.on_message(self.changes.append)
+        self.roster = {
+            name: {"state": "active", "identity_id": f"fixture-{name}", "base": "codex"}
+            for name in ("idle", "busy", "offline")
+        }
+        self.roster["pending"] = {"state": "pending", "identity_id": "pending", "base": "codex"}
+        self.wake = AsyncMock()
+        self.enterContext(patch.multiple(
+            app, store=self.store, summaries=self.summaries, registry=Mock(get_all=lambda: self.roster),
+            agents=Mock(is_available=lambda name: True, trigger=self.wake), config={"agents": {"codex": {}}},
+            broadcast=AsyncMock(), router=Mock(), _unarchive_for_activity=Mock(return_value=False),
+        ))
+        self.enterContext(patch.object(
+            app.app.state, "job_service", JobService(self.jobs, None, None, None), create=True,
+        ))
+        self.enterContext(patch.multiple(
+            mcp_bridge, store=self.store, summaries=self.summaries, jobs=self.jobs, router=app.router,
+        ))
+        self.enterContext(patch.multiple(mcp_bridge, **{
+            "_presence": {}, "_activity": {}, "_activity_known": {}, "_activity_ts": {},
+            "_reported_activity": {}, "_idle_since": {}, "_needs_input_ts": {},
+        }))
+        for name in ("idle", "busy", "pending"):
+            mcp_bridge.start_registration_presence(name, activity_known=True)
+            mcp_bridge.set_active(name, name != "idle")
+
+    async def test_explicit_targets_and_no_default_fanout(self):
+        for command, expected in (
+            ("/status", USAGE),
+            ("/status @missing", USAGE),
+            ("/status `@busy`", USAGE),
+            ("/status @idle @idle", "idle · Idle"),
+            ("/status @offline", "offline · Offline"),
+            ("/status @pending", "pending · Status unavailable"),
+        ):
+            with self.subTest(command=command):
+                request = self.store.add("Derek", command, channel="ops", sender_kind="human")
+                await app._handle_new_message(request)
+                reply = self.changes[-1]
+                self.assertEqual((reply["text"], reply["type"], reply["channel"], reply["reply_to"]),
+                                 (expected, "system", "ops", request["id"]))
+        self.wake.assert_not_called()
+        app.router.get_targets.assert_not_called()
+
+    async def test_mcp_all_snapshots_once_and_only_busy_target_gets_prompt(self):
+        worker = self.roster["busy"]
+        with patch.object(mcp_bridge, "_resolve_tool_actor", return_value=("busy", worker, None)):
+            result = mcp_bridge.chat_send("busy", "/status @all", channel="ops")
+        self.assertIn("Sent", result)
+        request = self.changes[-1]
+        summary = self.summaries.get("ops")
+
+        async def after_snapshot(*args, **kwargs):
+            self.assertEqual(self.changes[-1]["reply_to"], request["id"])
+            mcp_bridge.set_active("busy", False)
+
+        self.wake.side_effect = after_snapshot
+        await app._handle_new_message(request)
+        snapshot = self.changes[-1]
+        self.assertEqual(snapshot["text"].splitlines(), [
+            "busy · Working · details pending", "idle · Idle", "offline · Offline",
+        ])
+        self.assertEqual(snapshot["sender"], "system")
+        self.wake.assert_awaited_once()
+        args, kwargs = self.wake.call_args
+        self.assertEqual(args, ("busy",))
+        self.assertEqual(kwargs["identity_id"], "fixture-busy")
+        self.assertIn(f"reply_to={request['id']}", kwargs["prompt"])
+        await app._handle_new_message(request)
+        await app._handle_new_message(snapshot)
+        await app._handle_new_message(self.store.add(
+            "busy", "Working with @idle", reply_to=request["id"], channel="ops", sender_kind="agent",
+        ))
+        self.assertEqual(len(self.changes), 3)
+        self.wake.assert_awaited_once()
+        app.router.get_targets.assert_not_called()
+        self.assertEqual(self.summaries.get("ops"), summary)
+        exported = json.loads(mcp_bridge._serialize_messages([snapshot]))[0]
+        self.assertEqual(exported["reply_to"], request["id"])
+
+    async def test_cross_channel_public_header_blocks_wake_without_disclosing_thread(self):
+        job = self.jobs.create("Visible heading", "job", "elsewhere", "Derek",
+                               assignee="busy", body="Unused body", status=ACTIVE)
+        self.jobs.add_message(job["id"], "Derek", "Unrelated job thread")
+        request = self.store.add("Derek", "/status @busy", channel="ops", sender_kind="human")
+        await app._handle_new_message(request)
+        self.assertEqual(self.changes[-1]["text"],
+                         f"busy · Working on #{job['id']} · Visible heading · #elsewhere")
+        self.wake.assert_not_called()
