@@ -1,8 +1,8 @@
 """Attribute local browser approvals to the configured operator."""
 
-import hmac
 from collections.abc import Callable
-from ipaddress import IPv6Address, ip_address
+
+from dchatroom.server.security import client_address, token_matches
 
 
 def configured_operator(config) -> str | None:
@@ -18,18 +18,15 @@ def verify_operator(
 ) -> str | None:
     """Attribute a direct browser request from loopback or an allowed host interface."""
     session = request.headers.get("x-session-token", "") if browser_token is None else browser_token
-    if (not session_token or not hmac.compare_digest(session.encode(), session_token.encode())
+    if (not token_matches(session, session_token)
             or any(header in request.headers for header in (
                 "authorization", "x-agent-token", "forwarded", "x-forwarded-for"
             ))
             or request.client is None):
         return None
-    try:
-        address = ip_address(request.client.host)
-    except ValueError:
+    address = client_address(request.client.host)
+    if address is None:
         return None
-    if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
     if not address.is_loopback and (
         is_host_interface is None or not is_host_interface(request.client.host)
     ):

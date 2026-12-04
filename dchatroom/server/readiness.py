@@ -2,7 +2,6 @@
 
 import asyncio
 import hmac
-from ipaddress import IPv6Address, ip_address
 import re
 import secrets
 
@@ -10,6 +9,7 @@ import httpx
 from starlette.requests import Request
 from starlette.responses import Response
 
+from dchatroom.server.security import is_loopback_client
 
 WEB_READY_PATH = "/api/ready"
 _MCP_READY_PATH = "/_internal/ready"
@@ -21,15 +21,7 @@ _PROBE_TIMEOUT = 1.0
 
 
 def is_loopback_request(request: Request) -> bool:
-    if request.client is None:
-        return False
-    try:
-        address = ip_address(request.client.host)
-    except ValueError:
-        return False
-    if isinstance(address, IPv6Address) and address.ipv4_mapped is not None:
-        address = address.ipv4_mapped
-    return address.is_loopback
+    return request.client is not None and is_loopback_client(request.client.host)
 
 
 class McpReadiness:
