@@ -1,6 +1,6 @@
 # dChatroom refactor plan
 
-The original backlog has 38 slices across eight code areas. A slice may use several Jobs as needed. Use the [dChatroom refactor guidelines](GUIDELINES.md) for coding and review. AgentChattr is the behavior baseline. Preserve its public contracts and persisted formats except for explicitly approved changes.
+The original backlog has 38 slices across eight code areas. A slice may use several Jobs as needed. Use the [dChatroom refactor guidelines](GUIDELINES.md) for coding and review. The original upstream-derived checkout is the behavior baseline. Preserve its public contracts and persisted formats except for explicitly approved changes.
 
 The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews and approval boundaries.
 
@@ -120,7 +120,7 @@ The Stage 3 exit gate passed at `42de21f`. Since `d30afd1`, changes were limited
 
 - **Python and transports (#183, #188).** Default-order Python discovery passed 781 of 787 cases with no failures. Six documented skips covered three Unix-only tmux transport cases, one Unix executable fixture and two Windows symlink cases requiring unavailable privileges. All 11 opt-in HTTP, WebSocket, SSE and streamable HTTP MCP parity cases passed, with no skips. #188 corrected the Windows test fixture isolation leak before the integrated rerun.
 - **Windows and package (#184).** Verified all 207 release manifest entries byte for byte and checked ZIP CRC, extracted startup, asset load order and Sessions initialization. Windows launcher and readiness checks passed, including normal Gemini launch, overrides, unrelated listeners and failed startup. Git POSIX shell parsed all 16 shell scripts on Windows. Native macOS and Linux launcher execution was not tested, and no native run is planned for this effort.
-- **Side-by-side, restart and rollback (#184).** Isolated AgentChattr `9678daf` and the extracted dChatroom candidate ran with separate data, uploads and registrations. The rehearsal upgraded a hashed synthetic copy, verified old and new records across restart, then restored the backup and confirmed that AgentChattr recovered the original IDs, credential access, Jobs and attachments.
+- **Side-by-side, restart and rollback (#184).** The isolated baseline checkout at `9678daf` and the extracted dChatroom candidate ran with separate data, uploads and registrations. The rehearsal upgraded a hashed synthetic copy, verified old and new records across restart, then restored the backup and confirmed that the baseline checkout recovered the original IDs, credential access, Jobs and attachments.
 - **Browser parity (#185).** Both extracted packages passed 22 headless scenario groups, including Side Panels, and completed 24 real cold loads per revision. The candidate passed all 72 Node tests and the reply identity smoke check. The late-image Job scroll anchor jump reproduced on both compared revisions and was accepted as a Stage 4 UX follow-up.
 
 Derek approved adding [Stage 7 live cutover](ROADMAP.md#stage-7-live-cutover) in #2550. It follows the Stage 5 release gate and requires a separately approved plan before any live migration or switch.

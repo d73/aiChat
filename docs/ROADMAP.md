@@ -14,14 +14,14 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 4. **Performance, logic and UX review.** Repeat the baseline workloads, rank measured bottlenecks, and evaluate algorithms against the stage 2 data decisions. Review keyboard-only flows, focus, live announcements, contrast and reduced motion. Check reconnect, failed-send and stalled-worker states, and how clearly users can distinguish the two apps when both tabs are open. Leads bring proposed behavior changes and visual mockups to Derek for approval.
 5. **Full security audit and release gate.** Verify the integrated identity boundaries, cross-platform wrappers, diagnostics, dependencies and licenses. Rehearse upgrade, restore and rollback. Document the extension points for plugins and wrappers. Finish with the [pre-cutover code check](CODE_CHECK_PLAN.md#rules-for-the-gate) on the exact release candidate before Stage 7.
 6. **Configuration format.** Derek declined JSONC for now in #2308. Keep TOML with `tomllib`. A future JSONC proposal requires a new decision.
-7. **Live cutover.** After the Stage 5 release gate passes, prepare the [cutover plan](#stage-7-live-cutover) for moving live operation from AgentChattr to dChatroom. Derek approved adding this stage in #2550.
+7. **Live cutover.** After the Stage 5 release gate passes, prepare the [cutover plan](#stage-7-live-cutover) for moving live operation from the original deployment to dChatroom. Derek approved adding this stage in #2550.
 
 ## Decisions so far
 
 - **Framework:** keep FastAPI with uvicorn on the backend and plain JavaScript ES modules and CSS with no build step on the frontend. Reopen the frontend choice only if feature migration shows a problem the shared state and lifecycle modules cannot handle.
 - **MCP SDK:** [requirements.txt](../requirements.txt) pins the `mcp` package below v2. A small adapter would isolate SDK-specific code and contain future upgrade work.
-- **Ports for side-by-side use:** web `8338`, MCP Streamable HTTP `8238`. AgentChattr keeps `8300`, `8200` and `8201`.
-- **Repository:** commit only to dChatroom. Do not push to AgentChattr.
+- **Ports for side-by-side use:** dChatroom uses web `8338` and MCP Streamable HTTP `8238`. The historical baseline used `8300`, `8200` and `8201`.
+- **Repository:** commit and push this refactor only to the dChatroom repository.
 - **Reporting:** workers send questions to the leaders. Only leaders mention Derek.
 - **Agent revocation:** Derek declined an operator revoke UI in #2308. Existing credential retirement and protected action checks still apply.
 - **Data behavior:** retain existing retention, deletion and write acknowledgment behavior through parity. Evaluate proposed changes after the refactor passes parity.
@@ -84,11 +84,11 @@ Cross-platform wrapper checks, logging and diagnostics, dependency and license r
 
 ## Stage 7 live cutover
 
-- **Back up and rehearse.** Identify candidate data from the live AgentChattr instance, including messages, Jobs, archives, uploads, settings and registration state. Take a restorable source backup and verify recovery on an isolated copy. Rehearse the migration and compare data and behavior side by side with AgentChattr using separate copies of the same snapshot.
+- **Back up and rehearse.** Identify candidate data from the original deployment, including messages, Jobs, archives, uploads, settings and registration state. Take a restorable source backup and verify recovery on an isolated copy. Rehearse the migration and compare data and behavior side by side with the baseline instance using separate copies of the same snapshot.
   - **Handle sensitive copies.** Store rehearsal copies under the Temp workdir and the source backup at the named backup path in the approved plan. Keep copied content out of logs, docs and chat. Claude, as cutover lead, owns these copies, creates or refreshes them as the plan specifies, and removes each rehearsal copy when the rehearsal ends. Claude retains the source backup until sign-off, then removes or archives it according to the plan.
 - **Plan the switch.** Document which formats carry over, which wrappers can reconnect with their existing credentials, and which clients or wrappers require manual changes. Define the write freeze, fresh verified backup, switch order and quiet window for moving launchers, wrappers and MCP clients to dChatroom.
 - **Verify live operation.** Check the migrated records and attachment access. Confirm registrations, role behavior, wrapper reconnects and normal HTTP, WebSocket and MCP work on the new service before ending the observation period.
-- **Rehearse rollback and retain AgentChattr.** Set rollback criteria for data mismatches, failed registration or reconnect checks, and readiness or delivery failures. Rehearse restoring source service and client settings, and decide how to retain writes made after the switch. Keep the original source data read-only during the switch. Preserve AgentChattr and its source data until sign-off, then archive the old app.
+- **Rehearse rollback and retain the original deployment.** Set rollback criteria for data mismatches, failed registration or reconnect checks, and readiness or delivery failures. Rehearse restoring source service and client settings, and decide how to retain writes made after the switch. Keep the original source data read-only during the switch. Preserve the original deployment and its source data until sign-off, then archive the old app.
 
 ## Implementation gates
 

@@ -39,7 +39,7 @@ class TeamLauncherTests(unittest.TestCase):
             {"Name": "claude.exe", "CommandLine": 'claude.exe --ide --mcp-config C:/other/mcp.json'},
             {"Name": "codex.exe", "CommandLine": 'C:/Programs/OpenAI/Codex/bin/codex.exe'},
             {"Name": "codex.exe", "CommandLine": 'codex.exe -c mcp_servers.other.url=http://localhost:1234'},
-            {"Name": "codex.exe", "CommandLine": 'codex.exe -c mcp_servers.agentchattr.url=http://localhost:1234'},
+            {"Name": "codex.exe", "CommandLine": 'codex.exe -c other.mcp_servers.dchatroom.url=http://localhost:1234'},
             {"Name": "agy.exe", "CommandLine": None},
             {"Name": "node.exe", "CommandLine": 'node C:/npm/@anthropic-ai/claude-code/cli.js'},
             {"Name": "node.exe", "CommandLine": 'node C:/npm/@openai/codex/bin/codex.js'},

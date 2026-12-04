@@ -35,9 +35,9 @@ Trace each of the 38 refactor items in [REFACTOR_PLAN.md](REFACTOR_PLAN.md) to t
 - Run `ruff` and `node --check`, and compare lint results against the baseline.
 - Report coverage gaps on the refactored modules.
 
-### 3. Parity against AgentChattr
+### 3. Parity against the upstream baseline
 
-Run the full parity harness against the AgentChattr baseline. Every difference must match an approved behavior change or go into the report. (Compatibility and upgrades.)
+Run the full parity harness against the upstream baseline identified in the refactor plan. Every difference must match an approved behavior change or go into the report. (Compatibility and upgrades.)
 
 ### 4. Error handling and resources
 
@@ -47,14 +47,14 @@ Run the full parity harness against the AgentChattr baseline. Every difference m
 
 ### 5. Data compatibility
 
-A synthetic check that dChatroom loads the AgentChattr on-disk formats and that its own output loads back. Each new or changed stored format has a version, a migration path, and a named owner, expiry, updater and remover. This is the quick pass before the real-data rehearsal in Stage 7.
+A synthetic check that dChatroom loads the baseline checkout's on-disk formats and that its own output loads back. Each new or changed stored format has a version, a migration path, and a named owner, expiry, updater and remover. This is the quick pass before the real-data rehearsal in Stage 7.
 
 ### 6. Release hygiene
 
 - The manifest and allowlist are complete, and the package loads from an extracted archive.
 - Dependency pins and licenses are reviewed.
 - Configuration defaults match the documented ones.
-- No hardcoded AgentChattr ports, credentials or paths, and no secrets in logs.
+- Keep the baseline instance's ports, credentials and paths out of hardcoded defaults. Keep secrets out of logs.
 - No leftover scratch files or worktrees.
 
 ### 7. Identity and persistence review (Claude)
