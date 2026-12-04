@@ -8,7 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from fastapi import UploadFile
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -375,17 +376,20 @@ class ImportExportApiTests(unittest.TestCase):
             app.room_settings = self._saved["room_settings"]
 
         self.addCleanup(restore)
+        api = FastAPI()
+        api.include_router(app.messaging_router)
+        self.client = self.enterContext(TestClient(api))
 
     def test_export_endpoint_returns_zip_with_manifest(self):
         seed_history(self.store, self.jobs, self.rules, self.summaries)
-        response = asyncio.run(app.export_history())
+        response = self.client.get("/api/export")
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.media_type, "application/zip")
+        self.assertEqual(response.headers["content-type"], "application/zip")
         self.assertRegex(response.headers["Content-Disposition"],
                          r'^attachment; filename="dchatroom-export-\d{8}-\d{6}\.zip"$')
 
-        with zipfile.ZipFile(io.BytesIO(response.body)) as zf:
+        with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
             manifest = json.loads(zf.read("manifest.json"))
 
         self.assertEqual(manifest["counts"]["messages"], 2)
@@ -402,23 +406,20 @@ class ImportExportApiTests(unittest.TestCase):
             app_version="test",
         )
 
-        upload = UploadFile(filename="history.zip", file=io.BytesIO(blob))
-        response = asyncio.run(app.import_history(upload))
+        response = self.client.post("/api/import", files={"file": ("history.zip", blob)})
 
         self.assertEqual(response.status_code, 200)
-        payload = json.loads(response.body.decode("utf-8"))
+        payload = response.json()
         self.assertTrue(payload["ok"])
         self.assertIn("planning", app.room_settings["channels"])
         self.assertEqual(payload["sections"]["messages"]["created"], 2)
         self.assertEqual(payload["sections"]["jobs"]["created"], 1)
 
     def test_import_endpoint_rejects_wrong_extension(self):
-        upload = UploadFile(filename="history.txt", file=io.BytesIO(b"nope"))
-
-        response = asyncio.run(app.import_history(upload))
+        response = self.client.post("/api/import", files={"file": ("history.txt", b"nope")})
 
         self.assertEqual(response.status_code, 400)
-        payload = json.loads(response.body.decode("utf-8"))
+        payload = response.json()
         self.assertIn("expected .zip", payload["error"])
 
 

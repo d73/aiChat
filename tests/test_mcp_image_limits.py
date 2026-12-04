@@ -39,7 +39,7 @@ class MCPImageLimitTests(unittest.TestCase):
                 stack.enter_context(patch.object(mcp_bridge, name, value))
             stack.enter_context(patch.object(app, "config", config))
             api = FastAPI()
-            api.add_api_route("/api/upload", app.upload_image, methods=["POST"])
+            api.include_router(app.messaging_router)
             client = stack.enter_context(TestClient(api))
 
             self.assertEqual(client.post("/api/upload", files={"file": (large.name, b"abc")}).status_code, 413)

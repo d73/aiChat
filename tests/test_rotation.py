@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import json
 import os
@@ -8,6 +7,8 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
+
+from fastapi.testclient import TestClient
 
 from dchatroom.server import app
 from dchatroom.jobs.job_service import JobService
@@ -297,11 +298,13 @@ class RotationTests(unittest.TestCase):
             patch.multiple(app, store=self.chat, jobs=self.jobs),
             patch.object(app.app.state, "job_service", reading_service, create=True),
             patch.multiple(mcp_bridge, store=self.chat, jobs=self.jobs),
+            TestClient(app.app, client=("127.0.0.1", 50300)) as client,
         ):
-            for response, path in ((asyncio.run(app.get_message(msg["id"])), chat_zip),
-                                   (asyncio.run(app.get_job(job["id"])), job_zip)):
+            headers = {"X-Session-Token": app.session_token}
+            for endpoint, path in ((f"/api/messages/{msg['id']}", chat_zip), (f"/api/jobs/{job['id']}", job_zip)):
+                response = client.get(endpoint, headers=headers)
                 self.assertEqual(response.status_code, 404)
-                self.assertIn(path.name, json.loads(response.body)["error"])
+                self.assertIn(path.name, response.json()["error"])
             self.assertIn(job_zip.name, mcp_bridge.chat_read(job_id=job["id"]))
 
     def test_server_log_size_age_expiry_and_new_output(self):

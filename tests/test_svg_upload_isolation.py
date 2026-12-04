@@ -17,7 +17,7 @@ class SVGUploadIsolationTests(unittest.TestCase):
             (root / "preview.svg").write_bytes(svg)
             (root / "preview.png").write_bytes(b"raster fixture")
             api = FastAPI()
-            api.add_api_route("/uploads/{filename}", app.serve_upload, methods=["GET"])
+            api.include_router(app.messaging_router)
 
             with (
                 patch.object(app, "config", {"images": {"upload_dir": directory}}),
