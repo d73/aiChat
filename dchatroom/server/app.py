@@ -31,7 +31,7 @@ from dchatroom.jobs.jobs import JobStore
 from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.mail import away
-from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner
+from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
 from dchatroom.mail.relay import DecisionMailRelayCoordinator
 from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
@@ -844,7 +844,13 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
     if set_relay is not None:
         set_relay()
     settings = config.get("decision_email", {})
+    mail_path = data_path / "decision_mail.json"
     if not isinstance(settings, dict) or settings.get("enabled") is not True:
+        if mail_path.is_file():
+            try:
+                repair_verified_questions(DecisionMailStore(mail_path), store)
+            except (OSError, ValueError, TypeError, KeyError):
+                log.warning("Could not repair decision mail markers from local history")
         return
     reply_check_seconds = settings.get("reply_check_seconds")
     if "reply_check_seconds" in settings and (type(reply_check_seconds) is not int or reply_check_seconds <= 0):
@@ -869,8 +875,13 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         "get_room_title": lambda: room_settings.get("title", "dChatroom"),
         "is_away": _away_state.is_on,
         "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
+        "notify_message": _notify_decision_message,
     }
-    mail_store = DecisionMailStore(data_path / "decision_mail.json")
+    mail_store = DecisionMailStore(mail_path)
+    try:
+        repair_verified_questions(mail_store, store)
+    except OSError:
+        log.warning("Decision mail marker repair will retry on the next pass")
     if transport is not None:
         coordinator = DecisionMailCoordinator(
             mail_store, store, jobs, transport, handle_reply=handle_reply, matches_reply=matches_reply, **options,
@@ -930,6 +941,22 @@ def _notify_decision_mail(state):
     if _event_loop is not None and _event_loop.is_running():
         event = json.dumps({"type": "decision_mail", "data": state})
         asyncio.run_coroutine_threadsafe(_broadcast(event), _event_loop)
+
+
+def _notify_decision_message(message):
+    loop = _event_loop
+    if loop is None or not loop.is_running():
+        return
+
+    async def publish():
+        # Re-read on the event loop so a concurrent resolution or deletion
+        # cannot be overwritten by the worker's earlier message snapshot.
+        current = store.get_by_id(message["id"])
+        if (current and current.get("uid") == message["uid"]
+                and current.get("decision_emailed") is True):
+            await _broadcast(json.dumps({"type": "message_update", "message": current}))
+
+    asyncio.run_coroutine_threadsafe(publish(), loop)
 
 
 @app.on_event("startup")
