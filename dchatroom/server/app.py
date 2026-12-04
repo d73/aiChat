@@ -101,8 +101,8 @@ THEME_PALETTES = (DEFAULT_THEME_PALETTE, "green", "blue", "amber")
 _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
 DEFAULT_TOOLBAR_ORDER = (
-    "jobs-toggle", "schedules-toggle", "rules-toggle",
-    "pins-toggle", "away-toggle", "settings-toggle", "help-btn",
+    "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+    "pins-toggle", "away-toggle", "help-btn",
 )
 
 # Room settings (persisted to data/settings.json)
@@ -339,6 +339,7 @@ def _normalize_toolbar_order(value: object) -> list[str] | None:
 
 def _load_settings():
     global room_settings
+    room_settings.pop("toolbar_order", None)
     room_settings["away"] = away.off()
     room_settings["idle_away_minutes"] = 0
     p = _settings_path()

@@ -75,8 +75,8 @@ class SettingsLoadTests(unittest.TestCase):
                 self.assertEqual(app.room_settings["font"], expected)
 
     def test_toolbar_order_loads_new_and_legacy_permutations(self):
-        default = ["jobs-toggle", "schedules-toggle", "rules-toggle", "pins-toggle",
-                   "away-toggle", "settings-toggle", "help-btn"]
+        default = ["settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+                   "pins-toggle", "away-toggle", "help-btn"]
         custom = list(reversed(default))
         legacy = [button for button in custom if button != "away-toggle"]
         self.assertEqual(list(app.DEFAULT_TOOLBAR_ORDER), default)
@@ -92,6 +92,16 @@ class SettingsLoadTests(unittest.TestCase):
                 self.path.write_text(json.dumps({"toolbar_order": saved}), "utf-8")
                 app._load_settings()
                 self.assertEqual(app.room_settings["toolbar_order"], expected)
+
+    def test_toolbar_default_returns_when_saved_order_is_removed(self):
+        default = list(app.DEFAULT_TOOLBAR_ORDER)
+        self.assertEqual(app.room_settings["toolbar_order"], default)
+        self.path.write_text(json.dumps({"toolbar_order": list(reversed(default))}), "utf-8")
+        app._load_settings()
+        self.assertEqual(app.room_settings["toolbar_order"], list(reversed(default)))
+        self.path.write_text("{}", "utf-8")
+        app._load_settings()
+        self.assertEqual(app.room_settings["toolbar_order"], default)
 
     def test_chat_font_size_is_restored_or_defaults(self):
         for stored, expected in (

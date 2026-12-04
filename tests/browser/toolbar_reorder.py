@@ -12,8 +12,8 @@ from agent_pill_order import free_ports, heartbeat, register, server, wait_for_p
 
 
 DEFAULT_ORDER = [
-    "jobs-toggle", "schedules-toggle", "rules-toggle",
-    "pins-toggle", "away-toggle", "settings-toggle", "help-btn",
+    "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+    "pins-toggle", "away-toggle", "help-btn",
 ]
 
 
@@ -55,6 +55,14 @@ def drag_before(page, source, target, *, cancel=False, screenshot=None):
 def check_browser(page, directory, screenshot):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""document.addEventListener('DOMContentLoaded', () => {
+        const toolbar = document.getElementById('header-toolbar');
+        if (!toolbar) return;
+        const order = () => Array.from(toolbar.children, button => button.id);
+        window.toolbarStartupOrders = [order()];
+        new MutationObserver(() => window.toolbarStartupOrders.push(order()))
+            .observe(toolbar, {childList: true});
+    });""")
     page.route(
         "https://cdn.jsdelivr.net/**",
         lambda route: route.fulfill(body="window.marked = {setOptions() {}, parse: text => text};"),
@@ -70,6 +78,12 @@ def check_browser(page, directory, screenshot):
         page.goto(url)
         page.wait_for_function("ws?.readyState === WebSocket.OPEN")
         wait_for_order(page, DEFAULT_ORDER)
+        settings = page.evaluate("""async () => {
+            const response = await fetch('/api/settings', {headers: {'X-Session-Token': window.SESSION_TOKEN}});
+            return response.json();
+        }""")
+        assert settings["toolbar_order"] == DEFAULT_ORDER
+        assert page.evaluate("window.toolbarStartupOrders") == [DEFAULT_ORDER]
         page.evaluate("order => saveAppearanceSettings({ agent_pill_order: order })", agent_order)
         page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
 
@@ -84,7 +98,7 @@ def check_browser(page, directory, screenshot):
         expect(jobs).to_have_attribute("aria-expanded", "true")
         page.get_by_role("button", name="Close Jobs").click()
 
-        drag_before(page, "help-btn", "jobs-toggle", screenshot=screenshot)
+        drag_before(page, "help-btn", "settings-toggle", screenshot=screenshot)
         after_drag = ["help-btn", *DEFAULT_ORDER[:-1]]
         wait_for_order(page, after_drag)
         expect(page.locator("#help-guide")).to_have_count(0)
@@ -95,14 +109,15 @@ def check_browser(page, directory, screenshot):
         expect(toolbar.get_by_role("button", name="Settings")).to_have_attribute("aria-expanded", "false")
         page.wait_for_function("!pendingAppearanceSettings.has('toolbar_order')")
 
-        jobs.press("Alt+Shift+ArrowLeft")
-        expected = ["jobs-toggle", "help-btn", *DEFAULT_ORDER[1:-1]]
+        settings_button = toolbar.get_by_role("button", name="Settings")
+        settings_button.press("Alt+Shift+ArrowLeft")
+        expected = ["settings-toggle", "help-btn", *DEFAULT_ORDER[1:-1]]
         wait_for_order(page, expected)
-        expect(jobs).to_be_focused()
-        expect(jobs).to_have_attribute("title", "Jobs")
-        expect(jobs).to_have_attribute("aria-controls", "jobs-panel")
+        expect(settings_button).to_be_focused()
+        expect(settings_button).to_have_attribute("title", "Settings")
+        expect(settings_button).to_have_attribute("aria-controls", "settings-bar")
         expect(jobs.locator("#jobs-badge")).to_have_count(1)
-        expect(page.locator("#header-toolbar-order-status")).to_have_text("Jobs moved to position 1 of 7.")
+        expect(page.locator("#header-toolbar-order-status")).to_have_text("Settings moved to position 1 of 7.")
         page.wait_for_function("!pendingAppearanceSettings.has('toolbar_order')")
 
         # Hold one outgoing update to exercise a stale snapshot and reconnect retry.
@@ -112,7 +127,7 @@ def check_browser(page, directory, screenshot):
                 if (!JSON.parse(message).data?.toolbar_order) send(message);
             };
         }""")
-        jobs.press("Alt+Shift+ArrowRight")
+        settings_button.press("Alt+Shift+ArrowRight")
         wait_for_order(page, after_drag)
         page.evaluate("""order => ws.dispatchEvent(new MessageEvent('message', {
             data: JSON.stringify({type: 'settings', data: {toolbar_order: order}}),
@@ -132,7 +147,6 @@ def check_browser(page, directory, screenshot):
             const bounds = el.getBoundingClientRect();
             return bounds.left >= 0 && bounds.right <= innerWidth;
         }""")
-        settings_button = toolbar.get_by_role("button", name="Settings")
         settings_button.click()
         expect(settings_button).to_have_attribute("aria-expanded", "true")
         page.get_by_role("button", name="Close settings").click()
