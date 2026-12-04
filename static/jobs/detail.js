@@ -654,9 +654,16 @@ export function createJobDetail({
         showJobMentionMenu(matches, index);
     }
 
-    function refreshMentionOrder() {
+    function refreshMentionOrder(rosterChanged) {
         if (!jobMentionVisible) return;
-        const activeName = document.querySelector('#job-mention-menu .active')?.dataset.name;
+        const menu = document.getElementById('job-mention-menu');
+        const active = menu.children[jobMentionIndex];
+        if (!rosterChanged) {
+            window.reorderAgentChildren(menu, row => row.dataset.name);
+            jobMentionIndex = [...menu.children].indexOf(active);
+            return;
+        }
+        const activeName = active?.dataset.name;
         if (jobRecipientOffset === null) {
             updateJobMentionMenu(activeName);
             return;
@@ -705,7 +712,7 @@ export function createJobDetail({
             }
             row.addEventListener('mousedown', (e) => e.preventDefault());
             row.addEventListener('click', () => chooseJobMention(item.name));
-            row.addEventListener('mouseenter', () => highlightJobMention(menu, i));
+            row.addEventListener('mouseenter', () => highlightJobMention(menu, [...menu.children].indexOf(row)));
             menu.appendChild(row);
         });
 

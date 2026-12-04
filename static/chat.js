@@ -1059,7 +1059,7 @@ function applyAgentConfig(data) {
     presenceUi.render();
     composer.mentions.buildMentionToggles();
     alertControls.renderSoundSettings(agentConfig, presenceUi.orderedAgentEntries().map(([name]) => name));
-    refreshAgentOrderLists();
+    refreshAgentOrderLists(true);
     // Re-color any messages already rendered (e.g. from a reconnect)
     recolorMessages();
     updateJobReplyTargetUI();
@@ -1279,12 +1279,13 @@ const presenceUi = window.createPresenceUi({
 });
 window.orderedAgentEntries = presenceUi.orderedAgentEntries;
 window.orderAgentChoices = presenceUi.orderAgentChoices;
+window.reorderAgentChildren = presenceUi.reorderAgentChildren;
 
-function refreshAgentOrderLists() {
+function refreshAgentOrderLists(rosterChanged = false) {
     const sounds = document.getElementById('sound-settings');
     if (sounds) presenceUi.reorderAgentChildren(sounds, row => row.querySelector('.sound-select').dataset.agent);
-    composer?.menus.refreshMentionOrder();
-    window.Jobs.refreshAgentOrder();
+    composer?.menus.refreshMentionOrder(rosterChanged);
+    window.Jobs.refreshAgentOrder(rosterChanged);
     for (const select of document.querySelectorAll('#session-design-agent, .session-cast-select, #job-wait-person')) {
         const selected = select.value;
         presenceUi.reorderAgentChildren(select, option => option.value);

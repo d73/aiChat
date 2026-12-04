@@ -38,7 +38,7 @@ def save_order(page, identities):
     page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
 
 
-def check_lists(browser, directory, screenshot):
+def check_lists(browser, directory, screenshot, fallback_screenshot):
     data = directory / "data"
     data.mkdir()
     jobs = JobStore(data / "jobs.json")
@@ -60,6 +60,8 @@ def check_lists(browser, directory, screenshot):
         fallback = ["num-two", "num-ten", "lower", "upper"]
         expect_order(first, "#agent-status .status-pill", fallback)
         expect_order(first, "#sound-settings select", ["default", *fallback])
+        if fallback_screenshot:
+            first.screenshot(path=fallback_screenshot, animations="disabled")
         sound = first.locator('#sound-settings select[data-agent="num-two"]')
         sound.focus()
         input_box = second.locator("#input")
@@ -91,14 +93,23 @@ def check_lists(browser, directory, screenshot):
         second.locator("#job-reply-target-btn").click()
         second.locator("#job-mention-menu").press("ArrowDown")
         expect(second.locator("#job-mention-menu .active")).to_have_attribute("data-name", "num-two")
+        second.evaluate("""() => {
+            const menu = document.getElementById('job-mention-menu');
+            window.activeAgentOption = menu.querySelector('.active');
+            window.selectionChanges = 0;
+            new MutationObserver(records => window.selectionChanges += records.length)
+                .observe(menu, {subtree: true, attributes: true, attributeFilter: ['aria-activedescendant', 'aria-selected']});
+        }""")
 
         custom = ["lower", "num-ten", "upper", "num-two"]
         save_order(first, [agents[name]["identity_id"] for name in custom])
+        expect_order(second, "#agent-status .status-pill", custom)
         expect_order(second, "#job-mention-menu .mention-item", custom, "name")
         chosen = second.locator('#job-mention-menu [data-name="num-two"]')
         expect(chosen).to_have_attribute("aria-selected", "true")
         expect(chosen).to_have_class("mention-item active")
         expect(second.locator("#job-mention-menu")).to_be_focused()
+        assert chosen.evaluate("option => option === window.activeAgentOption && window.selectionChanges === 0")
         if screenshot:
             second.locator("#jobs-panel").screenshot(path=screenshot)
         second.locator("#job-mention-menu").press("Escape")
@@ -151,10 +162,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--fallback-screenshot", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="agent-list-order-", dir=args.work_dir) as scratch, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
-        check_lists(browser, Path(scratch), args.screenshot)
+        check_lists(browser, Path(scratch), args.screenshot, args.fallback_screenshot)
         browser.close()
     print("PASS: filtered agent ordering, focused menus, fallback, identity rename, reload, and cross-profile sync")
 

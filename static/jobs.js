@@ -1124,5 +1124,5 @@ window.Jobs = {
     init: _jobsInit,
     handleEscape: () => jobDetail?.handleJobEscape() ?? false,
     saveScroll: () => jobDetail?.saveJobScroll(),
-    refreshAgentOrder: () => jobDetail?.refreshMentionOrder(),
+    refreshAgentOrder: rosterChanged => jobDetail?.refreshMentionOrder(rosterChanged),
 };

@@ -161,7 +161,7 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
                 e.preventDefault();
                 selectMention(item.name);
             });
-            row.addEventListener('mouseenter', () => setActiveMention(menu, i));
+            row.addEventListener('mouseenter', () => setActiveMention(menu, [...menu.children].indexOf(row)));
             menu.appendChild(row);
         });
 
@@ -170,11 +170,17 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
         setActiveMention(menu, mentionMenuIndex);
     }
 
-    function refreshMentionOrder() {
-        if (mentionMenuVisible) {
-            const active = document.querySelector('#mention-menu .active')?.dataset.name;
-            updateMentionMenu(active);
+    function refreshMentionOrder(rosterChanged) {
+        if (!mentionMenuVisible) return;
+        const menu = document.getElementById('mention-menu');
+        const active = menu.children[mentionMenuIndex];
+        if (rosterChanged) {
+            updateMentionMenu(active?.dataset.name);
+            return;
         }
+        // Keep the live option and aria-activedescendant during an order-only update.
+        window.reorderAgentChildren(menu, row => row.dataset.name);
+        mentionMenuIndex = [...menu.children].indexOf(active);
     }
 
     function selectMention(name) {
