@@ -188,6 +188,7 @@ DISTRIBUTION = (
     "static/core/safe-render.js",
     "static/core/store.js",
     "static/core/ws-client.js",
+    "static/decision-template-check.js",
     "static/favicon.ico",
     "static/favicon.svg",
     "static/fonts/montserrat-OFL.txt",
