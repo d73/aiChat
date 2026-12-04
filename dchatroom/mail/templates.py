@@ -1,13 +1,59 @@
 """Render the plain-text and HTML alternatives for decision mail."""
 
+from functools import lru_cache
 from html import escape
+import logging
+from pathlib import Path
+import re
 from urllib.parse import urlsplit
+
+from dchatroom.mail.subjects import request_subject
 
 
 _PROMPT = (
     "Tap Gmail’s Reply button and type the choice number (e.g. 1). "
     "Add a note below it if needed, or write your own answer."
 )
+
+_DECISION_TEMPLATE = Path(__file__).with_name("decision_email.html")
+REQUIRED_DECISION_HTML_FIELDS = ("question", "choices", "reference")
+OPTIONAL_DECISION_HTML_FIELDS = ("room_context", "details", "attachments", "reply_prompt")
+_REQUIRED_HTML_FIELDS = frozenset(REQUIRED_DECISION_HTML_FIELDS)
+_ALLOWED_HTML_FIELDS = _REQUIRED_HTML_FIELDS.union(OPTIONAL_DECISION_HTML_FIELDS)
+_HTML_FIELD = re.compile(r"\{\{\s*([a-z_]+)\s*\}\}")
+log = logging.getLogger(__name__)
+
+
+def validate_decision_html(source: str) -> str:
+    """Check the public placeholders before saving or rendering an HTML override."""
+    if not isinstance(source, str):
+        raise ValueError("Decision email HTML must be text")
+    fields = set(_HTML_FIELD.findall(source))
+    remaining = _HTML_FIELD.sub("", source)
+    if "{{" in remaining or "}}" in remaining or not _REQUIRED_HTML_FIELDS <= fields <= _ALLOWED_HTML_FIELDS:
+        raise ValueError("Decision email HTML requires question, choices, and reference and accepts only documented placeholders")
+    return source
+
+
+@lru_cache(maxsize=32)
+def _warn_invalid_template(path, version):
+    log.warning("Decision email HTML override is invalid or unreadable. Using the packaged template.")
+
+
+def _decision_html_template(template_path: Path | None) -> str:
+    if template_path is not None:
+        try:
+            return validate_decision_html(template_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError):
+            try:
+                info = template_path.stat()
+                version = (info.st_mtime_ns, info.st_size)
+            except OSError:
+                version = None
+            _warn_invalid_template(template_path, version)
+    return validate_decision_html(_DECISION_TEMPLATE.read_text(encoding="utf-8"))
 
 
 def _subject_line(value: str) -> str:
@@ -76,11 +122,38 @@ def _footer(*lines: str) -> str:
     )
 
 
-def render_decision_email(ctx: dict) -> tuple[str, str, str]:
-    """Render a request with numbered choices and its public reply reference."""
-    subject = ctx["subject"]
+def render_decision_email(ctx: dict, *, template_path: Path | None = None,
+                          template_source: str | None = None) -> tuple[str, str, str]:
+    """Render subject, plain text and HTML for a decision request.
+
+    Supply question, ordered choices and the coordinator's reply token. Add
+    channel, username, room_title, job_id, job_title and job_url as available.
+    Pass a previously frozen subject when retrying. attachment_names must come
+    from verified uploads and lists the names delivered as MIME attachments.
+    Pass template_source with fixed sample context to preview a proposed edit
+    without reading or writing the operator's template file.
+
+    Example context for an agent preparing a decision card::
+
+        {"channel": "dashboard", "username": "Derek", "job_id": 83,
+         "question": "@Derek Review `Preview.png` and choose the layout.",
+         "choices": ["Use the stacked layout", "Keep the current layout"],
+         "token": "D123-ABC123", "attachment_names": ["Preview.png"]}
+    """
+    subject = ctx.get("subject")
+    if subject is None:
+        subject = request_subject(ctx.get("channel", "general"), ctx["question"],
+                                  ctx.get("username", "user"), ctx.get("job_id"))
     context = _context(ctx)
     question = ctx["question"]
+    question_line, _, body_details = question.strip().partition("\n")
+    extra_details = (ctx.get("details") or "").strip()
+    details = "\n\n".join(part for part in (body_details.strip(), extra_details) if part)
+    context_html = "".join(
+        '<p style="margin:0 0 12px;font-size:15px;font-weight:normal;white-space:pre-wrap">'
+        f'{escape(paragraph)}</p>'
+        for paragraph in re.split(r"\n[ \t]*\n", details) if paragraph.strip()
+    )
     reference = f'Ref: {ctx["token"]}'
     names = ", ".join(_subject_line(name) for name in (ctx.get("attachment_names") or ()))
     attached = f"Attached: {names}" if names else ""
@@ -108,24 +181,26 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
         )
 
     text_blocks = [context, f"Decision: {question}"]
+    if extra_details:
+        text_blocks.append(extra_details)
     if attached:
         text_blocks.append(attached)
     text_blocks.extend(("\n".join(text_choices), _PROMPT, reference))
     text = "\n\n".join(text_blocks)
-    html = _email_html(
-        _context_card(context, link=_desktop_link(ctx))
-        + '<div style="font-size:13px;font-weight:bold;color:#475569">Decision</div>'
-        f'<p style="margin:4px 0 16px;font-size:18px;font-weight:bold;white-space:pre-wrap">{escape(question)}</p>'
-        f'{attached_html}'
-        '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px;color:#475569">'
-        '<tr><td style="padding:0 8px 0 0;font-weight:bold">CHOICES</td>'
-        '<td style="padding:0;text-align:right">Reference list (reply with number)</td></tr></table>'
-        f'<ol role="list" style="margin:0;padding:0;list-style:none">{"".join(html_choices)}</ol>'
-        '<div style="margin-top:12px;padding:12px;background:#eff6ff;color:#17437d;'
-        'border:1px solid #bfdbfe;border-radius:8px">'
-        f'<strong>How to reply</strong><div>{_PROMPT}</div></div>'
-        + _footer(reference, "dChatroom Decision Mail")
-    )
+    parts = {
+        "room_context": _context_card(context, link=_desktop_link(ctx)),
+        "question": escape(question_line),
+        "details": context_html,
+        "attachments": attached_html,
+        "choices": "".join(html_choices),
+        "reply_prompt": escape(_PROMPT),
+        "reference": _footer(reference, "dChatroom Decision Mail"),
+    }
+    if template_source is not None and template_path is not None:
+        raise ValueError("Supply a decision email template path or source")
+    template = (_decision_html_template(template_path) if template_source is None
+                else validate_decision_html(template_source))
+    html = _email_html(_HTML_FIELD.sub(lambda match: parts[match[1]], template))
     return subject, text, html
 
 

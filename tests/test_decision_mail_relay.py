@@ -99,6 +99,20 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         path.write_bytes(content)
         return path, {"url": f"/uploads/{path.name}", "name": name}
 
+    def test_relay_holds_missing_named_png_and_auto_attaches_room_upload(self):
+        self.attachment_leader = self.leader
+        self.activate()
+        path, added = self.png()
+        missing = self.decision("@Derek See `Missing Preview.png`", attachments=[added])
+        linked = self.decision(f"@Derek See {added['url']} twice: {added['url']}")
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.delivery_state()[str(missing["id"])]["reason"], "unavailable")
+        self.assertEqual(len(self.wakes), 1)
+        task = next(task for task in self.coordinator.store.relay_tasks() if task.msg_id == linked["id"])
+        claim = self.coordinator.claim(self.leader, task.task_id)
+        attachment, = claim["attachments"]
+        self.assertEqual(attachment["sha256"], sha256(path.read_bytes()).hexdigest())
+
     def test_attachments_hold_invalid_outside_missing_oversized_or_mismatched_uploads(self):
         self.attachment_leader = self.leader
         self.activate()
@@ -168,7 +182,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.attachment_leader = "capable"
         path, record = self.png("../plan é.png")
         _, opaque = self.png(uuid4().hex + ".png")
-        card = self.decision("@Derek ignore /uploads/unrelated.png", attachments=[record, opaque])
+        card = self.decision("@Derek ignore https://external.example.test/uploads/unrelated.png", attachments=[record, opaque])
         render_context = []
         previous_renderer = self.coordinator.renderer
         self.coordinator.renderer = lambda context: (render_context.append(context) or previous_renderer(context))

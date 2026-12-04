@@ -1,7 +1,8 @@
 """Schedule decision mail and reconcile delivery before retrying."""
 
 from dataclasses import replace
-from html import escape
+from functools import partial
+from html import escape, unescape
 import logging
 import re
 import secrets
@@ -11,6 +12,7 @@ import time
 from urllib.parse import urlencode
 
 from dchatroom.jobs.job_lifecycle import CLOSED, core_status
+from dchatroom.mail.attachments import AttachmentHold, read_verified_pngs, resolve_decision_pngs
 from dchatroom.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
 from dchatroom.mail.subjects import legacy_request_subject, request_subject
 from dchatroom.mail.transport import SendNotAttempted
@@ -80,14 +82,14 @@ def decision_context(room_title, entry, message, jobs, *, fallback_channel="gene
     return context
 
 
-def render_email(ctx):
+def render_email(ctx, *, template_path=None):
     try:
         from dchatroom.mail.templates import render_decision_email
     except ModuleNotFoundError as error:
         if error.name != "dchatroom.mail.templates":
             raise
         return _fallback_render(ctx)
-    return render_decision_email(ctx)
+    return render_decision_email(ctx, template_path=template_path)
 
 
 def _unwired_reply(entry, message):
@@ -120,7 +122,8 @@ class DecisionMailCoordinator:
         self.notify_message = notify_message
         self.record_event = record_event
         self.clock = clock
-        self.renderer = renderer
+        self.renderer = (partial(render_email, template_path=store.path.with_name("decision_email.html"))
+                         if renderer is render_email else renderer)
         self.handle_reply = handle_reply or _unwired_reply
         self.matches_reply = matches_reply
         self.desktop_origin = desktop_origin
@@ -297,13 +300,22 @@ class DecisionMailCoordinator:
             else:
                 if entry.expected_subject is None:
                     entry = replace(entry, expected_subject=legacy_request_subject(entry.ref, message["text"]))
-                subject, text, html = self._render_request(entry, message, choices)
+                try:
+                    (subject, text, html), files = self._prepare_request(entry, message, choices)
+                    attachments = read_verified_pngs(files, self.messages.upload_dir)
+                except AttachmentHold as error:
+                    if self.store.set_attachment_hold(entry.msg_id, str(error)):
+                        self._notify(entry.msg_id)
+                    return
                 if subject != entry.expected_subject:
                     raise ValueError("Decision mail renderer changed the frozen subject")
+                if self.store.set_attachment_hold(entry.msg_id, None):
+                    self._notify(entry.msg_id)
                 entry = replace(entry, send_pending=True, updated_at=now)
                 self.store.put(entry)
                 try:
-                    result = self.transport.send(self.recipient, subject, text, html)
+                    options = {"attachments": attachments} if attachments else {}
+                    result = self.transport.send(self.recipient, subject, text, html, **options)
                 except SendNotAttempted:
                     self.store.put(replace(entry, send_pending=False))
                     return
@@ -329,6 +341,19 @@ class DecisionMailCoordinator:
         return decision_context(
             self.get_room_title(), entry, message, self.jobs, fallback_channel=fallback_channel,
         )
+
+    def _prepare_request(self, entry, message, choices):
+        def resolve(rendered):
+            body = "\n".join((message["text"], rendered[1], unescape(rendered[2] or "")))
+            return resolve_decision_pngs(message, body, self.messages.upload_dir, room_origin=self.desktop_origin)
+
+        tentative = self._render_request(entry, message, choices)
+        files = resolve(tentative)
+        if files:
+            tentative = self._render_request(entry, message, choices, attachment_names=[item.filename for item in files])
+            if resolve(tentative) != files:
+                raise AttachmentHold("unavailable")
+        return tentative, files
 
     def _render_request(self, entry, message, choices, *, attachment_names=None):
         question = message["text"]

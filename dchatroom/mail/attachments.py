@@ -2,12 +2,15 @@
 
 from dataclasses import dataclass
 from hashlib import sha256
+from ipaddress import ip_address
 import os
 from pathlib import Path
 import re
 import stat
+from urllib.parse import unquote, urlsplit
 
 from dchatroom.common.attachment_storage import COPY_CHUNK_BYTES, UPLOAD_URL_PREFIX, upload_references
+from dchatroom.common.email_client import MailAttachment
 
 MAX_ATTACHMENTS = 4
 MAX_BYTES = 10 * 1024 * 1024
@@ -15,6 +18,11 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PNG_UPLOAD = re.compile(r"[0-9a-f]{32}\.png", re.IGNORECASE)
 _OPAQUE_NAME = re.compile(r"[0-9a-f]{32}", re.IGNORECASE)
 _REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+_PNG_NAME = re.compile(r"(?i)(?<![\w])([\w.-]+\.png)(?![\w])")
+_QUOTED_PNG = re.compile(r"(?i)([`\"'])([^\r\n`\"']+\.png)\1")
+_PNG_REFERENCE = re.compile(r"(?i)\b(?:the|this|that|a|an|attached)\s+PNGs?\b|\bPNGs?\s+attachments?\b")
+_LINK = re.compile(r"https?://[^\s<>\"'`()[\]]+|(?<![\w:/\\])/uploads/[^\s<>\"'`()[\]]+", re.IGNORECASE)
+_MARKDOWN_PNG_LINK = re.compile(r"!?\[[^\]\r\n]+\]\(((?:https?://|/uploads/)[^\s)]+\.png(?:[?#][^\s)]*)?)\)", re.IGNORECASE)
 
 
 class AttachmentHold(ValueError):
@@ -54,7 +62,7 @@ def _file_info(path, root):
     return info
 
 
-def _read_png(path, root, remaining):
+def _read_png(path, root, remaining, *, capture=None):
     before = _file_info(path, root)
     if before.st_size > remaining:
         raise AttachmentHold("oversized")
@@ -70,11 +78,15 @@ def _read_png(path, root, remaining):
             raise AttachmentHold("invalid")
         size = len(signature)
         digest = sha256(signature)
+        if capture is not None:
+            capture.append(signature)
         while chunk := stream.read(min(COPY_CHUNK_BYTES, remaining - size + 1)):
             size += len(chunk)
             if size > remaining:
                 raise AttachmentHold("oversized")
             digest.update(chunk)
+            if capture is not None:
+                capture.append(chunk)
         after = os.fstat(stream.fileno())
         if (size != opened.st_size or size != after.st_size or after.st_mtime_ns != opened.st_mtime_ns
                 or _identity(_file_info(path, root)) != _identity(opened)):
@@ -124,3 +136,93 @@ def verify_card_pngs(card: dict, uploads: Path) -> tuple[VerifiedPng, ...]:
     except (OSError, RuntimeError):
         raise AttachmentHold("unavailable") from None
     return tuple(verified)
+
+
+def _host_key(host):
+    if host == "localhost":
+        return "loopback"
+    try:
+        if ip_address(host).is_loopback:
+            return "loopback"
+    except ValueError:
+        pass
+    return host
+
+
+def _room_url(parts, origin):
+    if not parts.netloc:
+        return not parts.scheme
+    if not origin or parts.username is not None or parts.password is not None:
+        return False
+    try:
+        base = urlsplit(origin)
+        default_port = 443 if parts.scheme == "https" else 80
+        return (parts.scheme == base.scheme and _host_key(parts.hostname) == _host_key(base.hostname)
+                and (parts.port or default_port) == (base.port or default_port))
+    except ValueError:
+        return False
+
+
+def resolve_decision_pngs(card, text, uploads, *, room_origin=None):
+    """Resolve only stored attachments and explicit links into the room's upload namespace."""
+    text = _MARKDOWN_PNG_LINK.sub(r"\1", text)
+    records = card.get("attachments")
+    if records is not None and (not isinstance(records, list) or not all(isinstance(record, dict) for record in records)):
+        raise AttachmentHold("invalid")
+    records = list(records or ())
+    seen_urls = {record["url"].casefold() for record in records if isinstance(record.get("url"), str)}
+    for match in _LINK.finditer(text):
+        try:
+            parts = urlsplit(match[0].rstrip(".,;:"))
+        except ValueError:
+            continue
+        path = unquote(parts.path)
+        if not path.startswith(UPLOAD_URL_PREFIX) or not path.casefold().endswith(".png") or not _room_url(parts, room_origin):
+            continue
+        reference = path.removeprefix(UPLOAD_URL_PREFIX)
+        if _PNG_UPLOAD.fullmatch(reference) is None:
+            raise AttachmentHold("invalid")
+        if path.casefold() not in seen_urls:
+            records.append({"url": path})
+            seen_urls.add(path.casefold())
+    combined = {**card, "attachments": records}
+    verified = verify_card_pngs(combined, uploads)
+    require_png_references(text, combined, verified)
+    return verified
+
+
+def require_png_references(text, card, verified):
+    """Match body references to verified card uploads without reading any body path."""
+    known = set()
+    for record, attachment in zip(card.get("attachments") or (), verified):
+        for name in (record.get("name"), Path(attachment.path).name, attachment.filename):
+            if isinstance(name, str) and name.casefold().endswith(".png"):
+                known.add(name.replace("\\", "/").rsplit("/", 1)[-1].casefold())
+    remaining = unquote(_LINK.sub(" ", text)).casefold()
+    for match in _QUOTED_PNG.finditer(remaining):
+        leaf = match[2].replace("\\", "/").rsplit("/", 1)[-1]
+        if leaf not in known:
+            raise AttachmentHold("unavailable")
+    remaining = _QUOTED_PNG.sub(" ", remaining)
+    for name in sorted(known, key=len, reverse=True):
+        remaining = re.sub(rf"(?<![\w.-]){re.escape(name)}(?![\w])", " ", remaining)
+    if _PNG_NAME.search(remaining) or (not verified and _PNG_REFERENCE.search(remaining)):
+        raise AttachmentHold("unavailable")
+
+
+def read_verified_pngs(verified, uploads):
+    """Materialize exactly the already verified files for a regular MIME attachment."""
+    if not verified:
+        return ()
+    attachments = []
+    try:
+        root = uploads.resolve(strict=True)
+        for item in verified:
+            chunks = []
+            size, digest = _read_png(Path(item.path), root, item.size, capture=chunks)
+            if (size, digest) != (item.size, item.sha256):
+                raise AttachmentHold("unavailable")
+            attachments.append(MailAttachment(item.filename, b"".join(chunks), item.mime_type))
+    except (OSError, RuntimeError):
+        raise AttachmentHold("unavailable") from None
+    return tuple(attachments)

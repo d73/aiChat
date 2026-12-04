@@ -1,0 +1,21 @@
+<!--
+  Copy this file to decision_email.html in the configured data directory to customize the layout.
+  Keep the question, choices, and reference placeholders. Other placeholders are optional.
+  The renderer escapes dynamic card content before substitution.
+-->
+{{room_context}}
+<div style="font-size:13px;font-weight:bold;color:#475569">Decision</div>
+<p style="margin:4px 0 16px;font-size:18px;font-weight:bold;white-space:pre-wrap">{{question}}</p>
+{{details}}
+{{attachments}}
+<table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px;color:#475569">
+  <tr>
+    <td style="padding:0 8px 0 0;font-weight:bold">CHOICES</td>
+    <td style="padding:0;text-align:right">Reference list (reply with number)</td>
+  </tr>
+</table>
+<ol role="list" style="margin:0;padding:0;list-style:none">{{choices}}</ol>
+<div style="margin-top:12px;padding:12px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px">
+  <strong>How to reply</strong><div>{{reply_prompt}}</div>
+</div>
+{{reference}}

@@ -10,6 +10,7 @@ from pathlib import Path
 
 import httpx
 
+from dchatroom.common.email_client import MailAttachment
 from dchatroom.mail.gmail import (
     DECISION_PENDING, DECISION_RESOLVED, GMAIL_SCOPE,
     GmailCredentials, GmailError, GmailTransport,
@@ -62,6 +63,22 @@ class GmailTransportTests(unittest.TestCase):
         if isinstance(response, int):
             return httpx.Response(response, json={"error": "provider body omitted"})
         return httpx.Response(200, json=response)
+
+    def test_png_mime_and_message_level_cleanup(self):
+        self.responses.extend([{"id": "sent", "threadId": "thread"}, {}, {}])
+        png = MailAttachment("Preview.png", b"fixture bytes", "image/png")
+        sent = self.transport.send(ACCOUNT, "Decision", f"Ref: {TOKEN}", None, attachments=(png,))
+        body = json.loads(self.requests[2].content)
+        mime = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(body["raw"]))
+        attachment, = mime.iter_attachments()
+        self.assertEqual(attachment.get_content(), png.content)
+        self.assertEqual(attachment.get_content_disposition(), "attachment")
+        self.transport.archive_message(sent.message_id)
+        self.assertTrue(self.requests[-1].url.path.endswith("/messages/sent/modify"))
+        self.assertEqual(json.loads(self.requests[-1].content), {"removeLabelIds": ["INBOX", "UNREAD"]})
+        self.transport.trash_message(sent.message_id)
+        self.assertTrue(self.requests[-1].url.path.endswith("/messages/sent/trash"))
+        self.assertEqual(self.requests[-1].content, b"")
 
     def test_send_reconciles_exact_tagged_reference_and_threads_confirmation(self):
         from dchatroom.mail.transport import SentRef

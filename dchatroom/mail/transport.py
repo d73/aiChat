@@ -3,6 +3,8 @@
 from dataclasses import dataclass
 from typing import Protocol
 
+from dchatroom.common.email_client import MailAttachment
+
 
 @dataclass(frozen=True)
 class SentRef:
@@ -29,6 +31,7 @@ class MailTransport(Protocol):
     def send(
         self, to: str, subject: str, text: str, html: str,
         thread_id: str | None = None, in_reply_to: str | None = None,
+        *, attachments: tuple[MailAttachment, ...] = (),
     ) -> SentRef: ...
 
     def fetch_since(self, cursor: str | None) -> tuple[list[InboundMessage], str]: ...
@@ -45,18 +48,20 @@ class FakeTransport:
 
     def __init__(self):
         self.sent: list[tuple[SentRef, str, str, str, str]] = []
+        self.sent_attachments: list[tuple[MailAttachment, ...]] = []
         self.inbound: list[InboundMessage] = []
         self.labels: dict[str, set[str]] = {}
         self.fail_before_send = False
         self.lose_send_result = False
         self.hide_sent = False
 
-    def send(self, to, subject, text, html, thread_id=None, in_reply_to=None):
+    def send(self, to, subject, text, html, thread_id=None, in_reply_to=None, *, attachments=()):
         if self.fail_before_send:
             raise SendNotAttempted()
         sequence = len(self.sent) + 1
         ref = SentRef(str(sequence), thread_id or f"thread-{sequence}")
         self.sent.append((ref, to, subject, text, html))
+        self.sent_attachments.append(tuple(attachments))
         if self.lose_send_result:
             raise TimeoutError("simulated lost send result")
         return ref

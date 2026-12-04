@@ -13,8 +13,10 @@ from uuid import uuid4
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed
 
+from dchatroom.common.email_client import build_email
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.mail import away
+from dchatroom.mail.attachments import PNG_SIGNATURE
 from dchatroom.mail.coordinator import ANSWER_DELAY, DecisionMailCoordinator
 from dchatroom.mail.store import DecisionMailStore, RETENTION_SECONDS
 from dchatroom.mail.transport import FakeTransport, InboundMessage
@@ -115,6 +117,37 @@ class DecisionMailTests(unittest.TestCase):
         self.assertEqual(coordinator.store.get(message["id"]).sent_message_ids, ("1",))
         self.assertEqual(len(self.transport.sent), 1)
 
+    def test_local_png_references_attach_once_and_missing_png_holds_before_send(self):
+        self.away = True
+        self.messages.upload_dir = self.mail_path.parent / "uploads"
+        self.messages.upload_dir.mkdir()
+        upload = "/uploads/" + "a" * 32 + ".png"
+        path = self.messages.upload_dir / Path(upload).name
+        question = f"@Derek Review {upload} and [Preview.png](http://localhost:8338{upload})."
+        card = self.decision(question)
+        self.decision(f"@Derek The external image is [Preview.png](https://other.example.test{upload})")
+        self.decision(r"@Derek Review `C:\private\local.png`.")
+        coordinator = self.coordinator(desktop_origin="http://127.0.0.1:8338")
+        coordinator.tick()
+        self.assertEqual(len(self.transport.sent), 1)
+        self.assertEqual(self.transport.sent_attachments, [()])
+        self.assertFalse(coordinator.store.get(card["id"]).send_pending)
+        path.write_bytes(PNG_SIGNATURE + b"fixture")
+        coordinator.tick()
+        self.assertEqual(len(self.transport.sent), 2)
+        attachment, = self.transport.sent_attachments[-1]
+        self.assertEqual(attachment.content, PNG_SIGNATURE + b"fixture")
+        self.assertIn(f"Attached: {attachment.filename}", self.transport.sent[-1][3])
+        _, to, subject, text, html = self.transport.sent[-1]
+        mime = build_email("sender@example.test", to, subject, text, html,
+                           attachments=self.transport.sent_attachments[-1])
+        self.assertEqual([part.get_content_type() for part in mime.iter_attachments()], ["image/png"])
+
+        existing = self.decision(f"@Derek Review `Preview Draft.png` and {upload}")
+        self.messages.update_message(existing["id"], {"attachments": [{"url": upload, "name": "Preview Draft.png"}]})
+        coordinator.tick()
+        self.assertEqual([a.filename for a in self.transport.sent_attachments[-1]], ["Preview_Draft.png"])
+
     def test_definitely_unattempted_send_can_retry(self):
         self.away = True
         message = self.decision()
@@ -126,6 +159,23 @@ class DecisionMailTests(unittest.TestCase):
         self.transport.fail_before_send = False
         coordinator.tick()
         self.assertEqual(len(self.transport.sent), 1)
+
+    def test_html_override_survives_coordinator_restart_and_bad_edit_falls_back(self):
+        self.away = True
+        override = self.mail_path.with_name("decision_email.html")
+        override.write_text("<h2>Operator layout</h2>{{question}}{{choices}}{{reference}}", encoding="utf-8")
+        self.decision()
+        self.coordinator().tick()
+        self.assertIn("Operator layout", self.transport.sent[-1][4])
+        self.decision("@Derek Next request?")
+        self.coordinator().tick()
+        self.assertIn("Operator layout", self.transport.sent[-1][4])
+        override.write_text("{{question}}", encoding="utf-8")
+        self.decision("@Derek Fallback request?")
+        with self.assertLogs("dchatroom.mail.templates", "WARNING"):
+            self.coordinator().tick()
+        self.assertEqual(len(self.transport.sent), 3)
+        self.assertIn("How to reply", self.transport.sent[-1][4])
 
     def test_label_failure_does_not_block_new_mail_or_replies(self):
         self.away = True

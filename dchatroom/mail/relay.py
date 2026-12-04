@@ -7,7 +7,7 @@ import re
 import threading
 from uuid import uuid4
 
-from .attachments import AttachmentHold, verify_card_pngs
+from .attachments import AttachmentHold
 from .coordinator import DecisionMailCoordinator, _choices
 from .request_cleanup import CLEANUP_KINDS, MAX_CLEANUP_ATTEMPTS, DecisionRequestCleanup
 from .replies import DECISION_PENDING, DECISION_RESOLVED, _new_lines, _render_confirmation, matches_reply
@@ -167,10 +167,12 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         files = ()
         if initial:
             card = self.messages.get_by_id(task.msg_id)
-            if card is None:
+            entry = self.store.get(task.msg_id)
+            choices = _choices(card)
+            if entry is None or not choices:
                 return
             try:
-                files = verify_card_pngs(card, self.messages.upload_dir)
+                _, files = self._prepare_request(entry, card, choices)
             except AttachmentHold as error:
                 self._hold_send(task, str(error))
                 return
@@ -289,13 +291,15 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
 
     def _verify_snapshot(self, task, card, identity):
         snapshot = self._attachment_claims.get(task.claim_id)
-        if snapshot is None or card is None:
+        entry = self.store.get(task.msg_id)
+        choices = _choices(card)
+        if snapshot is None or entry is None or not choices:
             return None
         if snapshot and not self.allows_attachments(identity):
             self._hold_send(task, "no_capable_leader")
             return None
         try:
-            current = verify_card_pngs(card, self.messages.upload_dir)
+            _, current = self._prepare_request(entry, card, choices)
         except AttachmentHold as error:
             self._hold_send(task, str(error))
             return None
@@ -307,7 +311,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if snapshot and not self.allows_attachments(identity):
             self._hold_send(task, "no_capable_leader")
             return None
-        if current != snapshot or latest.get("attachments") != card.get("attachments"):
+        if (current != snapshot or latest.get("attachments") != card.get("attachments")
+                or latest.get("text") != card.get("text")):
             self._hold_send(task, "unavailable")
             return None
         return snapshot
