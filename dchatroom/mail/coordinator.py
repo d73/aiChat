@@ -98,11 +98,17 @@ def _unwired_reply(entry, message):
     raise NotImplementedError("Decision email reply handler is unavailable")
 
 
+def repair_verified_questions(mail_store, messages, notify_message=lambda _message: None, *, msg_id=None):
+    """Recover message markers from stored evidence without consulting the mailbox."""
+    for updated in messages.mark_decisions_emailed(mail_store.verified_deliveries(msg_id)):
+        notify_message(updated)
+
+
 class DecisionMailCoordinator:
     def __init__(
         self, store, messages, jobs, transport, *, recipient, get_username, is_away,
         notify, clock=time.time, renderer=render_email, handle_reply=None, matches_reply=None,
-        desktop_origin=None, get_room_title=lambda: "dChatroom",
+        desktop_origin=None, get_room_title=lambda: "dChatroom", notify_message=lambda _message: None,
     ):
         if (handle_reply is None) != (matches_reply is None):
             raise ValueError("Decision email replies require both a handler and a matcher")
@@ -114,6 +120,7 @@ class DecisionMailCoordinator:
         self.get_username = get_username
         self.is_away = is_away
         self.notify = notify
+        self.notify_message = notify_message
         self.clock = clock
         self.renderer = renderer
         self.handle_reply = handle_reply or _unwired_reply
@@ -153,6 +160,9 @@ class DecisionMailCoordinator:
             self._prune(now)
 
     def _prune(self, now):
+        # Repair before discarding evidence. A failed history write leaves
+        # the receipt intact for the next pass or restart.
+        repair_verified_questions(self.store, self.messages, self.notify_message)
         for entry in self.store.entries():
             message = self.messages.get_by_id(entry.msg_id)
             job = self.jobs.get(entry.job_id) if entry.job_id is not None else None
@@ -171,6 +181,12 @@ class DecisionMailCoordinator:
             self._next_sweep = now + SWEEP_INTERVAL
 
     def _notify(self, msg_id):
+        try:
+            repair_verified_questions(self.store, self.messages, self.notify_message, msg_id=msg_id)
+        except OSError:
+            # The Gmail report is already committed. Recheck the local marker
+            # on the next pass instead of treating the accepted send as failed.
+            log.warning("Decision %s delivery marker write failed; will retry", msg_id)
         state = self.store.delivery_state().get(
             str(msg_id), {"status": None, "emailed_at": None, "resolved_at": None},
         )

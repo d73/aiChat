@@ -568,6 +568,32 @@ class MessageStore:
             self._rewrite_jsonl()
             return msg
 
+    def mark_decisions_emailed(self, deliveries: set[tuple[int, str]]) -> list[dict]:
+        """Persist verified deliveries on exact decisions, returning changed rows."""
+        if not deliveries:
+            return []
+        with self._lock:
+            previous = {}
+            changed = []
+            try:
+                for msg_id, message_uid in deliveries:
+                    position, message = self._message_row(msg_id)
+                    if (not isinstance(message_uid, str) or not message_uid
+                            or not message or message.get("uid") != message_uid
+                            or message.get("type") != "decision" or message.get("decision_emailed") is True):
+                        continue
+                    updated = {**message, "decision_emailed": True}
+                    previous[position] = message
+                    self._save_message(position, updated)
+                    changed.append(updated)
+                if changed:
+                    self._rewrite()
+            except (OSError, sqlite3.Error):
+                for position, message in previous.items():
+                    self._save_message(position, message)
+                raise
+            return changed
+
     def _rewrite_jsonl(self):
         """Save the ID high-water mark before rewriting messages."""
         self._log_dirty = True

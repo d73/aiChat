@@ -347,6 +347,7 @@ class AwayStateTests(unittest.TestCase):
 
 
 _SERVER = """
+import time
 from pathlib import Path
 from dchatroom.common import config_loader
 from dchatroom.mail import away
@@ -356,6 +357,7 @@ from dchatroom.server import app as room
 original_configure = room.configure
 original_load_config = config_loader.load_config
 clock_file = Path({clock_path!r})
+send_gate = {send_gate!r}
 original_away = away.AwayState
 
 def fixture_clock():
@@ -367,6 +369,16 @@ def fixture_away(settings, save):
 
 away.AwayState = fixture_away
 
+class FixtureTransport(FakeTransport):
+    def send(self, *args, **kwargs):
+        if send_gate:
+            deadline = time.monotonic() + 10
+            while not Path(send_gate).exists():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("Fixture send gate timed out")
+                time.sleep(0.02)
+        return super().send(*args, **kwargs)
+
 def load_config(root):
     config = original_load_config(root)
     config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
@@ -375,7 +387,7 @@ def load_config(root):
 
 def configure(config, session_token=""):
     room.room_settings["username"] = "Derek"
-    original_configure(config, session_token, decision_mail_transport=FakeTransport())
+    original_configure(config, session_token, decision_mail_transport=FixtureTransport())
     if {enabled!r}:
         room.app.state.decision_mail_store.ensure_enabled(room.time.time() - 2_500)
     room.store.add(
@@ -389,14 +401,16 @@ config_loader.load_config = load_config
 
 
 class DecisionMailWebTests(LocalServerTestCase):
-    def start(self, enabled):
+    def start(self, enabled, *, send_gate=None):
         self.clock_path = self.temp / "clock.txt"
         if not self.clock_path.exists():
             self.advance_clock(100)
         with ExitStack() as stack:
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
         server = self.start_server(
-            "mail", web, mcp, before_run=_SERVER.format(enabled=enabled, clock_path=str(self.clock_path)),
+            "mail", web, mcp, before_run=_SERVER.format(
+                enabled=enabled, clock_path=str(self.clock_path), send_gate=str(send_gate) if send_gate else None,
+            ),
         )
         self.wait_for_readiness(web, server, 200)
         self.origin = base_url(web)
@@ -524,7 +538,8 @@ class DecisionMailWebTests(LocalServerTestCase):
         self.start(False)
         forged = {
             "from_decision_mail": True, "_from_decision_mail": True,
-            "metadata": {"from_decision_mail": True}, "uid": "decision-email-reply-fake",
+            "decision_emailed": True,
+            "metadata": {"from_decision_mail": True, "decision_emailed": True}, "uid": "decision-email-reply-fake",
         }
         with connect(f"{self.ws_url}?token={self.token}") as ws:
             agent = self.client.post(self.origin + "/api/register", json={"base": "codex", "name": "fixture"})
@@ -536,6 +551,7 @@ class DecisionMailWebTests(LocalServerTestCase):
             response.raise_for_status()
             self.assertEqual(response.json()["sender_kind"], "agent")
             self.assertNotIn("from_decision_mail", response.json())
+            self.assertNotIn("decision_emailed", response.json())
 
             self.set_away(ws)
             ws.send(json.dumps({
@@ -571,16 +587,37 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
             row = self.event(ws, "message", lambda event: event["data"].get("reply_to") == card["id"])["data"]
             self.assertNotIn("from_decision_mail", row)
+            self.assertNotIn("decision_emailed", row)
+            card_response = self.client.get(f"{self.origin}/api/messages/{card['id']}", headers=self.headers)
+            self.assertNotIn("decision_emailed", card_response.json())
+
+    def test_disabled_mail_can_start_with_unreadable_legacy_evidence(self):
+        evidence_path = self.temp / "mail" / "decision_mail.json"
+        evidence_path.parent.mkdir()
+        evidence_path.write_text("[]", encoding="utf-8")
+        self.start(False)
+        response = self.client.get(self.origin + "/api/decision-mail", headers=self.headers)
+        self.assertEqual(response.json(), {})
+        self.assertEqual(evidence_path.read_text(encoding="utf-8"), "[]")
 
     def test_browser_resolves_emailed_decision_and_clients_get_delivery_state(self):
-        self.start(True)
+        gate = self.temp / "allow-send"
+        self.start(True, send_gate=gate)
         with connect(f"{self.ws_url}?token={self.token}") as ws:
+            self.event(ws, "history_complete")
+            gate.touch()
+            emailed = self.event(ws, "message_update")["message"]
+            self.assertIs(emailed["decision_emailed"], True)
             first_delivery = self.event(ws, "decision_mail")["data"]
         with connect(f"{self.ws_url}?token={self.token}") as ws:
             delivery = self.event(ws, "decision_mail")["data"]
             self.assertEqual(delivery, first_delivery)
             self.assertEqual(delivery["status"], "emailed")
             msg_id = delivery.pop("msg_id")
+            read = self.client.get(f"{self.origin}/api/messages/{msg_id}", headers=self.headers)
+            self.assertEqual(read.json(), emailed)
+            ws.send(json.dumps({"type": "load_earlier", "channel": emailed["channel"], "before_id": msg_id + 1}))
+            self.assertIn(emailed, self.event(ws, "history_earlier")["messages"])
             response = self.client.get(self.origin + "/api/decision-mail", headers=self.headers)
             self.assertEqual(response.json(), {str(msg_id): delivery})
             response = self.client.post(
@@ -590,3 +627,4 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.assertEqual(response.status_code, 200, response.text)
             message = self.event(ws, "message_update")["message"]
             self.assertEqual(message["metadata"], {"choices": ["Yes", "No"], "resolved": True, "chosen": "Yes"})
+            self.assertIs(message["decision_emailed"], True)
