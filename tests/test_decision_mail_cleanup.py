@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from dchatroom.mail.leader_relay import LeaderRelay, claim_instructions, validate_report
-from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
+from dchatroom.mail.relay import DEFAULT_REPLY_CHECK_SECONDS, DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.store import DecisionMailStore, RETENTION_SECONDS
 from dchatroom.server import mcp_bridge
 from dchatroom.server.registry import RuntimeRegistry
@@ -98,7 +98,7 @@ class CleanupTests(unittest.TestCase):
         return claim
 
     def reply(self):
-        self.tick(300)
+        self.tick(DEFAULT_REPLY_CHECK_SECONDS)
         check = self.claim("check")
         reply = {
             "message_id": "reply", "thread_id": "shared", "sender": OWNER,
