@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 from dchatroom.common import config_loader
-from dchatroom.mail import leader_relay, relay as relay_module
+from dchatroom.mail import leader_relay
 from dchatroom.server import app as room, mcp_bridge
 
 mode = {mode!r}
@@ -23,7 +23,7 @@ leader_name = "relay-leader"
 original_configure = room.configure
 original_load_config = config_loader.load_config
 coordinator = None
-relay_module.FAST_CHECK_SECONDS = 0
+fake_now = None
 
 def install(coordinator_arg=None, relay=None):
     global coordinator
@@ -41,6 +41,7 @@ class FakeLeaderRelay:
 
     @staticmethod
     def work(identity, task_id):
+        global fake_now
         task = coordinator.claim(identity, task_id)
         assert task["ok"]
         claim = task["claim_id"]
@@ -57,6 +58,8 @@ class FakeLeaderRelay:
             assert coordinator.report(identity, claim, "sent", {{
                 "message_id": task["kind"] + "-provider-id", "thread_id": "request-thread",
             }})["ok"]
+            if task["kind"] == "send":
+                fake_now += 60
 
 if mode not in ("unavailable", "invalid_html_only", "unlisted_html_only"):
     mcp_bridge.set_decision_mail_relay = install
@@ -69,20 +72,29 @@ def load_config(root):
 
 
 def configure(config, session_token=""):
+    global fake_now
     if mode == "invalid_reply_from":
         assert config["decision_email"]["reply_from"] == "irrelevant-private@example.test,second@example.test"
         with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
             original_configure(config, session_token)
         warning.assert_called_once_with("Decision email disabled. reply_from must be one bare email address")
+    elif mode == "invalid_reply_check_seconds":
+        assert config["decision_email"]["reply_check_seconds"] is True
+        with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
+            original_configure(config, session_token)
+        warning.assert_called_once_with("Decision email disabled. reply_check_seconds must be a positive integer")
     else:
         original_configure(config, session_token)
     assert "dchatroom.mail.gmail" not in sys.modules
     room.room_settings["username"] = "Derek"
     if mode == "fake":
-        room.app.state.decision_mail_store.ensure_enabled(room.time.time() - 2_500)
+        assert coordinator.reply_check_seconds == 60
+        fake_now = room.time.time()
+        coordinator.clock = lambda: fake_now
+        room.app.state.decision_mail_store.ensure_enabled(fake_now - 2_500)
         room.store.add(
             "asker", "@Derek Select a deployment option", msg_type="decision", sender_kind="agent",
-            timestamp=room.time.time() - 2_000, metadata={{"choices": ["Wait", "Deploy"]}},
+            timestamp=fake_now - 2_000, metadata={{"choices": ["Wait", "Deploy"]}},
         )
     else:
         assert room.app.state.decision_mail_runner is None
@@ -109,6 +121,10 @@ class RelayStartupTests(LocalServerTestCase):
             local.append('gmail_leaders = ["relay-leader"]')
         if mode == "invalid_reply_from":
             local.append('reply_from = "irrelevant-private@example.test,second@example.test"')
+        if mode == "invalid_reply_check_seconds":
+            local.append("reply_check_seconds = true")
+        if mode == "fake":
+            local.append("reply_check_seconds = 60")
         if mode == "invalid_html_only":
             local.append('gmail_html_only_leaders = "relay-leader"')
         if mode == "unlisted_html_only":
@@ -149,6 +165,11 @@ class RelayStartupTests(LocalServerTestCase):
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 
+    def test_boolean_local_reply_check_interval_leaves_decision_email_off(self):
+        self.start("invalid_reply_check_seconds")
+        self.assertEqual(self.get("/api/decision-mail"), {})
+        self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
+
     def test_html_only_setting_requires_a_list(self):
         self.start("invalid_html_only")
         self.assertEqual(self.get("/api/decision-mail"), {})
@@ -159,7 +180,7 @@ class RelayStartupTests(LocalServerTestCase):
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 
-    def test_production_wiring_receives_and_resolves_fake_leader_reply(self):
+    def test_production_wiring_with_local_interval_receives_and_resolves_fake_leader_reply(self):
         self.start("fake")
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

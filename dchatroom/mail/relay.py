@@ -37,10 +37,12 @@ def _new_task(kind, until, **fields):
 
 class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def __init__(
-        self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None, **kwargs,
+        self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None,
+        reply_check_seconds: int | None = None, **kwargs,
     ):
         super().__init__(store, messages, jobs, None, **kwargs)
         self.reply_from = self.recipient if reply_from is None else reply_from
+        self.reply_check_seconds = reply_check_seconds
         self.select_leader = select_leader
         self.wake_leader = wake_leader
         self.apply_reply = apply_reply
@@ -88,12 +90,11 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             return
         oldest = min(entry.emailed_at for entry in entries)
         checked = self.store.relay_checked_at
-        if checked is None or checked < oldest:
-            due = oldest + FAST_CHECK_SECONDS
-        else:
-            delay = FAST_CHECK_SECONDS if checked - oldest < FIRST_HOUR else SLOW_CHECK_SECONDS
-            due = checked + delay
-        if now >= due:
+        last = oldest if checked is None else max(oldest, checked)
+        delay = self.reply_check_seconds
+        if delay is None:
+            delay = FAST_CHECK_SECONDS if last - oldest < FIRST_HOUR else SLOW_CHECK_SECONDS
+        if now - last >= delay:
             self.store.put_relay_task(_new_task(
                 "check", max(entry.expires_at for entry in entries),
                 target_ids=tuple(entry.msg_id for entry in entries),

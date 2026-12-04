@@ -53,7 +53,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         )
         self.coordinator = self.make_coordinator()
 
-    def make_coordinator(self):
+    def make_coordinator(self, *, reply_check_seconds=None):
         resolver = bind_decision_resolver(
             self.browser.resolve_decision_choice, lambda: self.loop, self.messages,
         )
@@ -68,6 +68,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             apply_reply=handler.apply_reply, recipient=OWNER, get_username=lambda: "Derek",
             is_away=lambda: self.away, notify=self.events.append, clock=lambda: self.now,
             get_room_title=lambda: 'Launch <room>\nFriday',
+            reply_check_seconds=reply_check_seconds,
         )
 
     async def asyncSetUp(self):
@@ -324,6 +325,60 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.now += 60
         self.coordinator.tick()
         self.assertFalse(self.coordinator.store.relay_tasks())
+
+    def test_fixed_minute_interval_before_and_after_an_hour_with_persisted_check_time(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+        self.activate()
+        self.decision()
+        self.decision("@Derek Another question")
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request-1", "thread-1")
+        self.sent(self.payload("send"), "request-2", "thread-2")
+        sent_at = self.now
+
+        self.now = sent_at + 59
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.now += 1
+        self.coordinator.tick()
+        first_check = self.payload("check")
+        self.assertEqual({target["thread_id"] for target in first_check["targets"]}, {"thread-1", "thread-2"})
+        self.assertTrue(self.report(first_check, "replies", replies=[])["ok"])
+
+        self.now = sent_at + 3601
+        self.coordinator.tick()
+        self.assertTrue(self.report(self.payload("check"), "replies", replies=[])["ok"])
+        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+        self.now += 59
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.now += 1
+        self.coordinator.tick()
+        self.assertEqual(len(self.payload("check")["targets"]), 2)
+
+    def test_fixed_interval_skips_checks_without_pending_mail(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+        self.activate()
+        self.now += 3601
+        self.coordinator.tick()
+        self.assertEqual(self.wakes, [])
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+
+    def test_fixed_interval_does_not_duplicate_an_in_flight_check(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=60)
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        self.now += 60
+        self.coordinator.tick()
+        active = self.payload("check")
+        wakes = list(self.wakes)
+        self.now += 120
+        self.coordinator.tick()
+        self.assertEqual(self.wakes, wakes)
+        self.assertEqual([task.task_id for task in self.coordinator.store.relay_tasks()], [active["task_id"]])
+        self.assertTrue(self.report(active, "replies", replies=[])["ok"])
 
     async def test_native_and_clickable_replies_dedup_and_wake_only_the_asker(self):
         self.activate()

@@ -169,7 +169,10 @@ def load_config(root: Path | None = None) -> dict:
         if isinstance(local_decision_email, dict) and isinstance(base_decision_email, dict):
             overrides = {
                 key: local_decision_email[key]
-                for key in ("enabled", "recipient", "reply_from", "gmail_leaders", "gmail_html_only_leaders")
+                for key in (
+                    "enabled", "recipient", "reply_from", "gmail_leaders",
+                    "gmail_html_only_leaders", "reply_check_seconds",
+                )
                 if key in local_decision_email
             }
             if overrides:
