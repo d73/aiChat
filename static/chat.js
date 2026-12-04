@@ -26,7 +26,8 @@ let _agentConfigReady = false;  // true once the server's agent list has arrived
 let lastMessageDate = null;  // track date for dividers (general channel)
 let lastMessageDates = Object.create(null);  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
-let activeChannel = localStorage.getItem('dchatroom-channel') || 'general';
+let activeChannel = 'general';
+try { activeChannel = localStorage.getItem('dchatroom-channel') || activeChannel; } catch {}
 
 let channelList = ['general'];
 let _savedInactiveHours = null;   // last idle threshold (hours) received from the server
@@ -288,7 +289,7 @@ function init() {
     if (window.ChannelAttention) window.ChannelAttention.setup();
     setupKeyboardShortcuts();
     RulesPanel.init();
-    Jobs.init();
+    Jobs.init(restoreSidePanel, revealLinkedJobPanel);
     Sessions.init();
     Channels.init();
 }
@@ -721,6 +722,7 @@ function handleServerEvent(event) {
                 todoSummaries[parseInt(id)] = summary;
             }
         }
+        if (!document.getElementById('pins-panel').classList.contains('hidden')) renderTodosPanel();
     } else if (event.type === 'todo_update') {
         const d = event.data;
         if (d.status === null) {
@@ -1999,11 +2001,17 @@ const SIDE_PANELS = {
     jobs: 'jobs-panel', rules: 'rules-panel', schedules: 'schedules-panel',
     settings: 'settings-bar', pins: 'pins-panel',
 };
-function setSidePanelOpen(name, opening) {
+const SIDE_PANEL_KEY = 'dchatroom-open-side-panel';
+// A deliberate panel action takes priority over a Job link still loading.
+let sidePanelChosen = false;
+
+function setSidePanelOpen(name, opening, { remember = false } = {}) {
+    if (!Object.hasOwn(SIDE_PANELS, name)) return;
     const panel = document.getElementById(SIDE_PANELS[name]);
     if (!panel) return;
+    const wasOpen = !panel.classList.contains('hidden');
     if (opening) closeSidePanels(name);
-    if (!opening && name === 'jobs' && !panel.classList.contains('hidden')) {
+    if (!opening && name === 'jobs' && wasOpen) {
         window.Jobs?.saveScroll?.();
         window.closeJobMentionMenu?.();
     }
@@ -2012,6 +2020,13 @@ function setSidePanelOpen(name, opening) {
     const button = document.getElementById(name + '-toggle');
     button?.classList.toggle('active', opening);
     button?.setAttribute('aria-expanded', String(opening));
+    if (remember && (opening || wasOpen)) {
+        sidePanelChosen = true;
+        try {
+            if (opening) localStorage.setItem(SIDE_PANEL_KEY, name);
+            else localStorage.removeItem(SIDE_PANEL_KEY);
+        } catch {}
+    }
 }
 
 function closeSidePanels(except) {
@@ -2023,22 +2038,51 @@ window.closeSidePanels = closeSidePanels;
 
 function closeSidePanel(name) {
     window._preserveScroll(() => {
-        setSidePanelOpen(name, false);
+        setSidePanelOpen(name, false, { remember: true });
         document.getElementById(name + '-toggle')?.focus();
     });
 }
 
-function toggleSettings() {
-    const bar = document.getElementById('settings-bar');
-    if (!bar.classList.contains('hidden')) {
-        closeSidePanel('settings');
+function toggleSidePanel(name, onOpen, { restore = false, forceOpen } = {}) {
+    const panel = document.getElementById(SIDE_PANELS[name]);
+    if (!panel) return;
+    const opening = restore || (forceOpen ?? panel.classList.contains('hidden'));
+    if (!opening) {
+        closeSidePanel(name);
         return;
     }
     window._preserveScroll(() => {
-        for (const section of bar.querySelectorAll('.settings-section[open]')) section.open = false;
-        setSidePanelOpen('settings', true);
-        bar.querySelector('.settings-section summary').focus({ preventScroll: true });
+        setSidePanelOpen(name, true, { remember: !restore });
+        onOpen(panel);
     });
+}
+
+function restoreSidePanel() {
+    if (sidePanelChosen) return;
+    let panel;
+    try { panel = localStorage.getItem(SIDE_PANEL_KEY); } catch { return; }
+    if (!Object.hasOwn(SIDE_PANELS, panel)) return;
+    const options = { restore: true };
+    switch (panel) {
+        case 'jobs': window.toggleJobsPanel(options); break;
+        case 'rules': window.toggleRulesPanel(options); break;
+        case 'schedules': toggleSchedulesPanel(true, options); break;
+        case 'settings': toggleSettings(options); break;
+        case 'pins': togglePinsPanel(options); break;
+    }
+}
+
+function revealLinkedJobPanel() {
+    if (sidePanelChosen) return false;
+    window._preserveScroll(() => setSidePanelOpen('jobs', true));
+    return true;
+}
+
+function toggleSettings(options) {
+    toggleSidePanel('settings', bar => {
+        for (const section of bar.querySelectorAll('.settings-section[open]')) section.open = false;
+        if (!options?.restore) bar.querySelector('.settings-section summary').focus({ preventScroll: true });
+    }, options);
 }
 
 function setupSidePanelGrips() {
@@ -2707,16 +2751,8 @@ function handleDeleteBroadcast(ids) {
     if (panel && !panel.classList.contains('hidden')) renderTodosPanel();
 }
 
-function togglePinsPanel() {
-    const opening = document.getElementById('pins-panel').classList.contains('hidden');
-    if (!opening) {
-        closeSidePanel('pins');
-        return;
-    }
-    _preserveScroll(() => {
-        setSidePanelOpen('pins', true);
-        renderTodosPanel();
-    });
+function togglePinsPanel(options) {
+    toggleSidePanel('pins', renderTodosPanel, options);
 }
 
 function renderTodosPanel() {
@@ -2879,17 +2915,9 @@ function handleScheduleEvent(action, schedule) {
     renderSchedulesPanel();
 }
 
-function toggleSchedulesPanel(forceOpen) {
-    const panel = document.getElementById('schedules-panel');
-    if (!panel) return;
-    const opening = typeof forceOpen === 'boolean' ? forceOpen : panel.classList.contains('hidden');
-    if (!opening) {
-        closeSidePanel('schedules');
-        return;
-    }
-    window._preserveScroll(() => {
-        setSidePanelOpen('schedules', true);
-        renderSchedulesPanel();
+function toggleSchedulesPanel(forceOpen, options) {
+    toggleSidePanel('schedules', renderSchedulesPanel, {
+        ...options, forceOpen: typeof forceOpen === 'boolean' ? forceOpen : undefined,
     });
 }
 

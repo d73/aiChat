@@ -26,7 +26,8 @@ def check_reply_target(page, url, screenshot):
     )
     page.route_web_socket(re.compile(r"/ws\?"), lambda _: None)
     detail_imports = []
-    page.route("**/static/jobs/detail.js", lambda route: detail_imports.append(route))
+    detail_script = re.compile(r"/static/jobs/detail\.js(?:\?|$)")
+    page.route(detail_script, lambda route: detail_imports.append(route))
 
     messages = [
         {"id": 1, "sender": "user", "text": "You have been assigned this Job.", "recipient_identity": "c1-id"},
@@ -43,7 +44,7 @@ def check_reply_target(page, url, screenshot):
         route.fulfill(json=[] if route.request.url.endswith(("/messages", "/roles")) else {})
 
     page.route("**/api/**", api)
-    with page.expect_request("**/static/jobs/detail.js"):
+    with page.expect_request(detail_script):
         page.goto(url, wait_until="domcontentloaded")
     assert detail_imports
     page.evaluate("""() => {
