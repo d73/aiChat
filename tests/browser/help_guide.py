@@ -63,13 +63,11 @@ MEASURE_LAYOUT = """() => {
         const id = card.id.slice(3);
         const anchor = selectors[id].split(',').flatMap(matching)[0];
         const line = document.querySelector('line[data-card="' + card.id + '"]');
-        const dot = line?.nextElementSibling;
         const point = (element, x, y) => [Number(element.getAttribute(x)), Number(element.getAttribute(y))];
         return [id, {
             rect: box(card), anchor: anchor ? box(anchor) : null,
             start: line ? point(line, 'x1', 'y1') : null,
             end: line ? point(line, 'x2', 'y2') : null,
-            dot: dot ? point(dot, 'cx', 'cy') : null,
         }];
     }));
     const protectedRects = matching('header button, #agent-status, #channel-bar, #channel-sidebar, footer, .side-panel:not(.hidden)')
@@ -109,7 +107,49 @@ def check_geometry(page, expected):
         assert all(other_id == id or not overlaps(rect, other["rect"]) for other_id, other in cards.items()), id
         assert on_edge(card["start"], rect), (id, card)
         assert on_edge(card["end"], card["anchor"], 4), (id, card)
-        assert card["end"] == card["dot"]
+
+
+def check_outline(page, selector):
+    # Sample the current element in one frame because resize can rebuild the guide.
+    measured = page.wait_for_function("""selector => {
+        const element = document.querySelector(selector);
+        if (!element?.getClientRects().length) return false;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const paint = canvas.getContext('2d');
+        const rgb = (...layers) => {
+            paint.clearRect(0, 0, 1, 1);
+            for (const layer of layers) {
+                paint.fillStyle = layer.trim();
+                paint.fillRect(0, 0, 1, 1);
+            }
+            return Array.from(paint.getImageData(0, 0, 1, 1).data);
+        };
+        const style = getComputedStyle(element);
+        const backdrop = getComputedStyle(document.querySelector('.hg-backdrop')).backgroundColor;
+        return [
+            style.borderTopWidth, rgb(style.borderTopColor), rgb(style.backgroundColor),
+            rgb(style.getPropertyValue('--bg-elevated')), rgb(style.getPropertyValue('--bg'), backdrop),
+        ];
+    }""", arg=selector)
+    border_width, border, *backgrounds = measured.json_value()
+    assert border_width.endswith("px") and float(border_width[:-2]) >= 1.5, border_width
+    assert border not in backgrounds, (border, backgrounds)
+
+
+def check_connectors(page):
+    svg = page.locator(".hg-svg-layer")
+    expect(svg).to_have_attribute("aria-hidden", "true")
+    expect(svg.locator("defs > marker#hg-arrow-head")).to_have_count(1)
+    lines = svg.locator("line")
+    expect(lines).to_have_count(len(CARD_IDS))
+    for line in lines.all():
+        expect(line).to_have_attribute("marker-end", "url(#hg-arrow-head)")
+        expect(line).to_have_css("stroke-width", "2px")
+    rings = page.locator(".hg-spotlight")
+    expect(rings).to_have_count(len(CARD_IDS))
+    for ring in rings.all():
+        expect(ring).to_have_css("border-top-width", "2px")
 
 
 def check_copy(page):
@@ -151,17 +191,21 @@ def check_guide(page, directory, screenshots):
                         page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
                     if page.locator(".hg-layout").is_visible():
                         check_geometry(page, CARD_IDS)
-                        if theme == "dark" and channels == "top":
+                        if channels == "top":
                             if width == 1920:
+                                check_outline(page, "#hg-agents")
+                                check_connectors(page)
                                 check_copy(page)
-                                page.screenshot(path=screenshots / "help-1920.png", animations="disabled")
-                            elif panel:
+                                path = "help-1920.png" if theme == "dark" else "help-1920-light.png"
+                                page.screenshot(path=screenshots / path, animations="disabled")
+                            elif panel and theme == "dark":
                                 page.screenshot(path=screenshots / "help-1280-jobs.png", animations="disabled")
                     else:
                         # With less room, the full copy and samples may exceed a band.
                         # Verify the safe fallback rather than letting cards cover controls.
                         assert width == 1000 or channels == "sidebar", (theme, channels, width, height, panel)
                         expect(page.locator(".hg-content")).to_be_visible()
+                        check_outline(page, ".hg-content")
                         expect(page.locator(".hg-card")).to_have_count(0)
                         expect(page.locator(".hg-module")).to_have_count(8)
                         print(f"Stacked fallback at {width}×{height}, {theme}, {channels}, Jobs open={panel}")
@@ -172,6 +216,14 @@ def check_guide(page, directory, screenshots):
                         check_geometry(page, CARD_IDS)
                     page.keyboard.press("Escape")
                     expect(page.locator("#help-guide")).to_have_count(0)
+
+            page.set_viewport_size({"width": 760, "height": 720})
+            page.evaluate("openHelp()")
+            expect(page.locator(".hg-content")).to_be_visible()
+            check_outline(page, ".hg-content")
+            page.screenshot(path=screenshots / f"help-stacked-{theme}.png", animations="disabled")
+            page.keyboard.press("Escape")
+            expect(page.locator("#help-guide")).to_have_count(0)
 
         page.set_viewport_size({"width": 1280, "height": 800})
         page.evaluate("setChannelSidebarMode('top', false); openHelp()")
@@ -222,7 +274,7 @@ def main():
         page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
         check_guide(page, Path(scratch), args.screenshots)
         browser.close()
-    print("PASS: Help layout, anchors, copy, visibility, resize, fallback, and screenshots")
+    print("PASS: Help contrast, layout, anchors, copy, visibility, resize, fallback, and screenshots")
 
 
 if __name__ == "__main__":

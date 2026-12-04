@@ -1,10 +1,26 @@
 /* --- Help Guide — anchored cards and stacked modal --- */
 .help-guide {
+    --hg-border: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+    --hg-shadow: 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+    --hg-arrow: color-mix(in srgb, var(--accent) 88%, #fff);
+    --hg-arrow-tip: color-mix(in srgb, var(--accent) 95%, #fff);
+    --hg-arrow-glow: color-mix(in srgb, var(--accent) 55%, transparent);
+    --hg-spotlight: color-mix(in srgb, var(--accent) 85%, #fff);
+    --hg-spotlight-glow: color-mix(in srgb, var(--accent) 40%, transparent);
     position: fixed;
     inset: 0;
     z-index: 9998;
     pointer-events: none;
     animation: hgFadeIn 0.25s ease;
+}
+[data-theme="light"] .help-guide {
+    --hg-border: color-mix(in srgb, var(--accent) 70%, var(--border-strong));
+    --hg-shadow: 0 8px 22px rgba(0, 0, 0, 0.24), 0 0 0 1px color-mix(in srgb, var(--accent) 15%, transparent);
+    --hg-arrow: var(--accent);
+    --hg-arrow-tip: var(--accent);
+    --hg-arrow-glow: color-mix(in srgb, var(--accent) 25%, transparent);
+    --hg-spotlight: var(--accent);
+    --hg-spotlight-glow: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 @keyframes hgFadeIn { from { opacity: 0; } to { opacity: 1; } }
 
@@ -24,26 +40,35 @@
     overflow: visible;
 }
 .hg-svg-layer line {
-    stroke: rgba(124, 58, 237, 0.35);
-    stroke-width: 1;
-    fill: none;
+    stroke: var(--hg-arrow);
+    stroke-width: 2;
+    stroke-linecap: round;
+    filter: drop-shadow(0 0 4px var(--hg-arrow-glow));
 }
-.hg-svg-layer circle.hg-arrow-dot {
-    fill: rgba(124, 58, 237, 0.5);
+.hg-arrow-head {
+    fill: var(--hg-arrow-tip);
 }
 
 /* Spotlight rings on anchor elements (anchored mode only) */
 .hg-spotlight {
     position: fixed;
     z-index: 10000;
-    border: 1.5px solid rgba(124, 58, 237, 0.5);
+    box-sizing: border-box;
+    border: 2px solid var(--hg-spotlight);
     border-radius: 8px;
+    box-shadow: 0 0 10px var(--hg-spotlight-glow);
     pointer-events: none;
     animation: hgSpotPulse 2s ease-in-out infinite;
 }
 @keyframes hgSpotPulse {
-    0%, 100% { border-color: color-mix(in srgb, var(--accent) 50%, transparent); }
-    50% { border-color: color-mix(in srgb, var(--accent) 80%, transparent); }
+    0%, 100% { border-color: color-mix(in srgb, var(--hg-spotlight) 75%, transparent); }
+    50% { border-color: var(--hg-spotlight); }
+}
+
+:is(.hg-card, .hg-content) {
+    /* Chromium can floor a 1.5px border to 1px, even at a 2× device scale. */
+    border: 2px solid var(--hg-border);
+    box-shadow: var(--hg-shadow);
 }
 
 .hg-layout {
@@ -57,16 +82,15 @@
     z-index: 10001;
     pointer-events: auto;
     background: var(--bg-elevated);
-    border: 1px solid var(--border, #2a2a3e);
     border-radius: 12px;
-    padding: 12px 14px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
+    /* Preserve the combined border and padding used for card placement. */
+    padding: 11px 13px;
 }
 .hg-card--light {
     background: var(--bg-header);
 }
 .hg-layout--compact .hg-card {
-    padding: 4px 7px;
+    padding: 3px 6px;
     font-size: var(--fs-2xs);
     line-height: 1.2;
 }
@@ -134,9 +158,7 @@
     max-height: 85vh;
     overflow-y: auto;
     background: var(--bg);
-    border: 1px solid var(--border, #2a2a3e);
     border-radius: 14px;
-    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.6);
     pointer-events: auto;
     animation: hgCardIn 0.3s ease both;
 }
