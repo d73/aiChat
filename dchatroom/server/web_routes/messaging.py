@@ -11,7 +11,7 @@ from fastapi import APIRouter, File, Form, Request, UploadFile, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response
 
 from dchatroom.common.attachment_storage import IMAGE_UPLOAD_EXTS, image_upload_limit
-from dchatroom.common.channel_names import match_channel_name
+from dchatroom.common.channel_names import SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, match_channel_name
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.store import MessageStore
@@ -30,6 +30,8 @@ def build_router(
     resolve_agent_token: Callable[[str], dict | None],
     missing_message: Callable[[int], JSONResponse],
     archive_imported: Callable[[bool], Awaitable[None]],
+    operator_for: Callable[[Request], bool],
+    broadcast_clear: Callable[[str], Awaitable[None]],
 ) -> APIRouter:
     """Bind routes to lookups that read the current configured services."""
     async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None)):
@@ -127,7 +129,7 @@ def build_router(
 
 
     async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
-        ch = channel if channel else None
+        ch = SYSTEM_CHANNEL if is_system_channel(channel) else channel or None
         store = get_store()
         if since_id:
             return store.get_since(since_id, channel=ch)
@@ -137,6 +139,19 @@ def build_router(
     async def get_message(msg_id: int):
         message = get_store().get_by_id(msg_id)
         return message if message is not None else missing_message(msg_id)
+
+    async def clear_history(request: Request):
+        if not operator_for(request):
+            return JSONResponse({"error": "Local operator session required"}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or body.keys() != {"channel"} or not is_system_channel(body["channel"]):
+            return JSONResponse({"error": "Specify the system channel"}, status_code=400)
+        get_store().clear(SYSTEM_CHANNEL, allow_system=True)
+        await broadcast_clear(SYSTEM_CHANNEL)
+        return {"ok": True, "channel": SYSTEM_CHANNEL}
 
 
     async def api_send(request: Request):
@@ -160,8 +175,12 @@ def build_router(
             return JSONResponse({"error": "text is required"}, status_code=400)
         channel = body.get("channel", "general")
         channel = match_channel_name(channel, get_room_settings()["channels"]) or channel
+        store = get_store()
+        reply = body.get("reply_to")
+        if is_system_channel(channel) or type(reply) is int and store.is_system_message(reply):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
 
-        msg = get_store().add(
+        msg = store.add(
             sender, text, channel=channel, sender_kind="agent",
             sender_identity=inst["identity_id"], sender_base=inst["base"],
         )
@@ -194,6 +213,7 @@ def build_router(
     router.add_api_route("/api/upload", upload_image, methods=["POST"])
     router.add_api_route("/api/export", export_history, methods=["GET"])
     router.add_api_route("/api/import", import_history, methods=["POST"])
+    router.add_api_route("/api/history/clear", clear_history, methods=["POST"])
     router.add_api_route("/api/messages", get_messages, methods=["GET"])
     router.add_api_route("/api/messages/{msg_id}", get_message, methods=["GET"])
     router.add_api_route("/api/send", api_send, methods=["POST"])

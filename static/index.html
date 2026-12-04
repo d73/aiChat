@@ -18,10 +18,10 @@
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="/static/channel-presence.css?v=3">
-    <link rel="stylesheet" href="/static/timeline.css?v=7">
+    <link rel="stylesheet" href="/static/channel-presence.css?v=4">
+    <link rel="stylesheet" href="/static/timeline.css?v=8">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=3">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=4">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=3">
@@ -43,7 +43,7 @@
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
                     <path d="M13.8 10a6 6 0 0 1-7.8-7.8A6 6 0 1 0 13.8 10Z"/>
                 </svg>
-                <span><strong>You are Away</strong> · Emails new decisions</span>
+                <span><strong>You are Away</strong> · Emails new decisions<span id="away-banner-muted" hidden></span></span>
             </div>
             <div class="header-right">
                 <div id="agent-status"></div>
@@ -159,6 +159,7 @@
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
             </aside>
             <main id="timeline" tabindex="-1">
+                <div id="system-activity-filters" role="group" aria-label="Activity categories" hidden></div>
                 <div id="day-float" aria-hidden="true"><span></span></div>
                 <div id="loading-indicator">
                     <div class="loading-spinner"></div>
@@ -498,6 +499,15 @@
                                     <option value="highlight">Highlight</option>
                                 </select>
                             </div>
+                            <div class="settings-field away-mute-setting">
+                                <div class="away-mute-row">
+                                    <input type="checkbox" id="mute-sounds-while-away" aria-describedby="away-mute-help" disabled>
+                                    <label for="mute-sounds-while-away">Mute sounds while Away</label>
+                                    <span id="away-mute-status" hidden>Muted now (Away)</span>
+                                </div>
+                                <p id="away-mute-help">No dChatroom sounds play while Away is on, including previews. Visual alerts and decision email continue.</p>
+                                <p id="away-mute-error" role="alert" hidden></p>
+                            </div>
                             <div class="settings-field">
                                 <div id="sound-settings" role="group" aria-label="Per-agent sounds"></div>
                             </div>
@@ -571,7 +581,7 @@
         <span id="unread-message-status" class="visually-hidden" role="status"></span>
         <span id="connection-status" class="visually-hidden" role="status"></span>
 
-        <footer>
+        <footer id="chat-composer">
             <div id="mention-toggles-row">
                 <div id="mention-toggles"></div>
                 <span id="agent-pill-order-status" class="visually-hidden" role="status"></span>
@@ -684,6 +694,10 @@
                 Enter to send &middot; Shift+Enter for newline &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
             </div>
         </footer>
+        <div id="system-readonly-note" hidden>
+            <span class="system-lock"></span>
+            <span>#system is read-only. dChatroom writes these entries automatically.</span>
+        </div>
     </div>
 
     <div id="dropzone" class="hidden">
@@ -694,20 +708,21 @@
     <script src="/static/core.js?v=223"></script>
     <script src="/static/store.js?v=223"></script>
     <script type="module" src="/static/sessions.js?v=226"></script>
-    <script src="/static/attachments.js?v=5"></script>
+    <script src="/static/attachments.js?v=6"></script>
     <script src="/static/action-errors.js?v=1"></script>
-    <script src="/static/alert-controls.js?v=2"></script>
+    <script src="/static/alert-controls.js?v=3"></script>
     <script src="/static/jobs.js?v=250"></script>
-    <script src="/static/channels.js?v=232"></script>
+    <script src="/static/system-channel.js?v=2"></script>
+    <script src="/static/channels.js?v=233"></script>
     <script src="/static/rules-panel.js?v=229"></script>
     <script src="/static/mention-alerts.js?v=4"></script>
-    <script src="/static/channel-attention.js?v=3"></script>
+    <script src="/static/channel-attention.js?v=4"></script>
     <script src="/static/horizontal-reorder.js?v=5"></script>
     <script src="/static/header-toolbar.js?v=5"></script>
     <script src="/static/visible-controls.js?v=1"></script>
-    <script src="/static/timeline.js?v=7"></script>
-    <script type="module" src="/static/composer/index.js?v=6"></script>
+    <script src="/static/timeline.js?v=8"></script>
+    <script type="module" src="/static/composer/index.js?v=7"></script>
     <script src="/static/presence-ui.js?v=2"></script>
-    <script src="/static/chat.js?v=324"></script>
+    <script src="/static/chat.js?v=325"></script>
 </body>
 </html>

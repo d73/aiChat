@@ -371,7 +371,7 @@ class McpWakeParityTests(LocalServerTestCase):
         self.stop_server(self.server[0])
         self.server = self.start_server(self.data.name, self.web, self.mcp, before_run=self.server_config)
         self.wait_for_readiness(self.web, self.server, 200)
-        self.assertEqual(json.loads(self.tool("chat_channels")), ["general", renamed])
+        self.assertEqual(json.loads(self.tool("chat_channels")), ["general", "system", renamed])
         rows = json.loads(self.tool("chat_read", channel=renamed.upper()))
         self.assertIn(text, [row["text"] for row in rows])
         job = json.loads(self.tool("chat_read", job_id=job_id))[0]

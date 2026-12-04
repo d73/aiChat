@@ -13,9 +13,16 @@ from pathlib import Path
 
 from dchatroom.common.attachment_storage import UPLOAD_URL_PREFIX, upload_references
 from dchatroom.common.atomic_io import atomic_write_text
-from dchatroom.common.rotation import DAY, archive_records, archived_attachment_messages, archived_id, recover_rotation, rotation_pending
+from dchatroom.common.channel_names import BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, normalize_channel_name
+from dchatroom.common.rotation import (
+    DAY, archive_records, archived_attachment_messages, archived_id, archived_system_event,
+    archived_system_index, recover_rotation, rotation_pending,
+)
+from dchatroom.server.system_events import SYSTEM_EVENT_UID_PREFIX, build_system_event
 
 log = logging.getLogger(__name__)
+SYSTEM_HISTORY_MAX_BYTES = 1024 * 1024
+_SYSTEM_EVENT_AUTHORITY = object()
 
 
 def _message_payload(message: dict) -> str:
@@ -52,6 +59,7 @@ class MessageStore:
         self._log_repair_required = False
         self._log_callbacks: list = []
         self._callbacks: list = []  # called on each new message
+        self._archived_system = None
         self._todo_callbacks: list = []  # called on todo changes
         self._delete_callbacks: list = []  # called on message deletion
         self.upload_dir = self._path.parent.parent / "uploads"  # Default fallback
@@ -77,6 +85,14 @@ class MessageStore:
                     continue
                 try:
                     msg = json.loads(raw_line.decode("utf-8"))
+                    if is_system_channel(msg.get("channel")):
+                        msg["channel"] = SYSTEM_CHANNEL
+                    if "system_event" in msg and not (
+                        msg.get("channel") == SYSTEM_CHANNEL and msg.get("sender") == "system"
+                        and msg.get("sender_kind") == "system" and msg.get("type") == "system"
+                        and isinstance(msg.get("uid"), str) and msg["uid"].startswith(SYSTEM_EVENT_UID_PREFIX)
+                    ):
+                        msg.pop("system_event")
                     if "id" not in msg:
                         msg["id"] = i
                     if msg["id"] > max_id:
@@ -110,6 +126,15 @@ class MessageStore:
         with self._lock:
             return {"path": str(self._path.resolve()), "error": self._log_error}
 
+    def append_system_event(self, event_key, *, category, action, actor="server", job_id=None,
+                            decision_id=None, channel=None, count=None, revision=None):
+        """Append an allowlisted server event once through the normal history stream."""
+        uid, text, record = build_system_event(event_key, category=category, action=action, actor=actor,
+                                               job_id=job_id, decision_id=decision_id, channel=channel,
+                                               count=count, revision=revision)
+        return self.add("system", text, msg_type="system", channel=SYSTEM_CHANNEL, uid=uid, once=True,
+                        sender_kind="system", _system_event=record, _authority=_SYSTEM_EVENT_AUTHORITY)
+
     def add(self, sender: str, text: str, msg_type: str = "chat",
             attachments: list | None = None, reply_to: int | None = None,
             channel: str = "general",
@@ -122,19 +147,33 @@ class MessageStore:
             sender_identity: str | None = None,
             sender_base: str | None = None,
             once: bool = False,
-            _from_decision_mail: bool = False) -> dict:
+            _from_decision_mail: bool = False, _system_event: dict | None = None, _authority=None) -> dict:
         """Add a message. With once=True, persist its stable UID before delivery."""
         if once and (not uid or _bulk):
             raise ValueError("An idempotent message requires a UID and immediate persistence")
+        if _system_event is not None and _authority is not _SYSTEM_EVENT_AUTHORITY:
+            raise ValueError(SYSTEM_READ_ONLY)
+        if _system_event is None and (is_system_channel(channel) or (
+                isinstance(uid, str) and uid.startswith(SYSTEM_EVENT_UID_PREFIX))):
+            raise ValueError(SYSTEM_READ_ONLY)
         persistence_error = None
         log_status_changed = False
         with self._lock:
+            if reply_to is not None and self._is_system_message_locked(reply_to):
+                raise ValueError(SYSTEM_READ_ONLY)
             if once:
                 row = self._db.execute(
-                    "SELECT payload FROM messages WHERE uid = ? ORDER BY position LIMIT 1", (json.dumps(uid),)
+                    "SELECT payload FROM messages WHERE uid = ?"
+                    + (" AND json_type(payload, '$.system_event') = 'object'" if _system_event is not None else "")
+                    + " ORDER BY position LIMIT 1", (json.dumps(uid),)
                 ).fetchone()
                 if row:
                     return json.loads(row[0])
+                if _system_event is not None:
+                    event_paths, _ = self._archived_system_locked()
+                    archive = event_paths.get(uid)
+                    if archive is not None and (previous := archived_system_event(archive, uid)) is not None:
+                        return previous
             previous_error = self._log_error
             ts = timestamp if timestamp is not None else time.time()
             msg = {
@@ -160,6 +199,8 @@ class MessageStore:
             # outside caller-supplied metadata and with the message's lifetime.
             if _from_decision_mail:
                 msg["from_decision_mail"] = True
+            if _system_event is not None:
+                msg["system_event"] = _system_event
             if metadata:
                 msg["metadata"] = metadata
             position = self._insert_message(msg)
@@ -250,7 +291,8 @@ class MessageStore:
         """Set reply_to on an existing message (used by import to rebuild links)."""
         with self._lock:
             position, msg = self._message_row(msg_id)
-            if msg is not None:
+            if (msg is not None and not is_system_channel(msg.get("channel"))
+                    and not self._is_system_message_locked(reply_to)):
                 msg["reply_to"] = reply_to
                 self._save_message(position, msg)
                 self._rewrite()
@@ -314,9 +356,15 @@ class MessageStore:
             if self._log_error or self._log_repair_required or not self._path.is_file():
                 return None
             physical_size = self._path.stat().st_size
+            system_size, = self._db.execute(
+                "SELECT COALESCE(SUM(LENGTH(CAST(payload AS BLOB)) + 1), 0) FROM messages WHERE channel = ?",
+                (json.dumps(SYSTEM_CHANNEL),),
+            ).fetchone()
+            chat_size = max(0, physical_size - system_size)
             cutoff = now - limits.max_days * DAY
             oldest, = self._db.execute("SELECT MIN(activity) FROM messages").fetchone()
-            if physical_size < limits.max_bytes and (oldest is None or oldest >= cutoff):
+            if (chat_size < limits.max_bytes and system_size < SYSTEM_HISTORY_MAX_BYTES
+                    and (oldest is None or oldest >= cutoff)):
                 return None
             self._db.execute("CREATE TEMP TABLE rotation_selection (position INTEGER PRIMARY KEY)")
             try:
@@ -324,7 +372,8 @@ class MessageStore:
                     "INSERT INTO rotation_selection SELECT position FROM messages WHERE activity < ?",
                     (cutoff,),
                 ).rowcount
-                self._select_size_overflow(limits, 0 if age_selection else physical_size)
+                self._select_size_overflow(limits.max_bytes, 0 if age_selection else chat_size, False)
+                self._select_size_overflow(SYSTEM_HISTORY_MAX_BYTES, 0, True)
                 rows = self._db.execute(
                     "SELECT msg_id, activity FROM messages JOIN rotation_selection USING (position)"
                 )
@@ -335,39 +384,51 @@ class MessageStore:
                         dates.append(timestamp)
                 if not ids:
                     return None
+                system_records = self._db.execute(
+                    "SELECT msg_id, uid, json_type(payload, '$.system_event')"
+                    " FROM messages JOIN rotation_selection USING (position) WHERE channel = ?",
+                    (json.dumps(SYSTEM_CHANNEL),),
+                ).fetchall()
+                system_ids = [msg_id for msg_id, _, _ in system_records]
+                event_uids = [json.loads(uid) for _, uid, kind in system_records if kind == "object"]
                 atomic_write_text(self._id_path, str(self._next_id))
                 self._db.execute("BEGIN")
                 try:
                     result = archive_records(
                         self._path, "messages", dates, ids,
                         lambda: (line.encode("utf-8") for line in self._rotation_lines(archived=True)),
-                        self._rotation_lines, self._commit_rotation, now,
+                        self._rotation_lines, self._commit_rotation, now, system_event_uids=event_uids,
+                        system_message_ids=system_ids,
                     )
                 except BaseException:
                     self._db.rollback()
                     raise
                 self._db.commit()
+                if system_ids:
+                    self._archived_system = None
                 self._log_dirty = False
                 return result
             finally:
                 self._db.execute("DROP TABLE rotation_selection")
 
-    def _select_size_overflow(self, limits, physical_size):
-        remaining = "position NOT IN (SELECT position FROM rotation_selection)"
+    def _select_size_overflow(self, max_bytes, physical_size, is_system):
+        operation = "=" if is_system else "!="
+        remaining = f"position NOT IN (SELECT position FROM rotation_selection) AND channel {operation} ?"
+        parameters = (json.dumps(SYSTEM_CHANNEL),)
         line_size = "LENGTH(CAST(payload AS BLOB)) + 1"
         live_bytes, = self._db.execute(
-            f"SELECT COALESCE(SUM({line_size}), 0) FROM messages WHERE {remaining}"
+            f"SELECT COALESCE(SUM({line_size}), 0) FROM messages WHERE {remaining}", parameters,
         ).fetchone()
-        if max(live_bytes, physical_size) < limits.max_bytes:
+        if max(live_bytes, physical_size) < max_bytes:
             return
         rows = self._db.execute(
-            f"SELECT position, {line_size} FROM messages WHERE {remaining} ORDER BY activity, position"
+            f"SELECT position, {line_size} FROM messages WHERE {remaining} ORDER BY activity, position", parameters,
         )
         positions = []
         for position, size in rows:
             positions.append((position,))
             live_bytes -= size
-            if live_bytes <= limits.max_bytes // 2:
+            if live_bytes <= max_bytes // 2:
                 break
         self._db.executemany("INSERT INTO rotation_selection VALUES (?)", positions)
 
@@ -404,6 +465,24 @@ class MessageStore:
         with self._lock:
             return self._message_row(msg_id)[1]
 
+    def _archived_system_locked(self):
+        if self._archived_system is None:
+            self._archived_system = archived_system_index(self._path.parent / "archive")
+        return self._archived_system
+
+    def _is_system_message_locked(self, msg_id):
+        if type(msg_id) is not int:
+            return False
+        message = self._message_row(msg_id)[1]
+        if message is not None:
+            return is_system_channel(message.get("channel"))
+        _, archived_ids = self._archived_system_locked()
+        return msg_id in archived_ids
+
+    def is_system_message(self, msg_id):
+        with self._lock:
+            return self._is_system_message_locked(msg_id)
+
     def get_by_uid(self, uid: str) -> dict | None:
         with self._lock:
             row = self._db.execute(
@@ -427,7 +506,7 @@ class MessageStore:
             where, params = " WHERE " + predicate, (msg_id,)
         if channel:
             where += (" AND " if where else " WHERE ") + "channel = ?"
-            params += (json.dumps(channel),)
+            params += (json.dumps(SYSTEM_CHANNEL if is_system_channel(channel) else channel),)
         return self._db.execute(
             "SELECT payload FROM messages" + where + window,
             (*params, *window_params),
@@ -472,6 +551,7 @@ class MessageStore:
             return self._decode_history_rows(reversed(rows[:count])), len(rows) > count
 
     def count_channel(self, channel: str) -> int:
+        channel = SYSTEM_CHANNEL if is_system_channel(channel) else channel
         with self._lock:
             return self._db.execute("SELECT COUNT(*) FROM messages WHERE channel = ?", (json.dumps(channel),)).fetchone()[0]
 
@@ -497,7 +577,7 @@ class MessageStore:
         with self._lock:
             rows = self._db.execute(
                 "SELECT payload FROM messages WHERE json_extract(payload, '$.type') = 'decision'"
-                " AND activity > ? ORDER BY position", (cutoff,),
+                " AND activity > ? AND channel != ? ORDER BY position", (cutoff, json.dumps(SYSTEM_CHANNEL)),
             )
             return self._decode_history_rows(rows)
 
@@ -525,7 +605,7 @@ class MessageStore:
         with self._lock:
             for mid in msg_ids:
                 position, msg = self._message_row(mid)
-                if msg is None:
+                if msg is None or is_system_channel(msg.get("channel")):
                     continue
                 deleted_attachments.extend(path.split("/")[-1] for path in upload_references([msg]))
                 self._todos.pop(mid, None)
@@ -561,7 +641,8 @@ class MessageStore:
         """Update fields on a message. Returns the updated message or None."""
         with self._lock:
             position, msg = self._message_row(msg_id)
-            if msg is None:
+            if (msg is None or is_system_channel(msg.get("channel")) or is_system_channel(updates.get("channel"))
+                    or "system_event" in updates or self._is_system_message_locked(updates.get("reply_to"))):
                 return None
             msg.update(updates)
             self._save_message(position, msg)
@@ -621,26 +702,35 @@ class MessageStore:
                 del self._todos[msg_id]
             self._save_todos()
 
-    def clear(self, channel: str | None = None):
+    def clear(self, channel: str | None = None, *, allow_system=False):
         """Wipe messages and rewrite the log file."""
         with self._lock:
             if channel:
+                if is_system_channel(channel):
+                    if not allow_system:
+                        raise ValueError(SYSTEM_READ_ONLY)
+                    channel = SYSTEM_CHANNEL
                 self._delete_channel_messages(channel, include_legacy_general=True, always_rewrite=True)
             else:
-                self._db.execute("DELETE FROM messages")
+                if allow_system:
+                    self._db.execute("DELETE FROM messages")
+                else:
+                    self._db.execute("DELETE FROM messages WHERE channel != ?", (json.dumps(SYSTEM_CHANNEL),))
                 self._rewrite_jsonl()
                 self._todos.clear()
                 self._save_todos()
 
     def rename_channel(self, old_name: str, new_name: str):
         """Migrate all messages from old_name to new_name."""
+        if normalize_channel_name(old_name) in BUILT_IN_CHANNELS or normalize_channel_name(new_name) in BUILT_IN_CHANNELS:
+            raise ValueError("Built-in channel names are reserved.")
         with self._lock:
             self._rename_field("channel", "channel = ? AND has_channel", old_name, new_name)
 
     def rename_sender(self, old_name: str, new_name: str, identity: str | None = None) -> int:
         """Rename matching agent messages. Legacy history can match only the exact old ID."""
         def matches_identity(msg):
-            return msg.get("sender_kind") != "human" and (
+            return not is_system_channel(msg.get("channel")) and msg.get("sender_kind") != "human" and (
                 not msg.get("sender_identity") or msg["sender_identity"] == identity
             )
 
@@ -669,6 +759,8 @@ class MessageStore:
 
     def delete_channel(self, name: str):
         """Remove all messages belonging to a deleted channel."""
+        if normalize_channel_name(name) in BUILT_IN_CHANNELS:
+            raise ValueError("Built-in channels cannot be deleted.")
         with self._lock:
             self._delete_channel_messages(name, include_legacy_general=False, always_rewrite=False)
 
@@ -693,6 +785,8 @@ class MessageStore:
                 self._todos = {int(k): v for k, v in raw.items()}
             except (OSError, ValueError, TypeError) as exc:
                 raise ValueError(f"Cannot load pinned messages from {self._todos_path.resolve()}: {exc}. The file was not changed.") from exc
+        self._todos = {msg_id: status for msg_id, status in self._todos.items()
+                       if not self._is_system_message_locked(msg_id)}
 
     def _save_todos(self):
         atomic_write_text(
@@ -714,7 +808,8 @@ class MessageStore:
 
     def add_todo(self, msg_id: int) -> bool:
         with self._lock:
-            if not self._db.execute("SELECT 1 FROM messages WHERE msg_id = ?", (msg_id,)).fetchone():
+            if self._is_system_message_locked(msg_id) or not self._db.execute(
+                    "SELECT 1 FROM messages WHERE msg_id = ?", (msg_id,)).fetchone():
                 return False
             self._todos[msg_id] = "todo"
             self._save_todos()

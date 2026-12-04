@@ -154,12 +154,15 @@ window.createChatTimeline = function createChatTimeline({
         el.dataset.senderBase = msg.sender_base || '';
         const appearance = senderAppearance(msg);
         const msgChannel = msg.channel || 'general';
+        const systemRow = msgChannel === 'system';
         el.dataset.channel = msgChannel;
         if (msg.metadata?.job_reopen) el.dataset.boundReply = 'true';
         if (window.noteChannelActivity) window.noteChannelActivity(msgChannel, msg.timestamp);
 
         const renderer = renderers.get(msg.type);
-        if (renderer) {
+        if (systemRow) {
+            updateSystemRow(el, msg);
+        } else if (renderer) {
             renderer(el, msg, appearance);
         } else if (window._messageRenderers && window._messageRenderers[msg.type]) {
             window._messageRenderers[msg.type](el, msg);
@@ -169,7 +172,7 @@ window.createChatTimeline = function createChatTimeline({
             renderChat(el, msg, appearance);
         }
 
-        window.appendJobWatchdogAlert?.(el, msg);
+        if (!systemRow) window.appendJobWatchdogAlert?.(el, msg);
 
         // Hide messages from other channels
         if (msgChannel !== state.activeChannel) {
@@ -179,20 +182,23 @@ window.createChatTimeline = function createChatTimeline({
                 state.channelUnread[msgChannel] = (state.channelUnread[msgChannel] || 0) + 1;
                 renderChannelTabs();
                 // A mention of you in another channel plays the normal mention sound, even while this page is focused
-                if (document.hasFocus() && msg.type === 'chat' && msg.sender && msg.sender.toLowerCase() !== state.username.toLowerCase() && mentionsUser(msg.text)) {
+                if (!systemRow && document.hasFocus() && msg.type === 'chat' && msg.sender && msg.sender.toLowerCase() !== state.username.toLowerCase() && mentionsUser(msg.text)) {
                     playNotificationSound(msg.sender);
                 }
             }
         }
 
         container.appendChild(el);
+        if (systemRow && !options.history && msgChannel === state.activeChannel) {
+            window.SystemChannel.applyFilter();
+        }
 
         // Collapse consecutive job_created messages into a group
-        if (!options.history && msg.type === 'job_created' && window._collapseJobBreadcrumbs) {
+        if (!systemRow && !options.history && msg.type === 'job_created' && window._collapseJobBreadcrumbs) {
             window._collapseJobBreadcrumbs(container, el);
         }
 
-        if (options.history || msgChannel !== state.activeChannel) return;  // history scrolls once per batch
+        if (options.history || el.hidden || msgChannel !== state.activeChannel) return;
 
         if (state.autoScroll) {
             scrollToBottom();
@@ -200,6 +206,10 @@ window.createChatTimeline = function createChatTimeline({
             unreadCount++;
             updateScrollAnchor();
         }
+    }
+
+    function updateSystemRow(el, message) {
+        window.SystemChannel.renderRow(el, message, renderMarkdown, attachmentMarkup);
     }
 
     function renderPresence(el, msg, appearance) {
@@ -468,7 +478,7 @@ window.createChatTimeline = function createChatTimeline({
         const top = scroll.getBoundingClientRect().top;
         let label = null;
         for (const d of dayFloatDividers) {
-            if (d.style.display === 'none') continue;
+            if (d.hidden || d.style.display === 'none') continue;
             if (d.getBoundingClientRect().top <= top) {
                 label = d.textContent;
             } else {
@@ -663,6 +673,6 @@ window.createChatTimeline = function createChatTimeline({
         requestAnimationFrame(tick);
     }
 
-    return { appendMessage, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
+    return { appendMessage, updateSystemRow, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
         repositionScrollAnchor, scrollToMessage, preserveScroll: _preserveScroll };
 };

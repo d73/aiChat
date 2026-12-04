@@ -12,6 +12,7 @@ import time
 import uuid
 
 from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.mention_recovery import MentionRecovery
 from dchatroom.common.role_labels import mention_role
 
@@ -162,6 +163,8 @@ class AgentTrigger:
 
     def accept_guarded_wake(self, identity_id, receipt_id, *, channel, job_id=None, prompt="", mention_id=None):
         """Durably publish once to the resolved registration, including after consumption."""
+        if is_system_channel(channel):
+            return False
         path = self._guarded_wake_path(identity_id, receipt_id)
         with self._identity_trigger_lock:
             # Read the pending path before the consumed path: the wrapper can
@@ -279,6 +282,8 @@ class AgentTrigger:
 
     def queue_proposal_writer(self, *, base: str, channel: str, prompt: str, source_msg_id: int) -> bool:
         """Persist a manual proposal request and return whether it was dispatched now."""
+        if is_system_channel(channel):
+            raise ValueError(SYSTEM_READ_ONLY)
         if base not in PROPOSAL_WRITER_BASES:
             raise ValueError("Unknown proposal writer type")
         self._proposal_queue.mkdir(parents=True, exist_ok=True)
@@ -327,6 +332,9 @@ class AgentTrigger:
             except (OSError, ValueError, KeyError, TypeError):
                 log.warning("Could not read pending proposal request %s", path.name)
                 continue
+            if is_system_channel(entry.get("channel")):
+                path.unlink(missing_ok=True)
+                continue
             if not candidates:
                 continue
             identity, queue = candidates.pop(0)
@@ -346,6 +354,8 @@ class AgentTrigger:
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
         """Queue a Job wake that survives renames and cannot follow a reused ID."""
+        if is_system_channel(channel):
+            return
         with self._identity_trigger_lock:
             if not self._registry.is_active_identity(identity_id):
                 return
@@ -353,6 +363,8 @@ class AgentTrigger:
             _spool_trigger(queue, {"channel": channel, "job_id": job_id, "kind": "suggestion_accepted"})
 
     def queue_job_wait_wake(self, identity_id, *, channel, job_id, text, wake_uid):
+        if is_system_channel(channel):
+            return False
         entry = {"sender": "system", "text": f"system: {text}", "time": time.strftime("%H:%M:%S"),
                  "channel": channel, "job_id": job_id, "kind": "mention"}
         return self._queue_identity_wake(identity_id, entry, alert_uid=wake_uid)
@@ -395,6 +407,8 @@ class AgentTrigger:
                      job_id: int | None = None, *, identity_id: str | None = None,
                      mention_id: int | None = None, alert_uid: str | None = None, **kwargs):
         """Publish a complete wake for the addressed registration."""
+        if is_system_channel(channel):
+            return
         if identity_id is None and self._registry:
             instance = self._registry.get_instance(agent_name)
             identity_id = instance.get("identity_id") if instance else None

@@ -109,7 +109,7 @@ export function createVoiceInput() {
         }
     }
 
-    function stopVoice() {
+    function stopVoice(focus = true) {
         isListening = false;
         clearTimeout(voiceRestartTimer);
         voiceRestartTimer = null;
@@ -125,8 +125,8 @@ export function createVoiceInput() {
         if (current) {
             try { current.abort(); } catch (_) {}
         }
-        focusComposerInput();
+        if (focus) focusComposerInput();
     }
 
-    return { toggleVoice, restartVoiceAfterEdit };
+    return { toggleVoice, restartVoiceAfterEdit, stopVoice };
 }

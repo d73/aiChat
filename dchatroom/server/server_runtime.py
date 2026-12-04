@@ -72,7 +72,8 @@ def start_mcp_listener(app, config, plugins):
     return http_port
 
 
-def install_web_startup(app, set_event_loop, session_engine, *, web_started, resolve_restart_waits):
+def install_web_startup(app, set_event_loop, session_engine, *, web_started, resolve_restart_waits,
+                        on_ready=lambda: None, on_stopped=lambda: None):
     """Give the store its WebSocket loop before resuming active sessions."""
     ready = threading.Event()
     app.state.job_waits_ready = ready
@@ -82,6 +83,7 @@ def install_web_startup(app, set_event_loop, session_engine, *, web_started, res
         readiness = app.state.mcp_readiness
         while True:
             if web_started() and await readiness.pending_component() is None:
+                await asyncio.to_thread(on_ready)
                 try:
                     await asyncio.to_thread(resolve_restart_waits)
                 except OSError:
@@ -105,6 +107,7 @@ def install_web_startup(app, set_event_loop, session_engine, *, web_started, res
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+        await asyncio.to_thread(on_stopped)
 
 
 def run_web_server(server, set_shutdown_hook, plugins):

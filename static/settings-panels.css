@@ -165,7 +165,7 @@
     border-radius: var(--radius-md);
 }
 #idle-away-status[data-active="true"] { color: var(--accent-ink); border-color: var(--accent); }
-#idle-away-error {
+#idle-away-error, #away-mute-error {
     margin: 0;
     padding: 8px;
     white-space: pre-line;
@@ -285,6 +285,21 @@
 #settings-bar #sound-settings { flex: 1 1 100%; flex-direction: column; flex-wrap: nowrap; gap: 10px; }
 #settings-bar .sound-row { justify-content: space-between; }
 #settings-bar .sound-label { flex: 1; white-space: normal; }
+
+#settings-bar .away-mute-setting { align-items: stretch; flex-direction: column; }
+.away-mute-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#settings-bar .away-mute-row input { margin: 0; accent-color: var(--accent); }
+#settings-bar .away-mute-row input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#settings-bar .away-mute-row label { flex: 0 1 auto; }
+#away-mute-status {
+    padding: 2px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-input);
+    color: var(--text);
+    font-size: var(--fs-sm);
+}
+#away-mute-help { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); }
 
 .settings-field {
     display: flex;

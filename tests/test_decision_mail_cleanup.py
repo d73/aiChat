@@ -40,6 +40,7 @@ class CleanupTests(unittest.TestCase):
         self.leader = "leader-identity"
         self.capable = self.leader
         self.email_outcome = "posted_reply"
+        self.system_events = Mock()
         self.jobs = {
             21: {"id": 21, "uid": "original-job", "channel": "ops", "waiting_on": "Derek",
                  "lifecycle": {"core_id": "core.active", "version": 1}, "lifecycle_events": []},
@@ -61,6 +62,7 @@ class CleanupTests(unittest.TestCase):
             ),
             recipient=OWNER, get_username=lambda: "Derek", is_away=lambda: True,
             notify=lambda _: None, clock=lambda: self.now,
+            record_event=self.system_events,
         )
 
     def tick(self, elapsed=0):
@@ -343,6 +345,12 @@ class CleanupTests(unittest.TestCase):
         archive = self.claim("archive_request")
         evidence = self.evidence(archive, label_ids=["SENT"])
         self.assertEqual(self.report(archive, "cleanup_evidence", **evidence)["status"], "already_applied")
+        self.assertEqual([call.kwargs["action"] for call in self.system_events.call_args_list],
+                         ["sent", "cleaned_up"])
+        self.assertEqual(self.system_events.call_args.kwargs, {
+            "category": "decision_mail", "action": "cleaned_up", "actor": "decision_mail",
+            "decision_id": card["id"], "job_id": 21,
+        })
         self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
         self.tick()
         self.close()
@@ -357,6 +365,7 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(self.report(trash, "cleanup_result", action="trash_request",
                                     message_id="request", status="not_found")["ok"])
         self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+        self.assertEqual(self.system_events.call_count, 2)
 
     def test_resolution_after_close_before_first_tick_cannot_authorize_trash(self):
         card = self.card()

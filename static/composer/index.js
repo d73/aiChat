@@ -2,7 +2,7 @@ import { createMenus, SLASH_COMMANDS } from './menus.js?v=5';
 import { createMentions } from './mentions.js?v=1';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js';
-import { createVoiceInput } from './voice.js';
+import { createVoiceInput } from './voice.js?v=1';
 
 // The existing classic chat script creates the controller before its DOM-ready setup.
 export function createChatComposer({ state, escapeHtml, orderedAgentEntries, updateSchedulePopoverState,
@@ -63,6 +63,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     }
 
     function sendMessage() {
+        if (state.activeChannel === 'system') return;
         const input = document.getElementById('input');
         let text = input.value.trim();
         const { replyingTo } = replies;

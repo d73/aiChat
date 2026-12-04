@@ -360,7 +360,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 request = self.cleanup.current(task, self.clock())
                 if request is None:
                     return _error("Gmail cleanup is no longer current")
-                return self.cleanup.report(task, request, kind, payload, LEASE_SECONDS)
+                result = self.cleanup.report(task, request, kind, payload, LEASE_SECONDS)
+                if result.get("ok") and (
+                    result.get("status") == "already_applied"
+                    or (kind == "cleanup_result" and payload.get("status") == "applied")
+                ):
+                    self._record_mail_event(request, "cleaned_up", operation=task.kind)
+                return result
             if kind == "not_found" and task.kind != "check":
                 return self._not_found(task)
             if kind in ("sent", "found_sent") and task.kind != "check":
@@ -444,6 +450,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             cleanup_request=request,
         )
         if task.kind == "send":
+            self._record_mail_event(entry, "sent")
             self._notify(entry.msg_id)
         return {"ok": True}
 
@@ -554,4 +561,5 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             entry, confirmation, resolved_at=now if outcome.resolved else None, cleanup_request=request,
         )
         if outcome.resolved:
+            self._record_mail_event(entry, "resolved")
             self._notify(entry.msg_id)
