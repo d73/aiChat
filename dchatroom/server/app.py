@@ -861,7 +861,14 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         if not isinstance(leader_names, list) or not leader_names or not all(map(valid_leader_name, leader_names)):
             log.warning("Decision email disabled. Exact Gmail leader chat names are required")
             return
-        relay = LeaderRelay(registry, agents, leader_names, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online)
+        try:
+            relay = LeaderRelay(
+                registry, agents, leader_names, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online,
+                html_only_leaders=settings.get("gmail_html_only_leaders", ()),
+            )
+        except ValueError:
+            log.warning("Decision email disabled. gmail_html_only_leaders must be a list of names in gmail_leaders")
+            return
         handler = ReplyHandler(
             transport=None, messages=store, address=reply_from, username=_watchdog_operator,
             resolve_choice=bind_decision_resolver(

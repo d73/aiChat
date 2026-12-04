@@ -75,7 +75,7 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
         f'{"".join(html_choices)}'
         f'<p style="padding:12px;background:#f1f5f9;border-radius:8px">{_PROMPT}</p>'
         '<div style="border-top:1px solid #d6deea;padding-top:12px;color:#475569;font-size:13px">'
-        f'{escape(reference)} · dChatroom Decision Mail</div>'
+        f'<div>{escape(reference)}</div>\n<div>dChatroom Decision Mail</div></div>'
     )
     return subject, text, html
 

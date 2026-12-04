@@ -146,6 +146,7 @@ class DecisionMailMcpTests(unittest.TestCase):
             self.registry, self.agents,
             [agent["name"] for agent in (self.worker, self.leader, self.successor)],
             get_role=bridge.get_role, is_online=bridge.is_online,
+            html_only_leaders=["successor"],
         )
         bridge.set_decision_mail_relay(self.fixture, self.relay)
 
@@ -154,6 +155,35 @@ class DecisionMailMcpTests(unittest.TestCase):
         if leader:
             self.registry.set_leader_authority(name, instance["identity_id"], True)
         return instance
+
+    def test_send_format_is_selected_for_the_authenticated_claim_owner(self):
+        multipart = self.call("claim", self.leader, "task-1")
+        self.assertIn("multipart/alternative", multipart["instructions"])
+        self.assertNotIn("single text/html part", multipart["instructions"])
+
+        self.fixture.reassign(self.successor["identity_id"], kind="confirm")
+        self.assertFalse(self.call("claim", self.leader, "task-1")["ok"])
+        html_only = self.call("claim", self.successor, "task-1")["instructions"]
+        self.assertIn("single text/html part", html_only)
+        self.assertNotIn("multipart/alternative", html_only)
+        self.assertIn("in:anywhere", html_only)
+        self.assertIn("decision_mail_start_send", html_only)
+
+        self.fixture.reassign(self.leader["identity_id"], kind="reconcile")
+        reconcile = self.call("claim", self.leader, "task-1")["instructions"]
+        self.assertIn("Never send in this claim", reconcile)
+        self.assertIn("even when your own connector sends multipart", reconcile)
+        self.assertIn("div.gmail_quote", reconcile)
+        self.assertNotIn("single text/html part", reconcile)
+
+    def test_empty_html_only_list_keeps_multipart(self):
+        relay = LeaderRelay(
+            self.registry, self.agents, [self.leader["name"]],
+            get_role=bridge.get_role, is_online=bridge.is_online, html_only_leaders=[],
+        )
+        bridge.set_decision_mail_relay(self.fixture, relay)
+        instruction = self.call("claim", self.leader, "task-1")["instructions"]
+        self.assertIn("multipart/alternative", instruction)
 
     def call(self, method, agent, *args):
         headers = {"Authorization": f"Bearer {agent['token']}"} if agent else {}

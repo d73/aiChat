@@ -41,7 +41,7 @@ class MailTemplateTests(unittest.TestCase):
         self.assertIn(self.request["question"], unescape(html))
         self.assertNotIn(self.request["question"], html)
         self.assertNotIn("<script>", html)
-        self.assertIn("Ref: D123-abc123 · dChatroom Decision Mail", html)
+        self.assertIn("<div>Ref: D123-abc123</div>\n<div>dChatroom Decision Mail</div>", html)
         self.assertNotIn("internal-uid", text + html)
 
         links = ChoiceLinks(html).links
