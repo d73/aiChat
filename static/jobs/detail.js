@@ -187,7 +187,7 @@ export function createJobDetail({
         document.getElementById('jobs-conv-input-text')?.focus();
     }
 
-    async function openJobConversation(jobId, mentionTarget = '') {
+    async function openJobConversation(jobId, mentionTarget = '', { focus = true, reveal } = {}) {
         const job = getJob(jobId);
         if (!job) return;
         const request = ++jobOpenRequest;
@@ -246,8 +246,15 @@ export function createJobDetail({
 
         document.getElementById('jobs-conv-message-content').replaceChildren();
         const messages = await thread.load(jobId);
-        if (activeJobId !== jobId || request !== jobOpenRequest
-            || document.getElementById('jobs-panel').classList.contains('hidden')) return;
+        if (activeJobId !== jobId || request !== jobOpenRequest) return;
+        if (reveal) {
+            if (!messages || !reveal()) {
+                showJobsListView();
+                return;
+            }
+        } else if (document.getElementById('jobs-panel').classList.contains('hidden')) {
+            return;
+        }
         const target = mentionTarget || resolveJobDefaultRecipient(job, messages ?? []);
         if (target) jobReplyTargets[jobId] = target;
         markJobRead(jobId);
@@ -263,11 +270,12 @@ export function createJobDetail({
             setJobInput(jobInput, `@${target} start this job`, true);
         } else {
             resizeJobInput(jobInput);
-            jobInput.focus({ preventScroll: true });
+            if (focus) jobInput.focus({ preventScroll: true });
             if (mentionTarget) jobInput.setSelectionRange(jobInput.value.length, jobInput.value.length);
         }
         const viewport = document.getElementById('jobs-conv-messages');
         scroll.restore(viewport, jobId, Boolean(messages));
+        return true;
     }
 
     async function sendJobMessage() {

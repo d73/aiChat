@@ -28,7 +28,8 @@ let jobReorderMuteTimer = null;
 const pendingWatchdogActions = new Set();
 const dismissedWatchdogAlerts = new Set();
 const jobLinkParam = new URLSearchParams(window.location.search).get('job');
-let linkedJobId = /^\d+$/.test(jobLinkParam ?? '') ? Number(jobLinkParam) : null;
+const linkedJobId = /^\d+$/.test(jobLinkParam ?? '') ? Number(jobLinkParam) : null;
+let openInitialJob = null;
 const proposalWriterOptions = [
     ['antigravity', 'Agy (Default)'],
     ['claude', 'Claude'],
@@ -71,7 +72,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=1').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=2').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -106,8 +107,8 @@ function updateJobReplyTargetUI() {
     jobDetail?.updateJobReplyTargetUI();
 }
 
-function openJobConversation(jobId, mentionTarget) {
-    return withJobDetail(detail => detail.openJobConversation(jobId, mentionTarget));
+function openJobConversation(jobId, mentionTarget, options) {
+    return withJobDetail(detail => detail.openJobConversation(jobId, mentionTarget, options));
 }
 
 // ---------------------------------------------------------------------------
@@ -253,16 +254,11 @@ function _normalizeJobRecipient(name, options = null) {
 // Jobs panel toggle
 // ---------------------------------------------------------------------------
 
-function toggleJobsPanel() {
-    if (!document.getElementById('jobs-panel').classList.contains('hidden')) {
-        window.closeSidePanel('jobs');
-        return;
-    }
-    window._preserveScroll(() => {
-        window.setSidePanelOpen('jobs', true);
+function toggleJobsPanel(options) {
+    window.toggleSidePanel('jobs', () => {
         jobDetail?.showJobsListView();
         renderJobsList();
-    });
+    }, options);
 }
 
 // ---------------------------------------------------------------------------
@@ -923,7 +919,7 @@ async function requestChangesProposal(msgId) {
 async function openJobFromBreadcrumb(jobId) {
     const job = jobsData.find(a => a.id === jobId);
     if (!job) return;
-    window._preserveScroll(() => window.setSidePanelOpen('jobs', true));
+    window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
     await openJobConversation(jobId);
 }
 
@@ -1049,10 +1045,10 @@ Hub.on('jobs', function (event) {
     const active = jobsData.find(job => job.id === activeJobId);
     if (active) updateJobWatchdogHeader(active);
     jobDetail?.renderWaiting();
-    if (Number.isSafeInteger(linkedJobId) && linkedJobId > 0 && extantIds.has(linkedJobId)) {
-        const id = linkedJobId;
-        linkedJobId = null;
-        void openJobFromBreadcrumb(id);
+    if (openInitialJob) {
+        const open = openInitialJob;
+        openInitialJob = null;
+        void open(extantIds.has(linkedJobId));
     }
     // Unhide breadcrumbs that were hidden because jobsData was empty during replay
     _unhideResolvedBreadcrumbs();
@@ -1066,11 +1062,25 @@ Hub.on('job', function (event) {
 // Init
 // ---------------------------------------------------------------------------
 
-function _jobsInit() {
+function _jobsInit(restoreSidePanel, revealLinkedJobPanel) {
     withJobDetail(detail => detail.init());
     bindWatchdogSnooze(document.getElementById('job-watchdog-snooze'),
         document.getElementById('job-watchdog-controls'),
         () => jobsData.find(job => job.id === activeJobId));
+    if (!Number.isSafeInteger(linkedJobId) || linkedJobId <= 0) {
+        restoreSidePanel();
+        return;
+    }
+    openInitialJob = async available => {
+        try {
+            if (available && await openJobConversation(linkedJobId, '', {
+                focus: false, reveal: revealLinkedJobPanel,
+            })) return;
+        } catch (error) {
+            console.error('Failed to open linked Job:', error);
+        }
+        restoreSidePanel();
+    };
 }
 
 // ---------------------------------------------------------------------------
