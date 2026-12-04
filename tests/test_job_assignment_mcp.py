@@ -8,6 +8,7 @@ import dchatroom.server.mcp_bridge as bridge
 from dchatroom.server.agents import AgentTrigger, take_trigger
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.store import MessageStore
 
 
 class JobAssignmentMcpTests(unittest.TestCase):
@@ -64,6 +65,44 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.assertTrue(bridge.job_accept(first["job_id"], first["assignment_id"],
                                           ctx=self.context(replacement)).startswith("Error"))
         self.assertEqual(first["assignment_id"], self.jobs.get(first["job_id"])["assignment"]["assignment_id"])
+
+    def test_create_with_decision_links_commits_before_invitation_dispatch(self):
+        messages = MessageStore(self.data / "messages.jsonl")
+        jobs = JobStore(self.path, message_store=messages)
+        card = messages.add("leader", "Choose", msg_type="decision", channel="dev", metadata={"choices": ["Yes"]})
+        link = {"message_id": card["id"], "message_uid": card["uid"]}
+        leader_ctx, worker_ctx = self.context(self.leader), self.context(self.worker)
+
+        def accept_on_dispatch(store):
+            [job] = store.list_all()
+            [persisted] = json.loads(self.path.read_bytes())
+            self.assertEqual(persisted["decision_cards"], [link])
+            result = bridge.job_accept(job["id"], job["assignment"]["assignment_id"], ctx=worker_ctx)
+            self.assertEqual(json.loads(result)["status"], "core.active")
+
+        with (patch.object(bridge, "jobs", jobs),
+              patch.object(bridge, "_roles", {"leader": "leader", "worker": "worker"}),
+              patch.object(self.agents, "dispatch_job_invitations", side_effect=accept_on_dispatch) as dispatch):
+            self.registry.set_leader_authority("leader", self.leader["identity_id"], True)
+            self.assertIn("Leader role", bridge.job_assign(
+                "worker", "Work", title="Denied", channel="dev", decision_cards=[link], ctx=worker_ctx,
+            ))
+            self.assertIn("stale", bridge.job_assign(
+                "worker", "Work", title="Stale", channel="dev",
+                decision_cards=[dict(link, message_uid="stale")], ctx=leader_ctx,
+            ))
+            self.assertFalse(jobs.list_all())
+            dispatch.assert_not_called()
+            result = self.assign(title="Authorized", channel="dev", decision_cards=[link])
+            self.assertEqual(result["decision_cards"], [link])
+            dispatch.assert_called_once_with(jobs)
+            self.assertIn("job_set_decision_cards", bridge.job_assign(
+                "worker", "Work", job_id=result["job_id"], decision_cards=[], ctx=leader_ctx,
+            ))
+            current = jobs.get(result["job_id"])
+            closed = json.loads(bridge.job_close(current["id"], current["lifecycle"]["version"], ctx=leader_ctx))
+            self.assertEqual(closed["status"], "core.closed")
+            self.assertEqual(messages.get_by_id(card["id"])["metadata"]["closed_by_job"]["job_id"], current["id"])
 
     def test_bound_invitation_and_retry_after_committed_acceptance(self):
         worker_ctx = self.context(self.worker)
@@ -211,3 +250,5 @@ class JobAssignmentToolRegistrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue({"sender", "ctx", "identity_id"}.isdisjoint(tools[name]["properties"]))
         self.assertIn("spec", tools["job_assign"]["properties"])
         self.assertNotIn("spec", tools["job_assign"]["required"])
+        self.assertIn("decision_cards", tools["job_assign"]["properties"])
+        self.assertNotIn("decision_cards", tools["job_assign"]["required"])

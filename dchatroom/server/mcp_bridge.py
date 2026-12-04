@@ -1309,6 +1309,8 @@ def _assignment_result(job, *, include_work=False):
               "title": job["title"], "status": job["lifecycle"]["core_id"],
               "assignment_id": assignment["assignment_id"], "state": assignment["state"],
               "assignee": assignment["assignee_name"]}
+    if "decision_cards" in job:
+        result["decision_cards"] = job["decision_cards"]
     if include_work:
         result.update(dispatch_id=assignment["dispatch_id"], instructions=assignment["instructions"])
         if "spec_message_id" in assignment:
@@ -1318,7 +1320,7 @@ def _assignment_result(job, *, include_work=False):
 
 def job_assign(assignee: str, instructions: str, job_id: int | None = None,
                title: str | None = None, channel: str | None = None, ctx: Context | None = None,
-               *, spec: str | None = None) -> str:
+               *, spec: str | None = None, decision_cards: list[dict] | None = None) -> str:
     """Create and assign a Job by title, or reassign your own To Do Job.
 
     Use the worker's exact registered chat ID. Supply either job_id or title.
@@ -1326,6 +1328,8 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     Supply instructions alone for up to 1,000 characters of work instructions.
     With a nonblank spec, instructions is a summary of up to 200 characters
     after trimming. The worker should read the Job thread for the full spec.
+    Active Leaders may link ordinary decision cards when creating a Job.
+    Each card needs its message_id and message_uid and must be in the Job's channel.
     """
     actor = _assignment_actor(ctx)
     if not actor:
@@ -1334,13 +1338,15 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
         return "Error: the Job store is unavailable."
     if (job_id is None) == (title is None) or (title is not None and not title.strip()):
         return "Error: supply exactly one job_id or non-empty title."
+    if decision_cards is not None and not _active_job_leader(actor):
+        return "Error: an active registration with the Leader role is required to link decision cards."
     recipient = registry.get_instance(assignee.strip(), include_reclaimable=True)
     if not recipient or recipient["state"] != "active":
         return "Error: assignee must be an exact registered agent chat ID."
     try:
         job = _assignment_service().assign(
             job_id, channel, actor=actor, recipient=recipient,
-            instructions=instructions, title=title, spec=spec,
+            instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
         )
     except ValueError as exc:
         return f"Error: {exc}"

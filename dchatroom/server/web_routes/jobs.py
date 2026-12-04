@@ -16,7 +16,9 @@ from dchatroom.common.decision_cards import closed_decision_card, ordinary_decis
 
 from dchatroom.jobs.job_reopen import ReopenConflict
 from dchatroom.jobs.job_watchdog import JobWatchdog, WatchdogConflict
-from dchatroom.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError, normalize_waiting_on
+from dchatroom.jobs.jobs import (
+    AssignmentConflict, DecisionReconciliationPending, JobStore, WaitPermissionError, normalize_waiting_on,
+)
 from dchatroom.server.agents import AgentTrigger, PROPOSAL_WRITER_BASES
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.store import MessageStore
@@ -511,7 +513,10 @@ class JobWriteHandlers:
         jobs = self.get_jobs()
         permanent = request.query_params.get("permanent", "").lower() == "true"
         if permanent:
-            result = jobs.delete(job_id)
+            try:
+                result = jobs.delete(job_id)
+            except DecisionReconciliationPending as exc:
+                return JSONResponse({"error": str(exc)}, status_code=503)
         else:
             result = jobs.update_status(job_id, "archived", cancel=True)
         if result is None:

@@ -126,6 +126,10 @@ class AssignmentConflict(ValueError):
     """The Job no longer allows the requested assignment decision."""
 
 
+class DecisionReconciliationPending(OSError):
+    """A closed Job's decision cards still need to be written before deletion."""
+
+
 class WaitPermissionError(ValueError):
     """The caller cannot change the current or requested wait target."""
 
@@ -818,7 +822,8 @@ class JobStore:
 
     def assign(self, job_id: int | None, *, channel: str, assigned_by: str, assigned_by_identity_id: str,
                assignee_identity_id: str, assignee_name: str, instructions: str,
-               title: str | None = None, spec: str | None = None) -> dict | None:
+               title: str | None = None, spec: str | None = None,
+               decision_cards: list[dict] | None = None) -> dict | None:
         """Create or reassign a creator-owned To Do Job with one bound invitation."""
         if is_system_channel(channel):
             raise ValueError(SYSTEM_READ_ONLY)
@@ -837,6 +842,8 @@ class JobStore:
             raise ValueError("A title is required to create an assigned Job")
         if job_id is not None and (type(job_id) is not int or job_id < 1 or title is not None):
             raise ValueError("Specify either a Job ID or a title")
+        if job_id is not None and decision_cards is not None:
+            raise ValueError("Use job_set_decision_cards to edit an existing To Do Job's links")
 
         assignment = {"assignment_id": str(uuid.uuid4()), "assignee_identity_id": assignee_identity_id,
                       "assignee_name": assignee_name, "state": "pending", "instructions": instructions,
@@ -845,6 +852,8 @@ class JobStore:
         with self._lock:
             if job_id is None:
                 job = self._new_job_locked(title, "job", channel, assigned_by, new_lifecycle())
+                if decision_cards is not None:
+                    job["decision_cards"] = self._validate_decision_cards_locked(job, decision_cards)
             else:
                 job = self._assignment_job_locked(job_id, channel)
                 if job is None:
@@ -1834,7 +1843,7 @@ class JobStore:
                         return None
                     self._reconcile_decision_cards_locked(a)
                     if job_id in self._pending_decision_closures:
-                        raise OSError("Linked decision cards have not been saved")
+                        raise DecisionReconciliationPending("Linked decision cards have not been saved. Retry deletion later.")
                     # Save the allocation floor before removing its evidence from jobs.json.
                     atomic_write_text(self._id_path, str(self._next_id))
                     removed = self._jobs.pop(i)

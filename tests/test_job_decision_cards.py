@@ -173,6 +173,30 @@ class JobDecisionCardTests(unittest.TestCase):
         self.jobs.reconcile_decision_cards()
         self.assertEqual(self.events.call_count, 2)
 
+    def test_interrupted_closure_blocks_deletion_and_recovers_after_reopen(self):
+        card = self.card()
+        job = self.create(card)
+        self.jobs.update_status(job["id"], ACTIVE)
+        with (patch.object(self.messages, "_rewrite", side_effect=OSError("Card write failed")),
+              self.assertLogs("dchatroom.jobs.jobs", level="ERROR")):
+            closed = self.browser_close(job).json()
+            deletion = self.browser.delete(f"/api/jobs/{job['id']}?permanent=true")
+            self.assertEqual(deletion.status_code, 503)
+            self.assertIn("Retry deletion", deletion.json()["error"])
+            self.assertEqual(self.jobs.get(job["id"])["lifecycle"]["core_id"], CLOSED)
+            reopened = self.jobs.transition_job(
+                job["id"], "reopen", actor="operator", actor_kind="human", approved_reopen=True,
+                expected_uid=job["uid"], expected_version=closed["lifecycle"]["version"],
+                operation_id="reopen-before-reconcile", reason="Further work",
+            )
+            self.assertEqual(reopened["lifecycle"]["core_id"], ACTIVE)
+            self.assertEqual(self.metadata(card), card["metadata"])
+        self.load_stores()
+        self.jobs.reconcile_decision_cards()
+        self.assert_closed(job, card)
+        self.assertEqual(self.jobs.get(job["id"])["lifecycle"]["core_id"], ACTIVE)
+        self.assertEqual(self.events.call_count, 1)
+
     def test_mail_reply_to_automatically_closed_card_is_not_confirmed_or_resolved(self):
         card = self.card()
         job = self.create(card)
