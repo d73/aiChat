@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=4">
     <link rel="stylesheet" href="/static/timeline.css?v=8">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=3">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=4">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=3">
@@ -43,7 +43,7 @@
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
                     <path d="M13.8 10a6 6 0 0 1-7.8-7.8A6 6 0 1 0 13.8 10Z"/>
                 </svg>
-                <span><strong>You are Away</strong> · Emails new decisions</span>
+                <span><strong>You are Away</strong> · Emails new decisions<span id="away-banner-muted" hidden></span></span>
             </div>
             <div class="header-right">
                 <div id="agent-status"></div>
@@ -499,6 +499,15 @@
                                     <option value="highlight">Highlight</option>
                                 </select>
                             </div>
+                            <div class="settings-field away-mute-setting">
+                                <div class="away-mute-row">
+                                    <input type="checkbox" id="mute-sounds-while-away" aria-describedby="away-mute-help" disabled>
+                                    <label for="mute-sounds-while-away">Mute sounds while Away</label>
+                                    <span id="away-mute-status" hidden>Muted now (Away)</span>
+                                </div>
+                                <p id="away-mute-help">No dChatroom sounds play while Away is on, including previews. Visual alerts and decision email continue.</p>
+                                <p id="away-mute-error" role="alert" hidden></p>
+                            </div>
                             <div class="settings-field">
                                 <div id="sound-settings" role="group" aria-label="Per-agent sounds"></div>
                             </div>
@@ -701,7 +710,7 @@
     <script type="module" src="/static/sessions.js?v=225"></script>
     <script src="/static/attachments.js?v=6"></script>
     <script src="/static/action-errors.js?v=1"></script>
-    <script src="/static/alert-controls.js?v=1"></script>
+    <script src="/static/alert-controls.js?v=2"></script>
     <script src="/static/jobs.js?v=249"></script>
     <script src="/static/system-channel.js?v=2"></script>
     <script src="/static/channels.js?v=233"></script>
