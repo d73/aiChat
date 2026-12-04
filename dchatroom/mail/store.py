@@ -71,19 +71,29 @@ class DecisionMailStore:
         }
         self._retired = {int(key): expiry for key, expiry in saved.get("retired", {}).items()}
         self._cursor = saved.get("cursor")
+        self._enabled_at = saved.get("enabled_at")
 
-    def _commit(self, entries, resolved, cursor, *, retired=None):
+    def _commit(self, entries, resolved, cursor, *, retired=None, enabled_at=None):
         retired = self._retired if retired is None else retired
+        enabled_at = self._enabled_at if enabled_at is None else enabled_at
         data = {
             "entries": [asdict(entry) for entry in entries.values()],
             "resolved": [asdict(item) for item in resolved.values()],
             "retired": retired,
             "cursor": cursor,
+            "enabled_at": enabled_at,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.path, json.dumps(data, indent=2))
         self._entries, self._resolved, self._cursor = entries, resolved, cursor
         self._retired = retired
+        self._enabled_at = enabled_at
+
+    def ensure_enabled(self, now: float) -> float:
+        with self._lock:
+            if self._enabled_at is None:
+                self._commit(self._entries, self._resolved, self._cursor, enabled_at=now)
+            return self._enabled_at
 
     def entries(self) -> tuple[DecisionMailEntry, ...]:
         with self._lock:

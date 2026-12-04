@@ -50,7 +50,7 @@ from dchatroom.common.rotation import (
 from dchatroom.server import idle_shutdown
 from dchatroom.common.subprocess_helpers import git_probe as _git_probe
 from dchatroom.common.channel_names import match_channel_name, normalize_channel_name
-from dchatroom.common.config_loader import configured_port
+from dchatroom.common.config_loader import configured_port, web_ui_url
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
@@ -820,6 +820,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         mail_store, store, jobs, transport, recipient=recipient, get_username=_watchdog_operator,
         is_away=lambda: away.current(room_settings.get("away"), time.time())["on"],
         notify=_notify_decision_mail, handle_reply=handle_reply, matches_reply=matches_reply,
+        desktop_origin=web_ui_url("127.0.0.1", configured_port(config)),
     )
     app.state.decision_mail_runner = DecisionMailRunner(coordinator)
 

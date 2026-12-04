@@ -7,6 +7,7 @@ import re
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed
@@ -31,9 +32,12 @@ class DecisionMailTests(unittest.TestCase):
         self.now = 10_000_000
         self.away = False
 
-    def coordinator(self, **kwargs):
+    def coordinator(self, *, activate=True, **kwargs):
+        store = DecisionMailStore(self.mail_path)
+        if activate:
+            store.ensure_enabled(self.now - 1)
         return DecisionMailCoordinator(
-            DecisionMailStore(self.mail_path), self.messages, self.jobs, self.transport,
+            store, self.messages, self.jobs, self.transport,
             recipient="owner@example.test", get_username=lambda: "Derek", is_away=lambda: self.away,
             notify=self.events.append, clock=lambda: self.now, **kwargs,
         )
@@ -120,6 +124,76 @@ class DecisionMailTests(unittest.TestCase):
         self.transport.fail_before_send = False
         coordinator.tick()
         self.assertEqual(len(self.transport.sent), 1)
+
+    def test_label_failure_does_not_block_new_mail_or_replies(self):
+        self.away = True
+        oldest = self.decision()
+        handled = []
+
+        def handle(entry, reply):
+            handled.append((entry.msg_id, reply.message_id))
+            return False
+
+        def matches(entry, reply):
+            return entry.thread_id == reply.thread_id
+
+        set_labels = self.transport.set_labels
+
+        def fail_oldest(thread_id, add, remove):
+            if thread_id == "thread-1":
+                raise OSError("simulated provider failure")
+            set_labels(thread_id, add, remove)
+
+        with patch.object(self.transport, "set_labels", side_effect=fail_oldest):
+            with self.assertLogs("dchatroom.mail.coordinator", "WARNING"):
+                self.coordinator(handle_reply=handle, matches_reply=matches).tick()
+            newer = self.decision("Another question for @Derek")
+            self.transport.inbound.append(InboundMessage("reply", "thread-2", "owner", "choice", "yes"))
+            restarted = self.coordinator(handle_reply=handle, matches_reply=matches)
+            with self.assertLogs("dchatroom.mail.coordinator", "WARNING"):
+                restarted.tick()
+            self.assertTrue(restarted.store.get(oldest["id"]).pending_label)
+            self.assertFalse(restarted.store.get(newer["id"]).pending_label)
+            self.assertEqual(handled, [(newer["id"], "reply")])
+
+        restarted.tick()
+        self.assertFalse(restarted.store.get(oldest["id"]).pending_label)
+        self.assertEqual(len(self.transport.sent), 2)
+
+    def test_first_enable_ignores_backlog_and_persists_the_boundary(self):
+        old = self.decision()
+        self.now += ANSWER_DELAY
+        self.away = True
+        first_enabled = self.now
+        self.coordinator(activate=False).tick()
+        self.assertEqual(self.transport.sent, [])
+
+        self.now += 1
+        new = self.decision("New decision for @Derek")
+        restarted = self.coordinator(activate=False)
+        restarted.tick()
+        self.assertEqual(restarted.store.ensure_enabled(self.now), first_enabled)
+        self.assertIsNone(restarted.store.get(old["id"]))
+        self.assertIsNotNone(restarted.store.get(new["id"]))
+        self.assertEqual(len(self.transport.sent), 1)
+
+    def test_subject_uses_short_first_line_and_linked_job_has_desktop_url(self):
+        self.away = True
+        first_line = "@Derek " + "long question " * 6
+        message = self.decision(f"{first_line}\nSecond line")
+        job = self.jobs.create("Linked", "job", "general", "user", anchor_msg_id=message["id"])
+        contexts = []
+
+        def render(context):
+            contexts.append(context)
+            return context["subject"], "test", "<p>test</p>"
+
+        self.coordinator(renderer=render, desktop_origin="http://127.0.0.1:8338").tick()
+        self.assertEqual(
+            self.transport.sent[0][2],
+            f"[Decision Needed | D{message['id']}] {first_line[:60].rstrip()}",
+        )
+        self.assertEqual(contexts[0]["job_url"], f"http://127.0.0.1:8338/?job={job['id']}")
 
     def test_prunes_browser_resolution_job_close_and_seven_day_expiry(self):
         self.away = True
@@ -213,6 +287,8 @@ def load_config(root):
 def configure(config, session_token=""):
     room.room_settings["username"] = "Derek"
     original_configure(config, session_token, decision_mail_transport=FakeTransport())
+    if {enabled!r}:
+        room.app.state.decision_mail_store.ensure_enabled(room.time.time() - 2_500)
     room.store.add(
         "worker", "@Derek Test question", msg_type="decision", sender_kind="agent",
         timestamp=room.time.time() - 2_000, metadata={{"choices": ["Yes", "No"], "resolved": False}},

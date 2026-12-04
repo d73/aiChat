@@ -78,6 +78,7 @@ class DecisionMailCoordinator:
     def __init__(
         self, store, messages, jobs, transport, *, recipient, get_username, is_away,
         notify, clock=time.time, renderer=render_email, handle_reply=None, matches_reply=None,
+        desktop_origin=None,
     ):
         if (handle_reply is None) != (matches_reply is None):
             raise ValueError("Decision email replies require both a handler and a matcher")
@@ -93,6 +94,7 @@ class DecisionMailCoordinator:
         self.renderer = renderer
         self.handle_reply = handle_reply or _unwired_reply
         self.matches_reply = matches_reply
+        self.desktop_origin = desktop_origin
         self._next_sweep = 0
 
     def scope_is_current(self, entry, now=None):
@@ -114,11 +116,12 @@ class DecisionMailCoordinator:
 
     def tick(self, *, should_stop=lambda: False):
         now = self.clock()
+        enabled_at = self.store.ensure_enabled(now)
         try:
             if self.matches_reply is not None and self.store.cursor is None:
                 _, cursor = self.transport.fetch_since(None)
                 self.store.set_cursor(cursor)
-            self._deliver(now, should_stop)
+            self._deliver(now, enabled_at, should_stop)
             if self.matches_reply is not None and not should_stop():
                 self._poll(now, should_stop)
         finally:
@@ -180,7 +183,7 @@ class DecisionMailCoordinator:
         if not inbound or not any(entry.send_pending for entry in entries):
             self.store.set_cursor(cursor)
 
-    def _deliver(self, now, should_stop):
+    def _deliver(self, now, enabled_at, should_stop):
         username = self.get_username()
         away = self.is_away()
         cutoff = now - RETENTION_SECONDS
@@ -198,6 +201,8 @@ class DecisionMailCoordinator:
                 continue
             entry = self.store.get(msg_id)
             if entry is None:
+                if message["timestamp"] <= enabled_at:
+                    continue
                 if not away and now - message["timestamp"] < ANSWER_DELAY:
                     continue
                 related = links.get(msg_id, [])
@@ -238,11 +243,16 @@ class DecisionMailCoordinator:
                 if result is None:
                     return
             else:
-                subject, text, html = self.renderer({
-                    "ref": entry.ref, "token": entry.token, "question": message["text"], "choices": choices,
+                question = message["text"]
+                title = question.strip().splitlines()[0][:60].rstrip() if question.strip() else "dChatroom decision"
+                context = {
+                    "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
                     "channel": message.get("channel", "general"), "job_id": entry.job_id,
-                    "reply_to": self.recipient, "subject": f"dChatroom decision {entry.ref}",
-                })
+                    "reply_to": self.recipient, "subject": f"[Decision Needed | {entry.ref}] {title}",
+                }
+                if self.desktop_origin and entry.job_id is not None:
+                    context["job_url"] = f"{self.desktop_origin}/?job={entry.job_id}"
+                subject, text, html = self.renderer(context)
                 entry = replace(entry, send_pending=True, updated_at=now)
                 self.store.put(entry)
                 try:
@@ -260,7 +270,11 @@ class DecisionMailCoordinator:
             self.store.put(entry)
             self._notify(entry.msg_id)
         if entry.pending_label:
-            self.transport.set_labels(entry.thread_id, [PENDING_LABEL], [])
+            try:
+                self.transport.set_labels(entry.thread_id, [PENDING_LABEL], [])
+            except Exception as error:
+                log.warning("Decision %s pending label update failed (%s)", entry.ref, type(error).__name__)
+                return
             self.store.put(replace(entry, pending_label=False))
 
 
