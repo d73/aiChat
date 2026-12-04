@@ -97,7 +97,6 @@ class MessageDispatcher:
         if msg.get("channel", "general") == channel and msg.get("text", "").strip() == "OK":
             targets.discard(msg.get("sender", "").lower())
 
-
     async def ping_timeout(self, message_id: int, delay: float = 30):
         try:
             await asyncio.sleep(delay)
@@ -112,7 +111,6 @@ class MessageDispatcher:
                     )
         finally:
             self.pending_pings.pop(message_id, None)
-
 
     async def _handle_status_command(self, msg: dict):
         from dchatroom.server import mcp_bridge
@@ -154,7 +152,6 @@ class MessageDispatcher:
                 await agents.trigger(name, channel=channel, prompt=prompt, identity_id=identity)
             except OSError:
                 self._logger.exception("Failed to queue status follow-up for %s in #%s", name, channel)
-
 
     async def dispatch(self, msg: dict):
         """Broadcast message to web clients + check for @mention triggers."""
