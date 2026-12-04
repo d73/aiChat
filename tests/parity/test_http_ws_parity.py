@@ -126,6 +126,10 @@ class HttpWebSocketParityTests(unittest.TestCase):
                 },
             )
             self.assertEqual(self.payload(http.get("/api/messages?channel=general")), [first, second])
+            self.assertEqual(self.payload(http.get("/api/messages?channel=general&limit=1")), [second])
+            self.assertEqual(self.payload(http.get(f"/api/messages?since_id={second['id']}&channel=general")), [])
+            self.assertEqual(self.payload(http.get(f"/api/messages/{second['id']}")), second)
+            self.assertEqual(self.payload(http.get("/api/messages/9999"), 404), {"error": "message not found"})
             self.assert_mention(agent["identity_id"], second["id"], text)
 
     def test_rules_over_http_and_websocket(self) -> None:
@@ -320,6 +324,9 @@ class HttpWebSocketParityTests(unittest.TestCase):
             thread = self.payload(http.post(
                 f"/api/jobs/{job['id']}/messages", json={"text": "Attachment", "attachments": [attachment]},
             ))
+            self.assertEqual(http.get(attachment["url"], headers={"X-Session-Token": "denied"}).status_code, 403)
+            self.assertEqual(http.get(attachment["url"]).content, b"file fixture")
+            self.assertEqual(http.get("/api/export", headers={"X-Session-Token": "denied"}).status_code, 403)
             response = http.get("/api/export")
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response.headers["content-type"], "application/zip")
@@ -341,8 +348,12 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(exported_job["messages"][0]["uid"], thread["uid"])
             self.assertEqual(exported_job["messages"][0]["attachments"], [attachment])
 
-        with web_server(target) as http:
-            report = self.payload(http.post("/api/import", files={"file": ("history.zip", blob, "application/zip")}))
+        with web_server(target) as http, web_socket(http) as ws:
+            self.snapshot(ws)
+            files = {"file": ("history.zip", blob, "application/zip")}
+            self.assertEqual(http.post("/api/import", files=files, headers={"X-Session-Token": "denied"}).status_code, 403)
+            report = self.payload(http.post("/api/import", files=files))
+            self.assertEqual(self.event(ws, "reload", ("status", "log_status")), {"type": "reload"})
             self.assertTrue(report["ok"])
             self.assertEqual(report["sections"]["messages"]["created"], 3)
             imported = self.payload(http.get("/api/messages?channel=general"))
