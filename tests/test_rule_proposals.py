@@ -42,7 +42,7 @@ class RuleProposalTests(unittest.TestCase):
         api.state.rule_store, api.state.rule_message_store = self.stores
         self.broadcast_proposal_edit = AsyncMock()
         api.include_router(sessions.build_router(
-            app, missing_message=app._missing_message,
+            app.session_handlers, missing_message=app._missing_message,
             broadcast=self.broadcast_proposal_edit, refresh_interval=lambda: 10,
         ))
         return self.stack.enter_context(TestClient(api))
