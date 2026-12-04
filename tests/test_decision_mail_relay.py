@@ -67,6 +67,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             select_leader=lambda: self.leader, wake_leader=lambda identity, task: self.wakes.append((identity, task)),
             apply_reply=handler.apply_reply, recipient=OWNER, get_username=lambda: "Derek",
             is_away=lambda: self.away, notify=self.events.append, clock=lambda: self.now,
+            get_room_title=lambda: 'Launch <room>\nFriday',
             reply_check_seconds=reply_check_seconds,
         )
 
@@ -257,6 +258,51 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             confirmation, "confirm", "html-confirm", "thread-html",
             confirmation["sent_marker"], f"dChatroom-Confirm: D{card['id']}",
         )
+        self.assertIn("Decision: @Derek Choose a deployment option", confirmation["text"])
+        self.assertNotIn("Job #", confirmation["text"] + confirmation["html"])
+
+    async def test_linked_confirmation_uses_original_source_after_restart(self):
+        self.activate()
+        question = "@Derek Deploy now?\nKeep this line in the confirmation."
+        card = self.decision(question)
+        job = self.jobs.create('Release <script>"Friday"</script>\r\nnext', "", "ops", "Derek",
+                               source_msg_id=card["id"])
+        self.coordinator.tick()
+        request = self.payload("send")
+        header = f'Launch <room> Friday · #ops · Job #{job["id"]}'
+        self.assertIn(header, request["text"])
+        self.assertIn(f"Decision: {question}", request["text"])
+        self.sent(request, "linked-request", "linked-thread")
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        reply = self.reply("linked-reply", "linked-thread", "1")
+        report = await asyncio.to_thread(self.report, self.payload("check"), "replies", replies=[reply])
+        self.assertTrue(report["ok"])
+
+        self.coordinator = self.make_coordinator()
+        self.assertIsNone(self.coordinator.store.get(card["id"]))
+        self.assertEqual(self.coordinator.store.entries(), ())
+        self.assertNotIn("Keep this line", self.coordinator.store.path.read_text(encoding="utf-8"))
+        self.coordinator.tick()
+        confirm = self.payload("confirm")
+        self.assertEqual(confirm["subject"], f'Re: {request["subject"]}')
+        self.assertIn(header, confirm["text"])
+        self.assertIn(f"Decision: {question}", confirm["text"])
+        self.assertIn('Release &lt;script&gt;&quot;Friday&quot;&lt;/script&gt; next', confirm["html"])
+        self.assertNotIn("<script>", confirm["html"])
+
+        replacement = {**job, "uid": "new-job", "title": "Wrong Job"}
+        with patch.object(self.jobs, "get", return_value=replacement):
+            stale = self.payload("confirm")
+        self.assertNotIn("Job #", stale["text"] + stale["html"])
+        self.assertNotIn("Wrong Job", stale["text"] + stale["html"])
+        self.assertIn(f"Decision: {question}", stale["text"])
+        with patch.object(self.messages, "get_by_id", return_value={**card, "uid": "different-card"}):
+            stale = self.payload("confirm")
+        self.assertNotIn(question, stale["text"])
+        self.assertNotIn("Job #", stale["text"] + stale["html"])
+        self.sent(confirm, "linked-confirm", "linked-thread")
+        self.assertIsNone(self.coordinator.store.confirmation_source(card["id"]))
 
     def test_batched_five_then_fifteen_minute_checks(self):
         self.activate()

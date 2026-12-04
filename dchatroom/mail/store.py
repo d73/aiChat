@@ -1,6 +1,6 @@
 """Atomic decision mail tracking. The file never stores message bodies."""
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +9,7 @@ import threading
 from dchatroom.common.atomic_io import atomic_write_text
 
 RETENTION_SECONDS = 7 * 24 * 60 * 60
+_CONFIRMATION_SOURCE = "confirmation_source"
 
 
 def hash_choices(choices: list[str]) -> str:
@@ -166,11 +167,21 @@ class DecisionMailStore:
 
     def entries(self) -> tuple[DecisionMailEntry, ...]:
         with self._lock:
-            return tuple(self._entries.values())
+            return tuple(entry for entry in self._entries.values() if entry.outcome != _CONFIRMATION_SOURCE)
 
     def get(self, msg_id: int) -> DecisionMailEntry | None:
         with self._lock:
+            entry = self._entries.get(msg_id)
+            return entry if entry is None or entry.outcome != _CONFIRMATION_SOURCE else None
+
+    def confirmation_source(self, msg_id: int) -> DecisionMailEntry | None:
+        """Look up the original scope for rendering only, including settled entries."""
+        with self._lock:
             return self._entries.get(msg_id)
+
+    @staticmethod
+    def _has_confirmation(tasks, msg_id):
+        return any(task.kind == "confirm" and task.msg_id == msg_id for task in tasks.values())
 
     def put(self, entry: DecisionMailEntry) -> None:
         with self._lock:
@@ -180,6 +191,8 @@ class DecisionMailStore:
         with self._lock:
             entries = self._entries.copy()
             entry = entries.pop(msg_id)
+            if self._has_confirmation(self._relay_tasks, msg_id):
+                entries[msg_id] = replace(entry, outcome=_CONFIRMATION_SOURCE)
             retired = self._retired
             # Closing or deleting a linked Job must not turn its already emailed
             # decision into a fresh standalone @mention.
@@ -211,7 +224,8 @@ class DecisionMailStore:
 
     def retired_ids(self) -> set[int]:
         with self._lock:
-            return self._resolved.keys() | self._retired.keys()
+            sources = {entry.msg_id for entry in self._entries.values() if entry.outcome == _CONFIRMATION_SOURCE}
+            return self._resolved.keys() | self._retired.keys() | sources
 
     def seen_mail(self, message_id: str) -> bool:
         with self._lock:
@@ -258,8 +272,14 @@ class DecisionMailStore:
     ) -> None:
         with self._lock:
             tasks = self._relay_tasks.copy()
-            del tasks[task_id]
+            finished = tasks.pop(task_id)
             entries = self._entries if entry is None else {**self._entries, entry.msg_id: entry}
+            if finished.kind == "confirm":
+                source = entries.get(finished.msg_id)
+                if (source and source.outcome == _CONFIRMATION_SOURCE
+                        and not self._has_confirmation(tasks, source.msg_id)):
+                    entries = entries.copy()
+                    del entries[source.msg_id]
             seen_ids = self._relay_seen_ids if sent_id is None else {**self._relay_seen_ids, sent_id: expires_at}
             requests = self._cleanup_requests.copy()
             if cleanup_request is not None:
@@ -278,7 +298,7 @@ class DecisionMailStore:
             if resolved_at is None:
                 entries[entry.msg_id] = entry
             else:
-                del entries[entry.msg_id]
+                entries[entry.msg_id] = replace(entry, outcome=_CONFIRMATION_SOURCE)
                 resolved = {**resolved, entry.msg_id: DeliveryProjection(
                     entry.msg_id, entry.emailed_at, resolved_at, entry.sent_message_ids, entry.processed_inbound_ids,
                 )}
@@ -310,7 +330,8 @@ class DecisionMailStore:
                     "emailed_at": item.emailed_at, "resolved_at": None,
                 }
                 for key, item in self._entries.items()
-                if item.emailed_at is not None or item.outcome == "send_uncertain"
+                if item.outcome != _CONFIRMATION_SOURCE
+                and (item.emailed_at is not None or item.outcome == "send_uncertain")
             }
             state.update({
                 str(key): {
