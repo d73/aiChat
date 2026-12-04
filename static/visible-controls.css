@@ -1,0 +1,130 @@
+[data-hidden-control] { display: none !important; }
+.hg-spotlight[hidden] { display: none; }
+
+.room-header-actions {
+    display: flex;
+    align-items: flex-start;
+    gap: inherit;
+    min-inline-size: 0;
+}
+
+.room-header-actions #header-toolbar {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+}
+
+.room-header-actions #header-toolbar:not(:has(> [data-reorderable]:not([data-hidden-control]))) { display: none; }
+
+.room-menu {
+    position: relative;
+    flex: none;
+    margin-inline-start: auto;
+}
+
+#room-menu-actions:not([hidden]) {
+    position: absolute;
+    display: grid;
+    z-index: var(--z-tooltip, 1000);
+    inset-inline-end: 0;
+    inset-block-start: calc(100% + 4px);
+    min-inline-size: 10rem;
+    max-inline-size: calc(100vw - 24px);
+    padding: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-msg);
+    box-shadow: 0 4px 14px #0005;
+}
+
+#room-menu-actions button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-sm);
+    color: var(--text);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+#room-menu-actions button:hover { background: var(--bg-msg-hover); }
+.room-menu button:focus-visible,
+#visible-controls :is(button, input):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+#visible-controls {
+    display: grid;
+    gap: 10px;
+    padding: 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+}
+
+.visible-controls-heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.visible-controls-heading h3 { margin: 0; font-size: var(--fs-md); }
+
+#visible-controls fieldset {
+    min-inline-size: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+#visible-controls legend {
+    padding: 0 0 4px;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+}
+
+.visible-control-options {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+    gap: 4px;
+}
+
+.visible-control-options label {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-msg);
+    color: var(--text);
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.visible-control-options input {
+    flex: none;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+#visible-controls-recovery {
+    margin: 0;
+    padding: 6px;
+    border: 1px solid var(--info);
+    border-radius: var(--radius-sm);
+    background: color-mix(in srgb, var(--info) 12%, var(--bg-msg));
+}
+
+#visible-controls-error { margin: 0; color: var(--warning); }
+#visible-controls-error:empty { display: none; }
+
+.send-group:has(> #schedule-btn[data-hidden-control]) #send {
+    border-radius: var(--radius-md);
+}

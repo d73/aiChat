@@ -104,6 +104,10 @@ DEFAULT_TOOLBAR_ORDER = (
     "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
     "pins-toggle", "away-toggle", "help-btn",
 )
+_HIDEABLE_CONTROLS = frozenset((
+    *DEFAULT_TOOLBAR_ORDER, "session-launch-btn", "mic", "schedule-btn",
+    "composer-hints", "add-channel", "clear-chat-btn",
+))
 
 # Room settings (persisted to data/settings.json)
 room_settings: dict = {
@@ -126,6 +130,7 @@ room_settings: dict = {
     "idle_away_minutes": 0,
     "contrast": "normal",
     "toolbar_order": list(DEFAULT_TOOLBAR_ORDER),
+    "hidden_controls": [],
     "custom_roles": [],
 }
 # "ui_prefs" follows the same rule as "agent_colors" below.
@@ -337,11 +342,18 @@ def _normalize_toolbar_order(value: object) -> list[str] | None:
     return None
 
 
+def _normalize_hidden_controls(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    return list(dict.fromkeys(item for item in value if isinstance(item, str) and item in _HIDEABLE_CONTROLS))
+
+
 def _load_settings():
     global room_settings
     room_settings.pop("toolbar_order", None)
     room_settings["away"] = away.off()
     room_settings["idle_away_minutes"] = 0
+    room_settings["hidden_controls"] = []
     p = _settings_path()
     if p.exists():
         try:
@@ -391,6 +403,7 @@ def _load_settings():
     room_settings["toolbar_order"] = (
         _normalize_toolbar_order(room_settings.get("toolbar_order")) or list(DEFAULT_TOOLBAR_ORDER)
     )
+    room_settings["hidden_controls"] = _normalize_hidden_controls(room_settings.get("hidden_controls")) or []
     # Ensure "general" always exists and is first
     if "channels" not in room_settings or not room_settings["channels"]:
         room_settings["channels"] = ["general"]
@@ -1709,6 +1722,9 @@ async def websocket_endpoint(websocket: WebSocket):
                 toolbar_order = _normalize_toolbar_order(new.get("toolbar_order"))
                 if toolbar_order is not None:
                     room_settings["toolbar_order"] = toolbar_order
+                hidden_controls = _normalize_hidden_controls(new.get("hidden_controls"))
+                if hidden_controls is not None and is_operator():
+                    room_settings["hidden_controls"] = hidden_controls
                 if isinstance(new.get("ui_prefs"), dict):
                     room_settings["ui_prefs"] = _clean_ui_prefs(new["ui_prefs"])
                 if "agent_colors" not in room_settings and isinstance(new.get("agent_colors"), dict):

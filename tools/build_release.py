@@ -195,6 +195,8 @@ DISTRIBUTION = (
     "static/header-toolbar.js",
     "static/help-guide.css",
     "static/horizontal-reorder.js",
+    "static/visible-controls.css",
+    "static/visible-controls.js",
     "static/index.html",
     "static/jobs.css",
     "static/jobs.js",

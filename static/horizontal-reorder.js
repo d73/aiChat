@@ -1,6 +1,6 @@
 // Mark direct children with data-reorderable, including items used only as drop anchors.
 function setupHorizontalReorder(row, { move, status, label, canDrag = () => true, previewLabel = true, wrap = false }) {
-    const selector = '[data-reorderable]';
+    const selector = '[data-reorderable]:not([data-hidden-control])';
     const horizontalDirection = getComputedStyle(row).direction === 'rtl' ? -1 : 1;
     let drag = null;
     let frame = null;
@@ -18,6 +18,7 @@ function setupHorizontalReorder(row, { move, status, label, canDrag = () => true
 
     function targetAt(x, y, source) {
         let candidates = items();
+        if (candidates.length < 2) return null;
         if (wrap) {
             const rects = candidates.map(pill => ({ pill, rect: pill.getBoundingClientRect() }));
             const center = rect => rect.top + rect.height / 2;
@@ -57,7 +58,7 @@ function setupHorizontalReorder(row, { move, status, label, canDrag = () => true
     function updateDrag() {
         frame = null;
         const { pill, preview, indicator, x, y } = drag;
-        if (!row.contains(pill)) {
+        if (!row.contains(pill) || !pill.matches(selector)) {
             finishDrag(false);
             return;
         }
