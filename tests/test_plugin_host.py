@@ -75,10 +75,6 @@ class PluginHostTests(unittest.TestCase):
         web = FastAPI()
         with patch.object(chat, 'app', web), patch.object(chat, 'session_token', ''):
             chat._install_security_middleware('browser-token', {})
-        # Middleware reads the live global token via the app module.
-        patcher = patch.object(chat, 'session_token', 'browser-token')
-        patcher.start()
-        self.addCleanup(patcher.stop)
         if host is not None:
             web.state.plugins = host
             host.install_http(web)
@@ -99,8 +95,8 @@ class PluginHostTests(unittest.TestCase):
         host = self.host()
         host.load({'fixture': self.plugin('fixture')}, self.services)
         web = self.web(host)
-        local = TestClient(web, client=('127.0.0.1', 50300))
-        remote = TestClient(web, client=('192.168.0.20', 50300))
+        local = TestClient(web, base_url='http://127.0.0.1:8338', client=('127.0.0.1', 50300))
+        remote = TestClient(web, base_url='http://127.0.0.1:8338', client=('192.168.0.20', 50300))
         session = {'x-session-token': 'browser-token'}
         service = {'authorization': 'Bearer fixture-token'}
         status = '/api/plugins/fixture/status'
@@ -130,7 +126,7 @@ class PluginHostTests(unittest.TestCase):
                    'collision': self.plugin('collision'), 'fixture': self.plugin('fixture')},
                   self.services, core_tools=['collision_list_jobs'])
         web = self.web(host)
-        client = TestClient(web, client=('127.0.0.1', 50300))
+        client = TestClient(web, base_url='http://127.0.0.1:8338', client=('127.0.0.1', 50300))
         session = {'x-session-token': 'browser-token'}
         for plugin in ('broken', 'escape', 'collision'):
             self.assertEqual(client.get(f'/api/plugins/{plugin}/status', headers=session).status_code, 404)
@@ -252,7 +248,7 @@ class PluginHostTests(unittest.TestCase):
         '''
         host = self.host()
         host.load({"fixture": self.plugin("fixture", source)}, self.services)
-        local = TestClient(self.web(host), client=("127.0.0.1", 50300))
+        local = TestClient(self.web(host), base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50300))
         url = "/api/plugins/fixture/items/status"
 
         self.assertEqual(local.get(url).status_code, 403)

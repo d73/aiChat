@@ -748,7 +748,8 @@ function setupChannelSidebarGrip() {
 }
 
 function _restoreSidebarState() {
-    const savedWidth = parseInt(localStorage.getItem(SIDEBAR_WIDTH_KEY) || '', 10);
+    let savedWidth;
+    try { savedWidth = parseInt(localStorage.getItem(SIDEBAR_WIDTH_KEY) || '', 10); } catch {}
     if (savedWidth && savedWidth >= 140 && savedWidth <= 400) {
         const panel = document.getElementById('channel-sidebar');
         if (panel) {
@@ -756,7 +757,8 @@ function _restoreSidebarState() {
             panel.style.width = savedWidth + 'px';
         }
     }
-    const savedMode = localStorage.getItem(SIDEBAR_MODE_KEY) || 'top';
+    let savedMode = 'top';
+    try { savedMode = localStorage.getItem(SIDEBAR_MODE_KEY) || savedMode; } catch {}
     setChannelSidebarMode(savedMode, false);
 }
 

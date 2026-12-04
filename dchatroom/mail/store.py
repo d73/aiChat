@@ -39,6 +39,7 @@ class DecisionMailEntry:
     resolved_at: float | None = None
     send_pending: bool = False
     pending_label: bool = False
+    expected_subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,7 @@ class DeliveryProjection:
     resolved_at: float
     sent_message_ids: tuple[str, ...]
     processed_inbound_ids: tuple[str, ...]
+    message_uid: str | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,7 @@ class CleanupRequest:
     resolved_at: float | None = None
     archive_at: float | None = None
     archive_done: bool = False
+    expected_subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,11 @@ def _ids_as_tuples(entry: dict) -> dict:
         if key in entry:
             entry[key] = tuple(entry[key])
     return entry
+
+
+def _verified_initial_send(entry: DecisionMailEntry) -> bool:
+    return bool(entry.emailed_at is not None and entry.thread_id and entry.sent_message_ids
+                and entry.sent_message_ids[0] and not entry.send_pending and entry.outcome != "send_uncertain")
 
 
 class DecisionMailStore:
@@ -179,6 +187,30 @@ class DecisionMailStore:
         with self._lock:
             return self._entries.get(msg_id)
 
+    def verified_deliveries(self, msg_id: int | None = None) -> set[tuple[int, str]]:
+        """Return exact message identities from durable proof of an initial send."""
+        with self._lock:
+            deliveries = {
+                (entry.msg_id, entry.message_uid)
+                for entry in self._entries.values()
+                if entry.message_uid and _verified_initial_send(entry)
+                and (msg_id is None or entry.msg_id == msg_id)
+            }
+            deliveries.update(
+                (item.msg_id, item.message_uid)
+                for item in self._resolved.values()
+                if item.message_uid and item.emailed_at is not None
+                and item.sent_message_ids and item.sent_message_ids[0]
+                and (msg_id is None or item.msg_id == msg_id)
+            )
+            deliveries.update(
+                (request.msg_id, request.message_uid)
+                for request in self._cleanup_requests.values()
+                if request.message_uid and request.message_id and request.thread_id
+                and (msg_id is None or request.msg_id == msg_id)
+            )
+            return deliveries
+
     @staticmethod
     def _has_confirmation(tasks, msg_id):
         return any(task.kind == "confirm" and task.msg_id == msg_id for task in tasks.values())
@@ -206,6 +238,7 @@ class DecisionMailStore:
             del entries[entry.msg_id]
             projection = DeliveryProjection(
                 entry.msg_id, entry.emailed_at, resolved_at, entry.sent_message_ids, entry.processed_inbound_ids,
+                message_uid=entry.message_uid if _verified_initial_send(entry) else None,
             )
             self._commit(entries, {**self._resolved, entry.msg_id: projection}, self._cursor)
 
@@ -301,6 +334,7 @@ class DecisionMailStore:
                 entries[entry.msg_id] = replace(entry, outcome=_CONFIRMATION_SOURCE)
                 resolved = {**resolved, entry.msg_id: DeliveryProjection(
                     entry.msg_id, entry.emailed_at, resolved_at, entry.sent_message_ids, entry.processed_inbound_ids,
+                    message_uid=entry.message_uid if _verified_initial_send(entry) else None,
                 )}
             tasks = {**self._relay_tasks, confirmation.task_id: confirmation}
             seen_ids = {**self._relay_seen_ids, confirmation.reply_message_id: confirmation.until}

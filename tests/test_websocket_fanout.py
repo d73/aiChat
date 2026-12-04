@@ -1,5 +1,6 @@
 import asyncio
 import unittest
+from starlette.datastructures import Headers
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,6 +9,7 @@ from dchatroom.server import app, web_socket
 
 class Socket:
     query_params = {"token": "fixture"}
+    headers = Headers({"host": "127.0.0.1:8338"})
     client = SimpleNamespace(host="127.0.0.1")
 
     def __init__(self, blocked=False):

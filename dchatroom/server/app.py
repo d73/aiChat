@@ -3,7 +3,6 @@
 import asyncio
 from email.errors import HeaderParseError
 from email.headerregistry import Address
-from inspect import isawaitable
 import json
 import re as _re
 from dchatroom.common.atomic_io import atomic_write_text
@@ -19,7 +18,6 @@ from dchatroom.paths import INSTALL_ROOT
 from fastapi import FastAPI, WebSocket
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
 
 from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS
 from dchatroom.jobs.job_lifecycle import ACTIVE
@@ -31,7 +29,7 @@ from dchatroom.jobs.jobs import JobStore
 from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.mail import away
-from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner
+from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
 from dchatroom.mail.relay import DecisionMailRelayCoordinator
 from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
@@ -45,6 +43,7 @@ from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
 from dchatroom.server.plugin_host import ASSET_PREFIX
 from dchatroom.server.operator_auth import verify_operator
+from dchatroom.server.security import SecurityMiddleware, is_local_client, origin_allowed
 from dchatroom.server.readiness import WEB_READY_PATH
 from dchatroom.common.rotation import (
     CHECK_INTERVAL, SERVER_LOGS, RotationJournalError, RotationLimits,
@@ -102,8 +101,8 @@ THEME_PALETTES = (DEFAULT_THEME_PALETTE, "green", "blue", "amber")
 _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
 DEFAULT_TOOLBAR_ORDER = (
-    "jobs-toggle", "schedules-toggle", "rules-toggle",
-    "pins-toggle", "away-toggle", "settings-toggle", "help-btn",
+    "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+    "pins-toggle", "away-toggle", "help-btn",
 )
 
 # Room settings (persisted to data/settings.json)
@@ -340,6 +339,7 @@ def _normalize_toolbar_order(value: object) -> list[str] | None:
 
 def _load_settings():
     global room_settings
+    room_settings.pop("toolbar_order", None)
     room_settings["away"] = away.off()
     room_settings["idle_away_minutes"] = 0
     p = _settings_path()
@@ -496,149 +496,17 @@ def _resolve_authenticated_agent(request: Request) -> dict | None:
     return registry.resolve_token(token)
 
 
-# --- Local vs. LAN clients ---
-# The server may listen on the LAN (server.allow_lan). Only requests from this PC
-# (loopback or one of its own interface addresses) get the session token and full
-# access; other devices on the network are refused everywhere except static assets.
-_local_ips_cache: tuple[float, frozenset] = (0.0, frozenset())
-
-
-def _local_ips() -> frozenset:
-    global _local_ips_cache
-    now = time.time()
-    if now - _local_ips_cache[0] < 30 and _local_ips_cache[1]:
-        return _local_ips_cache[1]
-    import socket
-    ips = {"127.0.0.1", "::1"}
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None):
-            ips.add(info[4][0].split("%")[0])
-    except OSError:
-        pass
-    try:  # primary outbound interface (no packets are sent for a UDP connect)
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(("192.0.2.1", 9))
-            ips.add(probe.getsockname()[0])
-    except OSError:
-        pass
-    _local_ips_cache = (now, frozenset(ips))
-    return _local_ips_cache[1]
-
-
-def is_local_client(client_ip: str) -> bool:
-    ip = (client_ip or "").split("%")[0]
-    if ip.startswith("::ffff:"):
-        ip = ip[7:]
-    return ip in ("localhost",) or ip.startswith("127.") or ip in _local_ips()
-
-
-def _origin_allowed(origin: str, port: int) -> bool:
-    """Allow only this server's own origin: localhost, loopback, or this PC's own IPs."""
-    from urllib.parse import urlsplit
-    try:
-        parts = urlsplit(origin)
-        host, origin_port = parts.hostname, parts.port or 80
-    except ValueError:
-        return False
-    if parts.scheme != "http" or origin_port != port or not host:
-        return False
-    return host == "localhost" or host.startswith("127.") or host in _local_ips()
-
-
-# --- Security middleware ---
-# Paths that don't require the session token (public assets).
-_PUBLIC_PREFIXES = ("/", "/static/")
-
-
 def _install_security_middleware(token: str, cfg: dict):
-    """Add token validation and origin checking middleware to the app."""
-    import dchatroom.server.app as _self
-    _self.session_token = token
-    port = configured_port(cfg)
-
-    class SecurityMiddleware(BaseHTTPMiddleware):
-        async def dispatch(self, request: Request, call_next):
-            path = request.url.path
-
-            # Static assets, index page, and uploaded images are public.
-            # The index page injects the token client-side via same-origin script.
-            # Images keep their public preview URLs. Other attachments require
-            # the browser session token, like the rest of the API.
-            public_image = path.startswith("/uploads/") and Path(path).suffix.lower() in IMAGE_UPLOAD_EXTS
-            client_ip = request.client.host if request.client else ""
-            public_roles = request.method == "GET" and path == "/api/roles"
-            if path == "/" or path.startswith("/static/") or public_roles or public_image:
-                return await call_next(request)
-
-            # Devices on the LAN never get API access, even with a token.
-            if not is_local_client(client_ip):
-                return JSONResponse(
-                    {"error": "forbidden: this server only accepts requests from the PC it runs on"},
-                    status_code=403,
-                )
-
-            # Agent registration/heartbeat: loopback only (no remote agent minting).
-            if path.startswith(("/api/register", "/api/deregister/", "/api/heartbeat/")):
-                if not is_local_client(client_ip):
-                    return JSONResponse(
-                        {"error": f"forbidden: agent registration is restricted to local loopback. Source {client_ip} is not allowed."},
-                        status_code=403,
-                    )
-                origin = request.headers.get("origin")
-                if path == "/api/register" and origin and not _origin_allowed(origin, port):
-                    return JSONResponse({"error": "forbidden: origin not allowed"}, status_code=403)
-                return await call_next(request)
-
-            # --- Origin check (blocks cross-origin / DNS-rebinding attacks) ---
-            origin = request.headers.get("origin")
-            if origin and not _origin_allowed(origin, port):
-                return JSONResponse(
-                    {"error": "forbidden: origin not allowed"},
-                    status_code=403,
-                )
-
-            if request.method == "GET" and path == WEB_READY_PATH:
-                return await call_next(request)
-
-            plugins = getattr(request.app.state, "plugins", None)
-            if plugins is not None:
-                if request.method in {"GET", "HEAD"} and path.startswith(ASSET_PREFIX):
-                    return await call_next(request)
-                validator = plugins.service_validator(request, request.app.router.routes)
-                if validator is not None:
-                    try:
-                        authorized = validator(request)
-                        if isawaitable(authorized):
-                            authorized = await authorized
-                    except Exception:
-                        log.warning("Plugin service credential validator failed")
-                        authorized = False
-                    if authorized is not True:
-                        return JSONResponse({"error": "plugin service credential required"}, status_code=403)
-                    return await call_next(request)
-
-            # --- Token check ---
-            # Allow registered agents to authenticate via Bearer token
-            # for /api/messages and /api/send (no browser session needed).
-            auth_header = request.headers.get("authorization", "")
-            if auth_header.lower().startswith("bearer ") and (path in ("/api/messages", "/api/send") or path.startswith("/api/rules/")):
-                bearer = auth_header[7:].strip()
-                if _self.registry and _self.registry.resolve_token(bearer):
-                    return await call_next(request)
-
-            req_token = (
-                request.headers.get("x-session-token")
-                or request.query_params.get("token")
-            )
-            if req_token != _self.session_token:
-                return JSONResponse(
-                    {"error": "forbidden: invalid or missing session token"},
-                    status_code=403,
-                )
-
-            return await call_next(request)
-
-    app.add_middleware(SecurityMiddleware)
+    global session_token
+    session_token = token
+    app.add_middleware(
+        SecurityMiddleware,
+        port=configured_port(cfg),
+        session_token=token,
+        resolve_agent=lambda bearer: registry and registry.resolve_token(bearer),
+        ready_path=WEB_READY_PATH,
+        plugin_asset_prefix=ASSET_PREFIX,
+    )
 
 
 def configure(
@@ -844,7 +712,13 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
     if set_relay is not None:
         set_relay()
     settings = config.get("decision_email", {})
+    mail_path = data_path / "decision_mail.json"
     if not isinstance(settings, dict) or settings.get("enabled") is not True:
+        if mail_path.is_file():
+            try:
+                repair_verified_questions(DecisionMailStore(mail_path), store)
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                log.warning("Could not repair decision mail markers from local history")
         return
     reply_check_seconds = settings.get("reply_check_seconds")
     if "reply_check_seconds" in settings and (type(reply_check_seconds) is not int or reply_check_seconds <= 0):
@@ -869,8 +743,13 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         "get_room_title": lambda: room_settings.get("title", "dChatroom"),
         "is_away": _away_state.is_on,
         "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
+        "notify_message": _notify_decision_message,
     }
-    mail_store = DecisionMailStore(data_path / "decision_mail.json")
+    mail_store = DecisionMailStore(mail_path)
+    try:
+        repair_verified_questions(mail_store, store)
+    except OSError:
+        log.warning("Decision mail marker repair will retry on the next pass")
     if transport is not None:
         coordinator = DecisionMailCoordinator(
             mail_store, store, jobs, transport, handle_reply=handle_reply, matches_reply=matches_reply, **options,
@@ -932,6 +811,22 @@ def _notify_decision_mail(state):
         asyncio.run_coroutine_threadsafe(_broadcast(event), _event_loop)
 
 
+def _notify_decision_message(message):
+    loop = _event_loop
+    if loop is None or not loop.is_running():
+        return
+
+    async def publish():
+        # Re-read on the event loop so a concurrent resolution or deletion
+        # cannot be overwritten by the worker's earlier message snapshot.
+        current = store.get_by_id(message["id"])
+        if (current and current.get("uid") == message["uid"]
+                and current.get("decision_emailed") is True):
+            await _broadcast(json.dumps({"type": "message_update", "message": current}))
+
+    asyncio.run_coroutine_threadsafe(publish(), loop)
+
+
 @app.on_event("startup")
 async def _start_decision_mail():
     runner = getattr(app.state, "decision_mail_runner", None)
@@ -956,7 +851,7 @@ async def _stop_decision_mail():
 
 def _away_operator(request: Request | WebSocket, *, browser_token: str | None = None) -> bool:
     origin = request.headers.get("origin")
-    if origin and not _origin_allowed(origin, configured_port(config)):
+    if origin and not origin_allowed(origin, configured_port(config)):
         return False
     return verify_operator(
         request, config, session_token,
@@ -1581,7 +1476,7 @@ async def websocket_endpoint(websocket: WebSocket):
     async with _websockets.connection(
         websocket,
         session_token=session_token,
-        is_local_client=is_local_client,
+        port=configured_port(config),
     ) as connected:
         if not connected:
             return

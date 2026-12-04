@@ -1,11 +1,16 @@
 /* Chat timeline. Loaded as a classic script for the existing page startup order. */
 window.DecisionMailIndicators = (() => {
     const states = new Map();
+    const envelope = '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>';
     const icons = new Map([
-        ['emailed', '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>'],
+        ['emailed', envelope],
         ['resolved_via_email', '<path d="M2 10V3h12v4M2 4l6 4 6-4M2 10h6m2 1 2 2 3-4"/>'],
         ['send_uncertain', '<path d="M9 12.5H3.5A1.5 1.5 0 0 1 2 11V5a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 14 5v1M2.5 5 8 9l3-2.2M13 8v3"/><circle cx="13" cy="13" r=".4"/>'],
         ['attachment_pending', '<path d="M8 12.5H3.5A1.5 1.5 0 0 1 2 11V5a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 14 5v1.5M2.5 5 8 9l2.5-1.8"/><circle cx="11.5" cy="11" r="3.2"/><path d="M11.5 9.3V11h1.4"/>'],
+    ]);
+    const provenanceLabels = new Map([
+        ['decision_emailed', { label: 'Emailed', text: 'Emailed' }],
+        ['from_decision_mail', { label: 'Replied via email', text: 'Email' }],
     ]);
     const attachmentReasons = new Map([
         ['unavailable', 'attachment unavailable'],
@@ -33,15 +38,24 @@ window.DecisionMailIndicators = (() => {
 
     function render(badge) {
         if (!badge) return;
+        const provenance = provenanceLabels.get(badge.dataset.provenance);
         const state = states.get(badge.dataset.decisionMailId);
-        const icon = icons.get(state?.status);
+        const icon = provenance ? envelope : icons.get(state?.status);
         badge.hidden = !icon;
-        if (badge.hidden) return;
-        badge.dataset.status = state.status;
-        const label = deliveryLabel(state);
+        if (badge.hidden) {
+            delete badge.dataset.status;
+            badge.removeAttribute('tabindex');
+            return;
+        }
+        const status = provenance ? badge.dataset.provenance : state.status;
+        const label = provenance?.label ?? deliveryLabel(state);
+        if (badge.dataset.status === status && badge.title === label) return;
+        badge.dataset.status = status;
         badge.title = label;
         badge.setAttribute('aria-label', label);
-        badge.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${icon}</svg>`;
+        if (provenance) badge.tabIndex = 0;
+        else badge.removeAttribute('tabindex');
+        badge.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${icon}</svg>${provenance?.text ?? ''}`;
     }
 
     function update(state) {
@@ -79,13 +93,27 @@ window.DecisionMailIndicators = (() => {
         }
     }
 
-    function attach(header, id) {
-        const badge = document.createElement('span');
-        badge.className = 'decision-mail-badge';
-        badge.dataset.decisionMailId = id;
-        badge.setAttribute('role', 'img');
+    function attach(header, message) {
+        if (!header) return;
+        const isDecision = message.type === 'decision';
+        const provenance = isDecision
+            ? (message.decision_emailed === true ? 'decision_emailed' : '')
+            : (message.from_decision_mail === true ? 'from_decision_mail' : '');
+        let badge = header.querySelector('.decision-mail-badge');
+        if (!isDecision && !provenance) {
+            badge?.remove();
+            return;
+        }
+        if (!badge) {
+            badge = document.createElement('span');
+            badge.className = 'decision-mail-badge';
+            badge.setAttribute('role', 'img');
+            header.appendChild(badge);
+        }
+        if (isDecision) badge.dataset.decisionMailId = message.id;
+        else delete badge.dataset.decisionMailId;
+        badge.dataset.provenance = provenance;
         render(badge);
-        header.appendChild(badge);
     }
 
     return { attach, load, update };
@@ -357,8 +385,8 @@ window.createChatTimeline = function createChatTimeline({
                     <button type="button" class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete message" aria-label="Delete message">${messageActionIcon('delete')}</button>
                 </div>
             </div>`;
-        if (msg.type === 'decision') {
-            window.DecisionMailIndicators.attach(el.querySelector('.bubble-header'), msg.id);
+        if (msg.type === 'decision' || msg.from_decision_mail === true) {
+            window.DecisionMailIndicators.attach(el.querySelector('.bubble-header'), msg);
         }
         window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);

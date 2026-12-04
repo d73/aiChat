@@ -2,6 +2,7 @@
 import asyncio
 import json
 import unittest
+from starlette.datastructures import Headers
 from types import SimpleNamespace
 
 from fastapi import WebSocketDisconnect
@@ -26,6 +27,7 @@ class HistoryPagingProtocolTests(unittest.TestCase):
 
         class Socket:
             query_params = {'token': 'test'}
+            headers = Headers({"host": "127.0.0.1:8338"})
             client = SimpleNamespace(host='127.0.0.1')
             async def accept(self): pass
             async def send_text(self, raw): frames.append(json.loads(raw))

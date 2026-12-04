@@ -2,7 +2,9 @@
 
 import asyncio
 from base64 import urlsafe_b64decode, urlsafe_b64encode
+from dataclasses import replace
 from hashlib import sha256
+import json
 from pathlib import Path
 import tempfile
 import threading
@@ -18,7 +20,7 @@ from dchatroom.mail import away
 from dchatroom.mail.attachments import MAX_BYTES, PNG_SIGNATURE
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
-from dchatroom.mail.store import DecisionMailStore
+from dchatroom.mail.store import CleanupRequest, DecisionMailStore, RETENTION_SECONDS
 from dchatroom.mail.transport import InboundMessage
 from dchatroom.server import app as chat_app, mcp_bridge
 from dchatroom.server.router import Router
@@ -52,6 +54,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.attachment_leader = None
         self.wakes = []
         self.events = []
+        self.message_updates = []
         self.away = True
         self.browser = JobWriteHandlers(
             get_store=lambda: self.messages, get_jobs=lambda: self.jobs, get_registry=lambda: None,
@@ -75,6 +78,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             select_leader=lambda: self.leader, wake_leader=lambda identity, task: self.wakes.append((identity, task)),
             apply_reply=handler.apply_reply, recipient=OWNER, get_username=lambda: "Derek",
             is_away=lambda: self.away, notify=self.events.append, clock=lambda: self.now,
+            notify_message=self.message_updates.append,
             get_room_title=lambda: 'Launch <room>\nFriday',
             reply_check_seconds=reply_check_seconds,
             select_attachment_leader=lambda: self.attachment_leader,
@@ -213,7 +217,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.coordinator.start_send(self.leader, reconcile["claim_id"])["ok"])
         self.assertTrue(self.report(
             reconcile, "found_sent", message_id="sent", thread_id="thread",
-            subject=fresh["subject"], plaintext=fresh["text"], label_ids=["SENT"], is_first=True,
+            subject=fresh["subject"], plaintext=fresh["text"], label_ids=["SENT"], is_first=True, sender=OWNER,
         )["ok"])
         self.assertEqual(self.coordinator.store.delivery_state()[str(card["id"])]["status"], "emailed")
 
@@ -234,8 +238,11 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.coordinator.start_send(self.leader, task["claim_id"])["ok"])
         self.assertTrue(self.report(task, "sent", message_id=message_id, thread_id=thread_id)["ok"])
 
-    @staticmethod
-    def reply(message_id, thread_id, plaintext, *, subject="Re: Decision", sender=OWNER):
+    def reply(self, message_id, thread_id, plaintext, *, subject=None, sender=OWNER):
+        if subject is None:
+            expected = next((entry.expected_subject for entry in self.coordinator.store.entries()
+                             if entry.thread_id == thread_id and entry.expected_subject), "Decision")
+            subject = f"Re: {expected}"
         return dict(message_id=message_id, thread_id=thread_id, sender=sender, subject=subject,
                     label_ids=["SENT"], plaintext=plaintext)
 
@@ -382,11 +389,94 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.now += LEASE_SECONDS
         self.coordinator.tick()
         visible = self.payload("send")
-        evidence = dict(**ids, subject=task["subject"], plaintext=task["text"], label_ids=["SENT"], is_first=True)
+        evidence = dict(**ids, subject=task["subject"], plaintext=task["text"], label_ids=["SENT"],
+                        is_first=True, sender=OWNER)
         self.assertFalse(self.report(visible, "found_sent", **{**evidence, "plaintext": "not its reference"})["ok"])
+        self.assertNotIn("decision_emailed", self.messages.get_by_id(card["id"]))
         self.assertTrue(self.report(visible, "found_sent", **evidence)["ok"])
         self.assertEqual(self.coordinator.store.get(card["id"]).sent_message_ids, ("request",))
         self.assertEqual(self.events[-1]["status"], "emailed")
+        self.assertEqual(self.message_updates, [{**card, "decision_emailed": True}])
+
+    def test_accepted_send_recovers_marker_after_failed_history_write_and_restart(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        task = self.payload("send")
+        self.assertNotIn("decision_emailed", self.messages.get_by_id(card["id"]))
+        with patch.object(self.messages, "_rewrite", side_effect=OSError("History unavailable")):
+            self.sent(task, "request", "thread")
+            self.assertEqual(self.messages.get_by_id(card["id"]), card)
+            self.assertEqual(self.message_updates, [])
+            with self.assertRaises(OSError):
+                self.coordinator.tick()
+        self.assertIsNotNone(self.coordinator.store.get(card["id"]).emailed_at)
+
+        self.messages = MessageStore(self.root / "messages.jsonl")
+        self.assertEqual(self.messages.get_by_id(card["id"]), card)
+        self.coordinator = self.make_coordinator()
+        self.now += RETENTION_SECONDS
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.delivery_state(), {})
+        self.coordinator.tick()
+        marked = {**card, "decision_emailed": True}
+        self.assertEqual(self.message_updates, [marked])
+        self.assertEqual(self.messages.get_recent(), [marked])
+        self.assertEqual(self.messages.get_before(card["id"] + 1), ([marked], False))
+        self.assertEqual(MessageStore(self.root / "messages.jsonl").get_by_id(card["id"]), marked)
+
+    def test_upgrade_repair_requires_exact_verified_evidence(self):
+        self.activate()
+        active, cleaned, resolved, legacy_resolved, stale, pending = [self.decision() for _ in range(6)]
+        self.coordinator.tick()
+        store = self.coordinator.store
+
+        def sent_entry(card):
+            return replace(store.get(card["id"]), emailed_at=self.now, thread_id=f"thread-{card['id']}",
+                           sent_message_ids=(f"request-{card['id']}",))
+
+        store.put(sent_entry(active))
+        store.put(replace(sent_entry(stale), message_uid="different-question"))
+        store.put(replace(sent_entry(pending), send_pending=True))
+        store.resolve(sent_entry(resolved), self.now)
+        store.resolve(sent_entry(legacy_resolved), self.now)
+        cleaned_entry = sent_entry(cleaned)
+        store.update_cleanup_request("request-cleaned", CleanupRequest(
+            "request-cleaned", cleaned_entry.thread_id, cleaned["id"], cleaned["uid"],
+            1, "job-uid", cleaned_entry.ref, cleaned_entry.token,
+        ))
+        store.remove(cleaned["id"], now=self.now)
+        persisted = json.loads(store.path.read_text(encoding="utf-8"))
+        legacy = next(item for item in persisted["resolved"] if item["msg_id"] == legacy_resolved["id"])
+        legacy.pop("message_uid")
+        store.path.write_text(json.dumps(persisted), encoding="utf-8")
+
+        self.coordinator = self.make_coordinator()
+        self.coordinator.tick()
+        self.assertEqual({msg["id"] for msg in self.message_updates}, {active["id"], cleaned["id"], resolved["id"]})
+        for card in (legacy_resolved, stale, pending):
+            self.assertNotIn("decision_emailed", self.messages.get_by_id(card["id"]))
+        self.now += RETENTION_SECONDS + 1
+        self.coordinator.tick()
+        self.assertNotIn(str(resolved["id"]), self.coordinator.store.delivery_state())
+        self.assertIs(self.messages.get_by_id(resolved["id"])["decision_emailed"], True)
+
+    def test_verified_receipt_cannot_stamp_a_deleted_card_or_reused_id(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        with patch.object(self.messages, "_rewrite", side_effect=OSError("History unavailable")):
+            self.sent(self.payload("send"), "request", "thread")
+        self.messages.delete([card["id"]])
+        self.assertIsNone(self.messages.get_by_id(card["id"]))
+
+        self.messages = MessageStore(self.root / "replacement.jsonl")
+        replacement = self.decision("A different question with the same ID")
+        self.assertEqual(replacement["id"], card["id"])
+        self.coordinator = self.make_coordinator()
+        self.coordinator.tick()
+        self.assertEqual(self.messages.get_by_id(card["id"]), replacement)
+        self.assertEqual(self.message_updates, [])
 
     def test_three_sent_misses_over_fifteen_minutes_stop_reconciliation(self):
         self.activate()
@@ -410,11 +500,115 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coordinator.store.relay_tasks(), ())
         self.assertEqual(self.coordinator.store.delivery_state()[str(card["id"])]["status"], "send_uncertain")
         self.assertEqual(self.events[-1]["status"], "send_uncertain")
+        self.assertNotIn("decision_emailed", self.messages.get_by_id(card["id"]))
         expected_wakes = len(self.wakes)
         self.now += 60 * 60
         self.coordinator = self.make_coordinator()
         self.coordinator.tick()
         self.assertEqual(len(self.wakes), expected_wakes)
+
+    def test_subject_survives_attachment_hold_edits_and_restart(self):
+        self.activate()
+        _, attachment = self.png()
+        card = self.decision("@Derek\n## [Review](https://example.test/preview)\x00plan_v2_final\u202e now",
+                             attachments=[attachment])
+        job = self.jobs.create("Original title", "", "ops", "Derek", source_msg_id=card["id"])
+        self.coordinator.tick()
+        frozen = self.coordinator.store.get(card["id"]).expected_subject
+        self.assertEqual(frozen, f"#ops job {job['id']} - Review plan_v2_final now")
+        pending, = self.coordinator.store.relay_tasks()
+        self.assertIsNone(pending.owner)
+
+        self.messages.update_message(card["id"], {"text": "@Derek Updated decision"})
+        self.jobs.update_title(job["id"], "Updated title")
+        self.coordinator = self.make_coordinator()
+        self.attachment_leader = self.leader
+        self.coordinator.tick()
+        request = self.payload("send")
+        self.assertEqual(request["subject"], frozen)
+        self.assertIn("Updated title", request["text"])
+        self.assertIn("Updated decision", request["text"])
+        self.assertEqual(len(request["attachments"]), 1)
+
+    def test_same_subject_cannot_replace_other_requests_provider_evidence(self):
+        self.activate()
+        first = self.decision()
+        self.coordinator.tick()
+        request = self.payload("send")
+        self.sent(request, "first-request", "first-thread")
+        second = self.decision()
+        self.coordinator.tick()
+        next_request = self.payload("send")
+        self.assertEqual(request["subject"], "#ops - Choose a deployment option")
+        self.assertEqual(next_request["subject"], request["subject"])
+        self.assertNotEqual(next_request["sent_marker"], request["sent_marker"])
+        self.assertTrue(self.report(next_request, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, next_request["claim_id"])["ok"])
+        self.coordinator = self.make_coordinator()
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        reconcile = self.payload("send")
+        evidence = dict(message_id="second-request", thread_id="second-thread", sender=OWNER,
+                        subject=request["subject"], plaintext=request["text"], label_ids=["SENT"],
+                        is_first=True)
+        self.assertFalse(self.report(reconcile, "found_sent", **evidence)["ok"])
+        evidence["plaintext"] = next_request["text"]
+        self.assertFalse(self.report(reconcile, "found_sent", **{**evidence, "sender": "other@example.test"})["ok"])
+        self.assertFalse(self.report(reconcile, "found_sent", **{**evidence, "message_id": "first-request"})["ok"])
+        self.assertTrue(self.report(reconcile, "found_sent", **evidence)["ok"])
+        for card, message_id, thread_id in ((first, "first-request", "first-thread"),
+                                            (second, "second-request", "second-thread")):
+            entry = self.coordinator.store.get(card["id"])
+            self.assertEqual(entry.sent_message_ids, (message_id,))
+            self.assertEqual(entry.thread_id, thread_id)
+
+    def test_conflicting_sent_subject_stops_without_resend(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        request = self.payload("send")
+        self.assertFalse(self.report(
+            request, "found_sent", message_id="request", thread_id="thread", subject="Conflicting decision",
+            plaintext=request["text"], label_ids=["SENT"], is_first=True, sender=OWNER,
+        )["ok"])
+        self.assertFalse(self.coordinator.start_send(self.leader, request["claim_id"])["ok"])
+        self.coordinator = self.make_coordinator()
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.assertEqual(self.coordinator.store.get(card["id"]).outcome, "send_uncertain")
+
+    async def test_legacy_fenced_request_recovers_and_keeps_native_confirmation_in_thread(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        request = self.payload("send")
+        self.assertTrue(self.report(request, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, request["claim_id"])["ok"])
+        entry = self.coordinator.store.get(card["id"])
+        subject = f"[Decision Needed | {entry.ref}] @Derek Choose a deployment option"
+        self.coordinator.store.put(replace(entry, expected_subject=None))
+        self.coordinator = self.make_coordinator()
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        reconcile = self.payload("send")
+        self.assertTrue(self.report(
+            reconcile, "found_sent", message_id="legacy-request", thread_id="legacy-thread",
+            subject=subject, plaintext=request["text"], label_ids=["SENT"], is_first=True, sender=OWNER,
+        )["ok"])
+        self.assertEqual(self.coordinator.store.get(card["id"]).expected_subject, subject)
+
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        reply = self.reply("legacy-reply", "legacy-thread", "1", subject=f"Re: {subject}")
+        check = self.payload("check")
+        wrong = {**reply, "message_id": "invalid-reply", "subject": "Re: Other decision", "plaintext": "2"}
+        self.assertTrue((await asyncio.to_thread(self.report, check, "replies", replies=[wrong, reply]))["ok"])
+        self.coordinator.tick()
+        confirmation = self.payload("confirm")
+        self.assertEqual(confirmation["reply_message_id"], "legacy-reply")
+        self.assertEqual(confirmation["thread_id"], "legacy-thread")
+        self.assertEqual(confirmation["subject"], f"Re: {subject}")
 
     def reconcile_html_only_send(self, task, kind, message_id, thread_id, *markers):
         original_leader = self.leader
@@ -441,7 +635,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(marker, plaintext.splitlines())
 
         evidence = dict(message_id=message_id, thread_id=thread_id, subject=task["subject"],
-                        label_ids=["SENT"], plaintext=plaintext, is_first=kind == "send")
+                        label_ids=["SENT"], plaintext=plaintext, is_first=kind == "send", sender=OWNER)
         marker = task["sent_marker"]
         quarantined_html = (
             f'<head><style>{marker}</style></head><blockquote>{marker}</blockquote>'
@@ -496,7 +690,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             confirmation["sent_marker"], f"dChatroom-Confirm: D{card['id']}",
         )
         self.assertIn("Decision: @Derek Choose a deployment option", confirmation["text"])
-        self.assertNotIn("Job #", confirmation["text"] + confirmation["html"])
+        self.assertNotIn("#ops job ", confirmation["text"] + confirmation["html"])
 
     async def test_linked_confirmation_uses_original_source_after_restart(self):
         self.activate()
@@ -506,7 +700,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                                source_msg_id=card["id"])
         self.coordinator.tick()
         request = self.payload("send")
-        header = f'Launch <room> Friday · #ops · Job #{job["id"]}'
+        header = f'Launch <room> Friday · #ops job {job["id"]} - Release <script>"Friday"</script> next'
         self.assertIn(header, request["text"])
         self.assertIn(f"Decision: {question}", request["text"])
         self.sent(request, "linked-request", "linked-thread")
@@ -531,13 +725,13 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         replacement = {**job, "uid": "new-job", "title": "Wrong Job"}
         with patch.object(self.jobs, "get", return_value=replacement):
             stale = self.payload("confirm")
-        self.assertNotIn("Job #", stale["text"] + stale["html"])
+        self.assertNotIn("#ops job ", stale["text"] + stale["html"])
         self.assertNotIn("Wrong Job", stale["text"] + stale["html"])
         self.assertIn(f"Decision: {question}", stale["text"])
         with patch.object(self.messages, "get_by_id", return_value={**card, "uid": "different-card"}):
             stale = self.payload("confirm")
         self.assertNotIn(question, stale["text"])
-        self.assertNotIn("Job #", stale["text"] + stale["html"])
+        self.assertNotIn("#ops job ", stale["text"] + stale["html"])
         self.sent(confirm, "linked-confirm", "linked-thread")
         self.assertIsNone(self.coordinator.store.confirmation_source(card["id"]))
 

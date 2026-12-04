@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 
 from dchatroom.jobs.job_lifecycle import CLOSED, core_status
 from dchatroom.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
+from dchatroom.mail.subjects import legacy_request_subject, request_subject
 from dchatroom.mail.transport import SendNotAttempted
 from dchatroom.server.router import without_code
 
@@ -65,11 +66,6 @@ def _fallback_render(ctx):
     return ctx["subject"], text, f"<pre>{escape(text)}</pre>"
 
 
-def decision_subject(ref, question):
-    title = question.strip().splitlines()[0][:60].rstrip() if question.strip() else "dChatroom decision"
-    return f"[Decision Needed | {ref}] {title}"
-
-
 def decision_context(room_title, entry, message, jobs, *, fallback_channel="general"):
     context = {"room_title": room_title, "channel": fallback_channel}
     if (entry is None or message is None or message.get("type") != "decision"
@@ -98,11 +94,17 @@ def _unwired_reply(entry, message):
     raise NotImplementedError("Decision email reply handler is unavailable")
 
 
+def repair_verified_questions(mail_store, messages, notify_message=lambda _message: None, *, msg_id=None):
+    """Recover message markers from stored evidence without consulting the mailbox."""
+    for updated in messages.mark_decisions_emailed(mail_store.verified_deliveries(msg_id)):
+        notify_message(updated)
+
+
 class DecisionMailCoordinator:
     def __init__(
         self, store, messages, jobs, transport, *, recipient, get_username, is_away,
         notify, clock=time.time, renderer=render_email, handle_reply=None, matches_reply=None,
-        desktop_origin=None, get_room_title=lambda: "dChatroom",
+        desktop_origin=None, get_room_title=lambda: "dChatroom", notify_message=lambda _message: None,
     ):
         if (handle_reply is None) != (matches_reply is None):
             raise ValueError("Decision email replies require both a handler and a matcher")
@@ -114,6 +116,7 @@ class DecisionMailCoordinator:
         self.get_username = get_username
         self.is_away = is_away
         self.notify = notify
+        self.notify_message = notify_message
         self.clock = clock
         self.renderer = renderer
         self.handle_reply = handle_reply or _unwired_reply
@@ -153,6 +156,9 @@ class DecisionMailCoordinator:
             self._prune(now)
 
     def _prune(self, now):
+        # Repair before discarding evidence. A failed history write leaves
+        # the receipt intact for the next pass or restart.
+        repair_verified_questions(self.store, self.messages, self.notify_message)
         for entry in self.store.entries():
             message = self.messages.get_by_id(entry.msg_id)
             job = self.jobs.get(entry.job_id) if entry.job_id is not None else None
@@ -171,6 +177,12 @@ class DecisionMailCoordinator:
             self._next_sweep = now + SWEEP_INTERVAL
 
     def _notify(self, msg_id):
+        try:
+            repair_verified_questions(self.store, self.messages, self.notify_message, msg_id=msg_id)
+        except OSError:
+            # The Gmail report is already committed. Recheck the local marker
+            # on the next pass instead of treating the accepted send as failed.
+            log.warning("Decision %s delivery marker write failed; will retry", msg_id)
         state = self.store.delivery_state().get(
             str(msg_id), {"status": None, "emailed_at": None, "resolved_at": None},
         )
@@ -258,6 +270,10 @@ class DecisionMailCoordinator:
             choices_hash=hash_choices(choices), ref=ref, token=f"{ref}-{nonce}",
             created_at=now, updated_at=now, expires_at=message["timestamp"] + RETENTION_SECONDS,
         )
+        context = self._email_context(entry, message)
+        entry = replace(entry, expected_subject=request_subject(
+            context["channel"], message["text"], self.get_username(), context.get("job_id"),
+        ))
         self.store.put(entry)
         return entry
 
@@ -268,7 +284,11 @@ class DecisionMailCoordinator:
                 if result is None:
                     return
             else:
+                if entry.expected_subject is None:
+                    entry = replace(entry, expected_subject=legacy_request_subject(entry.ref, message["text"]))
                 subject, text, html = self._render_request(entry, message, choices)
+                if subject != entry.expected_subject:
+                    raise ValueError("Decision mail renderer changed the frozen subject")
                 entry = replace(entry, send_pending=True, updated_at=now)
                 self.store.put(entry)
                 try:
@@ -303,7 +323,7 @@ class DecisionMailCoordinator:
         context = {
             **self._email_context(entry, message),
             "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
-            "reply_to": self.recipient, "subject": decision_subject(entry.ref, question),
+            "reply_to": self.recipient, "subject": entry.expected_subject or legacy_request_subject(entry.ref, question),
         }
         if self.desktop_origin and "job_id" in context:
             query = urlencode({"job": context["job_id"]})

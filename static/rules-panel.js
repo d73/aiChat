@@ -201,20 +201,15 @@ function handleRuleEvent(action, rule) {
     updateRulesBadge();
 }
 
-function toggleRulesPanel() {
-    if (!document.getElementById('rules-panel').classList.contains('hidden')) {
-        window.closeSidePanel('rules');
-        return;
-    }
-    window._preserveScroll(() => {
+function toggleRulesPanel(options) {
+    window.toggleSidePanel('rules', () => {
         _expandedRulesGroupKey = null;
-        window.setSidePanelOpen('rules', true);
         for (const rule of window.rules) {
             if (rule.status === 'proposed' || rule.status === 'draft') _seenRuleIds.add(rule.id);
         }
         updateRulesBadge();
         renderRulesPanel();
-    });
+    }, options);
 }
 
 async function remindAgents() {
