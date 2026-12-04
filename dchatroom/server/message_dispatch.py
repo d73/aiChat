@@ -3,6 +3,7 @@
 import asyncio
 import re
 
+from dchatroom.common.channel_names import is_system_channel
 from dchatroom.server import agent_status
 
 _SESSION_DRAFT = re.compile(r"```session\s*\n(.*?)\n```", re.DOTALL)
@@ -162,7 +163,7 @@ class MessageDispatcher:
         sender_kind = msg.get("sender_kind")
         sender_identity = msg.get("sender_identity")
         sender_is_agent = sender_kind == "agent"
-        if sender_kind not in ("human", "agent"):
+        if is_system_channel(channel) or sender_kind not in ("human", "agent"):
             await self._broadcast(msg)
             return
 

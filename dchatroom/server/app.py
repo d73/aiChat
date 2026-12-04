@@ -51,7 +51,10 @@ from dchatroom.common.rotation import (
 )
 from dchatroom.server import idle_shutdown
 from dchatroom.common.subprocess_helpers import git_probe as _git_probe
-from dchatroom.common.channel_names import match_channel_name, normalize_channel_name
+from dchatroom.common.channel_names import (
+    BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, match_channel_name,
+    normalize_channel_name, ordered_room_channels,
+)
 from dchatroom.common.config_loader import configured_port, web_ui_url
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.server.system_event_producers import BootEvents, record_system_event
@@ -118,7 +121,7 @@ room_settings: dict = {
     "theme_mode": DEFAULT_THEME_MODE,
     "theme_palette": DEFAULT_THEME_PALETTE,
     "agent_pill_order": [],
-    "channels": ["general"],
+    "channels": list(BUILT_IN_CHANNELS),
     # Manually archived channels (hidden in a collapsed "Archived" group) and the
     # idle threshold, in hours, after which a channel moves to "Inactive" (0 = off).
     "archived_channels": [],
@@ -392,11 +395,7 @@ def _load_settings():
     room_settings["toolbar_order"] = (
         _normalize_toolbar_order(room_settings.get("toolbar_order")) or list(DEFAULT_TOOLBAR_ORDER)
     )
-    # Ensure "general" always exists and is first
-    if "channels" not in room_settings or not room_settings["channels"]:
-        room_settings["channels"] = ["general"]
-    elif "general" not in room_settings["channels"]:
-        room_settings["channels"].insert(0, "general")
+    room_settings["channels"] = ordered_room_channels(room_settings.get("channels"))
     _normalise_channel_prefs()
     room_settings["away"] = away.current(room_settings.get("away"), time.time())
     room_settings["idle_away_minutes"] = away.idle_minutes(room_settings.get("idle_away_minutes")) or 0
@@ -419,7 +418,7 @@ def _normalise_channel_prefs():
         archived = []
     room_settings["archived_channels"] = [
         c for i, c in enumerate(archived)
-        if isinstance(c, str) and c != "general" and c in channels and c not in archived[:i]
+        if isinstance(c, str) and c not in BUILT_IN_CHANNELS and c in channels and c not in archived[:i]
     ]
     hours = _clean_inactive_hours(room_settings.get("inactive_hours", 24))
     room_settings["inactive_hours"] = 24 if hours is None else hours
@@ -429,7 +428,7 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "") -> bo
     """A message from a person or agent in an archived channel brings it back. Automated notices
     (join/leave/system types, or anything sent by "system") don't count, so an agent disconnecting
     doesn't pull an archived channel out of the Archived group."""
-    if msg_type in ("system", "leave", "join") or sender == "system":
+    if is_system_channel(channel) or msg_type in ("system", "leave", "join") or sender == "system":
         return False
     archived = room_settings.get("archived_channels", [])
     if channel not in archived:
@@ -1189,6 +1188,8 @@ def _dispatch_due_schedules() -> None:
 
 
 def _post_scheduled_message(schedule: dict, sender: str, text: str, channel: str) -> dict:
+    if is_system_channel(channel):
+        raise ValueError(SYSTEM_READ_ONLY)
     if schedule.get("one_shot"):
         delivery_uid = str(uuid.uuid5(
             uuid.NAMESPACE_URL,
@@ -1436,7 +1437,9 @@ async def _handle_channel_event(event: dict, *, actor="activity"):
         old_value = event.get("old_name")
         old_name = old_value.strip().lower() if isinstance(old_value, str) else None
         new_name = normalize_channel_name(event.get("new_name"))
-        if old_name == "general" or new_name is None:
+        if old_name in BUILT_IN_CHANNELS or new_name in BUILT_IN_CHANNELS:
+            return "Built-in channel names are reserved."
+        if new_name is None:
             return
         if old_name not in channels or new_name in channels:
             return
@@ -1465,12 +1468,16 @@ async def _handle_channel_event(event: dict, *, actor="activity"):
         value = event.get("name")
         if event_type == "channel_create":
             name = normalize_channel_name(value)
+            if name in BUILT_IN_CHANNELS:
+                return "Built-in channel names are reserved."
             if name is None or name in channels:
                 return
             channels.append(name)
         elif event_type in ("channel_delete", "channel_archive"):
             name = value.strip().lower() if isinstance(value, str) else None
-            if name == "general" or name not in channels:
+            if name in BUILT_IN_CHANNELS:
+                return "Built-in channels cannot be deleted or archived."
+            if name not in channels:
                 return
             deleting = event_type == "channel_delete"
             was_archived = name in room_settings.get("archived_channels", [])
@@ -1525,6 +1532,24 @@ async def websocket_endpoint(websocket: WebSocket):
             if not isinstance(event, dict):
                 continue
 
+            event_type = event.get("type")
+            if event_type in ("channel_hide", "channel_reorder"):
+                channel = event.get("name", event.get("channel"))
+                order = event.get("channels", event.get("order"))
+                if (normalize_channel_name(channel) in BUILT_IN_CHANNELS
+                        or isinstance(order, list) and order[:2] != list(BUILT_IN_CHANNELS)):
+                    await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+                continue
+            if is_system_channel(event.get("channel")) and event_type in (
+                    "message", "decision_propose", "rule_propose", "typing"):
+                if (event_type == "message" and event.get("text") == "/clear" and not event.get("attachments")
+                        and event.get("reply_to") is None and is_operator()):
+                    store.clear(SYSTEM_CHANNEL, allow_system=True)
+                    await broadcast_clear(SYSTEM_CHANNEL)
+                else:
+                    await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+                continue
+
             if event.get("type") == "operator_activity":
                 revision = event.get("revision")
                 if isinstance(revision, str) and is_operator():
@@ -1541,14 +1566,17 @@ async def websocket_endpoint(websocket: WebSocket):
                 if not text and not attachments:
                     continue
 
+                reply_to = event.get("reply_to")
+                if reply_to is not None:
+                    reply_to = int(reply_to)
+                    if store.is_system_message(reply_to):
+                        await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+                        continue
+
                 if await message_dispatcher.handle_browser_command(text, channel):
                     continue
 
                 # Store message — the on_message callback handles broadcast + triggers
-                reply_to = event.get("reply_to")
-                if reply_to is not None:
-                    reply_to = int(reply_to)
-
                 store.add(sender, text, attachments=attachments, reply_to=reply_to,
                           channel=channel, sender_kind="human")
                 if is_operator():
@@ -1566,8 +1594,8 @@ async def websocket_endpoint(websocket: WebSocket):
             elif event.get("type") == "todo_add":
                 msg_id = event.get("id")
                 if msg_id is not None:
-                    store.add_todo(int(msg_id))
-                    await broadcast_todo_update(int(msg_id), "todo")
+                    if store.add_todo(int(msg_id)):
+                        await broadcast_todo_update(int(msg_id), "todo")
                 continue
 
             elif event.get("type") == "todo_toggle":
@@ -1713,6 +1741,11 @@ async def websocket_endpoint(websocket: WebSocket):
                 new = event.get("data", {})
                 if not isinstance(new, dict):
                     continue
+                if ("channels" in new and new["channels"] != room_settings["channels"]
+                        or any(isinstance(new.get(key), list) and any(is_system_channel(c) for c in new[key])
+                               for key in ("archived_channels", "hidden_channels"))):
+                    await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+                    continue
                 if "title" in new and isinstance(new["title"], str):
                     room_settings["title"] = new["title"].strip() or "dChatroom"
                 apply_room_subtitle(new)
@@ -1852,7 +1885,9 @@ async def websocket_endpoint(websocket: WebSocket):
             elif event.get("type") in (
                 "channel_create", "channel_rename", "channel_delete", "channel_archive",
             ):
-                await _handle_channel_event(event, actor="operator" if is_operator() else "activity")
+                error = await _handle_channel_event(event, actor="operator" if is_operator() else "activity")
+                if error:
+                    await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": error}))
 
 
 # --- REST endpoints ---
@@ -1871,6 +1906,8 @@ async def trigger_agent_silent(request: Request):
     agent_name = body.get("agent", "").strip()
     message = body.get("message", "").strip()
     channel = body.get("channel", "general")
+    if is_system_channel(channel):
+        return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
     source_msg_id = body.get("source_msg_id")
     if not agent_name or not message:
         return JSONResponse({"error": "agent and message required"}, status_code=400)
@@ -2011,6 +2048,8 @@ messaging_router = messaging.build_router(
     resolve_agent_token=lambda token: registry.resolve_token(token) if registry else None,
     missing_message=_missing_message,
     archive_imported=_on_archive_imported,
+    operator_for=_away_operator,
+    broadcast_clear=broadcast_clear,
 )
 app.include_router(messaging_router)
 identity_handlers = identity.IdentityHandlers(

@@ -66,6 +66,7 @@ DISTRIBUTION = (
     "dchatroom/server/schedules.py",
     "dchatroom/server/server_runtime.py",
     "dchatroom/server/store.py",
+    "dchatroom/server/system_events.py",
     "dchatroom/server/summaries.py",
     "dchatroom/server/system_event_producers.py",
     "dchatroom/server/wake_delivery.py",

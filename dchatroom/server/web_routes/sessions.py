@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.store import MessageStore
 from dchatroom.server.web_routes import rules
@@ -48,6 +50,8 @@ class SessionHandlers:
         template_id = body.get("template_id", "")
         draft_message_id = body.get("draft_message_id")
         channel = body.get("channel", "general")
+        if is_system_channel(channel):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         cast = body.get("cast", {})
         goal = body.get("goal", "")
         started_by = body.get("started_by", "user")
@@ -125,6 +129,8 @@ class SessionHandlers:
         agent_name = body.get("agent", "").strip()
         description = body.get("description", "").strip()
         channel = body.get("channel", "general")
+        if is_system_channel(channel):
+            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         sender = body.get("sender", "user")
         if not agent_name or not description:
             return JSONResponse({"error": "agent and description required"}, status_code=400)
