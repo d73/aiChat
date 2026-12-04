@@ -1,12 +1,19 @@
 /* Chat timeline. Loaded as a classic script for the existing page startup order. */
 window.DecisionMailIndicators = (() => {
     const states = new Map();
+    const icons = new Map([
+        ['emailed', '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>'],
+        ['resolved_via_email', '<path d="M2 10V3h12v4M2 4l6 4 6-4M2 10h6m2 1 2 2 3-4"/>'],
+        ['send_uncertain', '<path d="M9 12.5H3.5A1.5 1.5 0 0 1 2 11V5a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 14 5v1M2.5 5 8 9l3-2.2M13 8v3"/><circle cx="13" cy="13" r=".4"/>'],
+    ]);
     const timeFormat = new Intl.DateTimeFormat(undefined, {
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
     });
     let liveSinceRequest = null;
 
-    function deliveryLabel(state, resolved) {
+    function deliveryLabel(state) {
+        if (state.status === 'send_uncertain') return 'Email delivery couldn’t be confirmed. Reply in dChatroom.';
+        const resolved = state.status === 'resolved_via_email';
         const timestamp = resolved ? state.resolved_at : state.emailed_at;
         const date = new Date(typeof timestamp === 'number' ? timestamp * 1000 : timestamp);
         const time = timestamp != null && Number.isFinite(date.getTime()) ? ` at ${timeFormat.format(date)}` : '';
@@ -16,23 +23,21 @@ window.DecisionMailIndicators = (() => {
     function render(badge) {
         if (!badge) return;
         const state = states.get(badge.dataset.decisionMailId);
-        const resolved = state?.status === 'resolved_via_email';
-        badge.hidden = !resolved && state?.status !== 'emailed';
+        const icon = icons.get(state?.status);
+        badge.hidden = !icon;
         if (badge.hidden) return;
         badge.dataset.status = state.status;
-        const label = deliveryLabel(state, resolved);
+        const label = deliveryLabel(state);
         badge.title = label;
         badge.setAttribute('aria-label', label);
-        badge.innerHTML = resolved
-            ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 10V3h12v4M2 4l6 4 6-4M2 10h6m2 1 2 2 3-4"/></svg>'
-            : '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/></svg>';
+        badge.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${icon}</svg>`;
     }
 
     function update(state) {
         const id = String(state.msg_id ?? '');
         if (!/^\d+$/.test(id)) return;
         liveSinceRequest?.add(id);
-        if (state.status === 'emailed' || state.status === 'resolved_via_email') {
+        if (icons.has(state.status)) {
             states.set(id, state);
         } else {
             states.delete(id);
@@ -53,7 +58,7 @@ window.DecisionMailIndicators = (() => {
                 if (!updated.has(id)) states.delete(id);
             }
             for (const [id, state] of Object.entries(snapshot)) {
-                if (!updated.has(id) && state) states.set(id, state);
+                if (!updated.has(id) && icons.has(state?.status)) states.set(id, state);
             }
             document.querySelectorAll('.decision-mail-badge').forEach(render);
         } catch {

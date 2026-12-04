@@ -1249,8 +1249,10 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 .decision-mail-badge[hidden] { display: none; }
 .decision-mail-badge[data-status="resolved_via_email"] { color: #86efac; }
+.decision-mail-badge[data-status="send_uncertain"] { color: #fbbf24; }
 :root[data-theme="light"] .decision-mail-badge { color: #075985; }
 :root[data-theme="light"] .decision-mail-badge[data-status="resolved_via_email"] { color: #166534; }
+:root[data-theme="light"] .decision-mail-badge[data-status="send_uncertain"] { color: #92400e; }
 .decision-mail-badge svg {
     width: 14px;
     height: 14px;
