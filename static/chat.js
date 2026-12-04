@@ -12,6 +12,7 @@ let systemTheme;
 let themeMode = document.documentElement.dataset.themeMode || 'dark';
 let themePalette = document.documentElement.dataset.palette || 'indigo';
 let autoScroll = true;
+window.keepTimelinePosition = () => { autoScroll = false; };
 let reconnectTimer = null;
 let reconnecting = false;
 
@@ -565,6 +566,10 @@ function prependEarlierHistory(event) {
     const container = document.getElementById('messages');
     const top = timeline.scrollTop;
     const height = timeline.scrollHeight;
+    const anchor = channel === 'system' && activeChannel === channel
+        ? document.getElementById(`message-${_getTopVisibleMsgId()}`)
+        : null;
+    const anchorTop = anchor && window.SystemChannel.visibleRow(anchor).getBoundingClientRect().top;
     const fragment = document.createDocumentFragment();
     const existingDivider = [...container.children].find(el => el.classList.contains('date-divider') && (el.dataset.channel || 'general') === channel);
     const tailDates = lastMessageDates;
@@ -583,12 +588,16 @@ function prependEarlierHistory(event) {
     const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
     container.prepend(fragment);
     for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(container, el);
+    if (channel === 'system') window.SystemChannel.groupRegistrations(container, activeChannel === 'system');
     if (activeChannel === 'system') window.SystemChannel.applyFilter();
     earlierHistory[channel] = !!event.has_more;
     updateEarlierHistoryControl();
     if (activeChannel === channel) {
         autoScroll = false;
-        timeline.scrollTo({ top: top + timeline.scrollHeight - height, behavior: 'instant' });
+        const anchoredTop = anchor
+            ? window.SystemChannel.visibleRow(anchor).getBoundingClientRect().top - anchorTop + timeline.scrollTop
+            : top + timeline.scrollHeight - height;
+        timeline.scrollTo({ top: anchoredTop, behavior: 'instant' });
         updateScrollAnchor();
         dayFloatRefresh();
     }
@@ -638,6 +647,7 @@ function renderHistoryBatch() {
     const breadcrumbs = [...fragment.querySelectorAll('.job-breadcrumb')];
     container.appendChild(fragment);
     for (const el of breadcrumbs) window._collapseJobBreadcrumbs?.(container, el);
+    window.SystemChannel.groupRegistrations(container, activeChannel === 'system');
     if (activeChannel === 'system') window.SystemChannel.applyFilter();
     if (autoScroll) scrollToBottom(true);
     if (pendingHistory.length) {
@@ -701,6 +711,7 @@ function handleServerEvent(event) {
             const existing = document.querySelector(`.message[data-id="${updated.id}"]`);
             if (existing?.dataset.channel === 'system') {
                 updateSystemRow(existing, updated);
+                window.SystemChannel.groupRegistrations(document.getElementById('messages'), activeChannel === 'system');
                 if (activeChannel === 'system') window.SystemChannel.applyFilter();
                 return;
             }
@@ -835,6 +846,12 @@ function handleServerEvent(event) {
         if (updatedMsg && updatedMsg.id != null) {
             const el = document.querySelector(`.message[data-id="${updatedMsg.id}"]`);
             if (el) {
+                if (el.dataset.channel === 'system') {
+                    updateSystemRow(el, updatedMsg);
+                    window.SystemChannel.groupRegistrations(document.getElementById('messages'), activeChannel === 'system');
+                    if (activeChannel === 'system') window.SystemChannel.applyFilter();
+                    return;
+                }
                 // Insert a fresh message after the old one, then remove the old
                 const placeholder = document.createElement('div');
                 el.after(placeholder);
@@ -863,7 +880,7 @@ function handleServerEvent(event) {
             const toRemove = [];
             for (const el of container.children) {
                 const isDivider = el.classList.contains('date-divider');
-                if ((el.dataset.id || isDivider) && (el.dataset.channel || 'general') === clearChannel) {
+                if ((el.dataset.id || el.dataset.systemFirstId || isDivider) && (el.dataset.channel || 'general') === clearChannel) {
                     toRemove.push(el);
                 }
             }
@@ -2804,12 +2821,15 @@ document.addEventListener('keydown', (e) => {
 });
 
 function handleDeleteBroadcast(ids) {
+    let systemChanged = false;
     for (const id of ids) {
         const el = document.querySelector(`.message[data-id="${id}"]`);
+        if (el?.dataset.channel === 'system') systemChanged = true;
         if (el) el.remove();
         // Clean from todos
         delete todos[id];
     }
+    if (systemChanged) window.SystemChannel.groupRegistrations(document.getElementById('messages'), activeChannel === 'system');
     if (activeChannel === 'system') window.SystemChannel.applyFilter();
     // Refresh todos panel if open
     const panel = document.getElementById('pins-panel');

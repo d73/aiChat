@@ -1,6 +1,7 @@
 """Verify the System activity view with fixture history and WebSocket events."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import re
 from functools import partial
@@ -205,6 +206,138 @@ def verify(page, url, marked):
     print("PASS: top tabs, sidebar lock at 220px and 140px, read-only activity, filters, paging, and ordinary posting")
 
 
+def verify_registration_groups(page, url, marked):
+    sockets, requests, errors = [], [], []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("localStorage.setItem('dchatroom-channel', 'system')")
+    page.route("https://cdn.jsdelivr.net/npm/marked/**", lambda route: route.fulfill(
+        body=marked, content_type="application/javascript",
+    ))
+    page.route("**/api/**", lambda route: route.fulfill(json=[]))
+    page.route("**/sounds/**", lambda route: route.fulfill(status=204))
+
+    midnight = int(datetime(2025, 12, 2, tzinfo=timezone.utc).timestamp())
+
+    def at(row, offset):
+        stamp = midnight + offset
+        return {**row, "timestamp": stamp, "time": datetime.fromtimestamp(stamp, timezone.utc).strftime("%H:%M:%S")}
+
+    def registration(msg_id, offset, **fields):
+        return at(activity(msg_id, "agents", "registered", "Agent registered.", **fields), offset)
+
+    historical = [registration(20, 1), registration(21, 11)]
+    literal_id = "<b>" + "long-public-id-" * 12 + "</b>"
+    spoof = at(message(
+        25, "Agent registered.", channel="system",
+        system_event={"category": "agents", "action": "registered", "agent": "spoof"},
+    ), 31)
+    initial = historical + [
+        at(activity(22, "server", "unexpected_exit", "Server warning"), 12),
+        registration(23, 20, agent=literal_id),
+        message(1000, "General chatter interleaved with the System history"),
+        registration(24, 30, agent="first-ten-seconds"),
+        spoof,
+        registration(26, 32, agent="single"),
+        at(activity(27, "channels", "archived", "Channel archived"), 33),
+        registration(28, 40, agent="split-start"),
+        registration(29, 50),
+        registration(30, 51, agent="next-window"),
+        registration(31, 52, agent="next-window-second"),
+        at(activity(32, "agents", "reconnected", "Agents reconnected."), 53),
+        registration(33, 86_399, agent="before-midnight"),
+        registration(34, 86_400, agent="after-midnight"),
+    ]
+    # The previous day's pair stops at midnight. The final paged event starts
+    # the next window one second earlier, moving its old last entry outside it.
+    earlier = [registration(15, -2), registration(16, -1), registration(17, 0)]
+
+    def connect(socket):
+        sockets.append(socket)
+
+        def handle(frame):
+            event = json.loads(frame)
+            if event["type"] == "load_earlier":
+                requests.append(event)
+                send(socket, "history_earlier", channel="system", has_more=False, messages=earlier)
+
+        socket.on_message(handle)
+        send(socket, "settings", data={"channels": ["general", "system"], "archived_channels": ["system"]})
+        send(socket, "history", messages=initial)
+        send(socket, "history_complete", has_more={"system": True})
+
+    page.route_web_socket(re.compile(r"/ws\?"), connect)
+    page.goto(url)
+    groups = page.locator(".system-registration-group")
+    expect(groups).to_have_count(4)
+    history_group = groups.filter(has=page.locator("#message-20"))
+    historical_toggle = history_group.get_by_role("button", name="Agents registered 2")
+    expect(historical_toggle).to_have_attribute("title", "Show 2 events")
+    expect(history_group.locator(".system-registration-range")).to_have_attribute("aria-label", "00:00:01 to 00:00:11")
+    expect(history_group.locator(".system-registration-agents")).to_be_hidden()
+    expect(history_group.locator("#message-21")).to_be_hidden()
+    historical_toggle.press("Enter")
+    expect(historical_toggle).to_be_focused()
+    expect(historical_toggle).to_have_attribute("aria-expanded", "true")
+    expect(historical_toggle).to_have_attribute("title", "Hide 2 events")
+    expect(history_group.get_by_role("listitem")).to_have_count(2)
+    expect(history_group.locator("#message-20")).to_have_text(re.compile("00:00:01.*Agent registered", re.S))
+    historical_toggle.press("Space")
+    expect(historical_toggle).to_be_focused()
+    expect(historical_toggle).to_have_attribute("aria-expanded", "false")
+
+    named = groups.filter(has=page.locator("#message-23"))
+    expect(named.locator(".system-registration-agents")).to_have_text(f"· {literal_id}, first-ten-seconds")
+    expect(named.locator(".system-registration-agents b")).to_have_count(0)
+    expect(groups.filter(has=page.locator("#message-28")).locator(".system-registration-agents")).to_have_text("· split-start")
+    expect(groups.filter(has=page.locator("#message-30")).locator(".system-registration-agents")).to_have_text(
+        "· next-window, next-window-second",
+    )
+    for msg_id in (22, 25, 26, 27, 32, 33, 34):
+        expect(page.locator(f"#messages > #message-{msg_id}")).to_be_visible()
+
+    page.set_viewport_size({"width": 390, "height": 680})
+    widths = named.evaluate("""row => [row, ...row.querySelectorAll('*')].map(el =>
+        [el.className, el.clientWidth, el.scrollWidth, getComputedStyle(el).overflowWrap])""")
+    assert widths[0][2] <= widths[0][1], widths
+    page.evaluate("window.scrollToMessage(24, {instant: true})")
+    expect(named.get_by_role("button")).to_have_attribute("aria-expanded", "true")
+    expect(named.locator("#message-24")).to_have_class(re.compile(r"\bhighlight\b"))
+    expect(named.locator("#message-23 .system-registration-agent")).to_have_text(literal_id)
+    assert named.evaluate("el => el.scrollWidth <= el.clientWidth")
+    page.emulate_media(reduced_motion="reduce")
+    assert named.locator("button svg").evaluate("el => getComputedStyle(el).transitionDuration") == "0s"
+
+    filters = page.get_by_role("group", name="Activity categories")
+    filters.get_by_role("button", name="Server", exact=True).click()
+    expect(groups.filter(visible=True)).to_have_count(0)
+    expect(page.locator("#messages > .date-divider[data-channel=system]").filter(visible=True)).to_have_count(1)
+    send(sockets[0], "message", data=registration(35, 86_405, agent="live"))
+    expect(groups).to_have_count(5)
+    expect(groups.filter(visible=True)).to_have_count(0)
+    filters.get_by_role("button", name="Agents", exact=True).click()
+    live = groups.filter(has=page.locator("#message-35"))
+    live_toggle = live.get_by_role("button")
+    live_toggle.press("Enter")
+    send(sockets[0], "message", data=registration(36, 86_410, agent="live-last"))
+    expect(live.locator(".system-registration-agents")).to_have_text("· after-midnight, live, live-last")
+    expect(live_toggle).to_be_focused()
+    expect(live_toggle).to_have_attribute("aria-expanded", "true")
+    expect(live.get_by_role("listitem")).to_have_count(3)
+
+    historical_toggle.press("Enter")
+    page.get_by_role("button", name="Load earlier messages").click()
+    expect(groups).to_have_count(6)
+    assert requests[0]["before_id"] == 20
+    expect(history_group.locator(".system-registration-list .message")).to_have_count(2)
+    assert history_group.locator(".system-registration-list .message").evaluate_all(
+        "rows => rows.map(row => Number(row.dataset.id))",
+    ) == [17, 20]
+    expect(page.locator("#messages > #message-21")).to_be_visible()
+    expect(history_group.get_by_role("button")).to_have_attribute("aria-expanded", "true")
+    assert not errors, errors
+    print("PASS: registration boundaries, history merge, live updates, filters, navigation, keyboard, and narrow wrapping")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--scratch", type=Path, required=True)
@@ -218,9 +351,11 @@ def main():
         with TemporaryDirectory(prefix="system-channel-", dir=args.scratch) as profile, sync_playwright() as pw:
             browser = pw.chromium.launch_persistent_context(
                 profile, executable_path=args.browser, headless=True, viewport={"width": 1100, "height": 700},
+                timezone_id="UTC",
             )
             try:
                 verify(browser.pages[0], f"http://127.0.0.1:{server.server_port}/static/index.html", marked)
+                verify_registration_groups(browser.new_page(), f"http://127.0.0.1:{server.server_port}/static/index.html", marked)
             finally:
                 browser.close()
     finally:

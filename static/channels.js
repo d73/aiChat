@@ -93,9 +93,10 @@ function _getTopVisibleMsgId() {
     if (!scroll || !container) return null;
     const rect = scroll.getBoundingClientRect();
     for (const el of container.children) {
-        if (el.hidden || el.style.display === 'none' || !el.dataset.id) continue;
+        const id = el.dataset.id || el.dataset.systemFirstId;
+        if (el.hidden || el.style.display === 'none' || !id) continue;
         const elRect = el.getBoundingClientRect();
-        if (elRect.bottom > rect.top) return el.dataset.id;
+        if (elRect.bottom > rect.top) return id;
     }
     return null;
 }
@@ -392,8 +393,9 @@ function switchChannel(name) {
     const savedId = _channelScrollMsg[name];
     if (savedId) {
         const el = document.querySelector(`.message[data-id="${savedId}"]`);
-        if (el) {
-            el.scrollIntoView({ block: 'start' });
+        const row = el && window.SystemChannel.visibleRow(el);
+        if (row && !row.hidden && !row.closest('.system-registration-group')?.hidden) {
+            row.scrollIntoView({ block: 'start' });
             if (typeof dayFloatRefresh === 'function') dayFloatRefresh();
             return;
         }

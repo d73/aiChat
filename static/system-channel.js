@@ -12,6 +12,10 @@ window.SystemChannel = (() => {
     const svg = path => `<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
         stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
     const lock = svg('<rect x="3.5" y="7" width="9" height="6.5" rx="1.3"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>');
+    const chevron = svg('<path d="m6 3 5 5-5 5"/>');
+    const registrations = new WeakMap();
+    const groupParts = new WeakMap();
+    const registrationWindow = 10;
     let selected = 'all';
 
     function applyFilter() {
@@ -100,9 +104,176 @@ window.SystemChannel = (() => {
         window.scrollToMessage(id);
     }
 
+    function categoryTag(category) {
+        const tag = document.createElement('span');
+        tag.className = 'system-event-category';
+        tag.innerHTML = svg(category[1]);
+        tag.append(category[2] || category[0]);
+        return tag;
+    }
+
+    function setExpanded(group, expanded) {
+        const { button, list } = groupParts.get(group);
+        list.hidden = !expanded;
+        button.setAttribute('aria-expanded', String(expanded));
+        button.title = `${expanded ? 'Hide' : 'Show'} ${list.children.length} events`;
+    }
+
+    function createRegistrationGroup() {
+        const group = document.createElement('div');
+        group.className = 'message system-msg system-activity-row system-registration-group';
+        group.dataset.channel = 'system';
+        group.dataset.systemCategory = 'agents';
+        const clock = document.createElement('span');
+        clock.className = 'system-event-time system-registration-range';
+        const content = document.createElement('div');
+        content.className = 'system-event-content';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'system-registration-toggle';
+        button.innerHTML = chevron;
+        const label = document.createElement('strong');
+        label.textContent = 'Agents registered';
+        const count = document.createElement('span');
+        count.className = 'system-registration-count';
+        const agents = document.createElement('span');
+        agents.className = 'system-registration-agents';
+        button.append(label, count, agents);
+        const list = document.createElement('ul');
+        list.className = 'system-registration-list';
+        list.setAttribute('role', 'list');
+        list.hidden = true;
+        button.addEventListener('click', () => {
+            window.keepTimelinePosition();
+            setExpanded(group, list.hidden);
+        });
+        content.appendChild(button);
+        group.append(clock, categoryTag(categories.get('agents')), content, list);
+        groupParts.set(group, { clock, button, count, agents, list });
+        return group;
+    }
+
+    function updateRegistrationGroup(group, rows) {
+        const { clock, button, count, agents, list } = groupParts.get(group);
+        const first = registrations.get(rows[0]).time;
+        const last = registrations.get(rows.at(-1)).time;
+        const ids = rows.map(row => registrations.get(row).agent).filter(Boolean);
+        group.dataset.systemFirstId = rows[0].dataset.id;
+        clock.setAttribute('aria-label', `${first} to ${last}`);
+        clock.textContent = `${first}\n–${last}`;
+        count.textContent = rows.length;
+        agents.textContent = ids.length ? `· ${ids.join(', ')}` : '';
+        agents.hidden = ids.length === 0;
+        list.id = `system-registrations-${group.dataset.systemFirstId}`;
+        button.setAttribute('aria-controls', list.id);
+
+        let next = list.firstElementChild;
+        for (const row of rows) {
+            if (next?.firstElementChild === row) {
+                next = next.nextElementSibling;
+            } else {
+                const item = document.createElement('li');
+                item.appendChild(row);
+                list.insertBefore(item, next);
+            }
+            row.style.display = '';
+            row.hidden = false;
+        }
+    }
+
+    function groupRegistrations(container, active) {
+        // The System channel has its own sequence. Flatten the loaded groups so
+        // a prepended page can change the first event of a 10-second window.
+        const current = [...container.children].filter(row => row.dataset.channel === 'system');
+        const groups = new Set(current.filter(row => groupParts.has(row)));
+        const ordered = [];
+        const existingGroup = new Map();
+        for (const row of current) {
+            if (!groups.has(row)) {
+                ordered.push(row);
+                continue;
+            }
+            for (const item of groupParts.get(row).list.children) {
+                const entry = item.firstElementChild;
+                if (!entry) continue;
+                ordered.push(entry);
+                existingGroup.set(entry, row);
+            }
+        }
+
+        const desired = [];
+        let run = [];
+        function flush() {
+            if (run.length === 1) {
+                desired.push(run[0]);
+            } else if (run.length > 1) {
+                const group = run.map(row => existingGroup.get(row)).find(row => groups.has(row))
+                    || createRegistrationGroup();
+                groups.delete(group);
+                updateRegistrationGroup(group, run);
+                desired.push(group);
+            }
+            run = [];
+        }
+        for (const row of ordered) {
+            const registration = registrations.get(row);
+            if (!registration) {
+                flush();
+                desired.push(row);
+                continue;
+            }
+            if (run.length) {
+                const elapsed = registration.timestamp - registrations.get(run[0]).timestamp;
+                if (elapsed < 0 || elapsed > registrationWindow) flush();
+            }
+            run.push(row);
+        }
+        flush();
+
+        const focused = document.activeElement;
+        for (const group of groups) group.remove();
+        let previous = null;
+        for (const row of desired) {
+            row.style.display = active ? '' : 'none';
+            let next = previous ? previous.nextElementSibling : container.firstElementChild;
+            while (next && next.dataset.channel !== 'system') next = next.nextElementSibling;
+            if (row !== next) container.insertBefore(row, next);
+            previous = row;
+        }
+        for (const row of desired) {
+            const parts = groupParts.get(row);
+            if (!parts) continue;
+            for (const item of [...parts.list.children]) {
+                if (!item.firstElementChild) item.remove();
+            }
+            setExpanded(row, !parts.list.hidden);
+        }
+        if (focused.isConnected && document.activeElement !== focused) focused.focus({ preventScroll: true });
+    }
+
+    function visibleRow(row) {
+        const group = row.closest('.system-registration-group');
+        return groupParts.get(group)?.list.hidden ? group : row;
+    }
+
+    function revealRow(row) {
+        const group = row.closest('.system-registration-group');
+        if (groupParts.get(group)?.list.hidden) {
+            window.keepTimelinePosition();
+            setExpanded(group, true);
+        }
+    }
+
     function renderRow(row, message, renderMarkdown, attachmentMarkup) {
         const event = message.system_event;
         const category = message.type === 'system' && message.sender === 'system' && categories.get(event?.category);
+        const registration = category && event.category === 'agents' && event.action === 'registered';
+        const agent = registration && typeof event.agent === 'string' ? event.agent : '';
+        if (registration && Number.isFinite(message.timestamp)) {
+            registrations.set(row, { timestamp: message.timestamp, time: message.time || '', agent });
+        } else {
+            registrations.delete(row);
+        }
         row.classList.add('system-msg', 'system-activity-row');
         row.dataset.systemCategory = category ? event.category : '';
         row.hidden = selected !== 'all' && selected !== row.dataset.systemCategory;
@@ -132,15 +303,18 @@ window.SystemChannel = (() => {
             return;
         }
 
-        const tag = document.createElement('span');
-        tag.className = 'system-event-category';
-        tag.innerHTML = svg(category[1]);
-        tag.append(category[2] || category[0]);
+        const tag = categoryTag(category);
         const outcome = document.createElement('span');
         outcome.className = 'msg-text system-event-outcome';
         outcome.textContent = message.text;
         row.append(clock, tag, content);
         content.appendChild(outcome);
+        if (agent) {
+            const publicId = document.createElement('span');
+            publicId.className = 'system-registration-agent';
+            publicId.textContent = agent;
+            content.appendChild(publicId);
+        }
 
         const { job_id: job, decision_id: decision, channel } = event;
         if (Number.isSafeInteger(job) && job > 0) {
@@ -154,5 +328,5 @@ window.SystemChannel = (() => {
         }
     }
 
-    return { setup, setActive, applyFilter, channelLabel, renderRow };
+    return { setup, setActive, applyFilter, channelLabel, renderRow, groupRegistrations, visibleRow, revealRow };
 })();

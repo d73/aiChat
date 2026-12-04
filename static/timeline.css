@@ -66,7 +66,7 @@
 
 @media (max-width: 479px) {
     .viewing-system .message.system-activity-row {
-        grid-template-columns: 52px 96px minmax(0, 1fr);
+        grid-template-columns: 52px clamp(0px, 100% - 122px, 96px) minmax(0, 1fr);
         column-gap: 8px;
     }
 }
@@ -121,10 +121,87 @@
 }
 
 #system-activity-filters button:focus-visible,
-.system-event-link:focus-visible {
+.system-event-link:focus-visible,
+.system-registration-toggle:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
 }
+
+.viewing-system .message.system-registration-group {
+    align-items: start;
+}
+
+.viewing-system .message.system-activity-row.highlight {
+    border-radius: var(--radius-md);
+    background: var(--accent-soft);
+}
+
+.system-registration-range {
+    white-space: pre-line;
+}
+
+.system-registration-toggle {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.system-registration-toggle svg {
+    flex-shrink: 0;
+    color: var(--accent-ink);
+}
+
+.system-registration-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+
+@media (prefers-reduced-motion: no-preference) {
+    .system-registration-toggle svg { transition: transform 120ms ease; }
+}
+
+.system-registration-count {
+    padding: 0 6px;
+    border-radius: var(--radius-full);
+    background: var(--accent-soft);
+    color: var(--accent-ink);
+    font-size: var(--fs-xs);
+}
+
+.system-registration-agents { color: var(--text-dim); }
+.system-registration-agent { margin-inline-start: 6px; }
+
+.system-registration-list {
+    grid-column: 3 / -1;
+    list-style: none;
+    margin: 6px 0 0;
+    padding: 0 0 0 8px;
+    border-inline-start: 2px solid var(--accent);
+}
+
+@media (max-width: 479px) {
+    .system-registration-list { grid-column: 2 / -1; }
+}
+
+.viewing-system .system-registration-list .system-activity-row {
+    grid-template-columns: 52px minmax(0, 1fr);
+    gap: 0 8px;
+    align-items: start;
+}
+
+.system-registration-list .system-event-category,
+.system-registration-list .system-event-content:has(.system-registration-agent) .system-event-outcome {
+    display: none;
+}
+
+.system-registration-list .system-registration-agent { margin-inline-start: 0; }
 
 /* --- Timeline --- */
 
