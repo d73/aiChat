@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=4">
     <link rel="stylesheet" href="/static/timeline.css?v=9">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=4">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=5">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=3">
@@ -499,13 +499,14 @@
                                     <option value="highlight">Highlight</option>
                                 </select>
                             </div>
-                            <div class="settings-field away-mute-setting">
+                            <div class="settings-field away-mute-setting" title="Mute all dChatroom sounds (including previews) while Away is on. Visual alerts and decision email continue. Synced across browsers.">
                                 <div class="away-mute-row">
-                                    <input type="checkbox" id="mute-sounds-while-away" aria-describedby="away-mute-help" disabled>
                                     <label for="mute-sounds-while-away">Mute sounds while Away</label>
-                                    <span id="away-mute-status" hidden>Muted now (Away)</span>
+                                    <div class="away-mute-controls">
+                                        <span id="away-mute-status" hidden>Muted now (Away)</span>
+                                        <input type="checkbox" id="mute-sounds-while-away" disabled>
+                                    </div>
                                 </div>
-                                <p id="away-mute-help">No dChatroom sounds play while Away is on, including previews. Visual alerts and decision email continue.</p>
                                 <p id="away-mute-error" role="alert" hidden></p>
                             </div>
                             <div class="settings-field">
