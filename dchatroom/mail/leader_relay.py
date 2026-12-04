@@ -164,14 +164,16 @@ _EVIDENCE = (
 )
 
 _SEARCH = (
-    "Search Gmail Sent with label_ids=['SENT'], the quoted exact sent_marker from this claim, and max_results=20. "
+    "Search Gmail with in:anywhere, the quoted exact sent_marker from this claim, and max_results=20. "
+    "Include Trash in this outbound search so a deleted send can still be reconciled. "
     "Inspect only those candidate IDs. Check exact marker equality in the newly written plain text, "
     "outside quotes, and verify the SENT label. Match the supplied thread_id when present. "
     "For a request, verify it is the first message of its thread and the subject is the decision subject. "
     "For a confirmation, require both the exact dChatroom-Receipt line and the matching dChatroom-Confirm line. "
     "For one proven match report found_sent with message_id, thread_id, subject, plaintext, label_ids, and is_first. "
     "Use only the verified plain-text excerpt containing the required marker lines for Sent evidence. "
-    "If the search fails, is truncated or ambiguous, or you cannot verify evidence, stop without reporting absence. "
+    "If the search cannot include Trash, fails, is truncated or ambiguous, or you cannot verify evidence, "
+    "stop without reporting absence or starting a send. "
 )
 
 _LABELS = (
