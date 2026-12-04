@@ -5,6 +5,13 @@ window.DecisionMailIndicators = (() => {
         ['emailed', '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>'],
         ['resolved_via_email', '<path d="M2 10V3h12v4M2 4l6 4 6-4M2 10h6m2 1 2 2 3-4"/>'],
         ['send_uncertain', '<path d="M9 12.5H3.5A1.5 1.5 0 0 1 2 11V5a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 14 5v1M2.5 5 8 9l3-2.2M13 8v3"/><circle cx="13" cy="13" r=".4"/>'],
+        ['attachment_pending', '<path d="M8 12.5H3.5A1.5 1.5 0 0 1 2 11V5a1.5 1.5 0 0 1 1.5-1.5h9A1.5 1.5 0 0 1 14 5v1.5M2.5 5 8 9l2.5-1.8"/><circle cx="11.5" cy="11" r="3.2"/><path d="M11.5 9.3V11h1.4"/>'],
+    ]);
+    const attachmentReasons = new Map([
+        ['unavailable', 'attachment unavailable'],
+        ['invalid', 'attachment couldn’t be verified'],
+        ['oversized', 'attachments exceed the size limit'],
+        ['no_capable_leader', 'no available email sender can attach the files'],
     ]);
     const timeFormat = new Intl.DateTimeFormat(undefined, {
         hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -13,6 +20,10 @@ window.DecisionMailIndicators = (() => {
 
     function deliveryLabel(state) {
         if (state.status === 'send_uncertain') return 'Email delivery couldn’t be confirmed. Reply in dChatroom.';
+        if (state.status === 'attachment_pending') {
+            const reason = attachmentReasons.get(state.reason) ?? 'attachment issue';
+            return `Email pending: ${reason}. Reply in dChatroom.`;
+        }
         const resolved = state.status === 'resolved_via_email';
         const timestamp = resolved ? state.resolved_at : state.emailed_at;
         const date = new Date(typeof timestamp === 'number' ? timestamp * 1000 : timestamp);

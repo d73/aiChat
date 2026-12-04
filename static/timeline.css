@@ -1250,9 +1250,19 @@ pre:hover .code-copy-btn { opacity: 1; }
 .decision-mail-badge[hidden] { display: none; }
 .decision-mail-badge[data-status="resolved_via_email"] { color: #86efac; }
 .decision-mail-badge[data-status="send_uncertain"] { color: #fbbf24; }
+.decision-mail-badge[data-status="attachment_pending"] {
+    margin-inline-start: auto;
+    padding: 4px;
+    align-self: center;
+    color: #fbbf24;
+    border: 1px solid color-mix(in srgb, currentColor 55%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, #fbbf24 16%, transparent);
+}
 :root[data-theme="light"] .decision-mail-badge { color: #075985; }
 :root[data-theme="light"] .decision-mail-badge[data-status="resolved_via_email"] { color: #166534; }
 :root[data-theme="light"] .decision-mail-badge[data-status="send_uncertain"] { color: #92400e; }
+:root[data-theme="light"] .decision-mail-badge[data-status="attachment_pending"] { color: #92400e; }
 .decision-mail-badge svg {
     width: 14px;
     height: 14px;

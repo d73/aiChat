@@ -85,6 +85,14 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
     reference = f'Ref: {ctx["token"]}'
     recipient = quote(ctx["reply_to"], safe="@")
     reply_subject = quote(_reply_subject(subject), safe="")
+    names = ", ".join(_subject_line(name) for name in (ctx.get("attachment_names") or ()))
+    attached = f"Attached: {names}" if names else ""
+    attached_html = (
+        '<div style="margin:0 0 8px;padding:8px 12px;background:#eff6ff;color:#17437d;'
+        'border:1px solid #93c5fd;border-left:4px solid #2563eb;border-radius:8px;'
+        f'font-weight:bold">{escape(attached)}</div>'
+        if attached else ""
+    )
 
     text_choices = []
     html_choices = []
@@ -101,14 +109,16 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
         )
 
     context = "\n".join(filter(None, (heading, job_title)))
-    text = "\n\n".join((
-        context, f"Decision: {question}", "\n".join(text_choices), _PROMPT,
-        reference,
-    ))
+    text_blocks = [context, f"Decision: {question}"]
+    if attached:
+        text_blocks.append(attached)
+    text_blocks.extend(("\n".join(text_choices), _PROMPT, reference))
+    text = "\n\n".join(text_blocks)
     html = _email_html(
         _context_card(heading, job_title, link=_desktop_link(ctx))
         + '<div style="font-size:13px;font-weight:bold;color:#475569">Decision</div>'
         f'<p style="margin:4px 0 16px;font-size:18px;font-weight:bold;white-space:pre-wrap">{escape(question)}</p>'
+        f'{attached_html}'
         f'{"".join(html_choices)}'
         f'<p style="padding:12px;background:#f1f5f9;border-radius:8px">{_PROMPT}</p>'
         + _footer(reference, "dChatroom Decision Mail")
