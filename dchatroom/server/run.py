@@ -227,8 +227,6 @@ def main():
 
     app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
-    install_web_startup(app, set_event_loop, session_engine)
-
     # Run web server
     import uvicorn
     # --- Security: warn if binding to a non-localhost address ---
@@ -267,6 +265,8 @@ def main():
 
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(), access_log=_log_level() <= logging.INFO))
+    install_web_startup(app, set_event_loop, session_engine, web_started=lambda: server.started,
+                        resolve_restart_waits=jobs.resolve_restart_waits)
 
     run_web_server(server, set_shutdown_hook, plugins)
 

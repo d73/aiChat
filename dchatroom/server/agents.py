@@ -352,6 +352,22 @@ class AgentTrigger:
             queue = self._data_dir / "identity_triggers" / identity_id
             _spool_trigger(queue, {"channel": channel, "job_id": job_id, "kind": "suggestion_accepted"})
 
+    def queue_job_wait_wake(self, identity_id, *, channel, job_id, text, wake_uid):
+        entry = {"sender": "system", "text": f"system: {text}", "time": time.strftime("%H:%M:%S"),
+                 "channel": channel, "job_id": job_id, "kind": "mention"}
+        return self._queue_identity_wake(identity_id, entry, alert_uid=wake_uid)
+
+    def _queue_identity_wake(self, identity_id, entry, *, alert_uid):
+        with self._identity_trigger_lock:
+            if not self._registry.is_known_identity(identity_id):
+                return False
+            queue = self._data_dir / "identity_triggers" / identity_id
+            if alert_uid is None:
+                _spool_trigger(queue, entry)
+            else:
+                _spool_trigger(queue, entry, alert_uid=alert_uid)
+        return True
+
     def get_status(self) -> dict:
         from dchatroom.server.mcp_bridge import get_all_roles, is_online, is_active, is_needs_input, is_activity_known
         instances = self._registry.get_all()
@@ -382,10 +398,6 @@ class AgentTrigger:
         if identity_id is None and self._registry:
             instance = self._registry.get_instance(agent_name)
             identity_id = instance.get("identity_id") if instance else None
-        if identity_id:
-            queue = self._data_dir / "identity_triggers" / identity_id
-        else:
-            queue = self._data_dir / f"{agent_name}_queue.d"
         entry = {
             "sender": message.split(":")[0].strip() if ":" in message else "?",
             "text": message,
@@ -403,15 +415,10 @@ class AgentTrigger:
         if tracked:
             entry["mention_id"] = mention_id
         if identity_id:
-            with self._identity_trigger_lock:
-                if not self._registry.is_known_identity(identity_id):
-                    return
-                if alert_uid is None:
-                    _spool_trigger(queue, entry)
-                else:
-                    _spool_trigger(queue, entry, alert_uid=alert_uid)
+            if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
+                return
         else:
-            _spool_trigger(queue, entry)
+            _spool_trigger(self._data_dir / f"{agent_name}_queue.d", entry)
         if tracked:
             try:
                 self.mentions.track(identity_id, channel, mention_id)

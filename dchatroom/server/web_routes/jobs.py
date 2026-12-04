@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 
 from dchatroom.jobs.job_reopen import ReopenConflict
 from dchatroom.jobs.job_watchdog import JobWatchdog, WatchdogConflict
-from dchatroom.jobs.jobs import JobStore, normalize_waiting_on
+from dchatroom.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError, normalize_waiting_on
 from dchatroom.server.agents import AgentTrigger, PROPOSAL_WRITER_BASES
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.store import MessageStore
@@ -316,6 +316,19 @@ class JobWriteHandlers:
         """Update a job's status, title, assignee, or waiting-on recipient."""
         jobs = self.get_jobs()
         body = await request.json()
+        if "wait_target" in body:
+            if not isinstance(body, dict) or body.keys() != {"wait_target"}:
+                return JSONResponse({"error": "wait_target must be the only Job update"}, status_code=400)
+            if self.operator_for(request) is None:
+                return JSONResponse({"error": "Local browser session required"}, status_code=403)
+            try:
+                result = jobs.set_wait_target(job_id, body["wait_target"], can_read=lambda job: True,
+                                              is_operator=True)
+            except AssignmentConflict as exc:
+                return JSONResponse({"error": str(exc)}, status_code=409)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            return result if result is not None else self.missing_job(job_id)
         if "waiting_on" in body:
             try:
                 waiting_on = normalize_waiting_on(body["waiting_on"])
@@ -331,7 +344,10 @@ class JobWriteHandlers:
         if "assignee" in body:
             result = jobs.update_assignee(job_id, body["assignee"])
         if "waiting_on" in body:
-            result = jobs.update_waiting_on(job_id, waiting_on)
+            try:
+                result = jobs.update_waiting_on(job_id, waiting_on, is_operator=self.operator_for(request) is not None)
+            except WaitPermissionError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=403)
         if result is None:
             return self.missing_job(job_id, "not found or invalid")
         return result

@@ -62,6 +62,7 @@ from dchatroom.server.web_routes import decision_mail
 from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, schedules as schedule_routes, sessions
 
 log = logging.getLogger(__name__)
+_SERVER_BOOT_ID = uuid.uuid4().hex
 
 app = FastAPI(title="dChatroom")
 
@@ -683,7 +684,8 @@ def configure(
     if not jobs_path.exists() and legacy_activities.exists():
         legacy_activities.rename(jobs_path)
 
-    jobs = JobStore(str(jobs_path), history_next_id=store.next_job_id_from_history, message_store=store)
+    jobs = JobStore(str(jobs_path), history_next_id=store.next_job_id_from_history, message_store=store,
+                    boot_id=_SERVER_BOOT_ID, wait_identity=_registered_wait_assignee)
     jobs.on_change(_on_job_change)
     limits = RotationLimits.from_config(cfg)
     message_store, job_store = store, jobs
@@ -988,6 +990,25 @@ async def _check_idle_away() -> None:
         await broadcast_settings()
 
 
+def _registered_wait_assignee(name):
+    instance = registry.get_instance(name, include_reclaimable=True) if registry else None
+    return instance["identity_id"] if instance else None
+
+
+def _dispatch_wait_wakes():
+    for wake in jobs.pending_wait_wakes():
+        identity = wake["identity"]
+        if identity is None:
+            instance = _registered_wait_assignee(wake["assignee"])
+            if instance is not None:
+                identity = jobs.bind_wait_wake(wake["job_id"], wake["uid"], instance)
+        if identity is None:
+            continue
+        if agents.queue_job_wait_wake(identity, channel=wake["channel"], job_id=wake["job_id"],
+                                     text=wake["text"], wake_uid=wake["uid"]):
+            jobs.finish_wait_wake(wake["job_id"], wake["uid"])
+
+
 def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog):
     """Build one room maintenance pass with per-runner presence state."""
     from dchatroom.server import mcp_bridge
@@ -1132,6 +1153,12 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
             log.exception("Could not dispatch pending proposal requests")
 
         agents.dispatch_job_invitations(jobs)
+        wait_readiness = getattr(app.state, "job_waits_ready", None)
+        if wait_readiness is not None and wait_readiness.is_set():
+            try:
+                _dispatch_wait_wakes()
+            except OSError:
+                log.exception("Could not dispatch a pending Job wait wake")
         try:
             watchdog.tick(_posted_leave)
         except Exception:
