@@ -16,8 +16,10 @@ interval_minutes = 15
 
 [decision_email]
 enabled = false
-# Set recipient in config.local.toml when a Gmail transport is configured.
-# An active transport keeps the server running to send requests and receive replies.
+# Configure recipient and gmail_leader_identity_ids in config.local.toml.
+# An active relay keeps the server running to dispatch requests and check replies.
+# Each check reads up to 80 recent Gmail messages per tracked thread or reference.
+# Replies outside that window may need to be entered in dChatroom.
 
 # Optional operational retention overrides. Defaults are defined in rotation.py.
 [rotation]

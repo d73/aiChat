@@ -1,7 +1,6 @@
 """dChatroom — FastAPI web UI + agent auto-trigger."""
 
 import asyncio
-from collections import deque
 from inspect import isawaitable
 import json
 import re as _re
@@ -16,7 +15,7 @@ from pathlib import Path
 
 from dchatroom.paths import INSTALL_ROOT
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
@@ -32,6 +31,8 @@ from dchatroom.jobs.job_service import JobService
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.mail import away
 from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner
+from dchatroom.mail.relay import DecisionMailRelayCoordinator
+from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
 from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
@@ -54,6 +55,7 @@ from dchatroom.common.config_loader import configured_port, web_ui_url
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
+from dchatroom.server.web_socket import WebSocketTransport
 from dchatroom.server.web_routes import decision_mail
 from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, schedules as schedule_routes, sessions
 
@@ -160,7 +162,7 @@ def _clean_ui_prefs(raw: dict) -> dict:
 
 
 # Channel validation
-_HEX_COLOR_RE = _re.compile(r'#[0-9a-fA-F]{6}')  # module-level: a later local `import re as _re` shadows _re inside websocket_endpoint
+_HEX_COLOR_RE = _re.compile(r'#[0-9a-fA-F]{6}')
 
 # Agent hats (persisted to data/hats.json)
 agent_hats: dict[str, str] = {}  # { agent_name: svg_string }
@@ -813,9 +815,13 @@ def _decision_mail_asker(card):
 
 
 def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
+    from dchatroom.server import mcp_bridge
+
     app.state.decision_mail_store = None
     app.state.decision_mail_runner = None
-    app.state.decision_mail_transport = None
+    set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
+    if set_relay is not None:
+        set_relay()
     settings = config.get("decision_email", {})
     if not isinstance(settings, dict) or settings.get("enabled") is not True:
         return
@@ -824,45 +830,43 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         log.warning("Decision email disabled. One configured recipient is required")
         return
 
-    owns_transport = transport is None
-    if owns_transport:
-        from dchatroom.mail.gmail import CREDENTIALS_PATH, GmailTransport
-        from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver, matches_reply as matches_gmail_reply
+    options = {
+        "recipient": recipient, "get_username": _watchdog_operator,
+        "is_away": lambda: away.current(room_settings.get("away"), time.time())["on"],
+        "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
+    }
+    mail_store = DecisionMailStore(data_path / "decision_mail.json")
+    if transport is not None:
+        coordinator = DecisionMailCoordinator(
+            mail_store, store, jobs, transport, handle_reply=handle_reply, matches_reply=matches_reply, **options,
+        )
+    else:
+        identity_ids = settings.get("gmail_leader_identity_ids", [])
+        if (not isinstance(identity_ids, list) or not identity_ids
+                or not all(isinstance(identity, str) and _AGENT_IDENTITY_RE.fullmatch(identity) for identity in identity_ids)):
+            log.warning("Decision email disabled. Explicit Gmail leader identities are required")
+            return
+        if set_relay is None:
+            log.warning("Decision email disabled. The leader relay bridge is unavailable")
+            return
+        from dchatroom.mail.leader_relay import LeaderRelay
 
-        transport = GmailTransport.from_file(CREDENTIALS_PATH)
-        if transport is None:
-            return
-        if transport.address.casefold() != recipient.casefold():
-            transport.close()
-            log.warning("Decision email disabled. The configured recipient must match the Gmail account")
-            return
+        relay = LeaderRelay(registry, agents, identity_ids, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online)
         handler = ReplyHandler(
-            transport=transport, messages=store, address=transport.address, username=_watchdog_operator,
+            transport=None, messages=store, address=recipient, username=_watchdog_operator,
             resolve_choice=bind_decision_resolver(
                 job_write_handlers.resolve_decision_choice, lambda: _event_loop, store,
             ),
             scope_current=lambda entry: coordinator.scope_is_current(entry),
             resolve_asker=_decision_mail_asker,
         )
-        handle_reply = handler.handle_reply
-        matches_reply = matches_gmail_reply
-
-    try:
-        mail_store = DecisionMailStore(data_path / "decision_mail.json")
-        coordinator = DecisionMailCoordinator(
-            mail_store, store, jobs, transport, recipient=recipient, get_username=_watchdog_operator,
-            is_away=lambda: away.current(room_settings.get("away"), time.time())["on"],
-            notify=_notify_decision_mail, handle_reply=handle_reply, matches_reply=matches_reply,
-            desktop_origin=web_ui_url("127.0.0.1", configured_port(config)),
+        coordinator = DecisionMailRelayCoordinator(
+            mail_store, store, jobs, select_leader=relay.select_leader,
+            wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, **options,
         )
-    except Exception:
-        if owns_transport:
-            transport.close()
-        raise
+        set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store
     app.state.decision_mail_runner = DecisionMailRunner(coordinator)
-    if owns_transport:
-        app.state.decision_mail_transport = transport
 
 
 def _notify_decision_mail(state):
@@ -883,13 +887,14 @@ async def _start_decision_mail():
 
 @app.on_event("shutdown")
 async def _stop_decision_mail():
+    from dchatroom.server import mcp_bridge
+
     runner = getattr(app.state, "decision_mail_runner", None)
     if runner is not None:
         await asyncio.to_thread(runner.stop)
-    transport = getattr(app.state, "decision_mail_transport", None)
-    if transport is not None:
-        transport.close()
-        app.state.decision_mail_transport = None
+    set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
+    if set_relay is not None:
+        set_relay()
 
 
 def _clear_away():
@@ -1590,61 +1595,9 @@ async def _handle_new_message(msg: dict):
 
 # --- broadcasting ---
 
-_WS_SEND_TIMEOUT = 5
-_WS_MAX_PENDING = 64
-_ws_writers: dict[WebSocket, tuple[deque[str], asyncio.Task]] = {}
-
-
-class WebSocketSendTimeout(TimeoutError):
-    pass
-
-
-async def _send_ws_frame(client: WebSocket, payload: str):
-    try:
-        async with asyncio.timeout(_WS_SEND_TIMEOUT):
-            await client.send_text(payload)
-    except TimeoutError as exc:
-        raise WebSocketSendTimeout from exc
-
-
-async def _close_slow_websocket(client: WebSocket):
-    try:
-        async with asyncio.timeout(_WS_SEND_TIMEOUT):
-            await client.close(code=1013, reason="WebSocket send backlog")
-    except (TimeoutError, WebSocketDisconnect, OSError, RuntimeError):
-        pass
-
-
-async def _write_ws_frames(client: WebSocket, pending: deque[str]):
-    try:
-        while pending and client in ws_clients:
-            await _send_ws_frame(client, pending.popleft())
-    except WebSocketSendTimeout:
-        ws_clients.discard(client)
-        await _close_slow_websocket(client)
-    except Exception:
-        ws_clients.discard(client)
-    finally:
-        _ws_writers.pop(client, None)
-
-
-async def _broadcast(raw_json: str):
-    """Queue an ordered broadcast independently for each connected client."""
-    for client in tuple(ws_clients):
-        writer = _ws_writers.get(client)
-        if writer is None:
-            pending = deque([raw_json])
-            _ws_writers[client] = (pending, asyncio.create_task(_write_ws_frames(client, pending)))
-            continue
-        pending, task = writer
-        if len(pending) >= _WS_MAX_PENDING:
-            ws_clients.discard(client)
-            _ws_writers.pop(client)
-            task.cancel()
-            asyncio.create_task(_close_slow_websocket(client))
-        else:
-            pending.append(raw_json)
-    await asyncio.sleep(0)
+_websockets = WebSocketTransport(get_clients=lambda: ws_clients)
+_broadcast = _websockets.broadcast
+_send_ws_frame = _websockets.send_frame
 
 
 async def broadcast(msg: dict):
@@ -1653,15 +1606,10 @@ async def broadcast(msg: dict):
 
 
 async def broadcast_status():
-    status = agents.get_status()
-    status["paused"] = any(router.is_paused(ch) for ch in room_settings.get("channels", ["general"]))
-    data = json.dumps({"type": "status", "data": status})
-    await _broadcast(data)
+    await _websockets.broadcast_status(agents, router, room_settings)
 
 
-async def broadcast_typing(agent_name: str, is_typing: bool):
-    data = json.dumps({"type": "typing", "agent": agent_name, "active": is_typing})
-    await _broadcast(data)
+broadcast_typing = _websockets.broadcast_typing
 
 
 async def broadcast_clear(channel: str | None = None):
@@ -1730,10 +1678,7 @@ async def broadcast_hats():
 
 
 async def broadcast_agents():
-    """Send updated agent config (from registry) to all WebSocket clients."""
-    agent_cfg = registry.get_agent_config() if registry else {}
-    data = json.dumps({"type": "agents", "data": agent_cfg})
-    await _broadcast(data)
+    await _websockets.broadcast_agents(registry)
 
 
 def _on_registry_change():
@@ -1761,81 +1706,22 @@ def _on_registry_change():
 # --- WebSocket ---
 
 async def _initialize_websocket(websocket: WebSocket):
-    await _send_ws_frame(websocket, json.dumps({"type": "log_status", "data": store.log_status()}))
-
-    # Send settings
-    await _send_ws_frame(websocket, json.dumps({"type": "settings", "data": _settings_payload()}))
-    for event in decision_mail.delivery_events(getattr(app.state, "decision_mail_store", None)):
-        await _send_ws_frame(websocket, json.dumps(event))
-
-    # Send registered instances (used for pills/mentions)
-    agent_cfg = registry.get_agent_config() if registry else {}
-    await _send_ws_frame(websocket, json.dumps({"type": "agents", "data": agent_cfg}))
-
-    # Send base agent colors (used for message coloring, no pills)
-    base_colors = {}
-    for name, cfg in config.get("agents", {}).items():
-        base_colors[name] = {"color": cfg.get("color", "#888"), "label": cfg.get("label", name)}
-    await _send_ws_frame(websocket, json.dumps({"type": "base_colors", "data": base_colors}))
-
-    # Send todos {msg_id: status}
-    # "data" keeps the {id: status} shape older clients expect; "messages" carries the
-    # pinned messages' text/sender/time/channel so the panel doesn't depend on the DOM
-    # (messages outside the loaded history window aren't rendered there).
-    await _send_ws_frame(websocket, json.dumps({
-        "type": "todos", "data": store.get_todos(), "messages": store.get_todo_summaries(),
-    }))
-
-    # Send rules
-    await _send_ws_frame(websocket, json.dumps({"type": "rules", "data": rules.list_all()}))
-
-    # Send hats
-    await _send_ws_frame(websocket, json.dumps({"type": "hats", "data": agent_hats}))
-
-    # Send jobs
-    await _send_ws_frame(websocket, json.dumps({"type": "jobs", "data": jobs.list_all()}))
-
-    # Send schedules
-    await _send_ws_frame(websocket, json.dumps({"type": "schedules", "data": schedules.list_all()}))
-
-    # Send pending instances (so late-connecting browsers still see the naming lightbox)
-    if registry:
-        for inst in registry.get_all().values():
-            if inst.get("state") == "pending":
-                await _send_ws_frame(websocket, json.dumps({
-                    "type": "pending_instance",
-                    "name": inst["name"],
-                    "base": inst.get("base", ""),
-                    "label": inst.get("label", inst["name"]),
-                    "color": inst.get("color", "#888"),
-                }))
-
-    # Send history (per channel based on history_limit)
-    limit_val = room_settings.get("history_limit", 50)
-    count = 10000 if limit_val == "all" else int(limit_val)
-    
-    history = []
-    has_more = {}
-    for ch in room_settings["channels"]:
-        recent = store.get_recent(count, channel=ch)
-        history.extend(recent)
-        # More exists if the channel holds more messages than were just sent.
-        has_more[ch] = store.count_channel(ch) > len(recent)
-    
-    # Sort history by timestamp to interleave messages from different channels correctly
-    history.sort(key=lambda m: m.get("timestamp", 0))
-    
-    # Saved messages have their own boundary; presence updates can arrive at
-    # any time and must never make old history look like new chat.
-    for offset in range(0, len(history), 100):
-        await _send_ws_frame(websocket, json.dumps({
-            "type": "history", "messages": history[offset:offset + 100],
-        }))
-        await asyncio.sleep(0)
-    await _send_ws_frame(websocket, json.dumps({"type": "history_complete", "has_more": has_more}))
-
-    # Send status
-    await broadcast_status()
+    await _websockets.initialize(
+        websocket,
+        store=store,
+        settings_payload=_settings_payload,
+        delivery_events=lambda: decision_mail.delivery_events(
+            getattr(app.state, "decision_mail_store", None),
+        ),
+        registry=registry,
+        config=config,
+        rules=rules,
+        agent_hats=agent_hats,
+        jobs=jobs,
+        schedules=schedules,
+        room_settings=room_settings,
+        broadcast_status=broadcast_status,
+    )
 
 
 async def _handle_channel_event(event: dict):
@@ -1912,18 +1798,13 @@ async def _handle_channel_event(event: dict):
 
 
 async def websocket_endpoint(websocket: WebSocket):
-    # --- Security: validate session token on WebSocket connect ---
-    token = websocket.query_params.get("token", "")
-    if token != session_token or not is_local_client(websocket.client.host if websocket.client else ""):
-        # Must accept before closing so the browser receives the close frame.
-        # Code 4003 triggers an auto-reload in the client to pick up the new token.
-        await websocket.accept()
-        await websocket.close(code=4003, reason="forbidden: invalid session token")
-        return
-
-    await websocket.accept()
-    ws_clients.add(websocket)
-    try:
+    async with _websockets.connection(
+        websocket,
+        session_token=session_token,
+        is_local_client=is_local_client,
+    ) as connected:
+        if not connected:
+            return
         await _initialize_websocket(websocket)
         while True:
             raw = await websocket.receive_text()
@@ -2097,19 +1978,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 continue
 
             elif event.get("type") == "load_earlier":
-                # Page older messages for one channel: {channel, before_id, limit}.
-                ch = match_channel_name(event.get("channel"), room_settings["channels"])
-                try:
-                    before_id = int(event.get("before_id"))
-                    limit = max(1, min(int(event.get("limit") or 50), 200))
-                except (TypeError, ValueError):
-                    continue
-                if ch is None:
-                    continue
-                older, more = store.get_before(before_id, limit, channel=ch)
-                await _send_ws_frame(websocket, json.dumps({
-                    "type": "history_earlier", "channel": ch, "messages": older, "has_more": more,
-                }))
+                await _websockets.load_earlier(websocket, event, store, room_settings)
 
             elif event.get("type") == "agent_color_changes":
                 changes = event.get("changes")
@@ -2271,19 +2140,6 @@ async def websocket_endpoint(websocket: WebSocket):
                 "channel_create", "channel_rename", "channel_delete", "channel_archive",
             ):
                 await _handle_channel_event(event)
-
-    except WebSocketSendTimeout:
-        ws_clients.discard(websocket)
-        await _close_slow_websocket(websocket)
-    except WebSocketDisconnect:
-        pass
-    except Exception:
-        log.exception("WebSocket error")
-    finally:
-        ws_clients.discard(websocket)
-        writer = _ws_writers.pop(websocket, None)
-        if writer:
-            writer[1].cancel()
 
 
 # --- REST endpoints ---

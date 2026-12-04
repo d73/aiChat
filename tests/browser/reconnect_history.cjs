@@ -12,6 +12,7 @@ function makeTimeline() {
     const tasks = [];
     const retry = [];
     const announcements = [];
+    const deliveryLoads = [];
     const connectionStatus = { set textContent(value) { announcements.push(value); } };
     const container = {
         replaceChildren() { shown.clear(); },
@@ -35,7 +36,7 @@ function makeTimeline() {
         WebSocket: class { constructor() { sockets.push(this); } },
         historyTasks: { port2: { postMessage: (generation) => tasks.push(generation) } },
         setTimeout: (callback) => { retry.push(callback); },
-        window: {},
+        window: { DecisionMailIndicators: { load: (token) => deliveryLoads.push(token) } },
         autoScroll: false,
         historyGeneration: 0, historyNeedsReset: false,
         historyLoading: false, historyScheduled: false, historyReceived: false,
@@ -51,7 +52,7 @@ function makeTimeline() {
     }
     context.connectWebSocket();
     return {
-        shown, sockets, announcements,
+        shown, sockets, announcements, deliveryLoads,
         reconnect() {
             sockets.at(-1).onclose({ code: 1006 });
             retry.shift()();
@@ -98,7 +99,9 @@ test('connection announcements follow transitions once across failed retries', (
     timeline.reconnect();
     assert.deepEqual(timeline.announcements, ['Reconnecting to dChatroom\u2026']);
     timeline.sockets[0].onopen();
+    assert.deepEqual(timeline.deliveryLoads, ['fixture']);
     timeline.sockets.at(-1).onopen();
+    assert.deepEqual(timeline.deliveryLoads, ['fixture', 'fixture']);
     timeline.sockets.at(-1).onopen();
     assert.deepEqual(timeline.announcements, ['Reconnecting to dChatroom\u2026', 'Reconnected to dChatroom.']);
 });

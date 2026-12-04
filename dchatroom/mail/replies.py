@@ -8,13 +8,13 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 
-from .gmail import DECISION_PENDING, DECISION_RESOLVED
-
 if TYPE_CHECKING:
     from .store import DecisionMailEntry
     from .transport import InboundMessage
 
 _DELIMITERS = frozenset(".):-–—")
+DECISION_PENDING = "dChatroom/Decision-Pending"
+DECISION_RESOLVED = "dChatroom/Decision-Resolved"
 log = logging.getLogger(__name__)
 
 _NUMBER = re.compile(r"[0-9]+")
@@ -37,6 +37,18 @@ class ChoiceWithNote(Choice):
 @dataclass(frozen=True)
 class FreeText:
     text: str
+
+
+@dataclass(frozen=True)
+class ReplyOutcome:
+    kind: str
+    channel: str
+    choice: str | None = None
+    choice_index: int | None = None
+
+    @property
+    def resolved(self):
+        return self.kind in ("resolved", "resolved_with_note")
 
 
 class _ReplyHTML(HTMLParser):
@@ -294,10 +306,20 @@ class ReplyHandler:
                 log.warning("Decision mail labels could not be updated for card %s", entry.msg_id)
 
     def handle_reply(self, entry: "DecisionMailEntry", message: "InboundMessage") -> bool:
+        outcome = self.apply_reply(entry, message)
+        if outcome is None:
+            return False
+        self._finish(
+            entry, message, outcome.kind, channel=outcome.channel,
+            choice=outcome.choice, choice_index=outcome.choice_index,
+        )
+        return outcome.resolved
+
+    def apply_reply(self, entry: "DecisionMailEntry", message: "InboundMessage") -> ReplyOutcome | None:
         from .store import hash_choices
 
         if message.sender.casefold() != self.address.casefold() or not matches_reply(entry, message):
-            return False
+            return None
         card = self.messages.get_by_id(entry.msg_id)
         channel = card.get("channel", "general") if card else "general"
         metadata = (card.get("metadata") or {}) if card and card.get("type") == "decision" else {}
@@ -308,23 +330,17 @@ class ReplyHandler:
                 or hash_choices(choices) != entry.choices_hash
                 or (self.scope_current is None and entry.job_id is not None)
                 or (self.scope_current is not None and not self.scope_current(entry))):
-            self._finish(entry, message, "already_resolved", channel=channel)
-            return False
+            return ReplyOutcome("already_resolved", channel)
 
         parsed = _parse_lines(_message_lines(message), choices)
         if isinstance(parsed, FreeText):
             if parsed.text:
                 self._post(entry, card, message, parsed.text, mention=True)
-                self._finish(entry, message, "posted_reply", channel=channel)
-            return False
+                return ReplyOutcome("posted_reply", channel)
+            return None
         note = parsed.note if isinstance(parsed, ChoiceWithNote) else ""
         reply_uid = f"decision-email-reply-{message.message_id}"
         if not self.resolve_choice(entry.msg_id, parsed.choice, reply_note=note, reply_uid=reply_uid):
-            self._finish(entry, message, "already_resolved", channel=channel)
-            return False
+            return ReplyOutcome("already_resolved", channel)
         outcome = "resolved_with_note" if note else "resolved"
-        self._finish(
-            entry, message, outcome, channel=channel, choice=parsed.choice,
-            choice_index=parsed.index + 1,
-        )
-        return True
+        return ReplyOutcome(outcome, channel, parsed.choice, parsed.index + 1)
