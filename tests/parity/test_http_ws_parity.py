@@ -365,6 +365,102 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(restored_job["messages"][0]["attachments"], [attachment])
             self.assertEqual(http.get(attachment["url"]).status_code, 404)
 
+    def test_session_draft_run_and_template_persist_across_restart(self) -> None:
+        api = "/api/sessions"
+        denied = {"error": "forbidden: invalid or missing session token"}
+        draft_request = {"agent": "fixture-worker", "description": "Review the fixture"}
+        template = {
+            "name": "Fixture review",
+            "description": "Review a fixture.",
+            "roles": ["reviewer"],
+            "phases": [
+                {"name": "Review", "participants": ["reviewer"], "prompt": "Review it.", "is_output": True},
+            ],
+        }
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.snapshot(ws)
+            agent = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-worker"}))
+            bearer = {"Authorization": f"Bearer {agent['token']}", "X-Session-Token": ""}
+            for method, route in (
+                ("GET", "templates"), ("GET", "active"), ("GET", "active-all"),
+                ("POST", "start"), ("POST", "1/end"), ("POST", "request-draft"),
+                ("POST", "save-draft"), ("DELETE", "templates/code-review"),
+            ):
+                with self.subTest(method=method, route=route):
+                    self.assertEqual(self.payload(http.request(method, f"{api}/{route}", headers=bearer), 403), denied)
+
+            self.assertIsNone(self.payload(http.get(f"{api}/active")))
+            self.assertEqual(self.payload(http.get(f"{api}/active-all")), [])
+            self.assertEqual(
+                self.payload(http.post(f"{api}/request-draft", json={"agent": agent["name"]}), 400),
+                {"error": "agent and description required"},
+            )
+            self.assertEqual(self.payload(http.post(f"{api}/request-draft", json=draft_request)), {"ok": True})
+            notice = self.event(ws, "message", ("agents", "status", "log_status"))["data"]
+            self.assertEqual(notice["text"], "Requested session draft from @fixture-worker. Wait for a proposal.")
+
+            self.payload(http.post("/api/send", headers=bearer, json={"text": "```session\ninvalid json\n```"}))
+            invalid = self.event(ws, "message", ("status", "log_status"))["data"]
+            self.assert_fields(invalid, {"type": "session_draft", "sender": "system"})
+            self.assert_fields(invalid["metadata"], {"valid": False, "revision": 1, "proposed_by": agent["name"]})
+            self.assertEqual(
+                self.payload(http.post(f"{api}/save-draft", json={"message_id": invalid["id"]}), 400),
+                {"error": "draft is not valid"},
+            )
+
+            draft_ref = invalid["metadata"]["draft_id"]
+            revision = f"Revision [{draft_ref}]\n```session\n{json.dumps(template)}\n```"
+            self.payload(http.post("/api/send", headers=bearer, json={"text": revision}))
+            draft = self.event(ws, "message", ("status", "log_status"))["data"]
+            self.assert_fields(draft, {"type": "session_draft", "sender": "system"})
+            self.assert_fields(draft["metadata"], {"valid": True, "revision": 2, "draft_id": draft_ref})
+            template_id = f"draft-{draft_ref}"
+            self.assertEqual(draft["metadata"]["template"], {**template, "id": template_id})
+            self.assertEqual(
+                self.payload(http.post(f"{api}/save-draft", json={"message_id": draft["id"]})),
+                {"ok": True, "template_id": template_id},
+            )
+            custom_template = {**template, "id": template_id, "is_custom": True}
+            self.assertIn(custom_template, self.payload(http.get(f"{api}/templates")))
+
+            body = {"draft_message_id": draft["id"], "goal": "Ship the fixture"}
+            run = self.payload(http.post(f"{api}/start", json=body))
+            self.assert_fields(run, {"template_id": template_id, "cast": {"reviewer": agent["name"]}})
+            self.assertNotIn("inline_template", run)
+            for action in ("create", "update"):
+                event = self.event(ws, "session", ("status", "log_status"))
+                self.assertEqual((event["action"], event["data"]["id"]), (action, run["id"]))
+                self.assertNotIn("inline_template", event["data"])
+            for message_type in ("session_start", "session_phase"):
+                banner = self.event(ws, "message", ("status", "log_status"))["data"]
+                self.assertEqual((banner["type"], banner["metadata"]["session_id"]), (message_type, run["id"]))
+            self.assertEqual(
+                self.payload(http.post(f"{api}/start", json=body), 409),
+                {"error": "could not start session (one may already be active)"},
+            )
+            active = self.payload(http.get(f"{api}/active"))
+            self.assert_fields(active, {"id": run["id"], "phase_name": "Review", "waiting_on": agent["name"]})
+            self.assertEqual(self.payload(http.get(f"{api}/active-all")), [active])
+
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.snapshot(ws, self.payload(http.get("/api/messages?channel=general")))
+            self.assertIn(custom_template, self.payload(http.get(f"{api}/templates")))
+            self.assert_fields(self.payload(http.get(f"{api}/active")),
+                               {"id": run["id"], "phase_name": "Review", "waiting_on": agent["name"]})
+            end = f"{api}/{run['id']}/end"
+            self.assert_fields(self.payload(http.post(end)), {"id": run["id"], "state": "interrupted"})
+            banner = self.event(ws, "message", ("status", "log_status"))["data"]
+            self.assertEqual((banner["type"], banner["metadata"]["session_id"]), ("session_end", run["id"]))
+            event = self.event(ws, "session", ("status", "log_status"))
+            self.assertEqual((event["action"], event["data"]["id"]), ("interrupt", run["id"]))
+            self.assertEqual(self.payload(http.post(end), 404), {"error": "session not found or already ended"})
+            self.assertIsNone(self.payload(http.get(f"{api}/active")))
+            self.assertEqual(self.payload(http.delete(f"{api}/templates/{template_id}")),
+                             {"ok": True, "template_id": template_id})
+            self.assertNotIn(custom_template, self.payload(http.get(f"{api}/templates")))
+            self.assertEqual(self.payload(http.delete(f"{api}/templates/code-review"), 404),
+                             {"error": "template not found or not custom"})
+
     def test_schedule_create_toggle_and_delete(self) -> None:
         with web_server(self.folder) as http, web_socket(http) as ws:
             self.assertEqual(self.snapshot(ws)["schedules"], [])
