@@ -23,6 +23,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from dchatroom.common.attachment_storage import DEFAULT_IMAGE_LIMIT_MB, IMAGE_UPLOAD_EXTS, image_upload_limit
+from dchatroom.jobs.job_lifecycle import ACTIVE
+from dchatroom.server import agent_status
 from dchatroom.server.store import MessageStore
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.summaries import SummaryStore
@@ -890,6 +892,7 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
                     currently_active -= set(stale_active)
 
             currently_needs = {n for n in currently_online if mcp_bridge.is_needs_input(n)}
+            mcp_bridge.expire_status_activity()
             if currently_needs != _known_needs:
                 _known_needs.clear()
                 _known_needs.update(currently_needs)
@@ -1222,6 +1225,44 @@ async def _ping_timeout(message_id: int, delay: float = 30):
         _pending_pings.pop(message_id, None)
 
 
+async def _handle_status_command(msg: dict):
+    from dchatroom.server import mcp_bridge
+
+    channel = msg["channel"]
+    reply_to = msg["id"]
+    uid = f"status:{msg['uid']}"
+    if store.get_by_uid(uid) is not None:
+        return
+
+    roster = registry.get_all() if registry else None
+    targets = agent_status.resolve_targets(msg["text"], roster, config.get("agents", {}))
+    presence = mcp_bridge.capture_status_presence(targets)
+    if roster is not None:
+        for name in targets:
+            if roster.get(name, {}).get("state") == "pending":
+                presence[name] = mcp_bridge.StatusPresence(online=presence[name].online)
+
+    # Use the same Job header visibility as the Jobs board. Thread messages
+    # can have a bound recipient and are never read by the status formatter.
+    visible_jobs = app.state.job_service.list_jobs("", ACTIVE) if targets else []
+    text, followups = agent_status.build_snapshot(targets, presence, visible_jobs, channel)
+    store.add("system", text or agent_status.USAGE, msg_type="system", channel=channel,
+              reply_to=reply_to, uid=uid, metadata={"agent_status": True})
+    prompt = (
+        f"[dChatroom /status] Reply with one line about your current work item or "
+        f"'Blocked on <specific issue>'. Use chat_send in #{channel} with reply_to={reply_to}. "
+        "Do not tag anyone or update the channel summary."
+    )
+    for name in followups:
+        if not agents.is_available(name):
+            continue
+        identity = (roster or {}).get(name, {}).get("identity_id")
+        try:
+            await agents.trigger(name, channel=channel, prompt=prompt, identity_id=identity)
+        except OSError:
+            log.exception("Failed to queue status follow-up for %s in #%s", name, channel)
+
+
 async def _handle_new_message(msg: dict):
     """Broadcast message to web clients + check for @mention triggers."""
     # For broadcast slash commands, suppress the raw message — only the expanded
@@ -1250,6 +1291,16 @@ async def _handle_new_message(msg: dict):
         # disconnect message follows them to the right channel.
         if sender_is_agent:
             _agent_last_channel[sender] = channel
+    if msg_type == "chat" and agent_status.STATUS_COMMAND.match(text):
+        await broadcast(msg)
+        await _handle_status_command(msg)
+        return
+    if sender_is_agent and msg_type == "chat" and msg.get("reply_to") is not None:
+        parent = store.get_by_id(msg["reply_to"])
+        if (parent and parent.get("type") == "chat" and parent.get("channel") == channel
+                and agent_status.STATUS_COMMAND.match(parent["text"])):
+            await broadcast(msg)
+            return
     # Strip @mentions before checking for /continue and durable mention delivery.
     stripped = _re.sub(r"@[\w-]+\s*", "", text).strip().lower()
     cmd_word = stripped.split()[0] if stripped else ""
@@ -3043,12 +3094,7 @@ async def register_agent(request: Request):
             return JSONResponse({"error": "Could not save startup role. Retry when storage is available."},
                                 status_code=503)
         result["role"] = role
-    with mcp_bridge._presence_lock:
-        mcp_bridge._presence[result["name"]] = time.monotonic()
-        if body.get("activity_known") is False:
-            mcp_bridge._activity_known[result["name"]] = False
-        else:
-            mcp_bridge._activity_known.pop(result["name"], None)
+    mcp_bridge.start_registration_presence(result["name"], activity_known=body.get("activity_known") is not False)
     # If slot 1 was renamed (e.g. "claude" → "claude-1"), migrate state
     renamed = result.pop("_renamed_slot1", None)
     if renamed:

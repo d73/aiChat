@@ -81,6 +81,61 @@ class McpWakeParityTests(LocalServerTestCase):
 
         return asyncio.run(call())
 
+    def test_status_command_from_websocket_and_authenticated_mcp(self):
+        idle = wrapper._register_instance(self.web, "claude", name="status-idle")
+        busy = wrapper._register_instance(self.web, "codex", name="status-busy")
+        web = base_url(self.web)
+        page = self.client.get(web)
+        page.raise_for_status()
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)[1]
+        for agent, active in ((idle, False), (busy, True)):
+            response = self.client.post(
+                f"{web}/api/heartbeat/{agent['name']}",
+                headers={"X-Agent-Token": agent["token"]},
+                json={"active": active, "activity_known": True, "needs_input": False},
+            )
+            response.raise_for_status()
+
+        def assert_snapshot(socket, request_text, expected):
+            messages = []
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                frame = json.loads(socket.recv(timeout=max(0, deadline - time.monotonic())))
+                if frame["type"] != "message":
+                    continue
+                row = frame["data"]
+                messages.append(row)
+                if row.get("metadata", {}).get("agent_status"):
+                    self.assertEqual(row["text"], expected)
+                    self.assertEqual(row["type"], "system")
+                    request = next(msg for msg in messages if msg["text"] == request_text)
+                    self.assertEqual(row["reply_to"], request["id"])
+                    return request["id"]
+            self.fail(f"No system snapshot for {request_text}")
+
+        with connect(f"ws://127.0.0.1:{self.web}/ws?token={token}") as socket:
+            request = "/status @status-idle"
+            socket.send(json.dumps({"type": "message", "text": request, "channel": "general"}))
+            assert_snapshot(socket, request, "status-idle · Idle")
+            self.assertIsNone(take_identity_trigger(self.data, idle["identity_id"]))
+            self.assertIsNone(take_identity_trigger(self.data, busy["identity_id"]))
+
+            request = "/status @all"
+            self.assertIn("Sent", self.tool("chat_send", idle, sender=idle["name"],
+                                            message=request, channel="general"))
+            request_id = assert_snapshot(socket, request,
+                                         "status-busy · Working · details pending\nstatus-idle · Idle")
+            deadline = time.monotonic() + 3
+            wake = None
+            while not wake and time.monotonic() < deadline:
+                wake = take_identity_trigger(self.data, busy["identity_id"])
+                if not wake:
+                    time.sleep(0.05)
+            self.assertIsNotNone(wake)
+            self.assertIn(f"reply_to={request_id}", json.loads(wake)["prompt"])
+            self.assertIsNone(take_identity_trigger(self.data, idle["identity_id"]))
+            self.assertIsNone(take_identity_trigger(self.data, busy["identity_id"]))
+
     def test_job_adapters_preserve_exact_results_across_http_sessions(self):
         leader = wrapper._register_instance(self.web, "claude", name="parity-leader", role="Leader")
         worker = wrapper._register_instance(self.web, "codex", name="parity-worker", role="Worker")

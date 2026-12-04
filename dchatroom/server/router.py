@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from dchatroom.common.role_labels import mention_role
 
 _EXPLICIT_TARGET_COMMAND = re.compile(
-    r"^\s*/(?:summary|summarise|ping)(?:\s|$)", re.IGNORECASE
+    r"^\s*/(?:summary|summarise|ping|status)(?:\s|$)", re.IGNORECASE
 )
 
 

@@ -1,0 +1,94 @@
+"""Build the pre-wake response to an explicit /status request."""
+
+import re
+
+from dchatroom.jobs.job_lifecycle import ACTIVE
+
+STATUS_COMMAND = re.compile(r"^\s*/status(?:\s|$)", re.IGNORECASE)
+TARGET = re.compile(r"@[\w-]+")
+USAGE = "Status requires an agent target. Use /status @agent or /status @all."
+DETAILS_PENDING = "Working · details pending"
+
+
+def resolve_targets(text, roster, configured):
+    """Use chat IDs, family aliases and @all from a single roster snapshot."""
+    mentions = STATUS_COMMAND.sub("", text, count=1).lower().split()
+    if not mentions or any(not TARGET.fullmatch(mention) for mention in mentions):
+        return []
+    targets = []
+    registered = roster or {}
+    named = {name: agent for name, agent in registered.items() if agent["state"] == "active"}
+    for mention in mentions:
+        name = mention[1:]
+        if name == "all":
+            targets.extend(sorted(named if roster is not None else configured))
+        elif name in registered:
+            targets.append(name)
+        elif name in configured:
+            family = [key for key, agent in named.items() if agent["base"] == name]
+            targets.extend(sorted(family) or [name])
+    return list(dict.fromkeys(targets))
+
+
+def _job_ref(job, channel):
+    ref = f"#{job['id']}"
+    if job.get("channel") and job["channel"] != channel:
+        ref += f" · #{job['channel']}"
+    return ref
+
+
+def _work_state(name, jobs, channel, needs_input):
+    owned = [job for job in jobs if (job.get("assignee") or "").casefold() == name]
+    stalled = next((job for job in owned if job.get("watchdog", {}).get("stalled")), None)
+    if needs_input:
+        if stalled:
+            return f"Awaiting your input · Stalled · {_job_ref(stalled, channel)}"
+        return "Awaiting your input"
+    waiting = next((job for job in owned if job.get("waiting_on")), None)
+    if waiting:
+        return f"Waiting on {waiting['waiting_on']} · {_job_ref(waiting, channel)}"
+    incoming = next(
+        (job for job in jobs if (job.get("waiting_on") or "").casefold() == name
+         and (job.get("assignee") or "").casefold() != name),
+        None,
+    )
+    if incoming:
+        return f"Action needed on {_job_ref(incoming, channel)}"
+    if stalled:
+        return f"Stalled · {_job_ref(stalled, channel)}"
+    if owned:
+        job = owned[0]
+        title = " ".join(job["title"].split())
+        work = f"Working on #{job['id']} · {title}"
+        if job.get("channel") and job["channel"] != channel:
+            work += f" · #{job['channel']}"
+        return work
+    return None
+
+
+def build_snapshot(targets, presence, visible_jobs, channel):
+    """Return one line per target, plus the targets that need a follow-up."""
+    jobs = sorted(
+        (job for job in visible_jobs if job["lifecycle"]["core_id"] == ACTIVE),
+        key=lambda job: (job.get("channel") != channel, job["id"]),
+    )
+    lines = []
+    followups = []
+    for name in targets:
+        state = presence[name]
+        if not state.online:
+            label = "Offline"
+        elif work := _work_state(name, jobs, channel, state.needs_input):
+            label = work
+        elif state.active is None:
+            label = "Status unavailable"
+        elif state.active:
+            label = DETAILS_PENDING
+            followups.append(name)
+        elif state.idle_seconds is None:
+            label = "Idle"
+        else:
+            minutes = int(state.idle_seconds // 60)
+            label = f"Idle for {minutes} min" if minutes else "Idle for <1 min"
+        lines.append(f"{name} · {label}")
+    return "\n".join(lines), followups

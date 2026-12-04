@@ -8,6 +8,7 @@ import os
 import time
 import logging
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 
 from mcp.server.fastmcp import Context, FastMCP
@@ -40,6 +41,8 @@ _presence: dict[str, float] = {}
 _activity: dict[str, bool] = {}   # True = screen changed on last poll
 _activity_known: dict[str, bool] = {}  # absent means legacy wrapper behavior
 _activity_ts: dict[str, float] = {}  # timestamp of last active=True heartbeat
+_reported_activity: dict[str, bool] = {}  # confirmed wrapper reports, unaffected by expiry
+_idle_since: dict[str, float] = {}
 _needs_input_ts: dict[str, float] = {}  # name -> last needs_input=True heartbeat
 NEEDS_INPUT_TIMEOUT = 10  # auto-clear if the wrapper stops reporting
 ACTIVITY_TIMEOUT = 8  # auto-expire activity after 8s without a fresh active=True
@@ -636,7 +639,8 @@ def _prune_registration_state(get_known_names, retired_names: set[str] | None):
 def _presence_maps_locked() -> tuple:
     """Return the current connection-state maps under the caller's presence lock."""
     # app.py still reads and writes these maps directly under the same lock.
-    return _presence, _activity, _activity_known, _activity_ts, _needs_input_ts
+    return (_presence, _activity, _activity_known, _activity_ts, _needs_input_ts,
+            _reported_activity, _idle_since)
 
 
 def migrate_identity(old_name: str, new_name: str):
@@ -913,9 +917,68 @@ def chat_who() -> str:
 
 def _touch_presence(name: str):
     """Update presence timestamp — called on any MCP tool use."""
-    now = time.monotonic()
     with _presence_lock:
+        now = time.monotonic()
+        observed = _presence.get(name)
+        if observed is not None and not _presence_is_fresh(observed, now):
+            _clear_status_activity(name)
         _presence[name] = now
+
+
+def start_registration_presence(name: str, *, activity_known: bool):
+    with _presence_lock:
+        for state in _presence_maps_locked():
+            state.pop(name, None)
+        _presence[name] = time.monotonic()
+        if not activity_known:
+            _activity_known[name] = False
+
+
+def _clear_status_activity(name: str):
+    """Forget confirmed status evidence after disconnect. Caller holds the lock."""
+    _reported_activity.pop(name, None)
+    _idle_since.pop(name, None)
+
+
+def expire_status_activity():
+    with _presence_lock:
+        now = time.monotonic()
+        for name in tuple(_reported_activity):
+            observed = _presence.get(name)
+            if observed is None or not _presence_is_fresh(observed, now):
+                _clear_status_activity(name)
+
+
+@dataclass(frozen=True)
+class StatusPresence:
+    online: bool
+    active: bool | None = None
+    needs_input: bool = False
+    idle_seconds: float | None = None
+
+
+def capture_status_presence(names) -> dict[str, StatusPresence]:
+    """Read every target against the same monotonic time under the presence lock."""
+    snapshots = {}
+    with _presence_lock:
+        now = time.monotonic()
+        for name in names:
+            observed = _presence.get(name)
+            online = observed is not None and _presence_is_fresh(observed, now)
+            if not online:
+                snapshots[name] = StatusPresence(online=False)
+                continue
+            active = _reported_activity.get(name)
+            if active and now - _activity_ts.get(name, 0) > ACTIVITY_TIMEOUT:
+                active = None
+            needs_input_ts = _needs_input_ts.get(name)
+            idle_since = _idle_since.get(name)
+            snapshots[name] = StatusPresence(
+                online=True, active=active,
+                needs_input=needs_input_ts is not None and now - needs_input_ts <= NEEDS_INPUT_TIMEOUT,
+                idle_seconds=now - idle_since if idle_since is not None else None,
+            )
+    return snapshots
 
 
 def _presence_is_fresh(observed: float, now: float) -> bool:
@@ -942,14 +1005,24 @@ def presence_state(name: str) -> bool | None:
 
 def set_active(name: str, active: bool):
     with _presence_lock:
+        now = time.monotonic()
         _activity[name] = active
         if active:
-            _activity_ts[name] = time.monotonic()
+            _activity_ts[name] = now
+        if not _activity_known.get(name, True):
+            return
+        if active:
+            _idle_since.pop(name, None)
+        elif _reported_activity.get(name) is True:
+            _idle_since[name] = now
+        _reported_activity[name] = active
 
 
 def set_activity_known(name: str, known: bool):
     with _presence_lock:
         _activity_known[name] = known
+        if not known:
+            _clear_status_activity(name)
 
 
 def is_activity_known(name: str) -> bool:
