@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import quote
 from zipfile import ZipFile
 
 import httpx
@@ -36,9 +37,6 @@ original_configure = room.configure
 def load_config(root):
     config = original_load(root)
     config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
-    config["decision_email"] = {{
-        "enabled": True, "recipient": {recipient!r}, "gmail_leaders": [{leader_name!r}],
-    }}
     return config
 
 def configure(config, session_token=""):
@@ -50,7 +48,7 @@ def configure(config, session_token=""):
     relay.FAST_CHECK_SECONDS = 0.1
     room.store.add(
         "asker", "@Derek Pick a deployment window", msg_type="decision", sender_kind="agent",
-        timestamp=now - 2_000, metadata={{"choices": ["Wait", "Deploy"]}},
+        timestamp=now - 2_000, metadata={"choices": ["Wait", "Deploy"]},
     )
 
 config_loader.load_config = load_config
@@ -82,12 +80,15 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
                 prompt = json.loads(wake)["prompt"]
                 task = re.search(r"decision_mail_claim\(task_id='([0-9a-f]+)'\)", prompt)
                 self.assertIsNotNone(task)
-                self.assertNotIn(TO, prompt)
+                self.assertNotIn(self.recipient, prompt)
+                self.assertNotIn(self.expected_sender, prompt)
                 return task[1]
             time.sleep(0.05)
         self.fail("No decision mail wake arrived for the configured leader")
 
-    def start_release(self):
+    def start_release(self, recipient, reply_from):
+        self.recipient = recipient
+        self.expected_sender = reply_from if reply_from is not None else recipient
         output = Path(build_release.build())
         try:
             with ZipFile(output) as archive:
@@ -112,9 +113,16 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.worker = registry.register("codex", requested_name="relay-worker")
         registry.set_leader_authority(self.leader["name"], self.leader["identity_id"], True)
         (self.data / "roles.json").write_text(json.dumps({self.leader["name"]: "leader"}), encoding="utf-8")
+        local = [
+            "[decision_email]", "enabled = true", f"recipient = {json.dumps(recipient)}",
+            f"gmail_leaders = [{json.dumps(self.leader['name'])}]",
+        ]
+        if reply_from is not None:
+            local.append(f"reply_from = {json.dumps(reply_from)}")
+        (checkout / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
         with ExitStack() as stack:
             self.web, self.mcp = (listener.getsockname()[1] for listener in reserve_ports(stack, 2))
-        bootstrap = _SERVER.format(recipient=TO, leader_name=self.leader["name"])
+        bootstrap = _SERVER
         with patch.object(test_readiness, "ROOT", checkout):
             server = self.start_server("relay", self.web, self.mcp, before_run=bootstrap)
         self.wait_for_readiness(self.web, server, 200)
@@ -132,7 +140,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertTrue(self.tool("start_send", self.leader, claim_id=claim_id)["ok"])
         result = connector.send_email(
             to=claim["to"], subject=claim["subject"], response_fields=["id", "thread_id"],
-            reply_message_id=claim["reply_message_id"],
+            reply_message_id=claim["reply_message_id"], reply_to=claim.get("reply_to"),
             payload={"mime_type": "multipart/alternative", "parts": [
                 {"mime_type": "text/plain", "body": {"content": claim["text"]}},
                 {"mime_type": "text/html", "body": {"content": claim["html"]}},
@@ -144,7 +152,13 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         return result
 
     def test_packaged_relay_with_real_mcp_auth_and_both_reply_paths(self):
-        self.start_release()
+        self.verify_reply_paths(TO)
+
+    def test_packaged_alias_routes_native_and_clickable_replies_and_validates_from(self):
+        self.verify_reply_paths("owner+decisions@example.test", reply_from=TO)
+
+    def verify_reply_paths(self, recipient, *, reply_from=None):
+        self.start_release(recipient, reply_from)
         self.assertFalse(self.tool("claim", self.leader, task_id="unknown")["ok"])
         task_id = self.take_wake()
         self.assertFalse(self.tool("claim", None, task_id=task_id)["ok"])
@@ -152,14 +166,19 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         request = self.tool("claim", self.leader, task_id=task_id)
         self.assertEqual(request["kind"], "send")
         self.assertIn(request["sent_marker"], request["text"])
-        connector = FakeConnector()
+        self.assertIn(f"mailto:{quote(recipient, safe='@')}?", request["html"])
+        if reply_from is not None:
+            self.assertIn("outgoing Reply-To", request["instructions"])
+            self.assertIn("stop before calling decision_mail_start_send", request["instructions"])
+        connector = FakeConnector(recipient=recipient)
         sent = self.fake_send(connector, request)
+        self.assertEqual(connector.addresses, [(recipient, recipient if reply_from is not None else None)])
 
         check = self.tool("claim", self.leader, task_id=self.take_wake())
         self.assertEqual(check["kind"], "check")
         target, = check["targets"]
         self.assertEqual(target["thread_id"], sent["thread_id"])
-        self.assertEqual(check["expected_sender"], TO)
+        self.assertEqual(check["expected_sender"], self.expected_sender)
         self.assertIn(sent["id"], target["known_message_ids"])
         native = sent_content("native-reply", sent["thread_id"], "Three weeks is too long.")
         detached = sent_content("detached-reply", "detached-thread", f"2: deploy tonight\nRef: {target['token']}")
@@ -169,7 +188,17 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             *connector.read_thread(target["thread_id"], limit=20),
             *connector.search_sent(target["token"], limit=20),
         ]
-        payload = {"replies": [{**message, "sender": TO} for message in replies]}
+        payload = {"replies": [{**message, "sender": self.expected_sender} for message in replies]}
+        if reply_from is not None:
+            inbox_only = sent_content("inbox", "detached-inbox", f"1\nRef: {target['token']}", labels=["INBOX"])
+            self.assertFalse(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload={
+                "replies": [{**inbox_only, "sender": reply_from}],
+            })["ok"])
+            payload["replies"][:0] = [
+                {**sent_content("wrong-from", sent["thread_id"], "Unauthorised comment"), "sender": recipient},
+                {**sent_content("other-plus-tag", "wrong-thread", f"1\nRef: {target['token']}"),
+                 "sender": "owner+other@example.test"},
+            ]
         self.assertTrue(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload=payload)["ok"])
         self.assertFalse(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload=payload)["ok"])
 
@@ -186,6 +215,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertEqual(confirmations["native-reply"]["thread_id"], sent["thread_id"])
         self.assertEqual(confirmations["detached-reply"]["thread_id"], "detached-thread")
         self.assertEqual(len(connector.outbox), 3)
+        self.assertEqual(connector.addresses[1:], [(recipient, None), (recipient, None)])
 
         state = self.client.get(self.origin + "/api/decision-mail", headers=self.headers)
         self.assertEqual(state.status_code, 200, state.text)

@@ -182,7 +182,10 @@ Optional. When a decision card addressed to you goes unanswered, dChatroom email
   enabled = true
   recipient = "you@example.com"
   gmail_leaders = ["claude", "prime"]  # exact chat names of leaders with Gmail access
+  # reply_from = "you@example.com"  # optional exact From address for replies
   ```
+
+  `recipient` receives requests and confirmations and is the destination for clickable reply drafts. Set `reply_from` if your replies use a different From address. With separate addresses, the sending leader needs a Gmail connector that supports setting `Reply-To` so native Gmail Reply goes to `recipient`.
 
 ### Activity indicators
 Status pills indicate agent activity and requests for attention based on the visible terminal. The Windows wrapper reads the console and uses a short quiet-period debounce; the Unix wrapper captures the tmux pane. Both check live prompt and status patterns before falling back to screen changes. These are heuristics, not guaranteed agent state.

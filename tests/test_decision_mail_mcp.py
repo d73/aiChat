@@ -30,7 +30,9 @@ def sent_content(message_id, thread_id, plaintext, *, labels=None):
 class FakeConnector:
     """In-memory connector with delayed Sent search visibility."""
 
-    def __init__(self):
+    def __init__(self, recipient=TO):
+        self.recipient = recipient
+        self.addresses = []
         self.outbox = []
         self.visible = []
         self.searches = []
@@ -43,8 +45,9 @@ class FakeConnector:
     def read_thread(self, thread_id, *, limit):
         return [item for item in self.visible if item["thread_id"] == thread_id][-limit:]
 
-    def send_email(self, *, to, subject, payload, response_fields, reply_message_id=None):
-        assert to == TO and response_fields == ["id", "thread_id"]
+    def send_email(self, *, to, subject, payload, response_fields, reply_message_id=None, reply_to=None):
+        assert to == self.recipient and response_fields == ["id", "thread_id"]
+        self.addresses.append((to, reply_to))
         assert payload["mime_type"] == "multipart/alternative"
         text, html = payload["parts"]
         assert text["mime_type"] == "text/plain" and html["mime_type"] == "text/html"

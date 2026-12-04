@@ -181,10 +181,15 @@ _LABELS = (
 
 _SEND = (
     _SEARCH
-    + "If a complete successful search finds no match, report not_found with {}. "
+    + "If a complete successful search finds no match and this initial claim supplies reply_to, "
+    "check that the connector exposes an outgoing Reply-To field. If it does not, tell the operator "
+    "that native Reply cannot be routed as configured without sharing any address or mail content, "
+    "then stop before calling decision_mail_start_send. "
+    "If a complete successful search finds no match and you can send as specified, report not_found with {}. "
     "Then call decision_mail_start_send(claim_id=...) and wait for success before any send. "
-    "Send only the supplied to, subject, and text/HTML, as multipart/alternative "
+    "Send using the supplied to, subject, and text/HTML, as multipart/alternative "
     "with text/plain and text/html parts. Preserve the exact sent_marker. "
+    "When the initial claim supplies reply_to, set it as the outgoing Reply-To. "
     "For a confirmation set reply_message_id to the supplied Gmail parent ID to stay in its thread. "
     "Request response_fields=['id','thread_id']; report sent with those exact values as message_id and thread_id. "
     "If the send times out, fails ambiguously or returns incomplete IDs, stop. Do not resend. "

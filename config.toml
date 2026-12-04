@@ -17,6 +17,7 @@ interval_minutes = 15
 [decision_email]
 enabled = false
 # Configure recipient and gmail_leaders in config.local.toml.
+# Set reply_from there only if replies use a different From address.
 # Use exact chat names for leaders with access to the configured Gmail account.
 # gmail_leaders = ["claude", "prime"]
 # Each dispatched claim still belongs to one active, authorized registration.

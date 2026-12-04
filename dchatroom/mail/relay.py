@@ -36,8 +36,11 @@ def _new_task(kind, until, **fields):
 
 
 class DecisionMailRelayCoordinator(DecisionMailCoordinator):
-    def __init__(self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, **kwargs):
+    def __init__(
+        self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None, **kwargs,
+    ):
         super().__init__(store, messages, jobs, None, **kwargs)
+        self.reply_from = self.recipient if reply_from is None else reply_from
         self.select_leader = select_leader
         self.wake_leader = wake_leader
         self.apply_reply = apply_reply
@@ -143,7 +146,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             }
             if task.kind == "check":
                 targets = self._check_targets(self.clock(), task.target_ids)
-                result["expected_sender"] = self.recipient
+                result["expected_sender"] = self.reply_from
                 result["targets"] = [{
                     "thread_id": entry.thread_id, "token": entry.token,
                     "known_message_ids": list(
@@ -168,10 +171,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if rendered is None:
                 return _error("Decision changed before it could be rendered")
             subject, text, html = rendered
-            return {
+            mail = {
                 **result, "to": self.recipient, "subject": subject, "text": text, "html": html,
                 "reply_message_id": task.reply_message_id,
             }
+            if task.kind == "send" and self.recipient.casefold() != self.reply_from.casefold():
+                mail["reply_to"] = self.recipient
+            return mail
 
     def _marker(self, task):
         if task.kind == "send":
@@ -325,7 +331,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         return {"ok": True}
 
     def _apply_record(self, task, record):
-        if "SENT" not in record["label_ids"] or record["sender"].casefold() != self.recipient.casefold():
+        if "SENT" not in record["label_ids"] or record["sender"].casefold() != self.reply_from.casefold():
             return
         message = InboundMessage(
             record["message_id"], record["thread_id"], record["sender"],
