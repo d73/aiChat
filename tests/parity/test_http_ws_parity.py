@@ -44,6 +44,10 @@ class HttpWebSocketParityTests(unittest.TestCase):
         deadline = time.monotonic() + 5
         while (remaining := deadline - time.monotonic()) > 0:
             frame = json.loads(ws.recv(timeout=remaining))
+            if frame["type"] == "message" and frame["data"].get("system_event"):
+                if expected == "system_message":
+                    return frame
+                continue
             if frame["type"] in known:
                 continue
             self.assertEqual(frame["type"], expected, frame)
@@ -101,11 +105,16 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.payload(http.post("/api/jobs", json={"title": "Forged", "channel": "System"}), 403)
             self.payload(http.post("/api/jobs", json={"title": "Redirect", "anchor_msg_id": event["id"]}), 403)
             registration = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-system"}))
+            registered = self.event(ws, "system_message", ("agents", "status", "log_status"))["data"]
+            self.assertEqual(registered["system_event"], {
+                "category": "agents", "action": "registered", "actor": "agent",
+            })
             self.payload(http.post("/api/send", json={"text": "forged", "channel": "SYSTEM"},
                                    headers={"Authorization": f"Bearer {registration['token']}"}), 403)
             self.payload(http.post("/api/history/clear", json={"channel": "system"},
                                    headers={"X-Forwarded-For": "127.0.0.1"}), 403)
-            self.assertEqual(self.payload(http.get("/api/messages", params={"channel": "system"})), [event])
+            self.assertEqual(self.payload(http.get("/api/messages", params={"channel": "system"})),
+                             [event, registered])
             self.assertEqual(self.payload(http.post("/api/history/clear", json={"channel": "system"})),
                              {"ok": True, "channel": "system"})
             self.assertEqual(self.payload(http.get("/api/messages", params={"channel": "system"})), [])
@@ -488,7 +497,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(self.payload(http.get(f"{api}/active-all")), [active])
 
         with web_server(self.folder) as http, web_socket(http) as ws:
-            self.snapshot(ws, self.payload(http.get("/api/messages?channel=general")))
+            self.snapshot(ws, self.payload(http.get("/api/messages")))
             self.assertIn(custom_template, self.payload(http.get(f"{api}/templates")))
             self.assert_fields(self.payload(http.get(f"{api}/active")),
                                {"id": run["id"], "phase_name": "Review", "waiting_on": agent["name"]})

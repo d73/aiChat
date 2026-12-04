@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 import re
 import secrets
+import subprocess
 import sys
 import time
 
@@ -52,6 +53,7 @@ def _parse_args():
                         help=argparse.SUPPRESS)
     parser.add_argument("--startup-error-log", help=argparse.SUPPRESS)
     parser.add_argument("--print-launch-config", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--restart-from-pid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--preview-job-zip-expiry", action="store_true",
                         help="Count closed Job ZIPs eligible for expiry without starting the server.")
     return parser.parse_args()
@@ -155,6 +157,8 @@ def main():
     # Configure the FastAPI app (creates shared store)
     from dchatroom.server.app import app, configure, set_event_loop, set_shutdown_hook
     configure(config, session_token=session_token)
+    boot_events = app.state.system_boot
+    boot_events.restart_requested(port=port, previous_pid=args.restart_from_pid)
 
     # Share stores with the MCP bridge
     from dchatroom.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine
@@ -264,8 +268,16 @@ def main():
 
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(), access_log=_log_level() <= logging.INFO))
+    from dchatroom.common.subprocess_helpers import git_probe
+
+    try:
+        revision = git_probe("rev-parse", "HEAD")
+    except (OSError, subprocess.SubprocessError):
+        revision = ""
+    revision = revision if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) else None
     install_web_startup(app, set_event_loop, session_engine, web_started=lambda: server.started,
-                        resolve_restart_waits=jobs.resolve_restart_waits)
+                        resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
+                        on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
     run_web_server(server, set_shutdown_hook, plugins)
 

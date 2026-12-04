@@ -57,6 +57,7 @@ from dchatroom.common.channel_names import (
 )
 from dchatroom.common.config_loader import configured_port, web_ui_url
 from dchatroom.server.server_runtime import start_background_runners
+from dchatroom.server.system_event_producers import BootEvents, record_system_event
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
 from dchatroom.server.web_socket import WebSocketTransport
@@ -447,6 +448,8 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "") -> bo
         return False
     room_settings["archived_channels"] = [c for c in archived if c != channel]
     _save_settings()
+    _system_event(f"channel:{uuid.uuid4().hex}:restored", category="channels", action="restored",
+                  actor="activity", channel=channel)
     return True
 
 
@@ -541,7 +544,13 @@ def configure(
     data_dir = cfg.get("server", {}).get("data_dir", "./data")
     Path(data_dir).mkdir(parents=True, exist_ok=True)
     log_path = Path(data_dir) / "dchatroom_log.jsonl"
-    store = MessageStore(str(log_path))
+    store = message_store = MessageStore(str(log_path))
+
+    def record_event(key, **fields):
+        return record_system_event(message_store, key, **fields)
+
+    system_boot = BootEvents(data_dir, _SERVER_BOOT_ID, record_event)
+    app.state.system_boot = system_boot
     # Initialize store upload dir from config
     raw_upload_dir = cfg.get("images", {}).get("upload_dir", "./uploads")
     store.upload_dir = Path(raw_upload_dir)
@@ -565,10 +574,10 @@ def configure(
         legacy_activities.rename(jobs_path)
 
     jobs = JobStore(str(jobs_path), history_next_id=store.next_job_id_from_history, message_store=store,
-                    boot_id=_SERVER_BOOT_ID, wait_identity=_registered_wait_assignee)
+                    boot_id=_SERVER_BOOT_ID, wait_identity=_registered_wait_assignee, record_event=record_event)
     jobs.on_change(_on_job_change)
     limits = RotationLimits.from_config(cfg)
-    message_store, job_store = store, jobs
+    job_store = jobs
     data_path = Path(data_dir).resolve()
 
     def rotate_data():
@@ -592,8 +601,9 @@ def configure(
     max_hops = cfg.get("routing", {}).get("max_agent_hops", 4)
 
     # Registry: single source of truth for all live agent state
-    registry = RuntimeRegistry(data_dir=data_dir)
+    registry = RuntimeRegistry(data_dir=data_dir, record_lifecycle=system_boot.agent)
     registry.seed(cfg.get("agents", {}))
+    system_boot.set_prior_agents(registry.get_identity_ids())
     registry.on_change(_on_registry_change)
 
     # Router starts with base agent names (backward compat for direct MCP users),
@@ -690,13 +700,17 @@ def configure(
 
     idle = idle_shutdown.from_config(cfg)
     start_background_runners(
-        check_room=_make_background_check(data_path, idle, job_watchdog),
+        check_room=_make_background_check(data_path, idle, job_watchdog, system_boot=system_boot),
         dispatch_schedules=_dispatch_due_schedules,
         maintain_data=maintain_background_data,
         maintenance_interval=CHECK_INTERVAL,
         maintenance_failed=maintenance_failed,
         logger=log,
     )
+
+
+def _system_event(key, **fields):
+    return record_system_event(store, key, **fields)
 
 
 def _watchdog_operator():
@@ -756,6 +770,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         "is_away": _away_state.is_on,
         "notify": _notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(config)),
         "notify_message": _notify_decision_message,
+        "record_event": _system_event,
     }
     mail_store = DecisionMailStore(mail_path)
     try:
@@ -879,6 +894,8 @@ async def _record_operator_activity(revision: str) -> None:
         log.exception("Could not save cleared Away state")
         return
     if changed:
+        _system_event(f"away:{_away_state.revision}:activity", category="away", action="cleared_activity",
+                      actor="activity")
         await broadcast_settings()
 
 
@@ -894,6 +911,7 @@ async def _check_idle_away() -> None:
         log.exception("Could not save automatic Away state")
         return
     if changed:
+        _system_event(f"away:{_away_state.revision}:idle", category="away", action="set_idle", actor="idle")
         await broadcast_settings()
 
 
@@ -916,7 +934,7 @@ def _dispatch_wait_wakes():
             jobs.finish_wait_wake(wake["job_id"], wake["uid"])
 
 
-def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog):
+def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog, *, system_boot=None):
     """Build one room maintenance pass with per-runner presence state."""
     from dchatroom.server import mcp_bridge
 
@@ -927,6 +945,8 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
     _known_needs: set[str] = set()
 
     def check_room() -> bool:
+        if system_boot is not None:
+            system_boot.flush_reconnects()
         if _away_state.awaiting_idle() and _event_loop is not None and _event_loop.is_running():
             asyncio.run_coroutine_threadsafe(_check_idle_away(), _event_loop)
         # Recovery flags
@@ -1163,16 +1183,24 @@ def _dispatch_due_schedules() -> None:
                 sender = schedule.get("created_by", "user")
                 mentions = " ".join(f"@{target}" for target in schedule["targets"] if target)
                 channel = schedule.get("channel", "general")
-                _post_scheduled_message(schedule, sender, f"{mentions} {schedule['prompt']}", channel)
+                posted = _post_scheduled_message(schedule, sender, f"{mentions} {schedule['prompt']}", channel)
+            key = f"schedule:{schedule_id}:{schedule.get('created_at')}:{schedule['next_run']}"
+            persistence_failed = isinstance(posted, dict) and "persistence_error" in posted
+            if not persistence_failed:
+                _system_event(f"{key}:dispatched", category="schedules", action="dispatched",
+                              actor="scheduler", channel=channel)
             if schedule.get("one_shot"):
-                schedules.delete(schedule_id)
+                settled = schedules.delete(schedule_id)
             else:
-                schedules.mark_run(schedule_id)
+                settled = schedules.mark_run(schedule_id)
+            if persistence_failed and settled is not None:
+                _system_event(f"{key}:failed", category="schedules", action="failed",
+                              actor="scheduler", channel=channel)
         except Exception:
             log.exception("Could not dispatch schedule %s", schedule_id)
 
 
-def _post_scheduled_message(schedule: dict, sender: str, text: str, channel: str) -> None:
+def _post_scheduled_message(schedule: dict, sender: str, text: str, channel: str) -> dict:
     if is_system_channel(channel):
         raise ValueError(SYSTEM_READ_ONLY)
     if schedule.get("one_shot"):
@@ -1180,9 +1208,8 @@ def _post_scheduled_message(schedule: dict, sender: str, text: str, channel: str
             uuid.NAMESPACE_URL,
             f"dchatroom:one-shot:{schedule['id']}:{schedule.get('created_at')}",
         ))
-        store.add(sender, text, channel=channel, sender_kind="human", uid=delivery_uid, once=True)
-    else:
-        store.add(sender, text, channel=channel, sender_kind="human")
+        return store.add(sender, text, channel=channel, sender_kind="human", uid=delivery_uid, once=True)
+    return store.add(sender, text, channel=channel, sender_kind="human")
 
 
 def _on_rule_change(action: str, rule: dict):
@@ -1413,10 +1440,11 @@ async def _initialize_websocket(websocket: WebSocket):
     )
 
 
-async def _handle_channel_event(event: dict):
+async def _handle_channel_event(event: dict, *, actor="activity"):
     event_type = event["type"]
     channels = room_settings["channels"]
     rename = None
+    archive_action = None
 
     if event_type == "channel_rename":
         old_value = event.get("old_name")
@@ -1465,11 +1493,14 @@ async def _handle_channel_event(event: dict):
             if name not in channels:
                 return
             deleting = event_type == "channel_delete"
+            was_archived = name in room_settings.get("archived_channels", [])
             if deleting:
                 channels.remove(name)
             archived = [c for c in room_settings.get("archived_channels", []) if c != name]
             if not deleting and event.get("archived", True):
                 archived.append(name)
+            if not deleting and was_archived != (name in archived):
+                archive_action = "archived" if name in archived else "restored"
             room_settings["archived_channels"] = archived
 
             if deleting:
@@ -1485,6 +1516,9 @@ async def _handle_channel_event(event: dict):
             return
 
     _save_settings()
+    if archive_action is not None:
+        _system_event(f"channel:{uuid.uuid4().hex}:{archive_action}", category="channels",
+                      action=archive_action, actor=actor, channel=name)
     if rename is not None:
         # Keep the rename and its channel list in one event, including during history replay.
         await _broadcast(json.dumps({**rename, "data": _settings_payload()}))
@@ -1789,7 +1823,12 @@ async def websocket_endpoint(websocket: WebSocket):
                         if isinstance(r, str) and r.strip()
                     ][:20]
                 if ("away" in new or "idle_away_minutes" in new) and is_operator():
+                    previous_revision = _away_state.revision
                     _away_state.update_settings(toggle=new.get("away"), minutes=new.get("idle_away_minutes"))
+                    if _away_state.revision != previous_revision:
+                        action = "set_manual" if _away_state.is_on() else "cleared_manual"
+                        _system_event(f"away:{_away_state.revision}:{action}", category="away",
+                                      action=action, actor="operator")
                 else:
                     _save_settings()
                 await broadcast_settings(event.get("typography_request_id"))
@@ -1862,7 +1901,7 @@ async def websocket_endpoint(websocket: WebSocket):
             elif event.get("type") in (
                 "channel_create", "channel_rename", "channel_delete", "channel_archive",
             ):
-                error = await _handle_channel_event(event)
+                error = await _handle_channel_event(event, actor="operator" if is_operator() else "activity")
                 if error:
                     await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": error}))
 
