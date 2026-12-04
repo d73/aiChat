@@ -17,6 +17,59 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
     let soundPrefs = {};
     try { soundPrefs = JSON.parse(localStorage.getItem(storageKeys.sounds) || '{}') || {}; } catch (e) {}
     const soundCache = {};
+    const muteInput = document.getElementById('mute-sounds-while-away');
+    const muteStatus = document.getElementById('away-mute-status');
+    const muteBanner = document.getElementById('away-banner-muted');
+    const muteError = document.getElementById('away-mute-error');
+    const attentionSound = document.getElementById('setting-attention-sound');
+    const attentionSoundTitle = attentionSound?.title || '';
+    let away = false;
+    let savedMute = null;
+    let muted = false;
+    let pendingMute = null;
+
+    function renderMuteInput() {
+        if (!muteInput) return;
+        muteInput.disabled = savedMute === null;
+        muteInput.checked = pendingMute?.value ?? (savedMute === true);
+        muteInput.setAttribute('aria-busy', String(Boolean(pendingMute)));
+    }
+
+    function finishMuteRequest(message = '') {
+        clearTimeout(pendingMute?.timeout);
+        pendingMute = null;
+        muteError.textContent = message;
+        muteError.hidden = !message;
+        renderMuteInput();
+    }
+
+    function applyAwayMute(settings, requestId) {
+        if (typeof settings.away?.on === 'boolean') away = settings.away.on;
+        if (typeof settings.away?.on === 'boolean' || settings.ui_prefs) {
+            savedMute = settings.ui_prefs?.mute_sounds_while_away === true;
+        }
+        if (pendingMute && pendingMute.id === requestId) {
+            finishMuteRequest(savedMute === pendingMute.value ? '' : 'The room did not save the change.');
+        } else {
+            renderMuteInput();
+        }
+        const effective = away && savedMute === true;
+        if (effective === muted) return;
+        muted = effective;
+        if (muted) for (const audio of Object.values(soundCache)) audio.pause();
+        if (muteStatus) muteStatus.hidden = !muted;
+        if (muteBanner) {
+            muteBanner.textContent = muted ? ' · Muted' : '';
+            muteBanner.hidden = !muted;
+        }
+        if (attentionSound) attentionSound.title = muted ? 'Muted while Away' : attentionSoundTitle;
+        for (const select of document.querySelectorAll('.sound-select')) updatePreviewTitle(select);
+    }
+
+    function updatePreviewTitle(select) {
+        if (muted) select.title = 'Muted while Away';
+        else select.removeAttribute('title');
+    }
 
     // Keep the stored 'highlight' value for the original Glow mode.
     function applyAttentionStyle() {
@@ -27,7 +80,24 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
         const select = document.getElementById('setting-attention-style');
         if (select) select.value = v;
     }
-    function setup() {
+    function setup(sendSettings) {
+        muteInput?.addEventListener('change', () => {
+            if (pendingMute) {
+                renderMuteInput();
+                return;
+            }
+            const value = muteInput.checked;
+            const id = crypto.getRandomValues(new Uint32Array(2)).join('-');
+            finishMuteRequest();
+            try {
+                sendSettings({ ui_prefs: { mute_sounds_while_away: value } }, id);
+                const timeout = setTimeout(() => finishMuteRequest('The room did not confirm the change.'), 5000);
+                pendingMute = { id, value, timeout };
+                renderMuteInput();
+            } catch (error) {
+                finishMuteRequest(error.message);
+            }
+        });
         const select = document.getElementById('setting-attention-style');
         if (select) select.addEventListener('change', () => {
             try { localStorage.setItem(storageKeys.attention_style, select.value); } catch (e) {}
@@ -82,6 +152,7 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
         playSoundFile(soundName);
     }
     function playSoundFile(soundName) {
+        if (muted) return;
         if (!soundCache[soundName]) {
             soundCache[soundName] = new Audio(`/static/sounds/${soundName}.mp3`);
         }
@@ -109,6 +180,7 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
                 : (agentConfig[name]?.label || name);
             const select = document.createElement('select');
             select.className = 'sound-select';
+            updatePreviewTitle(select);
             select.setAttribute('aria-label', name === 'default' ? label.textContent : label.textContent + ' sound');
             select.dataset.agent = name;
             const currentVal = soundPrefs[name]
@@ -153,5 +225,5 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
         if (attentionSound) attentionSound.value = attentionSoundChoice();
     }
 
-    return { setup, refresh, renderSoundSettings, playAttentionSound, playNotificationSound };
+    return { setup, refresh, renderSoundSettings, playAttentionSound, playNotificationSound, applyAwayMute };
 };

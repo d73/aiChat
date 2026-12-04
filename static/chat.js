@@ -277,16 +277,17 @@ function init() {
     setupThemeSettings();
     window.VisibleControls.setup(saveAppearanceSettings, openSettingsFromRoomMenu, closeHiddenPanels);
     presenceUi.setup();
-    window.HeaderToolbar.setup(saveAppearanceSettings, (data, requestId) => {
+    const sendRoomSettings = (data, requestId) => {
         if (ws?.readyState !== WebSocket.OPEN) throw new Error('The room is reconnecting. Try again shortly.');
         ws.send(JSON.stringify({ type: 'update_settings', data, typography_request_id: requestId }));
-    }, revision => {
+    };
+    window.HeaderToolbar.setup(saveAppearanceSettings, sendRoomSettings, revision => {
         if (ws?.readyState !== WebSocket.OPEN) return false;
         ws.send(JSON.stringify({ type: 'operator_activity', revision }));
         return true;
     });
     setupUserColorSetting();
-    alertControls.setup();
+    alertControls.setup(sendRoomSettings);
     if (window.ChannelAttention) window.ChannelAttention.setup();
     setupKeyboardShortcuts();
     RulesPanel.init();
@@ -1882,6 +1883,7 @@ function saveAppearanceSettings(data) {
 function applySettings(data, appearanceRequestId) {
     window.HeaderToolbar.updateAway(data.away, appearanceRequestId);
     window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes, appearanceRequestId);
+    alertControls.applyAwayMute(data, appearanceRequestId);
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
         document.title = data.subtitle ? data.title + ' - ' + data.subtitle : data.title;
