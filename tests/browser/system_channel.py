@@ -41,18 +41,21 @@ def verify_sidebar_lock(page, sidebar):
             const labelBox = label.getBoundingClientRect();
             const lockBox = lock.getBoundingClientRect();
             const badgeBox = badge?.getBoundingClientRect();
+            const labelText = document.createRange();
+            labelText.selectNodeContents(label);
             return {
                 left: lockBox.left,
                 aligned: labelBox.left === general.getBoundingClientRect().left,
                 atRight: Math.abs(row.getBoundingClientRect().right - lockBox.right
                     - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth)) < 1,
-                fits: label.scrollWidth <= label.clientWidth && lockBox.width > 0
+                fits: labelText.getBoundingClientRect().width <= labelBox.width && lockBox.width > 0
                     && (badgeBox ? labelBox.right <= badgeBox.left && badgeBox.right <= lockBox.left
                         : labelBox.right <= lockBox.left),
             };
         }""")
 
     page.set_viewport_size({"width": 1100, "height": 700})
+    page.evaluate("document.fonts.ready.then(() => true)")
     for width in (220, 140):
         panel.evaluate("(el, width) => { el.style.width = `${width}px`; }", width)
         assert panel.evaluate("el => el.offsetWidth") == width

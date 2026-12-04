@@ -547,7 +547,8 @@
 }
 
 .channel-sidebar-row[data-channel="system"] {
-    column-gap: 4px;
+    column-gap: 2px;
+    padding-inline-end: 4px;
 }
 
 .channel-sidebar-row[data-channel="system"] .channel-sidebar-row-unread {
