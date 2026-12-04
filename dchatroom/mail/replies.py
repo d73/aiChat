@@ -209,29 +209,29 @@ def _render_confirmation(ctx):
     return subject, text, None
 
 
-@dataclass(frozen=True)
-class _ChoiceRequest:
-    choice: str
-
-    async def json(self) -> dict:
-        return {"choice": self.choice}
-
-
-def bind_decision_resolver(resolve_decision, get_event_loop):
-    """Call the existing browser resolver from the coordinator's worker thread."""
-    def resolve_choice(msg_id: int, choice: str) -> bool:
+def bind_decision_resolver(resolve_choice, get_event_loop, messages):
+    """Call the shared resolver from the coordinator's worker thread."""
+    def resolve(msg_id: int, choice: str, *, reply_note: str, reply_uid: str) -> bool:
         loop = get_event_loop()
         if loop is None or not loop.is_running():
             raise RuntimeError("Decision resolver event loop is unavailable")
-        result = asyncio.run_coroutine_threadsafe(resolve_decision(msg_id, _ChoiceRequest(choice)), loop)
+        result = asyncio.run_coroutine_threadsafe(
+            resolve_choice(msg_id, choice, reply_note=reply_note, reply_uid=reply_uid), loop,
+        )
         try:
             response = result.result(timeout=15)
         except TimeoutError:
             result.cancel()
+            card = messages.get_by_id(msg_id)
+            answer = messages.get_by_uid(reply_uid)
+            metadata = card.get("metadata", {}) if card else {}
+            if (answer and answer.get("reply_to") == msg_id and isinstance(metadata, dict)
+                    and metadata.get("resolved") and metadata.get("chosen") == choice):
+                return True
             raise
         return isinstance(response, dict) and response.get("ok") is True
 
-    return resolve_choice
+    return resolve
 
 
 class ReplyHandler:
@@ -317,18 +317,12 @@ class ReplyHandler:
                 self._post(entry, card, message, parsed.text, mention=True)
                 self._finish(entry, message, "posted_reply", channel=channel)
             return False
-        if not self.resolve_choice(entry.msg_id, parsed.choice):
+        note = parsed.note if isinstance(parsed, ChoiceWithNote) else ""
+        reply_uid = f"decision-email-reply-{message.message_id}"
+        if not self.resolve_choice(entry.msg_id, parsed.choice, reply_note=note, reply_uid=reply_uid):
             self._finish(entry, message, "already_resolved", channel=channel)
             return False
-        note = parsed.note if isinstance(parsed, ChoiceWithNote) else None
-        note_posted = False
-        if note:
-            try:
-                self._post(entry, card, message, note)
-                note_posted = True
-            except OSError:
-                log.warning("Decision mail note could not be posted for card %s", entry.msg_id)
-        outcome = "resolved_with_note" if note_posted else "resolved"
+        outcome = "resolved_with_note" if note else "resolved"
         self._finish(
             entry, message, outcome, channel=channel, choice=parsed.choice,
             choice_index=parsed.index + 1,
