@@ -128,6 +128,50 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(self.payload(http.get("/api/messages?channel=general")), [first, second])
             self.assert_mention(agent["identity_id"], second["id"], text)
 
+    def test_rules_over_http_and_websocket(self) -> None:
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            self.assertEqual(self.snapshot(ws)["rules"], [])
+            agent = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-worker"}))
+            bearer = {"Authorization": f"Bearer {agent['token']}", "X-Session-Token": ""}
+            denied = {"error": "forbidden: invalid or missing session token"}
+            self.assertEqual(self.payload(http.get("/api/rules", headers=bearer), 403), denied)
+            self.assertEqual(
+                self.payload(http.post("/api/messages/1/resolve_rule_proposal", headers=bearer), 403),
+                denied,
+            )
+
+            ws.send(json.dumps({"type": "rule_propose", "text": "Shared rule", "initial_status": "active"}))
+            rule = self.event(ws, "rule", ("agents", "status"))
+            self.assertEqual(rule["action"], "propose")
+            self.assertEqual(self.payload(http.get("/api/rules")), [rule["data"]])
+            active = self.payload(http.get("/api/rules/active", headers=bearer))
+            self.assertEqual(active, {"epoch": 1, "rules": ["Shared rule"], "refresh_interval": 10})
+
+            name = agent["name"]
+            sync_path = f"/api/rules/agent_sync/{name}"
+            self.assertEqual(
+                self.payload(http.post(sync_path, content="{", headers=bearer), 400),
+                {"error": "invalid json"},
+            )
+            self.assertEqual(
+                self.payload(http.post(sync_path, json={"epoch": 1}, headers=bearer)),
+                {"ok": True},
+            )
+            self.assertEqual(
+                self.payload(http.get("/api/rules/freshness")),
+                {"epoch": 1, "agents": {name: {"last_epoch": 1, "status": "fresh"}}},
+            )
+
+            self.assertEqual(self.payload(http.post("/api/rules/remind")), {"ok": True})
+            reminder = {"type": "rules_remind", "data": {}}
+            self.assertEqual(self.event(ws, "rules_remind", ("status",)), reminder)
+            ws.send(json.dumps({"type": "rule_remind"}))
+            self.assertEqual(self.event(ws, "rules_remind", ("status",)), reminder)
+            self.assertEqual(
+                self.payload(http.get("/api/rules/freshness")),
+                {"epoch": 3, "agents": {name: {"last_epoch": 1, "status": "stale"}}},
+            )
+
     def assert_mention(self, identity: str, message_id: int, text: str) -> None:
         queue = self.folder / "data" / "identity_triggers" / identity
         deadline = time.monotonic() + 5

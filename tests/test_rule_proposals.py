@@ -1,5 +1,4 @@
 """Rules beyond the old caps persist, and proposal cards reflect actual results."""
-import asyncio
 import json
 import sys
 import tempfile
@@ -16,6 +15,7 @@ from dchatroom.server import app
 from dchatroom.server import mcp_bridge
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.store import MessageStore
+from dchatroom.server.web_routes import sessions
 
 
 def proposal(stores):
@@ -23,13 +23,6 @@ def proposal(stores):
     rule = rules.propose('Example rule', 'claude')
     return rule, messages.add('claude', 'Rule proposal', msg_type='rule_proposal',
         metadata={'rule_id': rule['id'], 'text': rule['text'], 'status': 'pending'})
-
-
-def resolve(message, action):
-    request = Mock()
-    async def body(): return {'action': action}
-    request.json = body
-    return asyncio.run(app.resolve_rule_proposal(message['id'], request))
 
 
 class RuleProposalTests(unittest.TestCase):
@@ -43,6 +36,21 @@ class RuleProposalTests(unittest.TestCase):
         self.stack.enter_context(patch.object(app, 'store', messages))
         self.stack.enter_context(patch.object(app, 'ws_clients', set()))
         self.stores = rules, messages
+
+    def proposal_client(self):
+        api = FastAPI()
+        api.state.rule_store, api.state.rule_message_store = self.stores
+        self.broadcast_proposal_edit = AsyncMock()
+        api.include_router(sessions.build_router(
+            app, missing_message=app._missing_message,
+            broadcast=self.broadcast_proposal_edit, refresh_interval=lambda: 10,
+        ))
+        return self.stack.enter_context(TestClient(api))
+
+    def resolve(self, message, action):
+        return self.proposal_client().post(
+            f"/api/messages/{message['id']}/resolve_rule_proposal", json={"action": action},
+        )
 
     def test_more_than_fifty_rules_activate_and_survive_reload(self):
         rules, messages = self.stores
@@ -60,8 +68,13 @@ class RuleProposalTests(unittest.TestCase):
         for i in range(10):
             rules.activate(rules.propose(f'Rule {i}', 'Ben')['id'])
         rule, message = proposal(self.stores)
-        result = resolve(message, 'activate')
-        assert result['metadata']['status'] == 'activated'
+        result = self.resolve(message, 'activate')
+        self.assertEqual(200, result.status_code)
+        updated = result.json()
+        assert updated['metadata']['status'] == 'activated'
+        self.broadcast_proposal_edit.assert_awaited_once()
+        self.assertEqual({"type": "edit", "message": updated},
+                         json.loads(self.broadcast_proposal_edit.await_args.args[0]))
         assert rules.get(rule['id'])['status'] == 'active'
         assert len(rules.active_list()['rules']) == 11
 
@@ -71,8 +84,9 @@ class RuleProposalTests(unittest.TestCase):
             with self.subTest(action=action):
                 rule, message = proposal(self.stores)
                 rules.delete(rule['id'])
-                result = resolve(message, action)
+                result = self.resolve(message, action)
                 assert result.status_code == 409
+                self.broadcast_proposal_edit.assert_not_awaited()
                 assert messages.get_by_id(message['id'])['metadata']['status'] == 'pending'
 
     def test_obsolete_proposal_can_still_be_dismissed(self):
@@ -82,16 +96,16 @@ class RuleProposalTests(unittest.TestCase):
                 rule, message = proposal(self.stores)
                 rules.delete(rule['id'])
                 if action == 'dismiss':
-                    assert resolve(message, action)['metadata']['status'] == 'dismissed'
+                    assert self.resolve(message, action).json()['metadata']['status'] == 'dismissed'
                 else:
-                    result = asyncio.run(app.demote_rule_proposal(message['id']))
+                    result = self.proposal_client().post(f"/api/messages/{message['id']}/demote_rule_proposal").json()
                     assert result['type'] == 'chat'
                     assert result['metadata'] == {}
 
     def test_agent_proposal_can_be_drafted_then_activated(self):
         rules, messages = self.stores
         rule, message = proposal(self.stores)
-        assert resolve(message, 'draft')['metadata']['status'] == 'drafted'
+        assert self.resolve(message, 'draft').json()['metadata']['status'] == 'drafted'
         assert rules.get(rule['id'])['status'] == 'draft'
         assert rules.activate(rule['id'])['status'] == 'active'
 
@@ -270,6 +284,22 @@ class RuleProposalTests(unittest.TestCase):
         self.assertEqual(rule["id"], card["metadata"]["rule_id"])
         self.assertEqual("pending", card["metadata"]["status"])
         self.assertEqual(0, rules.epoch)
+
+    def test_mcp_lists_only_active_rules_and_rejects_activation(self):
+        rules, messages = self.stores
+        rule, message = proposal(self.stores)
+        rules.propose("Always verify", "user", initial_status="active")
+        actor = {"name": "claude", "identity_id": "writer", "base": "claude"}
+        with patch.multiple(mcp_bridge, rules=rules, store=messages), patch.object(
+            mcp_bridge, "_resolve_tool_actor", return_value=("claude", actor, None),
+        ):
+            self.assertEqual("Active rules (epoch 1):\n  1. Always verify", mcp_bridge.chat_rules("list", "claude"))
+            self.assertEqual(
+                "Error: 'activate' is only available to humans via the web UI.",
+                mcp_bridge.chat_rules("activate", "claude", rule=str(rule["id"])),
+            )
+        self.assertEqual("pending", rules.get(rule["id"])["status"])
+        self.assertEqual(message, messages.get_by_id(message["id"]))
 
     def test_active_creation_can_retry_after_failed_save(self):
         rules, _ = self.stores
