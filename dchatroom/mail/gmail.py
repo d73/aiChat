@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import httpx
 
+from dchatroom.common.email_client import build_email
 from dchatroom.paths import INSTALL_ROOT
 
 if TYPE_CHECKING:
@@ -208,15 +209,11 @@ class GmailTransport:
         sender = parseaddr(str(message.get("From", "")))[1]
         return "SENT" in raw.get("labelIds", ()) and sender.casefold() == self.address.casefold()
 
-    def send(self, to, subject, text, html, thread_id=None, in_reply_to=None) -> "SentRef":
+    def send(self, to, subject, text, html, thread_id=None, in_reply_to=None, *, attachments=()) -> "SentRef":
         from .transport import SendNotAttempted, SentRef
 
-        message = EmailMessage(policy=policy.SMTP)
         try:
-            message["From"] = self.address
-            message["To"] = to
-            message["Subject"] = subject
-            message[_OWNER_HEADER] = "reply" if thread_id else "request"
+            headers = {_OWNER_HEADER: "reply" if thread_id else "request"}
             if thread_id:
                 parent_id = in_reply_to or ""
                 if not _MESSAGE_ID.fullmatch(parent_id) and parent_id:
@@ -224,15 +221,12 @@ class GmailTransport:
                     parent_id = str(self._mime(parent).get("Message-ID", "")) if parent else ""
                 if not _MESSAGE_ID.fullmatch(parent_id):
                     raise SendNotAttempted("Gmail reply requires a valid parent Message-ID")
-                message["In-Reply-To"] = parent_id
-                message["References"] = parent_id
+                headers.update({"In-Reply-To": parent_id, "References": parent_id})
             else:
                 refs = _REF.findall(text)
                 if refs:
-                    message[_TOKEN_HEADER] = refs[-1]
-            message.set_content(text)
-            if html:
-                message.add_alternative(html, subtype="html")
+                    headers[_TOKEN_HEADER] = refs[-1]
+            message = build_email(self.address, to, subject, text, html, attachments=attachments, headers=headers)
             raw = base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
         except (GmailError, TypeError, ValueError):
             raise SendNotAttempted("Gmail message could not be prepared") from None
@@ -339,3 +333,12 @@ class GmailTransport:
             json={"addLabelIds": [labels[name] for name in add],
                   "removeLabelIds": [labels[name] for name in remove if name in labels]},
         )
+
+    def archive_message(self, message_id: str) -> None:
+        """Mark the caller's verified message read and remove it from Inbox."""
+        self._request("POST", f"/messages/{quote(message_id, safe='')}/modify",
+                      json={"removeLabelIds": ["INBOX", "UNREAD"]})
+
+    def trash_message(self, message_id: str) -> None:
+        """Move the caller's verified message to Trash without modifying its thread."""
+        self._request("POST", f"/messages/{quote(message_id, safe='')}/trash")

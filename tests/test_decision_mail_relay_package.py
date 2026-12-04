@@ -111,6 +111,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
                 )
                 self.assertFalse(any(name.endswith(obsolete) for name in names))
                 self.assertEqual(sum(name.endswith("/dchatroom/mail/attachments.py") for name in names), 1)
+                self.assertEqual(sum(name.endswith("/dchatroom/mail/decision_email.html") for name in names), 1)
                 self.assertEqual(sum(name.endswith("/dchatroom/mail/subjects.py") for name in names), 1)
                 archive.extractall(self.temp)
             checkout = self.temp / output.stem
