@@ -15,7 +15,43 @@ from dchatroom.server.summaries import SummaryStore
 
 
 class PresenceTests(unittest.TestCase):
-    def test_expiry_unknown_and_reconnect_do_not_create_idle_time(self):
+    def test_first_idle_report_and_repeated_heartbeats(self):
+        name = "status-first-idle-fixture"
+        self.addCleanup(mcp_bridge.purge_identity, name)
+        now = 100
+        with patch.object(mcp_bridge, "time", SimpleNamespace(monotonic=lambda: now)):
+            snapshot = lambda: mcp_bridge.capture_status_presence([name])[name]
+            mcp_bridge.start_registration_presence(name, activity_known=True)
+            self.assertIsNone(snapshot().active)
+            self.assertIsNone(snapshot().idle_seconds)
+
+            mcp_bridge.set_active(name, False)
+            self.assertIs(snapshot().active, False)
+            self.assertEqual(snapshot().idle_seconds, 0)
+            for _ in range(60):
+                now += 5
+                mcp_bridge._touch_presence(name)
+                mcp_bridge.set_active(name, False)
+            self.assertEqual(snapshot().idle_seconds, 300)
+            self.assertEqual(build_snapshot([name], {name: snapshot()}, [], "ops")[0],
+                             f"{name} · Idle for 5 min")
+
+            mcp_bridge.set_active(name, True)
+            self.assertIs(snapshot().active, True)
+            self.assertIsNone(snapshot().idle_seconds)
+            now += 1
+            mcp_bridge.set_active(name, False)
+            self.assertEqual(snapshot().idle_seconds, 0)
+
+            now += 2
+            mcp_bridge.start_registration_presence(name, activity_known=True)
+            self.assertIsNone(snapshot().active)
+            self.assertIsNone(snapshot().idle_seconds)
+            now += 1
+            mcp_bridge.set_active(name, False)
+            self.assertEqual(snapshot().idle_seconds, 0)
+
+    def test_unknown_and_expired_presence_clear_idle_time(self):
         name = "status-presence-fixture"
         self.addCleanup(mcp_bridge.purge_identity, name)
         now = 100
@@ -24,12 +60,22 @@ class PresenceTests(unittest.TestCase):
             mcp_bridge.start_registration_presence(name, activity_known=False)
             mcp_bridge.set_active(name, False)
             self.assertIsNone(snapshot().active)
+            self.assertIsNone(snapshot().idle_seconds)
             mcp_bridge.set_activity_known(name, True)
             mcp_bridge.set_active(name, False)
             self.assertIs(snapshot().active, False)
+            self.assertEqual(snapshot().idle_seconds, 0)
+
+            now += 1
+            mcp_bridge.set_activity_known(name, False)
+            self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
+            mcp_bridge.set_active(name, False)
+            self.assertIsNone(snapshot().idle_seconds)
+            mcp_bridge.set_activity_known(name, True)
 
             mcp_bridge.set_active(name, True)
+            self.assertIs(snapshot().active, True)
             now += mcp_bridge.ACTIVITY_TIMEOUT + 1
             self.assertFalse(mcp_bridge.is_active(name))
             self.assertIsNone(snapshot().active)
@@ -44,10 +90,9 @@ class PresenceTests(unittest.TestCase):
             self.assertFalse(snapshot().online)
             mcp_bridge._touch_presence(name)
             self.assertIsNone(snapshot().active)
-            mcp_bridge.set_active(name, False)
             self.assertIsNone(snapshot().idle_seconds)
-            mcp_bridge.start_registration_presence(name, activity_known=True)
-            self.assertIsNone(snapshot().active)
+            mcp_bridge.set_active(name, False)
+            self.assertEqual(snapshot().idle_seconds, 0)
 
 
 class SnapshotTests(unittest.TestCase):
@@ -141,7 +186,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             ("/status", USAGE),
             ("/status @missing", USAGE),
             ("/status `@busy`", USAGE),
-            ("/status @idle @idle", "idle · Idle"),
+            ("/status @idle @idle", "idle · Idle for <1 min"),
             ("/status @offline", "offline · Offline"),
             ("/status @pending", "pending · Status unavailable"),
         ):
@@ -170,7 +215,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         await app._handle_new_message(request)
         snapshot = self.changes[-1]
         self.assertEqual(snapshot["text"].splitlines(), [
-            "busy · Working · details pending", "idle · Idle", "offline · Offline",
+            "busy · Working · details pending", "idle · Idle for <1 min", "offline · Offline",
         ])
         self.assertEqual(snapshot["sender"], "system")
         self.wake.assert_awaited_once()

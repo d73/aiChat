@@ -1038,8 +1038,8 @@ def set_active(name: str, active: bool):
             return
         if active:
             _idle_since.pop(name, None)
-        elif _reported_activity.get(name) is True:
-            _idle_since[name] = now
+        else:
+            _idle_since.setdefault(name, now)
         _reported_activity[name] = active
 
 
