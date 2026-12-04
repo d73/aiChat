@@ -103,9 +103,14 @@ class JobWriteHandlers:
 
     async def resolve_decision(self, msg_id: int, request: Request):
         """Resolve an inline decision card by recording the chosen option."""
-        store = self.get_store()
         body = await request.json()
-        chosen = body.get("choice", "")
+        return await self.resolve_decision_choice(msg_id, body.get("choice", ""))
+
+    async def resolve_decision_choice(
+        self, msg_id: int, chosen: str, *, reply_note: str = "", reply_uid: str | None = None,
+    ):
+        """Commit a choice and post its answer with an optional internal email note."""
+        store = self.get_store()
         if not chosen:
             return JSONResponse({"error": "choice is required"}, status_code=400)
         # Atomic check + resolve under lock to prevent double-click race
@@ -162,10 +167,14 @@ class JobWriteHandlers:
             sender = instance["name"] if instance else ""
             metadata = {"decision_author_identity": sender_identity}
         reply_text = f"@{sender} {chosen}" if sender else chosen
+        if reply_note:
+            reply_text = f"{reply_text}\n\n{reply_note}"
         try:
             store.add(username, reply_text, reply_to=msg_id, channel=channel,
-                      sender_kind="human", metadata=metadata)
+                      sender_kind="human", metadata=metadata, uid=reply_uid, once=reply_uid is not None)
         except Exception:
+            if reply_uid is not None:
+                raise
             traceback.print_exc()
         # Broadcast updated decision card so the UI swaps buttons to resolved state
         updated = store.get_by_id(msg_id)

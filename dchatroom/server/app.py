@@ -804,25 +804,65 @@ def _watchdog_operator():
     return username or "user"
 
 
+def _decision_mail_asker(card):
+    identity = card.get("sender_identity") if card.get("sender_kind") == "agent" else None
+    if identity and registry:
+        author = registry.get_active_instance_by_identity(identity)
+        return author["name"] if author else None
+    return card.get("sender")
+
+
 def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
     app.state.decision_mail_store = None
     app.state.decision_mail_runner = None
+    app.state.decision_mail_transport = None
     settings = config.get("decision_email", {})
-    if settings.get("enabled") is not True:
+    if not isinstance(settings, dict) or settings.get("enabled") is not True:
         return
-    mail_store = DecisionMailStore(data_path / "decision_mail.json")
-    app.state.decision_mail_store = mail_store
     recipient = settings.get("recipient")
-    if not isinstance(recipient, str) or not _re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+", recipient) or transport is None:
-        log.warning("Decision email requires a transport and one configured recipient")
+    if not isinstance(recipient, str) or not _re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+", recipient):
+        log.warning("Decision email disabled. One configured recipient is required")
         return
-    coordinator = DecisionMailCoordinator(
-        mail_store, store, jobs, transport, recipient=recipient, get_username=_watchdog_operator,
-        is_away=lambda: away.current(room_settings.get("away"), time.time())["on"],
-        notify=_notify_decision_mail, handle_reply=handle_reply, matches_reply=matches_reply,
-        desktop_origin=web_ui_url("127.0.0.1", configured_port(config)),
-    )
+
+    owns_transport = transport is None
+    if owns_transport:
+        from dchatroom.mail.gmail import CREDENTIALS_PATH, GmailTransport
+        from dchatroom.mail.replies import ReplyHandler, bind_decision_resolver, matches_reply as matches_gmail_reply
+
+        transport = GmailTransport.from_file(CREDENTIALS_PATH)
+        if transport is None:
+            return
+        if transport.address.casefold() != recipient.casefold():
+            transport.close()
+            log.warning("Decision email disabled. The configured recipient must match the Gmail account")
+            return
+        handler = ReplyHandler(
+            transport=transport, messages=store, address=transport.address, username=_watchdog_operator,
+            resolve_choice=bind_decision_resolver(
+                job_write_handlers.resolve_decision_choice, lambda: _event_loop, store,
+            ),
+            scope_current=lambda entry: coordinator.scope_is_current(entry),
+            resolve_asker=_decision_mail_asker,
+        )
+        handle_reply = handler.handle_reply
+        matches_reply = matches_gmail_reply
+
+    try:
+        mail_store = DecisionMailStore(data_path / "decision_mail.json")
+        coordinator = DecisionMailCoordinator(
+            mail_store, store, jobs, transport, recipient=recipient, get_username=_watchdog_operator,
+            is_away=lambda: away.current(room_settings.get("away"), time.time())["on"],
+            notify=_notify_decision_mail, handle_reply=handle_reply, matches_reply=matches_reply,
+            desktop_origin=web_ui_url("127.0.0.1", configured_port(config)),
+        )
+    except Exception:
+        if owns_transport:
+            transport.close()
+        raise
+    app.state.decision_mail_store = mail_store
     app.state.decision_mail_runner = DecisionMailRunner(coordinator)
+    if owns_transport:
+        app.state.decision_mail_transport = transport
 
 
 def _notify_decision_mail(state):
@@ -835,6 +875,9 @@ def _notify_decision_mail(state):
 async def _start_decision_mail():
     runner = getattr(app.state, "decision_mail_runner", None)
     if runner is not None:
+        loop = asyncio.get_running_loop()
+        if _event_loop is not loop:
+            set_event_loop(loop)
         runner.start()
 
 
@@ -843,6 +886,10 @@ async def _stop_decision_mail():
     runner = getattr(app.state, "decision_mail_runner", None)
     if runner is not None:
         await asyncio.to_thread(runner.stop)
+    transport = getattr(app.state, "decision_mail_transport", None)
+    if transport is not None:
+        transport.close()
+        app.state.decision_mail_transport = None
 
 
 def _clear_away():
