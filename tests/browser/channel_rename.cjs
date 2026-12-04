@@ -24,6 +24,7 @@ function passiveTab(historyLoading) {
         composer: { mentions: { renameChannel: (...names) => mentionRenames.push(names) } }, lastMessageDates: {}, pendingChannelSwitch: null,
         document: { getElementById: () => ({ children: [message] }) },
         window: {
+            HeaderToolbar: { updateAway() {} },
             _setActiveChannel(name) { tab.activeChannel = name; activity.push(name); },
             setChannelPrefs(prefs) { tab.channelPrefs = prefs; },
         },
