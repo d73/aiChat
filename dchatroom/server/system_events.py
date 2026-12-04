@@ -4,6 +4,7 @@ from hashlib import sha256
 import re
 
 from dchatroom.common.channel_names import normalize_channel_name
+from dchatroom.server.registry import chat_id_format_error
 
 
 _EVENT_TEXT = {
@@ -41,7 +42,7 @@ SYSTEM_EVENT_UID_PREFIX = "system-event:"
 
 
 def build_system_event(event_key, *, category, action, actor="server", job_id=None, decision_id=None,
-                       channel=None, count=None, revision=None):
+                       channel=None, count=None, revision=None, agent=None):
     if not isinstance(event_key, str) or not 0 < len(event_key) <= 512 or not event_key.strip():
         raise ValueError("A stable system event key is required.")
     if not all(isinstance(value, str) for value in (category, action, actor)):
@@ -50,6 +51,10 @@ def build_system_event(event_key, *, category, action, actor="server", job_id=No
     if text is None or actor not in _ACTORS:
         raise ValueError("Invalid system event category, action or actor.")
     record = {"category": category, "action": action, "actor": actor}
+    if agent is not None:
+        if (category, action) != ("agents", "registered") or chat_id_format_error(agent):
+            raise ValueError("Invalid system event agent.")
+        record["agent"] = agent
     for field, value, minimum, maximum in (
         ("job_id", job_id, 1, 2**53 - 1), ("decision_id", decision_id, 0, 2**53 - 1), ("count", count, 1, 100_000),
     ):

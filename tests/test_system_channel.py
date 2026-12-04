@@ -60,6 +60,26 @@ class SystemChannelStoreTests(unittest.TestCase):
         archived = self.store.append_system_event("archive", category="channels", action="archived", actor="operator")
         self.assertEqual(archived["text"], "Channel archived.")
 
+    def test_registration_agent_is_validated_scoped_and_never_backfilled(self):
+        registration = {"category": "agents", "action": "registered", "actor": "agent"}
+        historical = self.store.append_system_event("old-registration", **registration)
+        self.store = MessageStore(self.log)
+        self.assertEqual(self.store.append_system_event("old-registration", **registration, agent="new-name"),
+                         historical)
+        self.assertEqual(historical["system_event"], registration)
+        valid = "a" + "-" * 38 + "9"
+        new = self.store.append_system_event("new-registration", **registration, agent=valid)
+        self.assertEqual(new["system_event"], {**registration, "agent": valid})
+        self.assertEqual(MessageStore(self.log).get_recent(channel="system"), [historical, new])
+
+        for value in ("", "A", "-worker", "worker-", "private@example.com", "system", "user", "a" * 41, 42):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "Invalid system event agent"):
+                self.store.append_system_event("invalid", **registration, agent=value)
+        for category, action in (("agents", "reconnected"), ("server", "ready")):
+            with (self.subTest(category=category, action=action),
+                  self.assertRaisesRegex(ValueError, "Invalid system event agent")):
+                self.store.append_system_event("wrong-event", category=category, action=action, agent="worker")
+
     def test_read_only_applies_to_posts_replies_edits_pins_and_clear(self):
         event = self.append("boot")
         with self.assertRaises(ValueError):
