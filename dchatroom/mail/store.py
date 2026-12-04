@@ -105,6 +105,7 @@ class DecisionMailStore:
     def __init__(self, path: Path):
         self.path = Path(path)
         self._lock = threading.Lock()
+        self._attachment_holds: dict[int, str] = {}
         saved = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
         self._entries = {
             value["msg_id"]: DecisionMailEntry(**_ids_as_tuples(value))
@@ -339,4 +340,26 @@ class DecisionMailStore:
                 }
                 for key, item in self._resolved.items()
             })
+            state.update({
+                str(msg_id): {
+                    "status": "attachment_pending", "reason": reason,
+                    "emailed_at": None, "resolved_at": None,
+                }
+                for msg_id, reason in self._attachment_holds.items()
+                if msg_id in self._entries and str(msg_id) not in state
+            })
             return state
+
+    def attachment_holds(self) -> tuple[int, ...]:
+        with self._lock:
+            return tuple(self._attachment_holds)
+
+    def set_attachment_hold(self, msg_id: int, reason: str | None) -> bool:
+        with self._lock:
+            if self._attachment_holds.get(msg_id) == reason:
+                return False
+            if reason is None:
+                self._attachment_holds.pop(msg_id, None)
+            else:
+                self._attachment_holds[msg_id] = reason
+            return True

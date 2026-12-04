@@ -70,6 +70,7 @@ class ConfigOverrideTests(unittest.TestCase):
         local.write_text(
             '[decision_email]\nrecipient = "owner@example.test"\ngmail_leaders = ["test-leader"]\n'
             'reply_from = "reply@example.test"\ngmail_html_only_leaders = ["test-leader"]\n'
+            'gmail_attachment_leaders = ["test-leader"]\n'
             'reply_check_seconds = 60\nunknown = true\n[server]\nport = 9999\n',
             encoding="utf-8",
         )
@@ -77,6 +78,7 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(config["decision_email"], {
             "enabled": False, "recipient": "owner@example.test", "reply_from": "reply@example.test",
             "gmail_leaders": ["test-leader"], "gmail_html_only_leaders": ["test-leader"],
+            "gmail_attachment_leaders": ["test-leader"],
             "reply_check_seconds": 60,
         })
         self.assertEqual(config["server"], {"port": 8338})

@@ -42,6 +42,12 @@ class FakeLeaderRelay:
     def allows_cleanup(self, identity):
         return False
 
+    def select_attachment_leader(self):
+        return None
+
+    def allows_attachments(self, identity):
+        return False
+
     def wake_leader(self, identity, task_id):
         threading.Thread(target=self.work, args=(identity, task_id), daemon=True).start()
 

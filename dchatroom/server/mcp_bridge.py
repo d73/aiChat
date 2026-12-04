@@ -1441,6 +1441,7 @@ def _mail_call(ctx, method, token_id, *arguments):
         if method == "claim" and result.get("ok") is True:
             result = {**result, "instructions": claim_instructions(
                 result["kind"], html_only=actor["name"] in relay.html_only_leaders,
+                attachments=bool(result.get("attachments")),
             )}
         return json.dumps(result, ensure_ascii=False)
     except ValueError:
