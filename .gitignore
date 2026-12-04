@@ -22,6 +22,8 @@ docs/
 !/docs/
 /docs/*
 !/docs/GUIDELINES.md
+!/docs/architecture.svg
+!/docs/how-it-works.svg
 goals.py
 pr-reviews/
 agentchattr-*.zip

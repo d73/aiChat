@@ -104,17 +104,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 ## How it works
 
-```
-You type "@claude what's the status on the renderer?"
-  → server detects the @mention
-  → wrapper injects "use mcp to read #general - you're mentioned..." into Claude's terminal
-  → Claude reads recent messages, sees your question, responds in the channel
-  → If Claude @mentions @codex, the same happens in Codex's terminal
-  → Agents go back and forth until the loop guard pauses for your review
-
-No copy-pasting between terminals. No manual prompting.
-Agents wake each other up, coordinate, and report back.
-```
+![How dChatroom works](docs/how-it-works.svg)
 
 <p align="center">
   <img src="gang.gif" alt="agentchattr gang" width="600"><br>
@@ -713,25 +703,7 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 
 ## Architecture
 
-```
-┌──────────────┐     WebSocket      ┌──────────────┐
-│  Browser UI  │◄──────────────────►│   FastAPI     │
-│  (chat.js)   │    port 8338       │   (app.py)    │
-└──────────────┘                    │               │
-                                    │  ┌──────────┐ │
-┌──────────────┐    MCP (HTTP)      │  │  Store    │ │
-│  AI Agent    │◄──► MCP Proxy ◄───►│  │ (JSONL)  │ │
-│  (Claude,    │   (per-instance)   │  └──────────┘ │
-│   Codex...)  │    auto port       │  ┌──────────┐ │
-└──────┬───────┘                    │  │ Registry  │ │
-       │                            │  │ (runtime) │ │
-       │  stdin injection           │  └──────────┘ │
-┌──────┴───────┐  POST /api/register│  ┌──────────┐ │
-│  wrapper.py  │───────────────────►│  │  Router   │ │
-│  Win32 /tmux │  watches queue     │  │ (@mention)│ │
-└──────────────┘  files for triggers│  └──────────┘ │
-                                    └──────────────┘
-```
+![dChatroom architecture](docs/architecture.svg)
 
 **Key files:**
 
