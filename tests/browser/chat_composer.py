@@ -139,7 +139,30 @@ def verify(page, url, marked):
     }, sent()
     stored = page.evaluate("JSON.parse(localStorage.getItem('dchatroom-channel-mentions'))")
     assert stored["general"]["agents"] == ["c2"], stored
+    slash_menu = page.locator("#slash-menu")
+    input_box.fill("/")
+    expect(slash_menu.locator(".slash-cmd")).to_have_text(["/ping", "/summary", "/continue", "/clear"])
+    for removed in ("/hat", "/art", "/roast", "/poetry", "/poetry h"):
+        input_box.fill(removed)
+        expect(slash_menu).to_be_hidden()
+
+    for command in ("/ping", "/summary", "/summarise"):
+        input_box.fill(command)
+        input_box.press("Enter")
+        expect(input_box).to_have_value(command + " @")
+        input_box.fill(command + " @c10")
+        input_box.press("Escape")
+        input_box.press("Enter")
+        assert sent()[-1]["text"] == command + " @c10", sent()
+    for command in ("/continue", "/clear"):
+        input_box.fill(command)
+        input_box.press("Enter")
+        assert sent()[-1]["text"] == command, sent()
+    input_box.fill("/artchallenge Night sky")
+    input_box.press("Enter")
+    assert sent()[-1]["text"] == "@c2 /artchallenge Night sky", sent()
     assert not errors, errors
+    print("PASS: retired slash suggestions are gone, operational commands and mention toggles still work")
     print("PASS: pasted file upload, authenticated multipart request, attachment payload, and sticky mentions")
 
 

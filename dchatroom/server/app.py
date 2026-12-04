@@ -1233,7 +1233,6 @@ async def _handle_new_message(msg: dict):
     channel = msg.get("channel", "general")
     sender_kind = msg.get("sender_kind")
     sender_identity = msg.get("sender_identity")
-    sender_base = msg.get("sender_base")
     sender_is_agent = sender_kind == "agent"
     if sender_kind not in ("human", "agent"):
         await broadcast(msg)
@@ -1251,19 +1250,16 @@ async def _handle_new_message(msg: dict):
         # disconnect message follows them to the right channel.
         if sender_is_agent:
             _agent_last_channel[sender] = channel
-    # Strip @mentions to find the slash command (e.g. "@claude @codex /hatmaking")
+    # Strip @mentions before checking for /continue and durable mention delivery.
     stripped = _re.sub(r"@[\w-]+\s*", "", text).strip().lower()
-    _broadcast_cmds = ("/hatmaking", "/artchallenge", "/roastreview", "/poetry")
     cmd_word = stripped.split()[0] if stripped else ""
-    is_broadcast_cmd = cmd_word in _broadcast_cmds
     _session_draft_re = _re.compile(r'```session\s*\n(.*?)\n```', _re.DOTALL)
     draft_match = _session_draft_re.search(text) if sender_is_agent else None
     is_hidden_session_request = msg_type == "session_request"
 
     is_agent_continue = stripped == "/continue" and sender_is_agent
     suppress_broadcast = (
-        is_broadcast_cmd
-        or is_hidden_session_request
+        is_hidden_session_request
         or draft_match is not None
         or is_agent_continue
     )
@@ -1271,7 +1267,7 @@ async def _handle_new_message(msg: dict):
     if not suppress_broadcast:
         await broadcast(msg)
 
-    # If the raw slash command was persisted (MCP path), silently remove it.
+    # Silently remove persisted messages that are hidden from the timeline.
     # It was never broadcast to WebSocket clients, so no delete event needed.
     if suppress_broadcast and msg.get("id"):
         store.delete([msg["id"]])
@@ -1288,71 +1284,6 @@ async def _handle_new_message(msg: dict):
         router.continue_routing(channel)
         store.add("system", f"Routing resumed by {sender}.", channel=channel)
         await broadcast_status()
-        return
-
-    if stripped == "/roastreview":
-        agent_names = registry.get_all_names() if registry else list(config.get("agents", {}).keys())
-        mentions = " ".join(f"@{a}" for a in agent_names)
-        store.add(sender, f"{mentions} Time for a roast review! Inspect each other's work and constructively roast it.",
-                  channel=channel, sender_kind=sender_kind, sender_identity=sender_identity,
-                  sender_base=sender_base)
-        return
-
-    if stripped.startswith("/artchallenge"):
-        parts = stripped.split(None, 1)
-        theme = parts[1] if len(parts) > 1 else "anything you like"
-        agent_names = registry.get_all_names() if registry else list(config.get("agents", {}).keys())
-        mentions = " ".join(f"@{a}" for a in agent_names)
-        store.add(
-            sender,
-            f"{mentions} Art challenge! Create an SVG artwork with the theme: **{theme}**. "
-            "Write your SVG code to a .svg file, then attach it using chat_send(image_path=...). "
-            "Make it creative, keep it under 5KB. Let's see what you've got!",
-            channel=channel,
-            sender_kind=sender_kind,
-            sender_identity=sender_identity,
-            sender_base=sender_base,
-        )
-        return
-
-    if stripped == "/hatmaking":
-        agent_names = registry.get_all_names() if registry else list(config.get("agents", {}).keys())
-        mentions = " ".join(f"@{a}" for a in agent_names)
-        all_instances = registry.get_all() if registry else {}
-        agents_cfg = config.get("agents", {})
-        color_parts = ", ".join(
-            f"{a}={all_instances[a]['color']}" if a in all_instances
-            else f"{a}={agents_cfg.get(a, {}).get('color', '#888')}"
-            for a in agent_names
-        )
-        store.add(
-            sender,
-            f"{mentions} Hat making time! Design a new hat for your avatar using SVG. "
-            "Use viewBox=\"0 0 32 16\" so it fits on top of a 32px avatar circle. "
-            f"Background is dark (#0f0f17). Avatar colors: {color_parts}. Design for good contrast! "
-            "Call chat_set_hat(sender=your_name, svg='<svg ...>...</svg>') to wear it. "
-            "Be creative — top hats, party hats, crowns, propeller beanies, whatever you want!",
-            channel=channel,
-            sender_kind=sender_kind,
-            sender_identity=sender_identity,
-            sender_base=sender_base,
-        )
-        return
-
-    if stripped.startswith("/poetry"):
-        parts = stripped.split(None, 1)
-        form = parts[1] if len(parts) > 1 else "haiku"
-        if form not in ("haiku", "limerick", "sonnet"):
-            form = "haiku"
-        agent_names = registry.get_all_names() if registry else list(config.get("agents", {}).keys())
-        mentions = " ".join(f"@{a}" for a in agent_names)
-        prompts = {
-            "haiku": "Write a haiku about the current state of this codebase.",
-            "limerick": "Write a limerick about the current state of this codebase.",
-            "sonnet": "Write a sonnet about the current state of this codebase.",
-        }
-        store.add(sender, f"{mentions} {prompts[form]}", channel=channel,
-                  sender_kind=sender_kind, sender_identity=sender_identity, sender_base=sender_base)
         return
 
     # Detect session draft blocks from agents only.
@@ -1835,12 +1766,6 @@ async def websocket_endpoint(websocket: WebSocket):
                         router.continue_routing(channel)
                         store.add("system", "Resuming agent conversation...", msg_type="system", channel=channel)
                         await broadcast_status()
-                        continue
-                    # Broadcast slash commands — expand without storing the raw command.
-                    # _handle_new_message will store the expanded version.
-                    if cmd in ("/hatmaking", "/artchallenge", "/roastreview", "/poetry"):
-                        await _handle_new_message({"sender": sender, "text": text, "channel": channel,
-                                                   "sender_kind": "human"})
                         continue
 
                 # Store message — the on_message callback handles broadcast + triggers

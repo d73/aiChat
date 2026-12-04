@@ -1,15 +1,9 @@
 export const SLASH_COMMANDS = [
-    { cmd: '/artchallenge', desc: 'SVG art challenge — all agents create artwork (optional theme)', broadcast: true },
-    { cmd: '/hatmaking', desc: 'All agents design a hat to wear on their avatar', broadcast: true },
-    { cmd: '/roastreview', desc: 'Get all agents to review and roast each other\'s work', broadcast: true },
-    { cmd: '/poetry haiku', desc: 'Agents write a haiku about the codebase', broadcast: true },
-    { cmd: '/poetry limerick', desc: 'Agents write a limerick about the codebase', broadcast: true },
-    { cmd: '/poetry sonnet', desc: 'Agents write a sonnet about the codebase', broadcast: true },
-    { cmd: '/ping', desc: 'Check an agent or all agents — tag a target (e.g. /ping @claude)', broadcast: false, needsMention: true },
-    { cmd: '/summary', desc: 'Summarize recent messages — tag an agent (e.g. /summary @claude)', broadcast: false, needsMention: true },
-    { cmd: '/summarise', desc: 'Summarize recent messages — tag an agent (e.g. /summarise @claude)', broadcast: false, needsMention: true, hidden: true },
-    { cmd: '/continue', desc: 'Resume after loop guard pauses', broadcast: false },
-    { cmd: '/clear', desc: 'Clear messages in current channel', broadcast: false },
+    { cmd: '/ping', desc: 'Check an agent or all agents — tag a target (e.g. /ping @claude)', needsMention: true },
+    { cmd: '/summary', desc: 'Summarize recent messages — tag an agent (e.g. /summary @claude)', needsMention: true },
+    { cmd: '/summarise', desc: 'Summarize recent messages — tag an agent (e.g. /summarise @claude)', needsMention: true, hidden: true },
+    { cmd: '/continue', desc: 'Resume after loop guard pauses' },
+    { cmd: '/clear', desc: 'Clear messages in current channel' },
 ];
 
 export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMessage, rememberMention }) {
@@ -35,7 +29,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
 
     function updateSlashMenu(text) {
         const menu = document.getElementById('slash-menu');
-        if (!text.startsWith('/') || text.includes(' ') && !text.startsWith('/poetry')) {
+        if (!text.startsWith('/') || text.includes(' ')) {
             menu.classList.add('hidden');
             slashMenuVisible = false;
             return;
