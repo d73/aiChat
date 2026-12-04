@@ -42,6 +42,7 @@ def verify(page, url, marked):
     page.route("**/api/settings", lambda route: route.fulfill(json={"away": {"on": False}}))
     page.route("**/api/decision-mail", lambda route: route.fulfill(json={
         "15": {"status": "emailed", "emailed_at": "2025-12-01T12:07:00Z"},
+        "17": {"status": "send_uncertain", "emailed_at": None, "resolved_at": None},
     }))
 
     def resolve_choice(route):
@@ -63,6 +64,7 @@ def verify(page, url, marked):
         message(14, "session started", "session_start", sender="system", metadata={"goal": "Plan"}),
         message(15, "Choose a date", "decision", metadata={"choices": ["Monday", "Tuesday"]}),
         message(16, "Choose a time", "decision", metadata={"choices": ["Morning", "Evening"]}),
+        message(17, "Choose a location", "decision", metadata={"choices": ["Inside", "Outside"]}),
         *(message(num, f"Filler {num}") for num in range(20, 60)),
     ]
 
@@ -182,16 +184,42 @@ def verify(page, url, marked):
     expect(emailed.locator("svg rect")).to_be_visible()
     resolved = page.locator("#message-16 .decision-mail-badge")
     expect(resolved).to_be_hidden()
-    send(sockets[0], "decision_mail", msg_id=16, status="resolved_via_email", resolved_at=1764580800)
+    send(sockets[0], "decision_mail", data={
+        "msg_id": 16, "status": "resolved_via_email", "resolved_at": 1764580800,
+    })
     expect(resolved).to_have_attribute("title", re.compile(r"^Resolved via email reply at \d\d:\d\d$"))
     expect(resolved.locator("svg path")).to_be_visible()
     expect(resolved.locator("svg rect")).to_have_count(0)
+
+    uncertain_label = "Email delivery couldn’t be confirmed. Reply in dChatroom."
+    uncertain_snapshot = page.locator("#message-17").get_by_role("img", name=uncertain_label)
+    expect(uncertain_snapshot).to_have_attribute("title", uncertain_label)
+    expect(uncertain_snapshot).to_have_css("color", "rgb(146, 64, 14)")
+
+    send(sockets[0], "settings", data={"theme_mode": "dark"})
+    send(sockets[0], "decision_mail", data={
+        "msg_id": 15, "status": "send_uncertain", "emailed_at": None, "resolved_at": None,
+    })
+    expect(emailed).to_have_attribute("data-status", "send_uncertain")
+    expect(emailed).to_have_attribute("title", uncertain_label)
+    expect(emailed).to_have_attribute("aria-label", uncertain_label)
+    expect(emailed).to_have_css("color", "rgb(251, 191, 36)")
+    warning_icon = emailed.locator("svg")
+    expect(warning_icon).to_have_attribute("viewBox", "0 0 16 16")
+    expect(warning_icon).to_have_attribute("aria-hidden", "true")
+    expect(warning_icon).to_have_css("width", "14px")
+    expect(warning_icon).to_have_css("height", "14px")
+    expect(warning_icon.locator("path")).to_be_visible()
+    expect(warning_icon.locator("circle")).to_be_visible()
     expect(away).to_have_attribute("aria-pressed", "true")
 
     page.locator("#message-15").get_by_role("button", name="Monday").click()
     expect(page.locator("#message-15 .decision-resolved")).to_contain_text("Monday")
     assert resolved_choices == [{"choice": "Monday"}], resolved_choices
-    expect(emailed).to_be_visible()
+    send(sockets[0], "decision_mail", data={"msg_id": 15, "status": None})
+    expect(emailed).to_be_hidden()
+    expect(away).to_have_attribute("aria-pressed", "true")
+    print("PASS: uncertain-delivery snapshot and live update, both themes, choice resolution, and badge removal")
 
     away.click()
     expect(away).to_have_attribute("aria-pressed", "false")
