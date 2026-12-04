@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# agentchattr - starts the server only
+# dChatroom - starts the server only
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""
@@ -57,7 +57,7 @@ def probe(timeout):
         return 2
     except (ValueError, OSError, http.client.HTTPException):
         return 1
-    ready = (isinstance(payload, dict) and payload.get("service") == "agentchattr"
+    ready = (isinstance(payload, dict) and payload.get("service") == "dchatroom"
              and payload.get("ready") is True)
     if ready:
         degraded = payload.get("degraded")

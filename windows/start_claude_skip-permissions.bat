@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM agentchattr — starts server (if not running) + Claude wrapper (auto-approve mode)
+REM dChatroom — starts server (if not running) + Claude wrapper (auto-approve mode)
 REM Optional chat identity: --name NAME (for example: start_codex.bat --name c2)
 cd /d "%~dp0.."
 

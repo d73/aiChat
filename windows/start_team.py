@@ -31,7 +31,7 @@ LABELS = {"codex": "Codex", "claude": "Claude", "antigravity": "Agy"}
 
 
 def read_json(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "agentchattr-team-launcher"})
+    request = urllib.request.Request(url, headers={"User-Agent": "dchatroom-team-launcher"})
     with urllib.request.urlopen(request, timeout=5) as response:
         return json.load(response)
 
@@ -106,11 +106,11 @@ def running_agents(processes, commands, unrelated=None):
             # Executable names alone also match Desktop, IDE, and unrelated CLI sessions.
             attached = False
             if name == "codex":
-                attached = bool(re.search(r'(?<![\w.])mcp_servers\.agentchattr\.url\s*=', line))
+                attached = bool(re.search(r'(?<![\w.])mcp_servers\.dchatroom\.url\s*=', line))
             elif name == "claude":
                 attached = bool(re.search(
-                    r'--mcp-config(?:=|\s+)(?:"[^"\r\n]*agentchattr/[^"\r\n]*\.json"|'
-                    r'[^\s"]*agentchattr/[^\s"]*\.json(?:\s|$))', line))
+                    r'--mcp-config(?:=|\s+)(?:"[^"\r\n]*dchatroom/[^"\r\n]*\.json"|'
+                    r'[^\s"]*dchatroom/[^\s"]*\.json(?:\s|$))', line))
             # Agy uses a settings file without CLI arguments: only its wrapper proves membership.
             if wrapper or ((native or node_cli) and attached):
                 running.add(name)
@@ -133,7 +133,7 @@ def inspect_agents(commands):
 def startup_lock():
     import msvcrt
     # Per-user, across checkouts. Windows releases the byte lock even after a crash.
-    path = Path(tempfile.gettempdir()) / "agentchattr-team-start.lock"
+    path = Path(tempfile.gettempdir()) / "dchatroom-team-start.lock"
     with path.open("a+b") as handle:
         if handle.tell() == 0:
             handle.write(b"\0")
@@ -152,7 +152,7 @@ def startup_lock():
 
 def find_conemu(env):
     """Return the ConEmu executable path, or None to fall back to plain consoles."""
-    override = env.get("AGENTCHATTR_CONEMU")
+    override = env.get("DCHATROOM_CONEMU")
     if override:
         return override if Path(override).is_file() else None
     for base in (env.get("ProgramFiles"), env.get("ProgramFiles(x86)")):
@@ -184,7 +184,7 @@ def _server_ready(url, warning):
             if response.status != 200:
                 return False
             payload = json.loads(response.read(4096))
-            ready = (isinstance(payload, dict) and payload.get("service") == "agentchattr"
+            ready = (isinstance(payload, dict) and payload.get("service") == "dchatroom"
                      and payload.get("ready") is True)
             if ready:
                 degraded = payload.get("degraded")
@@ -252,16 +252,16 @@ def server_registrations(url, token):
             payload = json.load(response)
     except urllib.error.HTTPError as exc:
         if 500 <= exc.code < 600:
-            raise ConnectionError("AgentChattr registration status is temporarily unavailable.") from exc
-        raise RuntimeError("Cannot read registrations from the selected AgentChattr server. "
+            raise ConnectionError("dChatroom registration status is temporarily unavailable.") from exc
+        raise RuntimeError("Cannot read registrations from the selected dChatroom server. "
                            "Update or restart it before starting the team.") from exc
     except OSError as exc:
-        raise ConnectionError("Cannot reach the selected AgentChattr server for registration status.") from exc
+        raise ConnectionError("Cannot reach the selected dChatroom server for registration status.") from exc
     except ValueError as exc:
-        raise RuntimeError("The selected AgentChattr server returned invalid registration status.") from exc
+        raise RuntimeError("The selected dChatroom server returned invalid registration status.") from exc
     bases = payload.get("registered_bases") if isinstance(payload, dict) else None
     if not isinstance(bases, list) or not all(isinstance(base, str) for base in bases):
-        raise RuntimeError("The selected AgentChattr server returned invalid registration status.")
+        raise RuntimeError("The selected dChatroom server returned invalid registration status.")
     return set(bases)
 
 
@@ -353,7 +353,7 @@ $process.CommandLine
 
 
 def _pause_after_team_launch(maintenance_warning):
-    if not maintenance_warning or os.environ.get("AGENTCHATTR_NO_PAUSE") == "1":
+    if not maintenance_warning or os.environ.get("DCHATROOM_NO_PAUSE") == "1":
         return
     if not all(stream and stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
         return
@@ -388,7 +388,7 @@ def start_team(url, env, commands, *, data_dir=None):
     if not token:
         if _server_listening(url):
             raise RuntimeError(f"The listener at {url} is not ready for team startup.")
-        print(f"Starting agentchattr at {url}...", flush=True)
+        print(f"Starting dChatroom at {url}...", flush=True)
         log_path = (data_dir if data_dir is not None else ROOT / "data") / TEAM_OUTPUT
         server = subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "run.py"), "--capture-server-output", "team",
@@ -401,7 +401,7 @@ def start_team(url, env, commands, *, data_dir=None):
                 raise RuntimeError(f"Server did not become ready. See {log_path}")
             time.sleep(0.5)
             token = server_session_token(url, warning)
-        print(f"agentchattr is ready at {url}.")
+        print(f"dChatroom is ready at {url}.")
     else:
         print(f"Reusing the server at {url}")
 

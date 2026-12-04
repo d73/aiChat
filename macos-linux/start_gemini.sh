@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# agentchattr - starts server (if not running) + Gemini wrapper
+# dChatroom - starts server (if not running) + Gemini wrapper
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""

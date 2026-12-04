@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM agentchattr - starts server (if not running) + CodeBuddy wrapper
+REM dChatroom - starts server (if not running) + CodeBuddy wrapper
 REM Optional chat identity: --name NAME (for example: start_codex.bat --name c2)
 REM Usage: start_codebuddy.bat
 REM Requires the codebuddy CLI on PATH. First launch prompts interactive login.

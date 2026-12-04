@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the user-facing agentchattr-{version}.zip in the checkout root."""
+"""Build the user-facing dchatroom-{version}.zip in the checkout root."""
 
 import shutil
 import tempfile
@@ -239,7 +239,7 @@ def build():
         raise FileNotFoundError("Missing release files:\n  " + "\n  ".join(missing))
 
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    archive_name = f"agentchattr-{version}"
+    archive_name = f"dchatroom-{version}"
     output = ROOT / f"{archive_name}.zip"
 
     # Stage on the same volume so a failed build leaves the previous ZIP intact.

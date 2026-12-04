@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM agentchattr — starts server (if not running) + API agent wrapper
+REM dChatroom — starts server (if not running) + API agent wrapper
 REM Usage: start_api_agent.bat <agent_name> [--name CHAT_NAME]
 REM Example: start_api_agent.bat qwen
 cd /d "%~dp0.."
@@ -8,7 +8,7 @@ cd /d "%~dp0.."
 set AGENT_NAME=%~1
 if "%AGENT_NAME%"=="" (
     echo.
-    echo   agentchattr — API Agent Launcher
+    echo   dChatroom — API Agent Launcher
     echo   ---------------------------------
     echo   Enter the agent name from your config.local.toml
     echo   Example: qwen, mistral, llama, deepseek
