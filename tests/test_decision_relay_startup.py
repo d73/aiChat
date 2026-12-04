@@ -4,12 +4,13 @@ import re
 import time
 from contextlib import ExitStack
 
-from test_readiness import LocalServerTestCase, base_url, reserve_ports
+from test_readiness import ROOT, LocalServerTestCase, base_url, reserve_ports
 
 
 _SERVER = """
 import sys
 import threading
+from pathlib import Path
 from dchatroom.common import config_loader
 from dchatroom.mail import leader_relay, relay as relay_module
 from dchatroom.server import app as room, mcp_bridge
@@ -63,13 +64,8 @@ else:
     mcp_bridge.set_decision_mail_relay = None
 
 def load_config(root):
-    config = original_load_config(root)
-    config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
-    config["decision_email"] = {{
-        "enabled": mode != "disabled", "recipient": mailbox,
-        "gmail_leaders": [] if mode == "missing" else [leader_name],
-    }}
-    return config
+    return original_load_config(Path({config_root!r}))
+
 
 def configure(config, session_token=""):
     original_configure(config, session_token)
@@ -94,7 +90,18 @@ class RelayStartupTests(LocalServerTestCase):
     def start(self, mode):
         with ExitStack() as stack:
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
-        before_run = _SERVER.format(mode=mode)
+        config_root = self.temp / "config"
+        config_root.mkdir()
+        base = (ROOT / "config.toml").read_text(encoding="utf-8")
+        base = base.replace("allow_lan = true", "allow_lan = false").replace("auto_shutdown = true", "auto_shutdown = false")
+        (config_root / "config.toml").write_text(base, encoding="utf-8")
+        local = ['[decision_email]', 'recipient = "owner@example.test"']
+        if mode != "disabled":
+            local.append("enabled = true")
+        if mode != "missing":
+            local.append('gmail_leaders = ["relay-leader"]')
+        (config_root / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
+        before_run = _SERVER.format(mode=mode, config_root=str(config_root))
         server = self.start_server("gmail", web, mcp, before_run=before_run)
         self.wait_for_readiness(web, server, 200)
         self.origin = base_url(web)

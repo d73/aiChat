@@ -7,6 +7,7 @@ same env vars produce the same config regardless of entry point.
 
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -58,6 +59,30 @@ class ConfigOverrideTests(unittest.TestCase):
         os.environ["DCHATROOM_PORT"] = "8310"
         config = config_loader.load_config(ROOT)
         self.assertEqual(config["server"]["port"], 8310)
+
+    def test_local_decision_email_merges_supported_keys_only(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        base = root / "config.toml"
+        local = root / "config.local.toml"
+        base.write_text("[decision_email]\nenabled = false\n[server]\nport = 8338\n", encoding="utf-8")
+        self.assertEqual(config_loader.load_config(root)["decision_email"], {"enabled": False})
+
+        local.write_text(
+            '[decision_email]\nrecipient = "owner@example.test"\ngmail_leaders = ["test-leader"]\n'
+            'unknown = true\n[server]\nport = 9999\n',
+            encoding="utf-8",
+        )
+        config = config_loader.load_config(root)
+        self.assertEqual(config["decision_email"], {
+            "enabled": False, "recipient": "owner@example.test", "gmail_leaders": ["test-leader"],
+        })
+        self.assertEqual(config["server"], {"port": 8338})
+
+        local.write_text("[decision_email]\nenabled = true\n", encoding="utf-8")
+        self.assertEqual(config_loader.load_config(root)["decision_email"], {"enabled": True})
+
+        local.write_text("decision_email = true\n", encoding="utf-8")
+        self.assertEqual(config_loader.load_config(root)["decision_email"], {"enabled": False})
 
     def test_web_ui_url_uses_one_ipv4_origin_and_keeps_the_port(self):
         for host in ("localhost", "127.0.0.1", "0.0.0.0"):
