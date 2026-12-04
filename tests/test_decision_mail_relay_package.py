@@ -37,7 +37,7 @@ def load_config(root):
     config = original_load(root)
     config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
     config["decision_email"] = {{
-        "enabled": True, "recipient": {recipient!r}, "gmail_leader_identity_ids": [{leader_id!r}],
+        "enabled": True, "recipient": {recipient!r}, "gmail_leaders": [{leader_name!r}],
     }}
     return config
 
@@ -114,7 +114,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         (self.data / "roles.json").write_text(json.dumps({self.leader["name"]: "leader"}), encoding="utf-8")
         with ExitStack() as stack:
             self.web, self.mcp = (listener.getsockname()[1] for listener in reserve_ports(stack, 2))
-        bootstrap = _SERVER.format(recipient=TO, leader_id=self.leader["identity_id"])
+        bootstrap = _SERVER.format(recipient=TO, leader_name=self.leader["name"])
         with patch.object(test_readiness, "ROOT", checkout):
             server = self.start_server("relay", self.web, self.mcp, before_run=bootstrap)
         self.wait_for_readiness(self.web, server, 200)

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from dchatroom.common.role_labels import is_leader_role
+from dchatroom.server.registry import sanitize_chat_id
 
 log = logging.getLogger(__name__)
 MAX_REPLY_RECORDS = 20
@@ -95,47 +96,47 @@ def validate_report(kind: ReportKind, payload: dict) -> dict:
     return report.model_dump()
 
 
+def valid_leader_name(value: str) -> bool:
+    return isinstance(value, str) and bool(value) and sanitize_chat_id(value) == value
+
+
 class LeaderRelay:
     """Select and wake one currently authorized Gmail-enabled registration."""
 
-    def __init__(self, registry, agents, identity_ids, *, get_role, is_online):
+    def __init__(self, registry, agents, leader_names, *, get_role, is_online):
         self.registry = registry
         self.agents = agents
         self.get_role = get_role
         self.is_online = is_online
-        # A string or malformed value never grants access.
-        if not isinstance(identity_ids, (tuple, list)) or not all(map(valid_identifier, identity_ids)):
-            identity_ids = ()
-        self.identity_ids = tuple(dict.fromkeys(identity_ids))
+        if not isinstance(leader_names, (tuple, list)) or not all(map(valid_leader_name, leader_names)):
+            leader_names = ()
+        self.leader_names = tuple(dict.fromkeys(leader_names))
 
-    def _active_leader(self, identity_id):
-        if identity_id not in self.identity_ids:
-            return None
-        instance = self.registry.get_active_instance_by_identity(identity_id)
-        if instance is None:
-            return None
+    def _authorized(self, instance) -> bool:
+        if instance is None or instance["state"] != "active":
+            return False
         name = instance["name"]
-        if not is_leader_role(self.get_role(name)):
-            return None
-        if not self.registry.has_active_leader_authority(name, identity_id):
-            return None
-        return instance
+        return (
+            name in self.leader_names
+            and is_leader_role(self.get_role(name))
+            and self.registry.has_active_leader_authority(name, instance["identity_id"])
+        )
 
     def allows(self, identity_id: str) -> bool:
-        return self._active_leader(identity_id) is not None
+        return self._authorized(self.registry.get_active_instance_by_identity(identity_id))
 
     def select_leader(self) -> str | None:
-        for identity_id in self.identity_ids:
-            leader = self._active_leader(identity_id)
-            if leader is not None and self.is_online(leader["name"]):
-                return identity_id
+        for name in self.leader_names:
+            leader = self.registry.get_instance(name)
+            if self._authorized(leader) and self.is_online(name):
+                return leader["identity_id"]
         return None
 
     def wake_leader(self, identity_id: str, task_id: str) -> bool:
         if not valid_identifier(task_id):
             return False
-        leader = self._active_leader(identity_id)
-        if leader is None:
+        leader = self.registry.get_active_instance_by_identity(identity_id)
+        if not self._authorized(leader):
             return False
         prompt = (
             "Use the dChatroom decision-mail MCP tool "

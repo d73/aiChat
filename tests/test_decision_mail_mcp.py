@@ -141,7 +141,7 @@ class DecisionMailMcpTests(unittest.TestCase):
             self.enterContext(patch.object(bridge, name, value))
         self.relay = LeaderRelay(
             self.registry, self.agents,
-            [agent["identity_id"] for agent in (self.worker, self.leader, self.successor)],
+            [agent["name"] for agent in (self.worker, self.leader, self.successor)],
             get_role=bridge.get_role, is_online=bridge.is_online,
         )
         bridge.set_decision_mail_relay(self.fixture, self.relay)
@@ -199,12 +199,43 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertIsNone(take_identity_trigger(self.data, self.successor["identity_id"]))
         self.assertIsNone(take_identity_trigger(self.data, winner))
 
-    def test_reused_name_does_not_inherit_allowlist(self):
+    def test_relaunched_leader_gets_new_wake_after_authorization_but_cannot_reuse_claim(self):
+        old = self.call("claim", self.leader, "task-1")
+        self.assertTrue(old["ok"])
         self.registry.deregister("leader")
-        replacement = self.register("leader", leader=True)
-        self.assertNotEqual(replacement["identity_id"], self.leader["identity_id"])
+        replacement = self.register("leader")
+        old_id = self.leader["identity_id"]
+        new_id = replacement["identity_id"]
+        self.assertNotEqual(new_id, old_id)
+        bridge._touch_presence("leader")
+        self.assertFalse(self.relay.allows(new_id))
+        self.assertIsNone(self.relay.select_leader())
         self.assertFalse(self.call("claim", replacement, "task-1")["ok"])
-        self.assertFalse(self.relay.wake_leader(replacement["identity_id"], "task-1"))
+        self.registry.set_leader_authority("leader", new_id, True)
+        self.assertTrue(self.relay.allows(new_id))
+        self.assertFalse(self.relay.wake_leader(old_id, "task-1"))
+        self.assertFalse(self.call("report", self.leader, old["claim_id"], "not_found", {})["ok"])
+        self.assertFalse(self.call("report", replacement, old["claim_id"], "not_found", {})["ok"])
+        self.assertEqual(self.relay.select_leader(), new_id)
+        self.fixture.now = self.fixture.lease_until
+        self.fixture.reassign(new_id, kind="send")
+        self.assertTrue(self.relay.wake_leader(new_id, "task-1"))
+        self.assertIsNone(take_identity_trigger(self.data, old_id))
+        self.assertIn("decision_mail_claim", json.loads(take_identity_trigger(self.data, new_id))["prompt"])
+        fresh = self.call("claim", replacement, "task-1")
+        self.assertTrue(fresh["ok"])
+        self.assertNotEqual(fresh["claim_id"], old["claim_id"])
+
+    def test_select_leader_fails_over_to_an_online_configured_authorized_registration(self):
+        bridge._touch_presence("other-leader")
+        bridge._touch_presence("worker")
+        self.assertIsNone(self.relay.select_leader())
+        bridge._touch_presence("successor")
+        self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
+        bridge._touch_presence("leader")
+        self.assertEqual(self.relay.select_leader(), self.leader["identity_id"])
+        self.registry.set_leader_authority("leader", self.leader["identity_id"], False)
+        self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
 
     def test_reports_are_strict_bounded_sent_evidence_and_do_not_leak_exceptions(self):
         claim = self.call("claim", self.leader, "task-1")

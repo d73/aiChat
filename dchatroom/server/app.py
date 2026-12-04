@@ -841,17 +841,16 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
             mail_store, store, jobs, transport, handle_reply=handle_reply, matches_reply=matches_reply, **options,
         )
     else:
-        identity_ids = settings.get("gmail_leader_identity_ids", [])
-        if (not isinstance(identity_ids, list) or not identity_ids
-                or not all(isinstance(identity, str) and _AGENT_IDENTITY_RE.fullmatch(identity) for identity in identity_ids)):
-            log.warning("Decision email disabled. Explicit Gmail leader identities are required")
-            return
         if set_relay is None:
             log.warning("Decision email disabled. The leader relay bridge is unavailable")
             return
-        from dchatroom.mail.leader_relay import LeaderRelay
+        from dchatroom.mail.leader_relay import LeaderRelay, valid_leader_name
 
-        relay = LeaderRelay(registry, agents, identity_ids, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online)
+        leader_names = settings.get("gmail_leaders", [])
+        if not isinstance(leader_names, list) or not leader_names or not all(map(valid_leader_name, leader_names)):
+            log.warning("Decision email disabled. Exact Gmail leader chat names are required")
+            return
+        relay = LeaderRelay(registry, agents, leader_names, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online)
         handler = ReplyHandler(
             transport=None, messages=store, address=recipient, username=_watchdog_operator,
             resolve_choice=bind_decision_resolver(
