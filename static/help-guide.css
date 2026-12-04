@@ -73,7 +73,7 @@
 
 /* --- Card (flex child inside rows) --- */
 .hg-card {
-    max-width: 300px;
+    max-width: 268px;
     flex-shrink: 0;
     pointer-events: auto;
     background: var(--bg-elevated);
@@ -539,4 +539,62 @@
     color: rgba(150, 150, 170, 0.4);
     pointer-events: none;
     animation: hgFadeIn 0.5s ease 0.4s both;
+}
+
+/* Waiting on & Away/Email mockups */
+.hg-mock-wait-row,
+.hg-mock-mail-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 6px;
+}
+.hg-mock-wait-chip {
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+}
+.hg-mock-wait-chip.hg-wait-job {
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.hg-mock-wait-chip.hg-wait-restart {
+    color: #2dd4bf;
+    background: color-mix(in srgb, #14b8a6 15%, transparent);
+    border-color: color-mix(in srgb, #14b8a6 45%, transparent);
+}
+[data-theme="light"] .hg-mock-wait-chip.hg-wait-restart {
+    color: #0f766e;
+}
+.hg-mock-away-banner {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    margin-bottom: 7px;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    color: #f59e0b;
+    background: color-mix(in srgb, #f59e0b 14%, transparent);
+    border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent);
+}
+[data-theme="light"] .hg-mock-away-banner {
+    color: #b45309;
+}
+.hg-mock-mail-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    color: var(--accent-ink);
+    background: color-mix(in srgb, #3b82f6 15%, transparent);
+    border: 1px solid color-mix(in srgb, #3b82f6 45%, transparent);
 }
