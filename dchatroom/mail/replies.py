@@ -93,23 +93,24 @@ class _ReplyHTML(HTMLParser):
             self.parts.append(data)
 
 
-def _new_lines(text: str) -> list[str]:
+def _new_lines(text: str, *, exact=False) -> list[str]:
     lines = []
     pending_header = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
+        content = raw_line if exact else raw_line.rstrip()
         if line in {"--", "-----Original Message-----"} or _MOBILE_SIGNATURE.fullmatch(line):
             break
         if line.startswith(">"):
             continue
         if not pending_header and line.lower().startswith("on "):
-            pending_header.append(raw_line.rstrip())
+            pending_header.append(content)
         elif pending_header and line:
-            pending_header.append(raw_line.rstrip())
+            pending_header.append(content)
         else:
             lines.extend(pending_header)
             pending_header.clear()
-            lines.append(raw_line.rstrip())
+            lines.append(content)
         if pending_header and _QUOTE_HEADER.fullmatch(" ".join(line.strip() for line in pending_header)):
             return lines
         if len(pending_header) >= 3:

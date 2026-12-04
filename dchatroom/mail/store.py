@@ -39,6 +39,7 @@ class DecisionMailEntry:
     resolved_at: float | None = None
     send_pending: bool = False
     pending_label: bool = False
+    expected_subject: str | None = None
 
 
 @dataclass(frozen=True)
@@ -66,6 +67,7 @@ class CleanupRequest:
     resolved_at: float | None = None
     archive_at: float | None = None
     archive_done: bool = False
+    expected_subject: str | None = None
 
 
 @dataclass(frozen=True)

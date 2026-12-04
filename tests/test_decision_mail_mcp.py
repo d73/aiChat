@@ -351,11 +351,11 @@ class DecisionMailMcpTests(unittest.TestCase):
         connector.visible.extend(connector.outbox)
         found, = connector.search_sent(takeover["sent_marker"], limit=20)
         self.assertFalse(self.call("report", self.successor, takeover["claim_id"], "found_sent",
-                                   {**found, "is_first": True})["ok"])
+                                   {**found, "is_first": True, "sender": TO})["ok"])
         self.fixture.reassign(self.successor["identity_id"], kind="reconcile")
         retried = self.call("claim", self.successor, "task-1")
         self.assertTrue(self.call("report", self.successor, retried["claim_id"], "found_sent",
-                                  {**found, "is_first": True})["ok"])
+                                  {**found, "is_first": True, "sender": TO})["ok"])
         self.assertEqual(len(connector.outbox), 1)
         self.assertTrue(all(limit == 20 for _, limit in connector.searches))
 

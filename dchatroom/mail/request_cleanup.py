@@ -31,6 +31,7 @@ class DecisionRequestCleanup:
         return CleanupRequest(
             message_id, thread_id, entry.msg_id, entry.message_uid, entry.job_id,
             entry.job_uid, entry.ref, entry.token,
+            expected_subject=entry.expected_subject,
         )
 
     def for_entry(self, entry):
@@ -136,6 +137,8 @@ class DecisionRequestCleanup:
             kind, until, version = action
             if now >= until:
                 self.store.update_cleanup_request(request.message_id, replace(request, archive_done=True))
+            elif request.expected_subject is None:
+                continue
             elif not any((task.kind, task.cleanup_message_id, task.cleanup_job_version)
                          == (kind, request.message_id, version) for task in tasks):
                 self.store.put_relay_task(RelayTask(
@@ -145,20 +148,16 @@ class DecisionRequestCleanup:
 
     def current(self, task, now):
         request = self.store.get_cleanup_request(task.cleanup_message_id)
-        if request is None or task.msg_id != request.msg_id or now >= task.until:
+        if request is None or request.expected_subject is None or task.msg_id != request.msg_id or now >= task.until:
             return None
         if self._action(request, self._job(request)) != (task.kind, task.until, task.cleanup_job_version):
             return None
         return request
 
-    @staticmethod
-    def _prefix(request):
-        return f"[Decision Needed | {request.ref}] "
-
     def claim(self, task, request):
         return {
             "message_id": request.message_id, "thread_id": request.thread_id,
-            "expected_sender": self.sender, "subject_prefix": self._prefix(request),
+            "expected_sender": self.sender, "expected_subject": request.expected_subject,
             "request_ref_line": f"Ref: {request.token}", "action": task.kind,
         }
 
@@ -180,9 +179,9 @@ class DecisionRequestCleanup:
             labels = payload.get("label_ids")
             if (payload.get("thread_id") != request.thread_id or not isinstance(labels, list) or "SENT" not in labels
                     or not isinstance(sender, str) or sender.casefold() != self.sender.casefold()
-                    or not isinstance(subject, str) or not subject.startswith(self._prefix(request))
+                    or request.expected_subject is None or subject != request.expected_subject
                     or not isinstance(plaintext, str) or len(plaintext.encode("utf-8")) > 16384
-                    or f"Ref: {request.token}" not in (line.strip() for line in _new_lines(plaintext))):
+                    or f"Ref: {request.token}" not in _new_lines(plaintext, exact=True)):
                 return {"ok": False, "error": "Gmail evidence does not match the tracked request"}
             trashed = "TRASH" in labels
             if trashed or (task.kind == "archive_request" and not {"INBOX", "UNREAD"}.intersection(labels)):

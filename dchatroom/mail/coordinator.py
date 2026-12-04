@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 
 from dchatroom.jobs.job_lifecycle import CLOSED, core_status
 from dchatroom.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
+from dchatroom.mail.subjects import legacy_request_subject, request_subject
 from dchatroom.mail.transport import SendNotAttempted
 from dchatroom.server.router import without_code
 
@@ -63,11 +64,6 @@ def _fallback_render(ctx):
         f"Add a note below it if needed, or write your own answer.\n\nRef: {ctx['token']}"
     )
     return ctx["subject"], text, f"<pre>{escape(text)}</pre>"
-
-
-def decision_subject(ref, question):
-    title = question.strip().splitlines()[0][:60].rstrip() if question.strip() else "dChatroom decision"
-    return f"[Decision Needed | {ref}] {title}"
 
 
 def decision_context(room_title, entry, message, jobs, *, fallback_channel="general"):
@@ -274,6 +270,10 @@ class DecisionMailCoordinator:
             choices_hash=hash_choices(choices), ref=ref, token=f"{ref}-{nonce}",
             created_at=now, updated_at=now, expires_at=message["timestamp"] + RETENTION_SECONDS,
         )
+        context = self._email_context(entry, message)
+        entry = replace(entry, expected_subject=request_subject(
+            context["channel"], message["text"], self.get_username(), context.get("job_id"),
+        ))
         self.store.put(entry)
         return entry
 
@@ -284,7 +284,11 @@ class DecisionMailCoordinator:
                 if result is None:
                     return
             else:
+                if entry.expected_subject is None:
+                    entry = replace(entry, expected_subject=legacy_request_subject(entry.ref, message["text"]))
                 subject, text, html = self._render_request(entry, message, choices)
+                if subject != entry.expected_subject:
+                    raise ValueError("Decision mail renderer changed the frozen subject")
                 entry = replace(entry, send_pending=True, updated_at=now)
                 self.store.put(entry)
                 try:
@@ -319,7 +323,7 @@ class DecisionMailCoordinator:
         context = {
             **self._email_context(entry, message),
             "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
-            "reply_to": self.recipient, "subject": decision_subject(entry.ref, question),
+            "reply_to": self.recipient, "subject": entry.expected_subject or legacy_request_subject(entry.ref, question),
         }
         if self.desktop_origin and "job_id" in context:
             query = urlencode({"job": context["job_id"]})
