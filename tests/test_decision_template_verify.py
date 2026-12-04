@@ -9,7 +9,7 @@ from dchatroom.mail.templates import check_decision_template, render_decision_em
 
 FRAGMENT = "<h1>{{question}}</h1>{{choices}}{{reference}}"
 FULL_DOCUMENT = (
-    "<!doctype html><html><head><style>p { color: red }</style></head>"
+    "<!doctype html><html><head><style>@media (min-width: 1px) {p {color: red}}</style></head>"
     f"<body>{FRAGMENT}</body></html>"
 )
 INVALID = "<h1>{{question}}</h1>\n<div>{{choices}}</p>{{reference}}"

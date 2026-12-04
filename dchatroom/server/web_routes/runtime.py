@@ -5,14 +5,19 @@ import sys
 from collections.abc import Callable, Sized
 from dataclasses import dataclass
 from pathlib import Path
+import logging
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from dchatroom.common.web_ports import WebPortError
+from dchatroom.server.port_settings import WebPortSettings
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.readiness import WEB_READY_PATH, is_loopback_request
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.router import Router
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -25,6 +30,9 @@ class RuntimeHandlers:
     get_room_settings: Callable[[], dict]
     get_ws_clients: Callable[[], Sized]
     get_build_version: Callable[[], str]
+    get_web_ports: Callable[[], WebPortSettings | None] = lambda: None
+    is_operator: Callable[[Request], bool] = lambda _: False
+    publish_settings: Callable | None = None
 
     async def service_ready(self, request: Request):
         if not is_loopback_request(request):
@@ -60,8 +68,38 @@ class RuntimeHandlers:
         """Number of open chat pages (WebSocket clients); lets launchers avoid opening a duplicate tab."""
         return {"count": len(self.get_ws_clients())}
 
-    async def get_settings(self):
-        return self.get_room_settings()
+    async def get_settings(self, request: Request):
+        settings = self.get_room_settings()
+        ports = self.get_web_ports()
+        if ports is not None:
+            settings = {**settings, "web_port": ports.payload(operator=self.is_operator(request))}
+        return settings
+
+    async def edit_web_port(self, request: Request):
+        def reject(status, code, message):
+            return JSONResponse({"code": code, "error": message}, status_code=status)
+
+        if not self.is_operator(request):
+            return reject(403, "operator_required", "Only the local room operator can change the web port.")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or set(body) != {"port"}:
+            return reject(400, "invalid_port", "Send one port number or null to undo.")
+        ports = self.get_web_ports()
+        if ports is None:
+            return reject(409, "launch_locked", "This launch does not support editing the web port.")
+        try:
+            result = ports.stage(body["port"])
+        except WebPortError as error:
+            return reject(error.status, error.code, str(error))
+        except (OSError, ValueError):
+            log.warning("Could not validate or save the local web port preference.")
+            return reject(503, "state_unavailable", "The local web port settings could not be read or saved.")
+        if self.publish_settings is not None:
+            await self.publish_settings()
+        return {"web_port": result}
 
     async def get_build(self):
         return {"build": self.get_build_version()}
@@ -112,6 +150,7 @@ def build_router(handlers: RuntimeHandlers) -> APIRouter:
     router.add_api_route("/api/status", handlers.get_status, methods=["GET"])
     router.add_api_route("/api/browser-clients", handlers.get_browser_clients, methods=["GET"])
     router.add_api_route("/api/settings", handlers.get_settings, methods=["GET"])
+    router.add_api_route("/api/settings/web-port", handlers.edit_web_port, methods=["PATCH"])
     router.add_api_route("/api/platform", get_platform, methods=["GET"])
     router.add_api_route("/api/open-path", open_path, methods=["POST"])
     router.add_api_route("/api/build", handlers.get_build, methods=["GET"])

@@ -29,6 +29,39 @@ def settings(page):
     page.locator('details[data-section="alerts"]').evaluate("section => section.open = true")
 
 
+def check_away_mute_layout(page, *, muted):
+    field = page.locator(".away-mute-setting")
+    expect(field).to_be_visible()
+    expect(page.locator("#away-mute-help, [aria-describedby~='away-mute-help']")).to_have_count(0)
+    expect(field).to_have_attribute(
+        "title",
+        "Mute all dChatroom sounds (including previews) while Away is on. "
+        "Visual alerts and decision email continue. Synced across browsers.",
+    )
+    chip = field.locator("#away-mute-status")
+    if muted:
+        expect(chip).to_be_visible()
+    else:
+        expect(chip).to_be_hidden()
+
+    # Wait for the settings drawer to settle and measure all edges in the same frame.
+    page.wait_for_function("""muted => {
+        const field = document.querySelector('.away-mute-setting');
+        const row = field.querySelector('.away-mute-row');
+        const fieldBox = field.getBoundingClientRect();
+        const rowBox = row.getBoundingClientRect();
+        const label = row.querySelector('label').getBoundingClientRect();
+        const chip = row.querySelector('#away-mute-status').getBoundingClientRect();
+        const checkbox = row.querySelector('input').getBoundingClientRect();
+        const dropdown = document.querySelector('#setting-attention-sound').getBoundingClientRect();
+        return fieldBox.left >= 0 && fieldBox.right <= innerWidth
+            && field.scrollWidth <= field.clientWidth && row.scrollWidth <= row.clientWidth
+            && Math.abs(label.left - rowBox.left) <= 1 && label.right <= checkbox.left
+            && Math.abs(checkbox.right - dropdown.right) <= 1
+            && (!muted || (label.right <= chip.left && chip.right <= checkbox.left));
+    }""", arg=muted, timeout=5000)
+
+
 def check_non_operator_write(page):
     request_id = "non-operator-mute"
     with connect(page.evaluate("ws.url"), additional_headers={"X-Agent-Token": "fixture"}) as socket:
@@ -77,13 +110,9 @@ def check_away_mute(browser, directory):
         expect(checkbox).to_be_enabled()
         expect(checkbox).not_to_be_checked()
         expect(other_checkbox).not_to_be_checked()
-        expect(checkbox).to_have_accessible_description(
-            "No dChatroom sounds play while Away is on, including previews. Visual alerts and decision email continue."
-        )
         expect(agent_preview).to_have_value("warm-bell")
-        expect(chip).to_be_hidden()
-        field = first.locator(".away-mute-setting")
-        assert field.evaluate("el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth")
+        for page in (first, second):
+            check_away_mute_layout(page, muted=False)
 
         moon.click()
         expect(moon).to_have_attribute("aria-pressed", "true")
@@ -120,8 +149,9 @@ def check_away_mute(browser, directory):
         moon.click()
         expect(suffix).to_have_text("· Muted")
         expect(suffix).to_be_visible()
-        expect(chip).to_be_visible()
         expect(second.locator("#away-banner-muted")).to_be_visible()
+        for page in (first, second):
+            check_away_mute_layout(page, muted=True)
         assert first.evaluate("stoppedSounds") == ["/static/sounds/warm-bell.mp3"]
         dark = chip.evaluate("el => getComputedStyle(el).backgroundColor")
         first.evaluate("saveAppearanceSettings({theme_mode: 'light'})")
@@ -185,7 +215,7 @@ def main():
         browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
         check_away_mute(browser, Path(temporary))
         browser.close()
-    print("PASS: synced Away mute, audio and previews, settings rollback, reload, restart, and auto-Away")
+    print("PASS: desktop and narrow Away mute layout, sync, audio, settings rollback, reload, restart, and auto-Away")
 
 
 if __name__ == "__main__":

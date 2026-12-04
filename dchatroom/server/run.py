@@ -2,6 +2,7 @@
 
 import argparse
 import logging
+import os
 from pathlib import Path
 import re
 import secrets
@@ -55,6 +56,9 @@ def _parse_args():
     parser.add_argument("--print-launch-config", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--restart-from-pid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--restart-from-port", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--managed-windows-port", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--web-port-candidate", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--web-port-attempt", help=argparse.SUPPRESS)
     parser.add_argument("--preview-job-zip-expiry", action="store_true",
                         help="Count closed Job ZIPs eligible for expiry without starting the server.")
     return parser.parse_args()
@@ -91,9 +95,12 @@ def main():
     from dchatroom.common.config_loader import (
         apply_cli_overrides, configured_port, load_config, web_ui_url,
     )
+    from dchatroom.common.web_ports import WebPortStore, launch_scope, read_runtime, record_runtime
 
+    env_port = bool(os.environ.get("DCHATROOM_PORT"))
     apply_cli_overrides()
     args = _parse_args()
+    locked_by = "flag" if args.port is not None else "env" if env_port else None
     config = load_config(ROOT)
     server_config = config.get("server", {})
     configured_data_dir = Path(server_config.get("data_dir", "./data"))
@@ -116,13 +123,34 @@ def main():
     if server_config.get("allow_lan", False):
         host = "0.0.0.0"
     port = configured_port(config)
+    mcp_port = configured_port(config, "mcp", "http_port")
+    scope = launch_scope(data_dir, host)
+    port_store = WebPortStore(ROOT)
+    port_state = port_store.read()
+    managed = (
+        sys.platform == "win32" and args.managed_windows_port and locked_by is None
+        and host in ("127.0.0.1", "localhost", "0.0.0.0")
+    )
+    if args.web_port_candidate is not None:
+        attempt = port_state.get("attempt", {})
+        if (not managed or attempt.get("new_port") != args.web_port_candidate
+                or attempt.get("old_port") != port or attempt.get("mcp_port") != mcp_port
+                or attempt.get("scope") != scope):
+            raise ValueError("No matching managed web port attempt.")
+        port_store.claim_candidate(args.web_port_attempt, args.web_port_candidate, os.getpid())
+        port = args.web_port_candidate
+        server_config["port"] = port
     browser_url = web_ui_url(host, port)
     if args.print_launch_config:
         import json
 
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("server.port must be an integer between 1 and 65535")
-        print(json.dumps({"port": port, "data_dir": str(data_dir), "web_ui_url": browser_url}))
+        print(json.dumps({
+            "port": port, "data_dir": str(data_dir), "web_ui_url": browser_url,
+            "host": host, "mcp_port": mcp_port, "locked_by": locked_by, "scope": scope,
+            "port_state": port_state, "runtime": read_runtime(data_dir),
+        }))
         return
 
     from dchatroom.common.rotation import SERVER_OUTPUT, TEAM_OUTPUT, ServerLogStream
@@ -157,10 +185,14 @@ def main():
 
     # Configure the FastAPI app (creates shared store)
     from dchatroom.server.app import app, configure, set_event_loop, set_shutdown_hook
+    from dchatroom.server.port_settings import WebPortSettings
     configure(config, session_token=session_token)
     boot_events = app.state.system_boot
     predecessor_port = port if args.restart_from_port is None else args.restart_from_port
     boot_events.restart_requested(port=predecessor_port, previous_pid=args.restart_from_pid)
+    app.state.web_ports = WebPortSettings(
+        ROOT, port=port, mcp_port=mcp_port, host=host, managed=managed, locked_by=locked_by,
+    )
 
     # Share stores with the MCP bridge
     from dchatroom.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine
@@ -269,6 +301,8 @@ def main():
     print()  # the session token is deliberately never printed or logged
 
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
+    if managed:
+        record_runtime(data_dir, port=port, mcp_port=http_port, host=host)
     server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(), access_log=_log_level() <= logging.INFO))
     from dchatroom.common.subprocess_helpers import git_probe
 
