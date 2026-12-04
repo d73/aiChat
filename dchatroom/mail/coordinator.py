@@ -57,7 +57,11 @@ def _links(jobs):
 def _fallback_render(ctx):
     question = ctx["question"]
     choices = "\n".join(f"{index}. {choice}" for index, choice in enumerate(ctx["choices"], 1))
-    text = f"{question}\n\n{choices}\n\nReply with your choice.\n\nRef: {ctx['token']}"
+    text = (
+        f"{question}\n\n{choices}\n\n"
+        "Tap Gmail’s Reply button and type the choice number (e.g. 1). "
+        f"Add a note below it if needed, or write your own answer.\n\nRef: {ctx['token']}"
+    )
     return ctx["subject"], text, f"<pre>{escape(text)}</pre>"
 
 

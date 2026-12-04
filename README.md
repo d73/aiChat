@@ -186,7 +186,7 @@ Optional. When a decision card addressed to you goes unanswered, dChatroom email
   # gmail_html_only_leaders = []  # optional subset of gmail_leaders verified for single-part HTML
   ```
 
-  `recipient` receives requests and confirmations and is the destination for clickable reply drafts. Set `reply_from` to the exact From address if you reply from a different address. If omitted, replies must come from `recipient`.
+  `recipient` receives requests and confirmations. Use Gmail’s Reply button on the request to send a choice number, optionally with a note, or to write your own answer. Set `reply_from` to the exact From address if you reply from a different address. If omitted, replies must come from `recipient`.
 
 ### Activity indicators
 Status pills indicate agent activity and requests for attention based on the visible terminal. The Windows wrapper reads the console and uses a short quiet-period debounce; the Unix wrapper captures the tmux pane. Both check live prompt and status patterns before falling back to screen changes. These are heuristics, not guaranteed agent state.

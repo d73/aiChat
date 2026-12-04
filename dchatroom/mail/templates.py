@@ -1,10 +1,13 @@
 """Render the plain-text and HTML alternatives for decision mail."""
 
 from html import escape
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 
-_PROMPT = "Reply with a choice number, add a note if needed, or write your own answer."
+_PROMPT = (
+    "Tap Gmail’s Reply button and type the choice number (e.g. 1). "
+    "Add a note below it if needed, or write your own answer."
+)
 _SUBJECT_PREFIX = "[Decision Needed |"
 
 
@@ -76,15 +79,13 @@ def _footer(*lines: str) -> str:
 
 
 def render_decision_email(ctx: dict) -> tuple[str, str, str]:
-    """Render a request with numbered reply links and its public reply reference."""
+    """Render a request with numbered choices and its public reply reference."""
     title = _subject_line(ctx["subject"])
     ref = _subject_line(ctx["ref"])
     subject = title if title.startswith(_SUBJECT_PREFIX) else f"{_SUBJECT_PREFIX} {ref}] {title}"
     heading, job_title = _context(ctx)
     question = ctx["question"]
     reference = f'Ref: {ctx["token"]}'
-    recipient = quote(ctx["reply_to"], safe="@")
-    reply_subject = quote(_reply_subject(subject), safe="")
     names = ", ".join(_subject_line(name) for name in (ctx.get("attachment_names") or ()))
     attached = f"Attached: {names}" if names else ""
     attached_html = (
@@ -97,15 +98,17 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
     text_choices = []
     html_choices = []
     for index, choice in enumerate(ctx["choices"], start=1):
-        label = f"{index}. {choice}"
-        text_choices.append(label)
-        body = quote(f"{index}\n\n{reference}", safe="")
-        href = escape(f"mailto:{recipient}?subject={reply_subject}&body={body}")
+        text_choices.append(f"{index}. {choice}")
         html_choices.append(
-            f'<a href="{href}" style="display:block;margin:8px 0;padding:12px;'
-            'border:1px solid #b8cced;border-radius:8px;background:#eff6ff;'
-            'color:#17437d;text-decoration:underline">'
-            f'{escape(label)}</a>'
+            '<li style="margin:8px 0;padding:10px 12px;background:#f8fafc;'
+            'border:1px solid #d6deea;border-left:4px solid #2563eb;border-radius:8px">'
+            '<table role="presentation" style="width:100%;table-layout:fixed;border-collapse:collapse">'
+            '<tr><td style="width:36px;padding:0;vertical-align:top">'
+            '<span style="display:inline-block;min-width:26px;padding:2px 0;text-align:center;'
+            'background:#dbeafe;color:#17437d;border-radius:4px;font-size:14px;font-weight:bold">'
+            f'{index}</span></td>'
+            '<td style="padding:2px 0 0;vertical-align:top;word-wrap:break-word;overflow-wrap:anywhere">'
+            f'{escape(choice)}</td></tr></table></li>'
         )
 
     context = "\n".join(filter(None, (heading, job_title)))
@@ -119,8 +122,13 @@ def render_decision_email(ctx: dict) -> tuple[str, str, str]:
         + '<div style="font-size:13px;font-weight:bold;color:#475569">Decision</div>'
         f'<p style="margin:4px 0 16px;font-size:18px;font-weight:bold;white-space:pre-wrap">{escape(question)}</p>'
         f'{attached_html}'
-        f'{"".join(html_choices)}'
-        f'<p style="padding:12px;background:#f1f5f9;border-radius:8px">{_PROMPT}</p>'
+        '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:13px;color:#475569">'
+        '<tr><td style="padding:0 8px 0 0;font-weight:bold">CHOICES</td>'
+        '<td style="padding:0;text-align:right">Reference list (reply with number)</td></tr></table>'
+        f'<ol role="list" style="margin:0;padding:0;list-style:none">{"".join(html_choices)}</ol>'
+        '<div style="margin-top:12px;padding:12px;background:#eff6ff;color:#17437d;'
+        'border:1px solid #bfdbfe;border-radius:8px">'
+        f'<strong>How to reply</strong><div>{_PROMPT}</div></div>'
         + _footer(reference, "dChatroom Decision Mail")
     )
     return subject, text, html

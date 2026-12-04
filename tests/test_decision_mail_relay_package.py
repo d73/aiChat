@@ -12,7 +12,6 @@ from contextlib import ExitStack
 from importlib.util import find_spec
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import quote
 from zipfile import ZipFile
 
 import httpx
@@ -173,7 +172,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
     def test_packaged_relay_with_real_mcp_auth_and_both_reply_paths(self):
         self.verify_reply_paths(TO)
 
-    def test_packaged_alias_routes_native_and_clickable_replies_and_validates_from(self):
+    def test_packaged_alias_routes_native_and_legacy_detached_replies_and_validates_from(self):
         self.verify_reply_paths("owner+decisions@example.test", reply_from=TO)
 
     def test_packaged_attachment_is_one_regular_png_and_native_reply_resolves(self):
@@ -199,7 +198,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         )
         self.assertIn("Attached: Review_preview.png", request["text"])
         self.assertIn("Attached: Review_preview.png", request["html"])
-        self.assertIn("mailto:", request["html"])
+        self.assertNotIn("mailto:", request["html"])
         connector = FakeConnector()
         sent = self.fake_send(connector, request)
         self.assertEqual(len(connector.outbox), 1)
@@ -207,7 +206,11 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         check = self.tool("claim", self.leader, task_id=self.take_wake())
         self.assertEqual(check["kind"], "check")
         self.assertNotIn("attachments", check)
-        reply = sent_content("native-choice", sent["thread_id"], "2")
+        reply = sent_content(
+            "native-choice", sent["thread_id"],
+            "2\nDeploy tonight\n\nOn Tue, dChatroom wrote:\n> " + request["sent_marker"],
+        )
+        reply["subject"] = f"Re: {request['subject']}"
         connector.visible.append(reply)
         self.assertTrue(self.tool("report", self.leader, claim_id=check["claim_id"], kind="replies", payload={
             "replies": [{**reply, "sender": TO}],
@@ -215,11 +218,19 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         confirmation = self.tool("claim", self.leader, task_id=self.take_wake())
         self.assertEqual(confirmation["kind"], "confirm")
         self.assertNotIn("attachments", confirmation)
+        self.assertEqual(confirmation["reply_message_id"], "native-choice")
+        self.assertIn('Applied: Option 2 ("Deploy") + posted your note', confirmation["text"])
+        acknowledged = self.fake_send(connector, confirmation)
+        self.assertEqual(acknowledged["thread_id"], sent["thread_id"])
         state = self.client.get(self.origin + "/api/decision-mail", headers=self.headers).json()
         card_id, = state
         self.assertEqual(state[card_id]["status"], "resolved_via_email")
         card = self.client.get(f"{self.origin}/api/messages/{card_id}", headers=self.headers).json()
         self.assertEqual(card["metadata"]["chosen"], "Deploy")
+        response = self.client.get(self.origin + "/api/messages?channel=general", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        replies = [msg["text"] for msg in response.json() if msg.get("reply_to") == int(card_id)]
+        self.assertEqual(replies, ["@asker Deploy\n\nDeploy tonight"])
         tracking = (self.data / "decision_mail.json").read_text(encoding="utf-8")
         self.assertNotIn(UPLOAD_NAME, tracking)
 
@@ -231,8 +242,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertFalse(self.tool("claim", self.worker, task_id=task_id)["ok"])
         request = self.tool("claim", self.leader, task_id=task_id)
         self.assertEqual(request["kind"], "send")
-        self.assertIn(request["sent_marker"], request["text"])
-        self.assertIn(f"mailto:{quote(recipient, safe='@')}?", request["html"])
+        self.assertIn(request["sent_marker"], request["text"].splitlines())
+        self.assertNotIn("mailto:", request["html"])
         self.assertNotIn("reply_to", request)
         self.assertNotIn("Reply-To", request["instructions"])
         connector = FakeConnector(recipient=recipient)
@@ -246,6 +257,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertEqual(check["expected_sender"], self.expected_sender)
         self.assertIn(sent["id"], target["known_message_ids"])
         native = sent_content("native-reply", sent["thread_id"], "Three weeks is too long.")
+        native["subject"] = f"Re: {request['subject']}"
         detached = sent_content("detached-reply", "detached-thread", f"2: deploy tonight\nRef: {target['token']}")
         detached["subject"] = "Edited draft subject"
         connector.visible.extend([native, detached])
@@ -276,6 +288,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             self.assertIn("dChatroom-Confirm: D", claim["text"].splitlines()[-1])
             if claim["reply_message_id"] == "detached-reply":
                 self.assertEqual(claim["label_thread_id"], sent["thread_id"])
+            else:
+                self.assertIn("Posted your reply to #general", claim["text"])
             confirmations[claim["reply_message_id"]] = self.fake_send(connector, claim)
         self.assertEqual(confirmations["native-reply"]["thread_id"], sent["thread_id"])
         self.assertEqual(confirmations["detached-reply"]["thread_id"], "detached-thread")

@@ -254,7 +254,8 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.coordinator.store.get(fresh["id"]))
         task = self.payload("send")
         self.assertEqual(task["kind"], "send")
-        self.assertIn("mailto:", task["html"])
+        self.assertIn("Tap Gmail’s Reply button", task["html"])
+        self.assertNotIn("mailto:", task["html"])
 
     async def test_gmail_reply_does_not_extend_the_operator_idle_deadline(self):
         self.activate()
