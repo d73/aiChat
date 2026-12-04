@@ -22,9 +22,9 @@ Follow the [web-app-template local-backend profile](https://github.com/d73/web-a
 
 ## Compatibility and upgrades
 
-- Use AgentChattr as the behavior baseline. Capture HTTP status codes and bodies, WebSocket event shapes and ordering, MCP inputs and results, wrapper registrations and wakes, and the behavior of saved data across restarts.
+- Use the upstream project cited in the README as the behavior baseline. Capture HTTP status codes and bodies, WebSocket event shapes and ordering, MCP inputs and results, wrapper registrations and wakes, and the behavior of saved data across restarts.
 - Keep on-disk formats compatible during parity work. For new or changed stored data, record its owner, expiry, updater, and remover in the spec. Give new formats a version and define a migration path for format changes.
-- Rehearse upgrades and rollback on isolated copies. Exercise interrupted migrations, retries, and restarts. Run dChatroom and AgentChattr on separate ports with separate data directories and registrations during side-by-side verification.
+- Rehearse upgrades and rollback on isolated copies. Exercise interrupted migrations, retries, and restarts. Run dChatroom and the upstream project on separate ports with separate data directories and registrations during side-by-side verification.
 
 ## Errors and background work
 

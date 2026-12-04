@@ -1,5 +1,5 @@
-# agentchattr server control: server_ctl.ps1 stop|start|restart
-# Finds the server via the configured web port (config.toml + config.local.toml + AGENTCHATTR_* env),
+# dChatroom server control: server_ctl.ps1 stop|start|restart
+# Finds the server via the configured web port (config.toml + config.local.toml + DCHATROOM_* env),
 # verifies the listener is this checkout's run.py, and never touches agent wrappers.
 param([Parameter(Mandatory)][ValidateSet('stop', 'start', 'restart')][string]$Action)
 $ErrorActionPreference = 'Stop'
@@ -12,7 +12,7 @@ $runPath = Join-Path $root 'run.py'
 
 # Malformed config cannot supply a data path. Use the environment override or the
 # checkout default for the probe traceback, before the child can use configured logs.
-$fallbackDir = if ($env:AGENTCHATTR_DATA_DIR) { $env:AGENTCHATTR_DATA_DIR } else { Join-Path $root 'data' }
+$fallbackDir = if ($env:DCHATROOM_DATA_DIR) { $env:DCHATROOM_DATA_DIR } else { Join-Path $root 'data' }
 $fallbackLog = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
     (Join-Path $fallbackDir 'server-startup.stderr.log'))
 $probeCursor = Get-StartupLogCursor $fallbackLog
@@ -48,7 +48,7 @@ function Get-Chain([int]$ProcId) {
 }
 
 function Stop-Server {
-    Write-Host "Checking for the agentchattr server on port $port..."
+    Write-Host "Checking for the dChatroom server on port $port..."
     $srvPid = Get-ServerPid
     if (-not $srvPid) { Write-Host "No server is listening on port $port."; return }
     $chain = Get-Chain $srvPid
@@ -58,12 +58,12 @@ function Stop-Server {
     }
     # the process tree too: the venv python launcher can sit in front of the real interpreter
     $tree = @($srvPid) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$srvPid" | ForEach-Object { $_.ProcessId })
-    Write-Host "Stopping agentchattr (PID $srvPid)..."
+    Write-Host "Stopping dChatroom (PID $srvPid)..."
     & taskkill /PID $srvPid /T /F | Out-Null
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
         $alive = $tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }
-        if (-not $alive -and -not (Get-ServerPid)) { Write-Host "agentchattr stopped (PID $srvPid)."; return }
+        if (-not $alive -and -not (Get-ServerPid)) { Write-Host "dChatroom stopped (PID $srvPid)."; return }
         Start-Sleep -Milliseconds 300
     }
     Write-Error "Server PID $srvPid did not exit within 30s."
@@ -71,7 +71,7 @@ function Stop-Server {
 }
 
 function Start-Server {
-    Write-Host "Starting agentchattr on port $port..."
+    Write-Host "Starting dChatroom on port $port..."
     if (Get-ServerPid) { Write-Error "Port $port is already in use; not starting."; exit 4 }
     if (-not (Test-Path $venvPy)) {
         Write-Host 'Creating virtual environment...'
@@ -103,7 +103,7 @@ function Start-Server {
             $parentOf = @{}
             Get-CimInstance Win32_Process | ForEach-Object { $parentOf[[int]$_.ProcessId] = [int]$_.ParentProcessId }
             if (Test-InTree ([int]$lp) $p.Id $parentOf) {
-                Write-Host "agentchattr started (PID $lp). Open $($launchConfig.web_ui_url)"
+                Write-Host "dChatroom started (PID $lp). Open $($launchConfig.web_ui_url)"
                 return
             }
             Write-Error "Port $port is now held by PID $lp, which is not the server I launched (PID $($p.Id))."

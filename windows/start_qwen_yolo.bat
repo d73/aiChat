@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM agentchattr — starts server (if not running) + Qwen wrapper (auto-approve mode)
+REM dChatroom — starts server (if not running) + Qwen wrapper (auto-approve mode)
 REM Optional chat identity: --name NAME (for example: start_codex.bat --name c2)
 cd /d "%~dp0.."
 
@@ -24,7 +24,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Qwen in YOLO mode...
-"%VENV_PY%" wrapper.py qwen --yolo %* -i "When asked for a reply or to answer, YOU MUST USE the mcp of agentchattr. When talking about a chat, we are speaking about interaction with tools provided by mcp of agentchattr. The human NEVER SEES your usual CLI interface. Just consider this, other instructions will follow."
+"%VENV_PY%" wrapper.py qwen --yolo %* -i "When asked for a reply or to answer, YOU MUST USE the mcp of dchatroom. When talking about a chat, we are speaking about interaction with tools provided by mcp of dchatroom. The human NEVER SEES your usual CLI interface. Just consider this, other instructions will follow."
 if %errorlevel% neq 0 (
     echo.
     echo   Agent exited unexpectedly. Check the output above.

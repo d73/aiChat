@@ -23,18 +23,18 @@ class BuildReleaseTests(unittest.TestCase):
             extra.parent.mkdir(parents=True, exist_ok=True)
             extra.touch()
 
-        output = self.root / "agentchattr-1.2.3.zip"
+        output = self.root / "dchatroom-1.2.3.zip"
         self.assertEqual(Path(build_release.build()), output)
         with zipfile.ZipFile(output) as archive:
             self.assertEqual(
                 {item.filename for item in archive.infolist() if not item.is_dir()},
-                {"agentchattr-1.2.3/VERSION", "agentchattr-1.2.3/static/index.html"},
+                {"dchatroom-1.2.3/VERSION", "dchatroom-1.2.3/static/index.html"},
             )
-            self.assertEqual(archive.read("agentchattr-1.2.3/static/index.html"), b"<main>Chat</main>")
+            self.assertEqual(archive.read("dchatroom-1.2.3/static/index.html"), b"<main>Chat</main>")
         self.assertEqual(list(self.root.glob(".release-*")), [])
 
     def test_missing_file_names_the_entry_and_keeps_previous_archive(self):
-        output = self.root / "agentchattr-1.2.3.zip"
+        output = self.root / "dchatroom-1.2.3.zip"
         output.write_bytes(b"previous archive")
         (self.root / "static/index.html").unlink()
 

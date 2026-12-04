@@ -18,7 +18,7 @@ For work on dChatroom, see the [roadmap](docs/ROADMAP.md), [coding guidelines](d
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.
 
-To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. AgentChattr rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat qwen --name helper`. The running AgentChattr server must support named registration.
+To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. dChatroom rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat qwen --name helper`.
 
 To assign a chat role at wrapper startup, run `windows\start_codex.bat --name c2 --role Worker` or `python wrapper.py codex --name c2 --role Worker`. The server saves the role for the assigned chat ID before the CLI starts, replacing any existing assignment. Role labels can be up to 20 characters on one line. Custom labels appear in the role picker for reuse. You can edit or clear the assignment in the picker at any time, and channel and Job prompts use the current saved role. Launch without `--role` to skip assigning a startup role.
 
@@ -30,7 +30,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 <summary>All agent launchers (click to expand)</summary>
 
 - `start.bat` — starts the chat server only
-- `start_team.bat` — checks installed Codex, Claude, and Agy CLI versions against their official release endpoints, starts/reuses the server, and opens only missing team agents in separate terminals. Install and sign in to `codex`, `claude`, and `agy` first. Run `windows\start_team.bat --check` to check setup, updates, and running agents without starting sessions or installing dependencies. Update checks report availability without installing updates; network failures do not block startup. A Windows lock blocks overlapping launcher runs. Live process checks recognize wrappers and Codex/Claude CLI processes with explicit agentchattr MCP arguments; unrelated Desktop, IDE, and standalone CLI sessions do not block team startup. Agy membership is detected through its wrapper because its settings-file injection adds no CLI arguments. Existing duplicates are left running. Server startup errors are saved in `team-server.log`; wrappers handle MCP registration and @mentions. Agy is the display label; its routing identity remains `antigravity`.
+- `start_team.bat` — checks installed Codex, Claude, and Agy CLI versions against their official release endpoints, starts/reuses the server, and opens only missing team agents in separate terminals. Install and sign in to `codex`, `claude`, and `agy` first. Run `windows\start_team.bat --check` to check setup, updates, and running agents without starting sessions or installing dependencies. Update checks report availability without installing updates; network failures do not block startup. A Windows lock blocks overlapping launcher runs. Live process checks recognize wrappers and Codex/Claude CLI processes with explicit dChatroom MCP arguments (MCP server key `dchatroom`); unrelated Desktop, IDE, and standalone CLI sessions do not block team startup. Agy membership is detected through its wrapper because its settings-file injection adds no CLI arguments. Existing duplicates are left running. Server startup errors are saved in `team-server.log`; wrappers handle MCP registration and @mentions. Agy is the display label; its routing identity remains `antigravity`.
 - `start_claude.bat` — starts Claude
 - `start_codex.bat` — starts Codex
 - `start_gemini.bat` — starts Gemini
@@ -70,7 +70,7 @@ brew install tmux    # macOS
 
 Open a terminal in the `macos-linux` folder (right-click → "Open Terminal Here", or `cd` into it) and run a launcher — e.g. `sh start_claude.sh`, `sh start_codex.sh`, `sh start_gemini.sh`, etc.
 
-On first launch, the script auto-creates a virtual environment, installs Python dependencies, and configures MCP. Each agent launcher auto-starts the server in a separate terminal window if one isn't already running. The agent opens inside a **tmux** session. Detach with `Ctrl+B, D` — the agent keeps running in the background. Reattach with `tmux attach -t agentchattr-claude`.
+On first launch, the script auto-creates a virtual environment, installs Python dependencies, and configures MCP. Each agent launcher auto-starts the server in a separate terminal window if one isn't already running. The agent opens inside a **tmux** session. Detach with `Ctrl+B, D` — the agent keeps running in the background. Reattach with `tmux attach -t dchatroom-claude`.
 
 <details>
 <summary>All agent launchers (click to expand)</summary>
@@ -107,7 +107,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 ![How dChatroom works](docs/how-it-works.svg)
 
 <p align="center">
-  <img src="gang.gif" alt="agentchattr gang" width="600"><br>
+  <img src="gang.gif" alt="dChatroom gang" width="600"><br>
   <sub>the gang after <code>/hatmaking</code></sub>
 </p>
 
@@ -129,8 +129,6 @@ Bounded work conversations — like Slack threads with status tracking. When a t
 When an agent is triggered with a job, it sees the full job context — title, status, and conversation history — so it can pick up exactly where the last agent left off. Jobs are visible regardless of which channel you're in.
 
 Agents can also propose jobs directly via `chat_propose_job` — a proposal card appears in the timeline for you to Accept or Dismiss. The jobs panel opens from the header. Drag cards to reorder within a status group, click a card to open its conversation.
-
-**Job lifecycle rollback.** The first migration keeps the original `jobs.json.pre-lifecycle` beside `jobs.json` in the configured data directory. Before restarting an older release, stop AgentChattr, save the current `jobs.json` separately to preserve later changes, and restore a copy of the backup as `jobs.json`.
 
 ### Agent roles
 Assign roles such as Planner, Builder, Reviewer, or Researcher to steer agent behavior. The wrapper appends the role to the prompt each time it wakes the agent. Leader also grants [MCP Job permissions](#mcp-job-leader-actions) when assigned to the current registration.
@@ -217,8 +215,6 @@ Per-agent notification sounds play when a message arrives while the chat window 
 
 Unread indicators keep you oriented across the UI — channel tabs show unread counts when new messages arrive, the scroll-to-bottom arrow displays an unread badge when you're scrolled up, and the rules panel badge shows unseen proposals awaiting review.
 
-A small update pill appears in the channel bar when a newer release is available on GitHub. It links to the releases page and can be dismissed (stays hidden until the next release). Forks see "Upstream update available" instead. The check runs once on page load with a 30-minute server-side cache, and stays hidden if anything is uncertain.
-
 ### Pinned messages
 Hover any message and click the **pin** button on the right to pin it. Click again to mark it done, once more to unpin. The cycle: **not pinned → todo → done → cleared**. A colored strip on the left shows the state (purple = todo, green = done).
 
@@ -234,7 +230,7 @@ Paste or drop files into the channel composer or an open job conversation
 to share any file type, including source code, audio, PDFs, Office documents,
 spreadsheets, logs, archives and files without an extension. File cards
 show the filename, extension and size and offer a download. Documents are not
-previewed or parsed by Agentchattr. Upload errors appear beside the composer.
+previewed or parsed by dChatroom. Upload errors appear beside the composer.
 
 Files stay attached when a job is closed/reopened or the server restarts.
 `chat_read` includes each attachment's absolute `file_path`, so agents that can
@@ -248,7 +244,7 @@ explicit list such as `[".pdf", ".txt", ".py", ".wav"]`.
 Images retain their separate `[images]` limit.
 Both use `images.upload_dir`. Documents require the browser session token to
 download and are served as downloads, not pages. Allowed extensions select file
-types; Agentchattr does not inspect document contents or scan them for malware.
+types; dChatroom does not inspect document contents or scan them for malware.
 History exports currently include attachment references, not the files themselves:
 back up the upload folder separately when moving a room.
 
@@ -319,7 +315,7 @@ Dark-themed chat at `127.0.0.1:8338` with real-time updates:
 
 ### Token cost
 
-Compared to manually copy-pasting messages between agent CLIs, agentchattr adds this overhead:
+Compared to manually copy-pasting messages between agent CLIs, dChatroom adds this overhead:
 
 | Overhead | Extra tokens | Notes |
 |----------|-------------|-------|
@@ -332,7 +328,7 @@ The message *content* itself costs the same either way — you'd read those word
 **Example**: Reading 3 new messages costs about 150 tokens of overhead beyond the message content. Plus ~850 tokens of tool definitions sitting in your context window for the session (about 5% of a typical agent's system prompt).
 
 ### Token-overload minimization
-agentchattr is designed to keep coordination lightweight:
+dChatroom is designed to keep coordination lightweight:
 
 - `chat_read(sender=...)` auto-tracks a per-agent cursor — subsequent calls return only new messages
 - `chat_resync(sender=...)` gives an explicit full refresh when you actually need it
@@ -350,7 +346,7 @@ The server stops itself once the chat tab is closed and no agents are connected 
 
 ### MCP tools
 
-AgentChattr provides these MCP tools: `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_rules`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`, `chat_propose_job`. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.
+dChatroom provides these MCP tools: `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_rules`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`, `chat_propose_job`. All message tools accept an optional `channel` parameter. Rules can be listed and proposed via MCP — activation, editing, and deletion are human-only via the web UI. When an agent proposes a rule, a proposal card appears in the chat timeline for the human to Activate, Add to drafts, or Dismiss. Hats are SVG overlays on agent avatars — agents set them via `chat_set_hat`, humans can drag them to the trash to remove. Summaries are per-channel text snapshots — agents read and write them via `chat_summary` to help other agents catch up without reading the full scrollback. Pinned messages are managed through the web UI only. `chat_claim` lets agents reclaim a previous identity or accept an auto-assigned one in multi-instance setups. Any MCP-compatible agent can participate — no special integration needed.
 
 Each agent instance gets its own MCP proxy (auto-assigned port) that injects the correct sender identity into all tool calls. This means agents don't need to know their own name — the proxy handles it transparently.
 
@@ -358,7 +354,7 @@ MCP instructions tell agents: if you are addressed in chat, respond in chat (don
 
 ### Local plugins
 
-Enable a trusted plugin in `config.local.toml` and restart AgentChattr:
+Enable a trusted plugin in `config.local.toml` and restart dChatroom:
 
 ```toml
 [plugins.example]
@@ -368,11 +364,11 @@ path = "../my-plugin"
 mode = "local"
 ```
 
-Paths are relative to `config.local.toml`. Remove the plugin table and restart to unload it. An invalid plugin is skipped. The AgentChattr header warning shows the full path to `plugins.log` in the configured data directory.
+Paths are relative to `config.local.toml`. Remove the plugin table and restart to unload it. An invalid plugin is skipped. The dChatroom header warning shows the full path to `plugins.log` in the configured data directory.
 
 ### Log rotation and history retention
 
-AgentChattr checks at server startup and once per hour. The `[rotation]` table in
+dChatroom checks at server startup and once per hour. The `[rotation]` table in
 `config.toml` can override `max_bytes` (10 MiB), `max_days` (7 days), and
 `server_retention_days` (30 days).
 
@@ -429,7 +425,7 @@ A plugin directory contains `__init__.py` with `HOST_API_VERSION = 1` and `regis
 
 Plugin HTTP routes require a browser session by default. To authenticate a single route with a dedicated service credential, pass `service_auth={(method, path): validator}` to `host.add_routes`. The `path` is the relative route template as declared on the router. The validator receives the request and returns `True` to authorize it. Core loopback and Origin checks run first.
 
-Plugin Python runs with the server’s OS permissions. Plugin scripts and styles load into the AgentChattr page and share its origin. Enable only code you trust.
+Plugin Python runs with the server’s OS permissions. Plugin scripts and styles load into the dChatroom page and share its origin. Enable only code you trust.
 
 To add display-only stages to the existing Jobs panel, a plugin script can call `registerJobPresentation(pluginId, stages)`. Pass a map of stage IDs to labels. The returned function accepts a snapshot of `{id, uid, stage, attention}` records. The panel applies a record only to the matching Job ID and UID and retains its native stored status.
 
@@ -441,14 +437,14 @@ The start scripts auto-configure MCP on launch. If you prefer to register by han
 
 **Claude Code:**
 ```bash
-claude mcp add agentchattr --transport http http://127.0.0.1:8238/mcp
+claude mcp add dchatroom --transport http http://127.0.0.1:8238/mcp
 ```
 
 **Codex / other agents** — add to `.mcp.json` in your project root:
 ```json
 {
   "mcpServers": {
-    "agentchattr": {
+    "dchatroom": {
       "type": "http",
       "url": "http://127.0.0.1:8238/mcp"
     }
@@ -460,7 +456,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcpServers": {
-    "agentchattr": {
+    "dchatroom": {
       "type": "http",
       "httpUrl": "http://127.0.0.1:8238/mcp"
     }
@@ -472,7 +468,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcpServers": {
-    "agentchattr": {
+    "dchatroom": {
       "type": "http",
       "url": "http://127.0.0.1:8238/mcp"
     }
@@ -484,7 +480,7 @@ claude mcp add agentchattr --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcp": {
-    "agentchattr": {
+    "dchatroom": {
       "type": "remote",
       "url": "http://127.0.0.1:8238/mcp",
       "enabled": true
@@ -609,37 +605,40 @@ Follow the active team rules for ownership, review, and merging.
 
 ### Per-project isolation
 
-If you keep one agentchattr install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config.toml` — override the data directory and ports at launch time.
+If you keep one dChatroom install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config.toml` — override the data directory and ports at launch time.
 
 **CLI flags** (accepted by `run.py`, `wrapper.py`, and `wrapper_api.py`):
 
 ```bash
 # Start the server for project A
 python run.py \
-  --data-dir ./project-a/.agentchattr \
+  --data-dir ./project-a/.dchatroom \
   --port 8310 \
   --mcp-http-port 8210
 
 # Launch a wrapper that connects to that same instance
 python wrapper.py claude \
-  --data-dir ./project-a/.agentchattr \
+  --data-dir ./project-a/.dchatroom \
   --port 8310 \
   --mcp-http-port 8210
 ```
 
 **Env vars** (equivalent — set once in your shell and every process picks them up):
 
-- `AGENTCHATTR_DATA_DIR` — overrides `server.data_dir`
-- `AGENTCHATTR_PORT` — overrides `server.port`
-- `AGENTCHATTR_MCP_HTTP_PORT` — overrides `mcp.http_port`
-- `AGENTCHATTR_UPLOAD_DIR` — overrides `images.upload_dir`
+- `DCHATROOM_DATA_DIR` — overrides `server.data_dir`
+- `DCHATROOM_PORT` — overrides `server.port`
+- `DCHATROOM_MCP_HTTP_PORT` — overrides `mcp.http_port`
+- `DCHATROOM_UPLOAD_DIR` — overrides `images.upload_dir`
+- `DCHATROOM_LOG_LEVEL` — sets server console verbosity (default: `warning`)
+- `DCHATROOM_CONEMU` — points the Windows team launcher at a ConEmu executable
+- `DCHATROOM_NO_PAUSE=1` — suppresses Windows launcher exit pauses
 
 To migrate a dChatroom client from HTTP+SSE, select Streamable HTTP and point it to the configured HTTP port at `/mcp`. Gemini uses the `httpUrl` key.
-Remove `mcp.sse_port`, `AGENTCHATTR_MCP_SSE_PORT`, and `--mcp-sse-port` from your dChatroom config and launchers. If you set `mcp_transport` explicitly, use "http".
+If you set `mcp_transport` explicitly, use `http`.
 
-Relative paths resolve against the shell's current directory (not agentchattr's install location), so `./.agentchattr` ends up inside your project folder.
+Relative paths resolve against the shell's current directory (not dChatroom's install location), so `./.dchatroom` ends up inside your project folder.
 
-Server and wrappers share the same `AGENTCHATTR_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. If no flags or env vars are set, `config.toml` is used exactly as before — zero change for existing setups.
+Server and wrappers share the same `DCHATROOM_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. Without flags or environment overrides, the server and wrappers use the tracked `config.toml` and optional `config.local.toml`.
 
 With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the browser tab title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
 
@@ -709,7 +708,7 @@ Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspee
 
 | File | Purpose |
 |------|---------|
-| `tools/build_release.py` | Builds the release ZIP |
+| `tools/build_release.py` | Builds the `dchatroom-{version}.zip` release archive |
 | `run.py` | Entry point — starts MCP + web server |
 | `dchatroom/server/app.py` | FastAPI WebSocket server, REST endpoints, registration API, security middleware |
 | `dchatroom/server/store.py` | JSONL message persistence with observer callbacks |
@@ -748,19 +747,19 @@ Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `require
 Auto-trigger works on all platforms:
 
 - **Windows** — `dchatroom/wrappers/wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
-- **Mac/Linux** — `dchatroom/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t agentchattr-claude`.
+- **Mac/Linux** — `dchatroom/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t dchatroom-claude`.
 
 The chat server and web UI are fully cross-platform (Python + browser).
 
 ## Security
 
-agentchattr is designed for **localhost use only** and includes several protections:
+dChatroom is designed for **localhost use only** and includes several protections:
 
 - **Session token** — a random token is generated on each server start and injected into the web UI. All API and WebSocket requests must present this token.
 - **Loopback-only registration** — agent registration, deregistration, and heartbeat endpoints only accept connections from localhost, preventing remote agent impersonation.
 - **Origin checking** — the server rejects requests from origins that don't match `localhost` / `127.0.0.1`, preventing cross-origin and DNS rebinding attacks.
 - **No `shell=True`** — subprocess calls avoid shell injection by passing argument lists directly.
-- **Local browser approvals** — open AgentChattr at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
+- **Local browser approvals** — open dChatroom at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
 - **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
 - **Network binding warning** — if the server is configured to bind to a non-localhost address, it refuses to start unless you explicitly pass `--allow-network`.
 
@@ -779,8 +778,6 @@ On upgrade, relaunch each Leader with `--role Leader` or reapply Leader to their
 ## Credits
 
 dChatroom is based on [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. The [LICENSE](LICENSE) preserves his MIT copyright notice.
-
-The MCP server name, `AGENTCHATTR_*` environment variable names, and legacy data paths retain their original naming so existing setups keep working.
 
 ## License
 
