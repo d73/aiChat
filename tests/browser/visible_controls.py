@@ -27,10 +27,10 @@ def open_visibility(page):
         expect(page.locator("#room-menu-settings")).to_be_focused()
         page.locator("#room-menu-settings").press("Enter")
     expect(settings(page)).to_have_js_property("inert", False)
-    appearance = settings(page).locator('[data-section="appearance"]')
-    if appearance.get_attribute("open") is None:
-        appearance.locator("summary").click()
-    return appearance.locator("#visible-controls")
+    layout = settings(page).locator('[data-section="layout"]')
+    if layout.get_attribute("open") is None:
+        layout.locator("summary").click()
+    return layout.locator("#visible-controls")
 
 
 def read_hidden(page):
