@@ -2412,11 +2412,6 @@ async def toggle_schedule(schedule_id: str):
     return JSONResponse(result)
 
 
-async def get_jobs(channel: str = "", status: str = ""):
-    """List jobs, optionally filtered."""
-    return app.state.job_service.list_jobs(channel, status)
-
-
 async def demote_proposal(msg_id: int):
     """Demote a proposal-style message back to a regular chat message."""
     msg = store.get_by_id(msg_id)
@@ -2773,13 +2768,6 @@ def _missing_job(job_id, fallback="not found"):
     return JSONResponse({"error": missing_record(jobs, "Job", job_id, fallback)}, status_code=404)
 
 
-async def get_job(job_id: int):
-    job = app.state.job_service.get_job(job_id)
-    if job is None:
-        return _missing_job(job_id, "Job not found")
-    return job
-
-
 async def update_job(job_id: int, request: Request):
     """Update a job's status, title, assignee, or waiting-on recipient."""
     body = await request.json()
@@ -2882,14 +2870,6 @@ async def reorder_jobs(request: Request):
         return JSONResponse({"error": "ordered_ids required"}, status_code=400)
     updated = jobs.reorder(status=status, ordered_ids=ordered_ids)
     return {"ok": True, "updated": len(updated)}
-
-
-async def get_job_messages(job_id: int):
-    """Get all messages in a job."""
-    msgs = app.state.job_service.get_messages(job_id)
-    if msgs is None:
-        return _missing_job(job_id)
-    return msgs
 
 
 async def post_job_message(job_id: int, request: Request):
@@ -3523,5 +3503,7 @@ async def serve_upload(filename: str):
 
 # Bind the legacy handlers at the composition root while feature workers move
 # their implementations behind these routers. The routers never import app.
-for route_area in (job_routes, messaging, identity, sessions, runtime):
-    app.include_router(route_area.build_router(sys.modules[__name__]))
+legacy_handlers = sys.modules[__name__]
+app.include_router(job_routes.build_router(legacy_handlers, missing_job=_missing_job))
+for route_area in (messaging, identity, sessions, runtime):
+    app.include_router(route_area.build_router(legacy_handlers))
