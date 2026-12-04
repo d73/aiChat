@@ -8,6 +8,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,6 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from dchatroom.server.schedules import ScheduleStore
+from dchatroom.server.web_routes.schedules import create_schedule
 
 
 def _store():
@@ -417,9 +419,8 @@ class PastSendTimeIsRejectedTests(unittest.TestCase):
 
 
 class _FakeRequest:
-    """create_schedule() only ever awaits request.json()."""
-
-    def __init__(self, payload):
+    def __init__(self, payload, schedule_store):
+        self.app = SimpleNamespace(state=SimpleNamespace(schedule_store=schedule_store))
         self._payload = payload
 
     async def json(self):
@@ -428,17 +429,12 @@ class _FakeRequest:
 
 class CreateEndpointTests(unittest.TestCase):
     def setUp(self):
-        from dchatroom.server import app
-
-        self.app = app
-        self._saved = app.schedules
-        app.schedules = _store()
-        self.addCleanup(lambda: setattr(app, "schedules", self._saved))
+        self.schedules = _store()
 
     def _post(self, **body):
         payload = {"prompt": "ping", "targets": ["claude"]}
         payload.update(body)
-        return asyncio.run(self.app.create_schedule(_FakeRequest(payload)))
+        return asyncio.run(create_schedule(_FakeRequest(payload, self.schedules)))
 
     def test_a_past_send_time_is_refused_with_400_not_a_server_error(self):
         past = datetime.datetime.now() - datetime.timedelta(hours=2)
@@ -450,7 +446,7 @@ class CreateEndpointTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_a_future_send_time_is_still_accepted(self):
         future = datetime.datetime.now() + datetime.timedelta(hours=2)
@@ -462,7 +458,7 @@ class CreateEndpointTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(len(self.app.schedules.list_all()), 1)
+        self.assertEqual(len(self.schedules.list_all()), 1)
 
 
 class RelativeSendAtTests(unittest.TestCase):
@@ -473,24 +469,19 @@ class RelativeSendAtTests(unittest.TestCase):
     """
 
     def setUp(self):
-        from dchatroom.server import app
-
-        self.app = app
-        self._saved = app.schedules
-        app.schedules = _store()
-        self.addCleanup(lambda: setattr(app, "schedules", self._saved))
+        self.schedules = _store()
 
     def _post(self, **body):
         payload = {"prompt": "ping", "targets": ["claude"]}
         payload.update(body)
-        return asyncio.run(self.app.create_schedule(_FakeRequest(payload)))
+        return asyncio.run(create_schedule(_FakeRequest(payload, self.schedules)))
 
     def test_empty_normalized_prompt_or_targets_are_rejected(self):
         for extra in ({"prompt": "   "}, {"targets": [" ", "@"]}):
             with self.subTest(extra=extra):
                 response = self._post(spec="every 2h", **extra)
                 self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_invalid_daily_clock_is_rejected_without_saving(self):
         for clock in ("24:00", "12:60", "24:60"):
@@ -499,7 +490,7 @@ class RelativeSendAtTests(unittest.TestCase):
                     response = self._post(spec=f"daily at {clock}", **extra)
                     self.assertEqual(response.status_code, 400)
                     self.assertIn("00:00 and 23:59", json.loads(response.body)["error"])
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_an_explicit_send_at_epoch_is_honoured(self):
         target = time.time() + 9000
@@ -507,7 +498,7 @@ class RelativeSendAtTests(unittest.TestCase):
         response = self._post(spec="in 2h 30m", one_shot=True, send_at=target)
 
         self.assertEqual(response.status_code, 200)
-        stored = self.app.schedules.list_all()[0]
+        stored = self.schedules.list_all()[0]
         self.assertAlmostEqual(stored["next_run"], target, places=3)
 
     def test_a_relative_schedule_is_a_one_shot_not_a_daily_rule(self):
@@ -516,7 +507,7 @@ class RelativeSendAtTests(unittest.TestCase):
         )
 
         self.assertEqual(response.status_code, 200)
-        stored = self.app.schedules.list_all()[0]
+        stored = self.schedules.list_all()[0]
         self.assertTrue(stored["one_shot"])
         self.assertIsNone(stored["daily_at"])
 
@@ -527,7 +518,7 @@ class RelativeSendAtTests(unittest.TestCase):
         # Assert WHY it was refused: a bare 400 also passes when the spec is
         # simply unparseable, which would prove nothing about the time check.
         self.assertIn("already passed", json.loads(response.body)["error"])
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_a_non_finite_send_at_is_refused_before_it_reaches_the_store(self):
         for bad in ("NaN", "Infinity", float("nan"), float("inf")):
@@ -535,7 +526,7 @@ class RelativeSendAtTests(unittest.TestCase):
                 response = self._post(spec="in 2h", one_shot=True, send_at=bad)
 
                 self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_a_send_at_without_one_shot_cannot_smuggle_in_a_bad_spec(self):
         """An unparseable spec must still 400, not become a daily repeat.
@@ -547,14 +538,14 @@ class RelativeSendAtTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("banana", json.loads(response.body)["error"])
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_a_recurring_request_still_succeeds_when_a_stray_send_at_rides_along(self):
         """Compatibility: this request returned 200 before send_at existed."""
         response = self._post(spec="every 2h", send_at=time.time() + 3600)
 
         self.assertEqual(response.status_code, 200)
-        stored = self.app.schedules.list_all()[0]
+        stored = self.schedules.list_all()[0]
         self.assertFalse(stored["one_shot"])
         self.assertEqual(stored["interval_seconds"], 7200)
 
@@ -563,14 +554,14 @@ class RelativeSendAtTests(unittest.TestCase):
         response = self._post(spec="in 2h", one_shot=True, send_at=int("9" * 400))
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_a_send_time_beyond_any_plausible_date_is_refused(self):
         """1e300 is finite, never fires, and sticks in the list forever."""
         response = self._post(spec="in 2h", one_shot=True, send_at=1e300)
 
         self.assertEqual(response.status_code, 400)
-        self.assertEqual(self.app.schedules.list_all(), [])
+        self.assertEqual(self.schedules.list_all(), [])
 
     def test_an_unparseable_spec_is_still_refused_when_no_send_at_is_given(self):
         """Control: relaxing the spec check must not disable it generally."""
