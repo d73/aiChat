@@ -8,6 +8,7 @@ import secrets
 import string
 import threading
 import time
+from urllib.parse import urlencode
 
 from dchatroom.jobs.job_lifecycle import CLOSED, core_status
 from dchatroom.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
@@ -65,6 +66,20 @@ def decision_subject(ref, question):
     return f"[Decision Needed | {ref}] {title}"
 
 
+def decision_context(room_title, entry, message, jobs, *, fallback_channel="general"):
+    context = {"room_title": room_title, "channel": fallback_channel}
+    if (entry is None or message is None or message.get("type") != "decision"
+            or message.get("uid") != entry.message_uid):
+        return context
+    context.update(channel=message.get("channel", fallback_channel), question=message["text"])
+    if jobs is not None and entry.job_id is not None and entry.job_uid:
+        job = jobs.get(entry.job_id)
+        if (job and job.get("uid") == entry.job_uid
+                and entry.msg_id in (job.get("source_msg_id"), job.get("anchor_msg_id"))):
+            context.update(job_id=entry.job_id, job_title=job.get("title"))
+    return context
+
+
 def render_email(ctx):
     try:
         from dchatroom.mail.templates import render_decision_email
@@ -83,7 +98,7 @@ class DecisionMailCoordinator:
     def __init__(
         self, store, messages, jobs, transport, *, recipient, get_username, is_away,
         notify, clock=time.time, renderer=render_email, handle_reply=None, matches_reply=None,
-        desktop_origin=None,
+        desktop_origin=None, get_room_title=lambda: "dChatroom",
     ):
         if (handle_reply is None) != (matches_reply is None):
             raise ValueError("Decision email replies require both a handler and a matcher")
@@ -100,6 +115,7 @@ class DecisionMailCoordinator:
         self.handle_reply = handle_reply or _unwired_reply
         self.matches_reply = matches_reply
         self.desktop_origin = desktop_origin
+        self.get_room_title = get_room_title
         self._next_sweep = 0
 
     def scope_is_current(self, entry, now=None):
@@ -273,15 +289,21 @@ class DecisionMailCoordinator:
                 return
             self.store.put(replace(entry, pending_label=False))
 
+    def _email_context(self, entry, message, *, fallback_channel="general"):
+        return decision_context(
+            self.get_room_title(), entry, message, self.jobs, fallback_channel=fallback_channel,
+        )
+
     def _render_request(self, entry, message, choices):
         question = message["text"]
         context = {
+            **self._email_context(entry, message),
             "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
-            "channel": message.get("channel", "general"), "job_id": entry.job_id,
             "reply_to": self.recipient, "subject": decision_subject(entry.ref, question),
         }
-        if self.desktop_origin and entry.job_id is not None:
-            context["job_url"] = f"{self.desktop_origin}/?job={entry.job_id}"
+        if self.desktop_origin and "job_id" in context:
+            query = urlencode({"job": context["job_id"]})
+            context["job_url"] = f"{self.desktop_origin}/?{query}"
         return self.renderer(context)
 
 

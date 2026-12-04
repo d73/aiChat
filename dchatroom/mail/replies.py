@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import TYPE_CHECKING
 
+from .coordinator import decision_context
+
 if TYPE_CHECKING:
     from .store import DecisionMailEntry
     from .transport import InboundMessage
@@ -218,6 +220,8 @@ def _render_confirmation(ctx):
         text = f'Applied option {ctx["choice_index"]} ("{ctx["choice_text"]}") in #{ctx["channel"]}.'
         if outcome == "applied_with_note":
             text += " Posted your note."
+    if ctx.get("markers"):
+        text += "\n\n" + "\n".join(ctx["markers"])
     return subject, text, None
 
 
@@ -251,7 +255,7 @@ class ReplyHandler:
 
     def __init__(
         self, *, transport, messages, address, username, resolve_choice,
-        scope_current=None, resolve_asker=None, clock=time.time,
+        scope_current=None, resolve_asker=None, clock=time.time, jobs=None, get_room_title=lambda: "dChatroom",
     ):
         self.transport = transport
         self.messages = messages
@@ -261,6 +265,8 @@ class ReplyHandler:
         self.scope_current = scope_current
         self.resolve_asker = resolve_asker
         self.clock = clock
+        self.jobs = jobs
+        self.get_room_title = get_room_title
 
     def _post(self, entry, card, message, text, *, mention=False):
         identity = card.get("sender_identity") if card.get("sender_kind") == "agent" else None
@@ -279,11 +285,12 @@ class ReplyHandler:
             "resolved": "applied", "resolved_with_note": "applied_with_note",
             "posted_reply": "free_text", "already_resolved": "already_resolved",
         }
+        card = self.messages.get_by_id(entry.msg_id)
         subject, text, html = _render_confirmation({
+            **decision_context(self.get_room_title(), entry, card, self.jobs, fallback_channel=channel),
             "outcome": outcomes[kind],
             "ref": entry.ref,
             "subject": message.subject,
-            "channel": channel,
             "choice_text": choice,
             "choice_index": choice_index,
         })

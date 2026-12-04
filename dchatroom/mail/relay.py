@@ -2,7 +2,6 @@
 
 from dataclasses import replace
 from hashlib import sha256
-from html import escape
 import logging
 import re
 import threading
@@ -193,21 +192,17 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             "resolved": "applied", "resolved_with_note": "applied_with_note",
             "posted_reply": "free_text", "already_resolved": "already_resolved",
         }
-        subject, text, html = _render_confirmation({
-            "outcome": outcomes[task.outcome], "ref": f"D{task.msg_id}", "subject": task.subject,
-            "channel": task.channel, "choice_text": task.choice, "choice_index": task.choice_index,
-        })
+        source = self.store.confirmation_source(task.msg_id)
+        card = self.messages.get_by_id(source.msg_id) if source else None
+        context = self._email_context(source, card, fallback_channel=task.channel)
         # The Gmail connector cannot set custom headers. Identical markers in
         # both alternatives keep our own outgoing messages recognizable.
-        confirmation = f"dChatroom-Confirm: D{task.msg_id}"
-        text = f"{text.rstrip()}\n\n{marker}\n{confirmation}"
-        if html:
-            html = html.replace(
-                "</body>",
-                f'<div style="margin:1em 0"><div>{escape(marker)}</div>\n'
-                f'<div>{escape(confirmation)}</div></div></body>',
-            )
-        return subject, text, html
+        return _render_confirmation({
+            **context,
+            "outcome": outcomes[task.outcome], "ref": f"D{task.msg_id}", "subject": task.subject,
+            "choice_text": task.choice, "choice_index": task.choice_index,
+            "markers": (marker, f"dChatroom-Confirm: D{task.msg_id}"),
+        })
 
     def start_send(self, identity_id, claim_id):
         with self._relay_lock:
