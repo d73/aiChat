@@ -3,6 +3,8 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+
 from dchatroom.server.schedules import parse_schedule_spec
 
 
@@ -15,6 +17,8 @@ async def create_schedule(request: Request):
     prompt = body.get("prompt", "")
     targets = body.get("targets", [])
     channel = body.get("channel", "general")
+    if is_system_channel(channel):
+        return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
     spec = body.get("spec", "")
     one_shot = bool(body.get("one_shot", False))
     send_at_date = body.get("send_at_date", "")  # "YYYY-MM-DD" for one-shot

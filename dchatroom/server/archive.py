@@ -7,7 +7,8 @@ import re
 import time
 import uuid
 import zipfile
-from dchatroom.common.channel_names import normalize_channel_name
+from dchatroom.common.channel_names import is_system_channel, normalize_channel_name
+from dchatroom.server.system_events import SYSTEM_EVENT_UID_PREFIX
 from dchatroom.common.rotation import history_maintenance_lock as _import_lock
 
 SCHEMA_VERSION = 1
@@ -238,6 +239,9 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
 
     # Helper: resolve channel
     def resolve_channel(ch: object) -> str | None:
+        if is_system_channel(ch):
+            report["channels"]["remapped"].append({"from": ch, "to": "general", "reason": "system_read_only"})
+            return None
         if not ch:
             return "general"
         if isinstance(ch, str) and ch in channel_list:
@@ -246,7 +250,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
         if name is not None:
             if name in channel_list:
                 return name
-            if len(channel_list) < max_channels:
+            if sum(not is_system_channel(existing) for existing in channel_list) < max_channels:
                 channel_list.append(name)
                 report["channels"]["created"].append(name)
                 return name
@@ -279,6 +283,9 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
                 msg_report["skipped"] += 1
                 continue
             msg_uid = msg.get("uid") or "fp-" + _fingerprint(msg)
+            # Archive inputs cannot claim the trusted UID namespace or event provenance.
+            if isinstance(msg_uid, str) and msg_uid.startswith(SYSTEM_EVENT_UID_PREFIX):
+                msg_uid = "archive-" + msg_uid
             if msg_uid in message_ids_by_uid:
                 msg_report["duplicates"] += 1
                 continue

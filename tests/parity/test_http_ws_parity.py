@@ -15,6 +15,7 @@ from pathlib import Path
 
 from http_ws_fixtures import web_server, web_socket
 from dchatroom.jobs.jobs import JobStore
+from dchatroom.server.store import MessageStore
 
 SCRATCH = os.environ.get("DCHATROOM_PARITY_TEMP")
 SNAPSHOT = (
@@ -57,7 +58,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.event(ws, "history_complete", ("status",)),
             {
                 "type": "history_complete",
-                "has_more": {"general": False},
+                "has_more": {"general": False, "system": False},
             },
         )
         self.assertIsInstance(self.event(ws, "status")["data"], dict)
@@ -65,6 +66,50 @@ class HttpWebSocketParityTests(unittest.TestCase):
 
     def assert_fields(self, value: dict, expected: dict) -> None:
         self.assertEqual({key: value[key] for key in expected}, expected)
+
+    def test_system_channel_reads_and_rejects_ordinary_writes(self):
+        data = self.folder / "data"
+        data.mkdir()
+        store = MessageStore(data / "dchatroom_log.jsonl")
+        public = store.add("user", "Ordinary chat")
+        event = store.append_system_event("boot:fixture", category="server", action="ready")
+        with web_server(self.folder) as http, web_socket(http) as ws:
+            settings = self.snapshot(ws, [public, event])["settings"]
+            self.assertEqual(settings["channels"][:2], ["general", "system"])
+            self.assertEqual(self.payload(http.get("/api/messages", params={"channel": " SYSteM "})), [event])
+            self.assertEqual(self.payload(http.get(f"/api/messages/{event['id']}")), event)
+
+            for frame in (
+                {"type": "message", "channel": " SyStEm ", "text": "forged @fixture"},
+                {"type": "message", "channel": "general", "reply_to": event["id"], "text": "redirect"},
+                {"type": "rule_propose", "channel": "System", "text": "forged rule"},
+                {"type": "channel_create", "name": " GENERAl "},
+                {"type": "channel_rename", "old_name": "general", "new_name": "system"},
+                {"type": "channel_delete", "name": "System"},
+                {"type": "channel_archive", "name": "system"},
+                {"type": "channel_hide", "name": "system"},
+                {"type": "channel_reorder", "order": ["system", "general"]},
+                {"type": "update_settings", "data": {"channels": ["system", "general"]}},
+            ):
+                ws.send(json.dumps(frame))
+                self.event(ws, "channel_error", ("status",))
+            ws.send(json.dumps({"type": "todo_add", "id": event["id"]}))
+            ws.send(json.dumps({"type": "delete", "ids": [event["id"]]}))
+            ws.send(json.dumps({"type": "load_earlier", "channel": "system", "before_id": event["id"] + 1, "limit": 1}))
+            self.assertEqual(self.event(ws, "history_earlier", ("status",))["messages"], [event])
+
+            self.payload(http.post("/api/jobs", json={"title": "Forged", "channel": "System"}), 403)
+            self.payload(http.post("/api/jobs", json={"title": "Redirect", "anchor_msg_id": event["id"]}), 403)
+            registration = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-system"}))
+            self.payload(http.post("/api/send", json={"text": "forged", "channel": "SYSTEM"},
+                                   headers={"Authorization": f"Bearer {registration['token']}"}), 403)
+            self.payload(http.post("/api/history/clear", json={"channel": "system"},
+                                   headers={"X-Forwarded-For": "127.0.0.1"}), 403)
+            self.assertEqual(self.payload(http.get("/api/messages", params={"channel": "system"})), [event])
+            self.assertEqual(self.payload(http.post("/api/history/clear", json={"channel": "system"})),
+                             {"ok": True, "channel": "system"})
+            self.assertEqual(self.payload(http.get("/api/messages", params={"channel": "system"})), [])
+            self.assertEqual(self.payload(http.get(f"/api/messages/{public['id']}")), public)
 
     def test_registration_agent_send_and_websocket_mention(self) -> None:
         with web_server(self.folder) as http, web_socket(http) as ws:

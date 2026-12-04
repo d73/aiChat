@@ -246,7 +246,8 @@ def _record_archive_destination(directory, kind, timestamps, now):
         sequence += 1
 
 
-def archive_records(source, kind, timestamps, record_ids, chunks, live_lines, commit, now):
+def archive_records(source, kind, timestamps, record_ids, chunks, live_lines, commit, now, *,
+                    system_event_uids=(), system_message_ids=()):
     directory = source.parent / "archive"
     _check_archive_directory(directory)
     destination = _record_archive_destination(directory, kind, timestamps, now)
@@ -255,6 +256,10 @@ def archive_records(source, kind, timestamps, record_ids, chunks, live_lines, co
     for line in live_lines():
         digest.update(line.encode("utf-8"))
     metadata = {"kind": kind, "records": len(record_ids), "ids": sorted(set(record_ids))}
+    if system_event_uids:
+        metadata["system_event_uids"] = sorted(system_event_uids)
+    if system_message_ids:
+        metadata["system_message_ids"] = sorted(system_message_ids)
     if kind == "jobs":
         metadata["rotated_at"] = now
     return _publish(
@@ -272,6 +277,37 @@ def archived_id(directory, kind, record_id):
                 return path
         except (AttributeError, OSError, KeyError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile):
             log.warning("Could not read rotation archive index %s", path)
+    return None
+
+
+def archived_system_index(directory):
+    """Index retained system message IDs and event keys using the archive manifests."""
+    event_paths, message_ids = {}, set()
+    for path in sorted(directory.glob("messages-*.zip")):
+        try:
+            with open_regular_file(path, regular_file(path)) as stream, zipfile.ZipFile(stream) as archive:
+                manifest = _read_archive_manifest(archive, "messages.jsonl")
+                if manifest.get("kind") == "messages":
+                    message_ids.update(msg_id for msg_id in manifest.get("system_message_ids", ()) if type(msg_id) is int)
+                    for uid in manifest.get("system_event_uids", ()):
+                        if isinstance(uid, str):
+                            event_paths[uid] = path
+        except (OSError, RuntimeError, TypeError, ValueError, zipfile.BadZipFile):
+            log.warning("Could not read system event archive index %s", path.name)
+    return event_paths, message_ids
+
+
+def archived_system_event(path, uid):
+    if not path.exists():
+        return None
+    with open_regular_file(path, regular_file(path)) as stream, zipfile.ZipFile(stream) as archive:
+        manifest = _read_archive_manifest(archive, "messages.jsonl")
+        _verify_archive_payload(archive, "messages.jsonl", manifest)
+        with archive.open("messages.jsonl") as records:
+            for line in records:
+                message = json.loads(line)
+                if message.get("uid") == uid and isinstance(message.get("system_event"), dict):
+                    return message
     return None
 
 
