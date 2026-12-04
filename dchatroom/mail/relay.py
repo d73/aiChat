@@ -38,6 +38,11 @@ def _new_task(kind, until, **fields):
     return RelayTask(uuid4().hex, kind, until, **fields)
 
 
+def _check_claim_issued(task):
+    # Earlier versions minted unprefixed claim IDs when dispatching a check.
+    return bool(task.claim_id and task.claim_id.startswith("check-"))
+
+
 class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def __init__(
         self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None,
@@ -73,7 +78,9 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     break
                 if not self._task_current(task, now):
                     self.store.finish_relay_task(task.task_id)
-                elif task.kind == "check" and not self._check_targets(now, task.target_ids):
+                elif (task.kind == "check"
+                        and (task.lease_until <= now or not _check_claim_issued(task))
+                        and not self._check_targets(now, task.target_ids)):
                     self.store.finish_relay_task(task.task_id)
                 elif (task.lease_until <= now or self._needs_attachment_snapshot(task)) and task.retry_at <= now:
                     if task.kind in CLEANUP_KINDS and task.cleanup_attempts >= MAX_CLEANUP_ATTEMPTS:
@@ -194,7 +201,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if owner is None or (cleanup and not self.allows_cleanup(owner)):
             return
         task = replace(
-            task, owner=owner, claim_id=uuid4().hex, lease_until=now + LEASE_SECONDS, searched=False,
+            task, owner=owner, claim_id=None if task.kind == "check" else uuid4().hex,
+            lease_until=now + LEASE_SECONDS, searched=False,
             cleanup_attempts=task.cleanup_attempts + int(cleanup),
         )
         self.store.put_relay_task(task)
@@ -232,9 +240,22 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 "kind": task.kind, "expires_at": min(task.lease_until, task.until),
             }
             if task.kind == "check":
-                targets = self._check_targets(self.clock(), task.target_ids)
+                now = self.clock()
+                targets = self._check_targets(now, task.target_ids)
+                if now >= result["expires_at"]:
+                    return _error("Task is unavailable for this leader")
                 if not targets:
                     return _error("No decision email replies are eligible for this check")
+                if not _check_claim_issued(task):
+                    # Freeze the authorized targets for this lease. A later
+                    # claim can return fewer without invalidating results from
+                    # the first successful claim.
+                    task = replace(
+                        task, claim_id=f"check-{uuid4().hex}",
+                        target_ids=tuple(entry.msg_id for entry in targets),
+                    )
+                    self.store.put_relay_task(task)
+                    result["claim_id"] = task.claim_id
                 result["expected_sender"] = self.reply_from
                 result["targets"] = [{
                     "thread_id": entry.thread_id, "token": entry.token,
@@ -390,6 +411,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if kind in ("sent", "found_sent") and task.kind != "check":
                 return self._report_sent(task, kind, payload)
             if kind == "replies" and task.kind == "check":
+                if self.reply_check_max_age_seconds is not None and not _check_claim_issued(task):
+                    return _error("Check must be claimed before reporting replies")
                 return self._report_replies(task, payload.get("replies"))
             return _error("Report kind does not match this claim")
 
@@ -539,10 +562,9 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if any(_CONFIRM.fullmatch(line) for line in lines):
             return
         matches = []
-        now = self.clock()
         for msg_id in task.target_ids:
             entry = self.store.get(msg_id)
-            if entry is None or not self._within_reply_check_window(entry, now) or not matches_reply(entry, message):
+            if entry is None or not matches_reply(entry, message):
                 continue
             own_subject = (
                 subject == entry.expected_subject if entry.expected_subject is not None
