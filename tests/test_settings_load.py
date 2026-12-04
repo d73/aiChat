@@ -73,11 +73,15 @@ class SettingsLoadTests(unittest.TestCase):
                 app._load_settings()
                 self.assertEqual(app.room_settings["font"], expected)
 
-    def test_toolbar_order_loads_only_a_complete_permutation(self):
-        default = list(app.DEFAULT_TOOLBAR_ORDER)
+    def test_toolbar_order_loads_new_and_legacy_permutations(self):
+        default = ["jobs-toggle", "schedules-toggle", "rules-toggle", "pins-toggle",
+                   "away-toggle", "settings-toggle", "help-btn"]
         custom = list(reversed(default))
+        legacy = [button for button in custom if button != "away-toggle"]
+        self.assertEqual(list(app.DEFAULT_TOOLBAR_ORDER), default)
         for saved, expected in (
             (custom, custom),
+            (legacy, [*legacy, "away-toggle"]),
             (default[:-1], default),
             ([default[0]] * len(default), default),
             ([None, *default[1:]], default),
@@ -249,15 +253,23 @@ class SettingsLoadTests(unittest.TestCase):
     def test_toolbar_order_writes_and_validates_without_changing_other_settings(self):
         default = list(app.DEFAULT_TOOLBAR_ORDER)
         custom = list(reversed(default))
+        legacy = [button for button in custom if button != "away-toggle"]
         app.room_settings.update(font_size=19, theme_mode="light")
         frames = self.exchange_settings_frames([
+            {"type": "update_settings", "data": {"toolbar_order": legacy}, "typography_request_id": "toolbar-legacy"},
             {"type": "update_settings", "data": {"toolbar_order": custom}, "typography_request_id": "toolbar-1"},
             {"type": "update_settings", "data": {"toolbar_order": []}, "typography_request_id": "toolbar-2"},
         ])
         responses = [frame for frame in frames if "typography_request_id" in frame]
-        self.assertEqual([frame["data"]["toolbar_order"] for frame in responses], [custom, custom])
+        self.assertEqual(
+            [frame["data"]["toolbar_order"] for frame in responses],
+            [[*legacy, "away-toggle"], custom, custom],
+        )
         saved = json.loads(self.path.read_text("utf-8"))
         self.assertEqual((saved["toolbar_order"], saved["font_size"], saved["theme_mode"]), (custom, 19, "light"))
+        app.room_settings["toolbar_order"] = default
+        app._load_settings()
+        self.assertEqual(app.room_settings["toolbar_order"], custom)
 
     def test_approved_chat_fonts_round_trip_and_invalid_fonts_keep_the_selection(self):
         fonts = ("roboto", "helvetica", "montserrat", "avenir", "mono", "sans", "open-sans", "montserrat")

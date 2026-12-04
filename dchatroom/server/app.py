@@ -102,7 +102,7 @@ _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
 DEFAULT_TOOLBAR_ORDER = (
     "jobs-toggle", "schedules-toggle", "rules-toggle",
-    "pins-toggle", "settings-toggle", "help-btn",
+    "pins-toggle", "away-toggle", "settings-toggle", "help-btn",
 )
 
 # Room settings (persisted to data/settings.json)
@@ -322,13 +322,18 @@ def apply_room_subtitle(new: dict):
 
 
 def _normalize_toolbar_order(value: object) -> list[str] | None:
-    if (
-        isinstance(value, list)
-        and len(value) == len(DEFAULT_TOOLBAR_ORDER)
-        and all(isinstance(button, str) for button in value)
-        and set(value) == set(DEFAULT_TOOLBAR_ORDER)
-    ):
+    if not isinstance(value, list) or len(value) not in (len(DEFAULT_TOOLBAR_ORDER) - 1, len(DEFAULT_TOOLBAR_ORDER)):
+        return None
+    if not all(isinstance(button, str) for button in value):
+        return None
+    buttons = set(value)
+    if len(buttons) != len(value):
+        return None
+    expected = set(DEFAULT_TOOLBAR_ORDER)
+    if buttons == expected:
         return value
+    if buttons == expected - {"away-toggle"}:
+        return [*value, "away-toggle"]
     return None
 
 
