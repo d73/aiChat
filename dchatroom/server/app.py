@@ -827,6 +827,10 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
     settings = config.get("decision_email", {})
     if not isinstance(settings, dict) or settings.get("enabled") is not True:
         return
+    reply_check_seconds = settings.get("reply_check_seconds")
+    if "reply_check_seconds" in settings and (type(reply_check_seconds) is not int or reply_check_seconds <= 0):
+        log.warning("Decision email disabled. reply_check_seconds must be a positive integer")
+        return
     recipient = settings.get("recipient")
     if not isinstance(recipient, str) or not _re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+", recipient):
         log.warning("Decision email disabled. One configured recipient is required")
@@ -886,7 +890,9 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         coordinator = DecisionMailRelayCoordinator(
             mail_store, store, jobs, select_leader=relay.select_leader,
             wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from,
-            select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup, **options,
+            select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup,
+
+            reply_check_seconds=reply_check_seconds, **options,
         )
         set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store
