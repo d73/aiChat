@@ -204,7 +204,7 @@ def check_saved_roles(page, url):
     copies = panel.get_by_text("1. Persisted role rule", exact=True)
     expect(copies).to_have_count(2)
     page.reload()
-    rules_toggle.click()
+    expect(rules_toggle).to_have_attribute("aria-expanded", "true")
     expect(copies).to_have_count(2)
     panel.locator(".rules-group-header.active").filter(has_text="Reviewer").click()
     copies.nth(1).click()
