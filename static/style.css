@@ -1,4 +1,4 @@
-/* AgentChattr design tokens */
+/* dChatroom design tokens */
 
 :root {
     color-scheme: dark;
@@ -318,37 +318,6 @@ header h1 {
     color: var(--text);
     margin: 0;
     line-height: 1;
-}
-
-.discord-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 10px 3px 8px;
-    margin-top: 3px;
-    border-radius: var(--radius-xl);
-    background: var(--white-08);
-    color: var(--text-dim);
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    line-height: 1;
-    text-decoration: none;
-    opacity: 0;
-    transform: translateX(-6px);
-    transition: opacity 0.2s, transform 0.2s, background 0.15s, color 0.15s;
-    pointer-events: none;
-    white-space: nowrap;
-}
-
-.header-left:hover .discord-pill {
-    opacity: 1;
-    transform: translateX(0);
-    pointer-events: auto;
-}
-
-.discord-pill:hover {
-    background: rgba(88, 101, 242, 0.25);
-    color: var(--info);
 }
 
 .subtitle {

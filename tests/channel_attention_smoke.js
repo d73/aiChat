@@ -31,7 +31,7 @@ check('off by default shows nothing', CA.reason('ibkr') === '');
 CA.noteMessage({ id: 1, type: 'chat', sender: 'c2', channel: 'ibkr', text: 'hey @derek' });
 check('mention ignored in reason while off', CA.reason('ibkr') === '');
 
-store['agentchattr-channel-attention'] = 'highlight';
+store['dchatroom-channel-attention'] = 'highlight';
 CA.apply();
 check('apply sets data attribute', document.documentElement.dataset.channelAttention === 'highlight');
 
@@ -102,7 +102,7 @@ check('both reasons combine', CA.reason('consolez') === 'Needs your input: an ag
 CA.clear('consolez');
 check('opening clears the mention only', CA.reason('consolez') === 'Needs your input: an agent is waiting on you');
 
-store['agentchattr-channel-attention'] = 'bogus';
+store['dchatroom-channel-attention'] = 'bogus';
 check('invalid stored mode acts as off', CA.reason('consolez') === '');
 
 process.exit(failed ? 1 : 0);

@@ -223,11 +223,11 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 900, "height": 740})
             check_rule_roles(page, f"http://127.0.0.1:{assets.server_port}/static/index.html")
-            with TemporaryDirectory(prefix="agentchattr-rules-roles-") as directory:
+            with TemporaryDirectory(prefix="dchatroom-rules-roles-") as directory:
                 with server(Path(directory), free_ports()) as url:
                     check_saved_roles(browser.new_page(), url)
             browser.close()

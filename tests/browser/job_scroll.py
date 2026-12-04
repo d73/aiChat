@@ -232,7 +232,7 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 1280, "height": 760})
             page.set_default_timeout(8000)

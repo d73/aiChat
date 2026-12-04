@@ -91,8 +91,6 @@ def check_board(page, url, mode, width, screenshots):
             return route.fulfill(json=[])
         if path == "/api/sessions/active":
             return route.fulfill(body="null", content_type="application/json")
-        if path == "/api/version_check":
-            return route.fulfill(json={"state": "current"})
         return route.fulfill(json={})
 
     mock_chat_routes(page, connect)
@@ -242,7 +240,7 @@ def main():
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"))
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
             url = f"http://127.0.0.1:{server.server_port}/static/index.html"
             for mode in ("manual", "workflow"):
                 for width in (420, 260):

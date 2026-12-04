@@ -137,7 +137,7 @@ def verify(page, url, marked):
         "type": "message", "text": "@c2 unsent draft", "sender": "user",
         "channel": "general", "attachments": [attachment],
     }, sent()
-    stored = page.evaluate("JSON.parse(localStorage.getItem('agentchattr-channel-mentions'))")
+    stored = page.evaluate("JSON.parse(localStorage.getItem('dchatroom-channel-mentions'))")
     assert stored["general"]["agents"] == ["c2"], stored
     assert not errors, errors
     print("PASS: pasted file upload, authenticated multipart request, attachment payload, and sticky mentions")

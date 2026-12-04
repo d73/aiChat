@@ -1,4 +1,4 @@
-/* agentchattr — WebSocket client */
+/* dChatroom — WebSocket client */
 
 // Session token injected by the server into the HTML page.
 // Sent with every API call and WebSocket connection to authenticate.
@@ -26,15 +26,15 @@ let _agentConfigReady = false;  // true once the server's agent list has arrived
 let lastMessageDate = null;  // track date for dividers (general channel)
 let lastMessageDates = Object.create(null);  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
-let activeChannel = localStorage.getItem('agentchattr-channel') || 'general';
+let activeChannel = localStorage.getItem('dchatroom-channel') || 'general';
 
 let channelList = ['general'];
 let _savedInactiveHours = null;   // last idle threshold (hours) received from the server
 let channelUnread = Object.create(null);  // { channelName: count }
 let agentHats = {};  // { agent_name: svg_string }
 window.customRoles = [];  // saved custom roles from settings
-const COLOR_CACHE_KEY = 'agentchattr-color-overrides';
-const COLOR_CHANGES_KEY = 'agentchattr-agent-color-changes';
+const COLOR_CACHE_KEY = 'dchatroom-color-overrides';
+const COLOR_CHANGES_KEY = 'dchatroom-agent-color-changes';
 
 function readColorMap(key, session = false) {
     try {
@@ -146,12 +146,12 @@ Object.defineProperty(window, '_lastMentionedAgent', {
 // --- Synced UI prefs: server-owned (room settings "ui_prefs"), localStorage is a cache. ---
 // Absent on the server = never initialized, so a client seeds it once; present = authoritative.
 const UI_PREF_STORAGE = {
-    sounds: 'agentchattr-sounds',
-    user_color: 'agentchattr-user-color',
-    attention_style: 'agentchattr-attention-style',
-    attention_sound: 'agentchattr-attention-sound',
-    sidebar_mode: 'agentchattr-channel-sidebar-mode',
-    channel_attention: 'agentchattr-channel-attention',
+    sounds: 'dchatroom-sounds',
+    user_color: 'dchatroom-user-color',
+    attention_style: 'dchatroom-attention-style',
+    attention_sound: 'dchatroom-attention-sound',
+    sidebar_mode: 'dchatroom-channel-sidebar-mode',
+    channel_attention: 'dchatroom-channel-attention',
 };
 function collectUiPrefs() {
     const out = {};
@@ -207,7 +207,7 @@ const alertControls = window.createAlertControls(UI_PREF_STORAGE, saveUiPrefs);
 // --- User color (synced via ui_prefs) ---
 function applyUserColor() {
     let c = '';
-    try { c = localStorage.getItem('agentchattr-user-color') || ''; } catch (e) {}
+    try { c = localStorage.getItem('dchatroom-user-color') || ''; } catch (e) {}
     if (/^#[0-9a-fA-F]{6}$/.test(c)) document.documentElement.style.setProperty('--user-color', c);
     else document.documentElement.style.removeProperty('--user-color');
     const input = document.getElementById('setting-user-color');
@@ -218,12 +218,12 @@ function setupUserColorSetting() {
     const reset = document.getElementById('setting-user-color-reset');
     if (!input || !reset) return;
     input.addEventListener('input', () => {
-        try { localStorage.setItem('agentchattr-user-color', input.value); } catch (e) {}
+        try { localStorage.setItem('dchatroom-user-color', input.value); } catch (e) {}
         applyUserColor();
         saveUiPrefs();
     });
     reset.addEventListener('click', () => {
-        try { localStorage.removeItem('agentchattr-user-color'); } catch (e) {}
+        try { localStorage.removeItem('dchatroom-user-color'); } catch (e) {}
         applyUserColor();
         saveUiPrefs();
     });
@@ -255,41 +255,6 @@ const BRAND_AVATARS = {
 };
 const USER_AVATAR = `<svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="12" r="5" fill="white" opacity="0.85"/><path d="M7 27C7 21.5 11 18 16 18C21 18 25 21.5 25 27" fill="white" opacity="0.85"/></svg>`;
 
-// --- Update check ---
-
-async function checkForUpdate() {
-    try {
-        const resp = await fetch('/api/version_check', {
-            headers: { 'X-Session-Token': SESSION_TOKEN },
-        });
-        if (!resp.ok) return;
-        const data = await resp.json();
-        const pill = document.getElementById('update-pill');
-        if (!pill) return;
-
-        const dismissed = localStorage.getItem('agentchattr-dismissed-version');
-        if (data.state === 'current' || data.state === 'unknown' || dismissed === data.latest) {
-            pill.classList.add('hidden');
-            return;
-        }
-
-        const label = data.state === 'upstream_update' ? 'Upstream update available' : 'Update available';
-        pill.href = data.url || 'https://github.com/bcurts/agentchattr/releases';
-        pill.innerHTML = `<span>${label}</span><button class="update-dismiss" onclick="dismissUpdate(event, '${data.latest}')" title="Dismiss">&times;</button>`;
-        pill.classList.remove('hidden');
-    } catch {
-        // Silent fail -- version check should never block the UI
-    }
-}
-
-function dismissUpdate(e, version) {
-    e.preventDefault();
-    e.stopPropagation();
-    localStorage.setItem('agentchattr-dismissed-version', version);
-    const pill = document.getElementById('update-pill');
-    if (pill) pill.classList.add('hidden');
-}
-
 // --- Init ---
 
 function init() {
@@ -319,7 +284,6 @@ function init() {
     Jobs.init();
     Sessions.init();
     Channels.init();
-    checkForUpdate();
 }
 
 // Markdown links are untrusted (agents and users write them). marked escapes raw HTML but not
@@ -833,7 +797,7 @@ function handleServerEvent(event) {
         // Update active channel if we were on the renamed one
         if (activeChannel === event.old_name) {
             window._setActiveChannel(event.new_name);
-            localStorage.setItem('agentchattr-channel', event.new_name);
+            localStorage.setItem('dchatroom-channel', event.new_name);
             Store.set('activeChannel', event.new_name);
         }
         filterMessagesByChannel();
@@ -1903,9 +1867,7 @@ function saveAppearanceSettings(data) {
 function applySettings(data, appearanceRequestId) {
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
-        // Room settings still use the legacy default name for the in-page header.
-        const tabTitle = data.title === 'agentchattr' ? 'dChatroom' : data.title;
-        document.title = data.subtitle ? tabTitle + ' - ' + data.subtitle : tabTitle;
+        document.title = data.subtitle ? data.title + ' - ' + data.subtitle : data.title;
     }
     if (data.subtitle !== undefined) {
         roomSubtitle = data.subtitle || '';
@@ -1939,7 +1901,7 @@ function applySettings(data, appearanceRequestId) {
     if (data.theme_mode || data.theme_palette) renderTheme();
     if (data.theme_mode && data.theme_palette) {
         try {
-            localStorage.setItem('agentchattr-theme', JSON.stringify({
+            localStorage.setItem('dchatroom-theme', JSON.stringify({
                 theme_mode: data.theme_mode, theme_palette: data.theme_palette,
             }));
         } catch {}
@@ -2003,7 +1965,7 @@ function applySettings(data, appearanceRequestId) {
         // If active channel was deleted, switch to general
         if (!channelList.includes(activeChannel)) {
             window._setActiveChannel('general');
-            localStorage.setItem('agentchattr-channel', 'general');
+            localStorage.setItem('dchatroom-channel', 'general');
             Store.set('activeChannel', 'general');
             filterMessagesByChannel();
         }
@@ -2305,7 +2267,7 @@ async function exportHistory() {
         const blob = await resp.blob();
         const disposition = resp.headers.get('Content-Disposition') || '';
         const match = disposition.match(/filename="(.+?)"/);
-        const filename = match ? match[1] : 'agentchattr-export.zip';
+        const filename = match ? match[1] : 'dchatroom-export.zip';
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = filename;

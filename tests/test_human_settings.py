@@ -13,7 +13,7 @@ class HumanSettingsStaticTests(unittest.TestCase):
     def test_color_wiring_and_no_own_send_sound(self):
         js = (STATIC / "chat.js").read_text(encoding="utf-8")
         self.assertIn("setupUserColorSetting();", js)
-        self.assertIn("agentchattr-user-color", js)
+        self.assertIn("dchatroom-user-color", js)
         # audio is only for @mentions of you: no sound for your own messages
         self.assertNotIn("playOwnSendSound", js)
         self.assertNotIn("'you'", js)

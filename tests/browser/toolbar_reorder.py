@@ -1,4 +1,4 @@
-"""Exercise the toolbar order in Chromium using a disposable AgentChattr server."""
+"""Exercise the toolbar order in Chromium using a disposable dChatroom server."""
 
 import argparse
 import json
@@ -157,7 +157,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="toolbar-reorder-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("AGENTCHATTR_TEST_BROWSER"),
+            headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
         )
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         check_browser(page, Path(temporary), args.screenshot)

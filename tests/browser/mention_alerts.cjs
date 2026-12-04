@@ -61,7 +61,7 @@ test('loads legacy and current modes without writing and persists only new choic
         state.select.change();
         assert.equal(state.mode(), 'highlight');
         assert.deepEqual(state.writes, [
-            ['agentchattr-mention-alerts', 'off'], ['agentchattr-mention-alerts', 'highlight'],
+            ['dchatroom-mention-alerts', 'off'], ['dchatroom-mention-alerts', 'highlight'],
         ]);
     }
 });

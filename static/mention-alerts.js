@@ -1,7 +1,7 @@
 /* Browser-local visual indicator for direct mentions. */
 (function () {
     'use strict';
-    const key = 'agentchattr-mention-alerts';
+    const key = 'dchatroom-mention-alerts';
     const candidates = new WeakMap();
     const candidateSelector = '.chat-bubble, .job-msg';
     let mode = 'off';
