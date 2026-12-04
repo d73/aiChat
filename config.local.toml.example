@@ -26,6 +26,8 @@
 # gmail_leaders = ["claude", "prime"]
 # Optional subset of gmail_leaders verified for single-part HTML sends. Omit for multipart.
 # gmail_html_only_leaders = []
+# Optional subset verified to send regular PNG attachments in an initial decision email.
+# gmail_attachment_leaders = []
 # Only list leaders verified for message-level archive and Trash.
 # gmail_cleanup_leaders = []
 # Optional fixed reply-check interval in seconds while mail is pending.

@@ -1,4 +1,5 @@
 import asyncio
+from hashlib import sha256
 import json
 import tempfile
 import threading
@@ -36,6 +37,7 @@ class FakeConnector:
         self.outbox = []
         self.visible = []
         self.searches = []
+        self.attachment_batches = []
 
     def search_sent(self, phrase, *, limit):
         self.searches.append((phrase, limit))
@@ -45,12 +47,20 @@ class FakeConnector:
     def read_thread(self, thread_id, *, limit):
         return [item for item in self.visible if item["thread_id"] == thread_id][-limit:]
 
-    def send_email(self, *, to, subject, payload, response_fields, reply_message_id=None):
+    def send_email(self, *, to, subject, payload, response_fields, reply_message_id=None, attachments=()):
         assert to == self.recipient and response_fields == ["id", "thread_id"]
         self.recipients.append(to)
         assert payload["mime_type"] == "multipart/alternative"
         text, html = payload["parts"]
         assert text["mime_type"] == "text/plain" and html["mime_type"] == "text/html"
+        batch = []
+        for attachment in attachments:
+            algorithm, digest, path = attachment["content"].split(":", 2)
+            assert algorithm == "sha256" and Path(path).is_absolute() and attachment["mimeType"] == "image/png"
+            content = Path(path).read_bytes()
+            assert content.startswith(b"\x89PNG\r\n\x1a\n") and sha256(content).hexdigest() == digest
+            batch.append((attachment["filename"], content))
+        self.attachment_batches.append(batch)
         thread_id = "request-thread"
         if reply_message_id is not None:
             thread_id = next(item["thread_id"] for item in self.visible if item["message_id"] == reply_message_id)
@@ -269,6 +279,22 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertEqual(self.relay.select_leader(), self.leader["identity_id"])
         self.registry.set_leader_authority("leader", self.leader["identity_id"], False)
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
+
+    def test_attachment_opt_in_requires_an_online_authorized_gmail_leader(self):
+        options = {"get_role": bridge.get_role, "is_online": bridge.is_online}
+        names = [self.leader["name"], self.successor["name"]]
+        with self.assertRaises(ValueError):
+            LeaderRelay(self.registry, self.agents, names, attachment_leaders=["other-leader"], **options)
+        relay = LeaderRelay(self.registry, self.agents, names, attachment_leaders=["successor"], **options)
+        bridge._touch_presence("leader")
+        self.assertEqual(relay.select_leader(), self.leader["identity_id"])
+        self.assertIsNone(relay.select_attachment_leader())
+        bridge._touch_presence("successor")
+        self.assertEqual(relay.select_attachment_leader(), self.successor["identity_id"])
+        self.assertFalse(relay.allows_attachments(self.leader["identity_id"]))
+        self.assertTrue(relay.allows_attachments(self.successor["identity_id"]))
+        self.registry.set_leader_authority("successor", self.successor["identity_id"], False)
+        self.assertFalse(relay.allows_attachments(self.successor["identity_id"]))
 
     def test_reports_are_strict_bounded_sent_evidence_and_do_not_leak_exceptions(self):
         claim = self.call("claim", self.leader, "task-1")

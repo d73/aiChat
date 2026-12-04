@@ -1,12 +1,13 @@
 """Schedule identity-bound decision mail work without opening a mailbox."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 from hashlib import sha256
 import logging
 import re
 import threading
 from uuid import uuid4
 
+from .attachments import AttachmentHold, verify_card_pngs
 from .coordinator import DecisionMailCoordinator, _choices, decision_subject
 from .request_cleanup import CLEANUP_KINDS, MAX_CLEANUP_ATTEMPTS, DecisionRequestCleanup
 from .replies import DECISION_PENDING, DECISION_RESOLVED, _new_lines, _render_confirmation, matches_reply
@@ -40,7 +41,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def __init__(
         self, store, messages, jobs, *, select_leader, wake_leader, apply_reply, reply_from=None,
         select_cleanup_leader=lambda: None, allows_cleanup=lambda _identity: False,
-
+        select_attachment_leader=lambda: None, allows_attachments=lambda _identity: False,
         reply_check_seconds: int | None = None, **kwargs,
     ):
         super().__init__(store, messages, jobs, None, **kwargs)
@@ -52,6 +53,9 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         self._relay_lock = threading.Lock()
         self.select_cleanup_leader = select_cleanup_leader
         self.allows_cleanup = allows_cleanup
+        self.select_attachment_leader = select_attachment_leader
+        self.allows_attachments = allows_attachments
+        self._attachment_claims = {}
         self.cleanup = DecisionRequestCleanup(store, jobs, messages, self.reply_from, self.clock)
 
     def tick(self, *, should_stop=lambda: False):
@@ -67,7 +71,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     break
                 if not self._task_current(task, now):
                     self.store.finish_relay_task(task.task_id)
-                elif task.lease_until <= now and task.retry_at <= now:
+                elif (task.lease_until <= now or self._needs_attachment_snapshot(task)) and task.retry_at <= now:
                     if task.kind in CLEANUP_KINDS and task.cleanup_attempts >= MAX_CLEANUP_ATTEMPTS:
                         request = self.cleanup.current(task, now)
                         if request is None:
@@ -76,6 +80,35 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                             self.cleanup.finish(task, request)
                     else:
                         self._dispatch(task, now)
+            active_claims = {task.claim_id for task in self.store.relay_tasks()}
+            self._attachment_claims = {
+                claim_id: files for claim_id, files in self._attachment_claims.items() if claim_id in active_claims
+            }
+
+    def _prune(self, now):
+        super()._prune(now)
+        for msg_id in self.store.attachment_holds():
+            entry = self.store.get(msg_id)
+            if entry is None or not self.scope_is_current(entry, now):
+                self._set_attachment_hold(msg_id, None)
+
+    def _set_attachment_hold(self, msg_id, reason):
+        if self.store.set_attachment_hold(msg_id, reason):
+            self._notify(msg_id)
+
+    def _needs_attachment_snapshot(self, task):
+        # A server restart cannot let a sender reuse a lease whose local
+        # file snapshot was lost. A fresh dispatch mints a different claim ID.
+        return (
+            task.kind == "send" and task.attempted_claim is None
+            and task.claim_id not in self._attachment_claims
+        )
+
+    def _hold_send(self, task, reason):
+        if task.claim_id is not None:
+            self.store.put_relay_task(replace(task, owner=None, claim_id=None, lease_until=0, searched=False))
+            self._attachment_claims.pop(task.claim_id, None)
+        self._set_attachment_hold(task.msg_id, reason)
 
     def _send(self, entry, message, choices, now):
         if entry.emailed_at is not None or entry.outcome == "send_uncertain":
@@ -129,7 +162,24 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
 
     def _dispatch(self, task, now):
         cleanup = task.kind in CLEANUP_KINDS
-        owner = self.select_cleanup_leader() if cleanup else self.select_leader()
+        initial = task.kind == "send" and task.attempted_claim is None
+        files = ()
+        if initial:
+            card = self.messages.get_by_id(task.msg_id)
+            if card is None:
+                return
+            try:
+                files = verify_card_pngs(card, self.messages.upload_dir)
+            except AttachmentHold as error:
+                self._hold_send(task, str(error))
+                return
+        if files:
+            owner = self.select_attachment_leader()
+            if owner is None or not self.allows_attachments(owner):
+                self._hold_send(task, "no_capable_leader")
+                return
+        else:
+            owner = self.select_cleanup_leader() if cleanup else self.select_leader()
         if owner is None or (cleanup and not self.allows_cleanup(owner)):
             return
         task = replace(
@@ -137,6 +187,9 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             cleanup_attempts=task.cleanup_attempts + int(cleanup),
         )
         self.store.put_relay_task(task)
+        if initial:
+            self._attachment_claims[task.claim_id] = files
+            self._set_attachment_hold(task.msg_id, None)
         # The lease is durable before the wake. Exceptions leave it in place
         # because a wake may already have reached the selected leader.
         try:
@@ -192,10 +245,24 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             })
             if task.attempted_claim is not None:
                 return {**result, "kind": "reconcile", "target_kind": task.kind}
-            rendered = self._render(task, marker)
+            files = ()
+            if task.kind == "send":
+                card = self.messages.get_by_id(task.msg_id)
+                files = self._verify_snapshot(task, card, identity_id)
+                if files is None:
+                    return _error("Decision attachments are no longer available for this claim")
+                choices = _choices(card)
+                rendered = self._render_request(
+                    self.store.get(task.msg_id), card, choices,
+                    attachment_names=[item.filename for item in files],
+                ) if choices else None
+            else:
+                rendered = self._render_confirmation_task(task, marker)
             if rendered is None:
                 return _error("Decision changed before it could be rendered")
             subject, text, html = rendered
+            if files:
+                result["attachments"] = [asdict(item) for item in files]
             return {
                 **result, "to": self.recipient, "subject": subject, "text": text, "html": html,
                 "reply_message_id": task.reply_message_id,
@@ -207,12 +274,32 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         digest = sha256(task.reply_message_id.encode("utf-8")).hexdigest()
         return f"dChatroom-Receipt: D{task.msg_id}-{digest}"
 
-    def _render(self, task, marker):
-        if task.kind == "send":
-            entry = self.store.get(task.msg_id)
-            card = self.messages.get_by_id(entry.msg_id)
-            choices = _choices(card)
-            return self._render_request(entry, card, choices) if choices else None
+    def _verify_snapshot(self, task, card, identity):
+        snapshot = self._attachment_claims.get(task.claim_id)
+        if snapshot is None or card is None:
+            return None
+        if snapshot and not self.allows_attachments(identity):
+            self._hold_send(task, "no_capable_leader")
+            return None
+        try:
+            current = verify_card_pngs(card, self.messages.upload_dir)
+        except AttachmentHold as error:
+            self._hold_send(task, str(error))
+            return None
+        latest = self.messages.get_by_id(task.msg_id)
+        now = self.clock()
+        entry = self.store.get(task.msg_id)
+        if now >= task.lease_until or entry is None or not self.scope_is_current(entry, now) or latest is None:
+            return None
+        if snapshot and not self.allows_attachments(identity):
+            self._hold_send(task, "no_capable_leader")
+            return None
+        if current != snapshot or latest.get("attachments") != card.get("attachments"):
+            self._hold_send(task, "unavailable")
+            return None
+        return snapshot
+
+    def _render_confirmation_task(self, task, marker):
         outcomes = {
             "resolved": "applied", "resolved_with_note": "applied_with_note",
             "posted_reply": "free_text", "already_resolved": "already_resolved",
@@ -236,8 +323,12 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 return _error("Send is unavailable for this claim")
             entry = None
             if task.kind == "send":
+                card = self.messages.get_by_id(task.msg_id)
+                if self._verify_snapshot(task, card, identity_id) is None:
+                    return _error("Decision attachments are no longer available for this claim")
                 entry = replace(self.store.get(task.msg_id), send_pending=True, updated_at=self.clock())
             self.store.put_relay_task(replace(task, attempted_claim=claim_id), entry=entry)
+            self._attachment_claims.pop(claim_id, None)
             return {"ok": True}
 
     def report(self, identity_id, claim_id, kind, payload):

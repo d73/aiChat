@@ -33,6 +33,7 @@ DISTRIBUTION = (
     "dchatroom/jobs/job_watchdog.py",
     "dchatroom/jobs/jobs.py",
     "dchatroom/mail/__init__.py",
+    "dchatroom/mail/attachments.py",
     "dchatroom/mail/away.py",
     "dchatroom/mail/coordinator.py",
     "dchatroom/mail/leader_relay.py",

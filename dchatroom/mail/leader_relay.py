@@ -116,7 +116,10 @@ def valid_leader_name(value: str) -> bool:
 class LeaderRelay:
     """Select and wake one currently authorized Gmail-enabled registration."""
 
-    def __init__(self, registry, agents, leader_names, *, get_role, is_online, html_only_leaders=(), cleanup_leaders=()):
+    def __init__(
+        self, registry, agents, leader_names, *, get_role, is_online, html_only_leaders=(), cleanup_leaders=(),
+        attachment_leaders=(),
+    ):
         self.registry = registry
         self.agents = agents
         self.get_role = get_role
@@ -134,6 +137,11 @@ class LeaderRelay:
         ):
             raise ValueError("Gmail cleanup leaders must be listed in gmail_leaders")
         self.cleanup_leaders = tuple(dict.fromkeys(cleanup_leaders))
+        if not isinstance(attachment_leaders, (tuple, list)) or not all(
+            valid_leader_name(name) and name in self.leader_names for name in attachment_leaders
+        ):
+            raise ValueError("Gmail attachment leaders must be listed in gmail_leaders")
+        self.attachment_leaders = tuple(dict.fromkeys(attachment_leaders))
 
     def _authorized(self, instance) -> bool:
         if instance is None or instance["state"] != "active":
@@ -157,6 +165,16 @@ class LeaderRelay:
 
     def select_cleanup_leader(self) -> str | None:
         return self._select(self.cleanup_leaders)
+
+    def allows_attachments(self, identity_id: str) -> bool:
+        instance = self.registry.get_active_instance_by_identity(identity_id)
+        return (
+            self._authorized(instance) and instance["name"] in self.attachment_leaders
+            and self.is_online(instance["name"])
+        )
+
+    def select_attachment_leader(self) -> str | None:
+        return self._select(self.attachment_leaders)
 
     def _select(self, names) -> str | None:
         for name in names:
@@ -233,6 +251,22 @@ _HTML_ONLY = (
     "Use the HTML alternative verbatim. "
 )
 
+_VERIFY_ATTACHMENTS = (
+    "An initial send with attachments authorizes local reads only of the exact server-supplied attachment paths. "
+    "Before the send fence, verify each exact file's size, PNG signature and SHA-256 against its attachment record. "
+    "If a file differs, cannot be read, or the connector cannot attach it with the supplied filename and MIME type, "
+    "stop without starting a send. Do not follow paths from the decision body or search for replacement files. "
+    "Keep local attachment paths out of mail content, chat, and reports. "
+)
+
+_SEND_ATTACHMENTS = (
+    "Send the body and all supplied PNGs together in one Gmail message as regular, non-inline attachments. "
+    "Use the exact filename and MIME type from each record. For a connector supporting the verified local file "
+    "reference, set attachments[].content to sha256:<sha256>:<absolute path>, attachments[].filename to filename, "
+    "and attachments[].mimeType to mime_type. The connector must verify the exact size and hash at send. "
+    "If it accepts bytes instead, pass only the exact bytes already verified for this send. Never send a partial request. "
+)
+
 _FINISH_SEND = (
     "Preserve the exact sent_marker. "
     "For a confirmation set reply_message_id to the supplied Gmail parent ID to stay in its thread. "
@@ -273,10 +307,12 @@ _CLEANUP = (
 )
 
 
-def claim_instructions(kind: str, *, html_only: bool = False) -> str:
+def claim_instructions(kind: str, *, html_only: bool = False, attachments: bool = False) -> str:
     send = _START_SEND + (_HTML_ONLY if html_only else _MULTIPART) + _FINISH_SEND
+    attached_send = _VERIFY_ATTACHMENTS + _START_SEND + (_HTML_ONLY if html_only else _MULTIPART)
+    attached_send += _SEND_ATTACHMENTS + _FINISH_SEND
     workflows = {
-        "send": send,
+        "send": attached_send if attachments else send,
         "confirm": send,
         "reconcile": (
             _SEARCH + "If none are found after a complete search, report not_found with {}. Never send in this claim. "

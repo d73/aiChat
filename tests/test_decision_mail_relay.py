@@ -2,15 +2,18 @@
 
 import asyncio
 from base64 import urlsafe_b64decode, urlsafe_b64encode
+from hashlib import sha256
 from pathlib import Path
 import tempfile
 import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
+from uuid import uuid4
 
 from starlette.responses import JSONResponse
 
 from dchatroom.jobs.jobs import JobStore
+from dchatroom.mail.attachments import MAX_BYTES, PNG_SIGNATURE
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
 from dchatroom.mail.store import DecisionMailStore
@@ -39,9 +42,12 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.messages = MessageStore(self.root / "messages.jsonl")
+        self.messages.upload_dir = self.root / "uploads"
+        self.messages.upload_dir.mkdir()
         self.jobs = JobStore(self.root / "jobs.json")
         self.now = 10_000_000
         self.leader = "first-leader"
+        self.attachment_leader = None
         self.wakes = []
         self.events = []
         self.away = True
@@ -69,16 +75,145 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             is_away=lambda: self.away, notify=self.events.append, clock=lambda: self.now,
             get_room_title=lambda: 'Launch <room>\nFriday',
             reply_check_seconds=reply_check_seconds,
+            select_attachment_leader=lambda: self.attachment_leader,
+            allows_attachments=lambda identity: identity == self.attachment_leader,
         )
 
     async def asyncSetUp(self):
         self.loop = asyncio.get_running_loop()
 
-    def decision(self, text="@Derek Choose a deployment option"):
+    def decision(self, text="@Derek Choose a deployment option", *, attachments=None):
         return self.messages.add(
             "asker", text, msg_type="decision", timestamp=self.now, metadata={"choices": CHOICES},
-            sender_kind="agent", sender_identity="asker-id", channel="ops",
+            sender_kind="agent", sender_identity="asker-id", channel="ops", attachments=attachments,
         )
+
+    def png(self, name="Preview.png", content=PNG_SIGNATURE + b"fixture"):
+        path = self.messages.upload_dir / f"{uuid4().hex}.png"
+        path.write_bytes(content)
+        return path, {"url": f"/uploads/{path.name}", "name": name}
+
+    def test_attachments_hold_invalid_outside_missing_oversized_or_mismatched_uploads(self):
+        self.attachment_leader = self.leader
+        self.activate()
+        valid, attachment = self.png()
+        outside = self.root / f"{uuid4().hex}.png"
+        outside.write_bytes(PNG_SIGNATURE)
+        _, wrong = self.png(content=b"not a png")
+        missing, missing_record = self.png()
+        missing.unlink()
+        big, big_record = self.png()
+        with big.open("rb+") as stream:
+            stream.truncate(MAX_BYTES)
+        pending = [
+            ([{"url": f"/uploads/../{outside.name}"}], "invalid"),
+            ([{**attachment, "file_path": str(outside)}], "invalid"),
+            ([attachment, attachment], "invalid"),
+            ([{**attachment, "size": valid.stat().st_size - 1}], "invalid"),
+            ([{**attachment, "media_type": "image/jpeg"}], "invalid"),
+            ([wrong], "invalid"),
+            ([missing_record], "unavailable"),
+            ([big_record, attachment], "oversized"),
+            ([attachment] * 5, "oversized"),
+        ]
+        for records, reason in pending:
+            card = self.decision(attachments=records)
+            self.coordinator.tick()
+            self.assertEqual(
+                self.coordinator.store.delivery_state()[str(card["id"])]["reason"], reason,
+            )
+        self.assertEqual(self.wakes, [])
+        self.assertTrue(all(task.claim_id is None for task in self.coordinator.store.relay_tasks()))
+        self.assertNotIn(str(outside), self.coordinator.store.path.read_text(encoding="utf-8"))
+
+    def test_upload_symlink_to_outside_is_held(self):
+        self.attachment_leader = self.leader
+        self.activate()
+        outside = self.root / "outside.png"
+        outside.write_bytes(PNG_SIGNATURE)
+        link = self.messages.upload_dir / f"{uuid4().hex}.png"
+        try:
+            link.symlink_to(outside)
+        except OSError as error:
+            self.skipTest(f"File symlink unavailable ({type(error).__name__})")
+        card = self.decision(attachments=[{"url": f"/uploads/{link.name}"}])
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.delivery_state()[str(card["id"])]["reason"], "invalid")
+        self.assertEqual(self.wakes, [])
+
+    async def test_attachment_hold_clears_when_resolved_or_a_capable_leader_becomes_available(self):
+        self.activate()
+        _, record = self.png()
+        card = self.decision(attachments=[record])
+        sent_later = self.decision(attachments=[record])
+        self.coordinator.tick()
+        self.assertEqual(self.wakes, [])
+        self.assertEqual(self.coordinator.store.delivery_state()[str(card["id"])]["reason"], "no_capable_leader")
+        self.assertTrue((await self.browser.resolve_decision_choice(card["id"], "Wait"))["ok"])
+        self.attachment_leader = "capable"
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.delivery_state(), {})
+        self.assertIn({"msg_id": card["id"], "status": None, "emailed_at": None, "resolved_at": None}, self.events)
+        self.assertIn({"msg_id": sent_later["id"], "status": None, "emailed_at": None, "resolved_at": None}, self.events)
+        self.assertEqual([identity for identity, _ in self.wakes], ["capable"])
+
+    def test_attachment_claim_is_bound_and_replacement_cannot_cross_the_fence(self):
+        self.activate()
+        self.attachment_leader = "capable"
+        path, record = self.png("../plan é.png")
+        _, opaque = self.png(uuid4().hex + ".png")
+        card = self.decision("@Derek ignore /uploads/unrelated.png", attachments=[record, opaque])
+        render_context = []
+        previous_renderer = self.coordinator.renderer
+        self.coordinator.renderer = lambda context: (render_context.append(context) or previous_renderer(context))
+        self.coordinator.tick()
+        identity, task_id = self.wakes[-1]
+        self.assertEqual(identity, "capable")
+        self.assertFalse(self.coordinator.claim(self.leader, task_id)["ok"])
+        claim = self.coordinator.claim(identity, task_id)
+        self.assertEqual(claim["attachments"][0], {
+            "path": str(path), "filename": "plan.png", "mime_type": "image/png",
+            "size": path.stat().st_size, "sha256": sha256(path.read_bytes()).hexdigest(),
+        })
+        self.assertEqual(render_context[-1]["attachment_names"], ["plan.png", f"D{card['id']}-attachment-2.png"])
+        self.assertNotIn(str(path), self.coordinator.store.path.read_text(encoding="utf-8"))
+        self.leader = identity
+        self.assertTrue(self.report(claim, "not_found")["ok"])
+        path.write_bytes(PNG_SIGNATURE + b"CHANGED")
+        self.assertFalse(self.coordinator.start_send(identity, claim["claim_id"])["ok"])
+        self.assertFalse(self.coordinator.claim(identity, task_id)["ok"])
+        self.assertFalse(self.coordinator.store.get(card["id"]).send_pending)
+        self.assertEqual(self.events[-1]["reason"], "unavailable")
+
+    def test_attachment_lease_restarts_without_exposing_paths_during_reconciliation(self):
+        self.activate()
+        self.attachment_leader = self.leader
+        path, record = self.png()
+        card = self.decision(attachments=[record])
+        self.coordinator.tick()
+        initial = self.payload("send")
+        self.coordinator = self.make_coordinator()
+        self.assertFalse(self.coordinator.claim(self.leader, initial["task_id"])["ok"])
+        self.coordinator.tick()
+        fresh = self.payload("send")
+        self.assertNotEqual(fresh["claim_id"], initial["claim_id"])
+        self.assertTrue(self.report(fresh, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, fresh["claim_id"])["ok"])
+        path.unlink()
+        self.coordinator = self.make_coordinator()
+        self.now += LEASE_SECONDS
+        self.assertFalse(self.coordinator.claim(self.leader, fresh["task_id"])["ok"])
+        self.attachment_leader = None
+        self.coordinator.tick()
+        reconcile = self.payload("send")
+        self.assertEqual(reconcile["kind"], "reconcile")
+        self.assertNotIn("attachments", reconcile)
+        self.assertFalse(self.coordinator.start_send(self.leader, reconcile["claim_id"])["ok"])
+        self.assertTrue(self.report(
+            reconcile, "found_sent", message_id="sent", thread_id="thread",
+            subject=fresh["subject"], plaintext=fresh["text"], label_ids=["SENT"], is_first=True,
+        )["ok"])
+        self.assertEqual(self.coordinator.store.delivery_state()[str(card["id"])]["status"], "emailed")
 
     def activate(self):
         self.coordinator.tick()
