@@ -116,7 +116,13 @@ function Stop-VerifiedServer([int]$Port, $Server) {
     if ($current.ProcessId -ne $Server.ProcessId -or $current.CreationDate -ne $Server.CreationDate) {
         throw 'The server process changed during the operation. No process was stopped.'
     }
-    $serverPid = [int]$current.ProcessId
+    Stop-ProcessSnapshot $current
+}
+
+function Stop-ProcessSnapshot($Server) {
+    $serverPid = [int]$Server.ProcessId
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId=$serverPid" -ErrorAction Stop
+    if (-not $current -or $current.CreationDate -ne $Server.CreationDate) { return }
     Write-Host "Stopping dChatroom (PID $serverPid)..."
     & taskkill /PID $serverPid /T /F | Out-Null
     $deadline = (Get-Date).AddSeconds(30)
@@ -181,8 +187,10 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
     $cursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
     if ($managed) { $arguments += ' --managed-windows-port' }
-    if ($Candidate) { $arguments += " --web-port-candidate $Candidate" }
-    if ($Launch.restart_evidence -and $Predecessor) {
+    if ($Candidate) {
+        $arguments += " --web-port-candidate $Candidate --web-port-attempt $($Predecessor.id)"
+    }
+    if ($Predecessor) {
         $arguments += " --restart-from-pid $($Predecessor.old_pid) --restart-from-port $($Predecessor.old_port)"
     }
     $process = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
@@ -239,16 +247,29 @@ function Confirm-RestartConfig($Launch, $Attempt) {
     }
 }
 
+function Stop-ClaimedCandidate($Attempt) {
+    if (-not $Attempt.candidate_pid) { return }
+    $candidate = Get-CimInstance Win32_Process -Filter "ProcessId=$($Attempt.candidate_pid)" -ErrorAction Stop
+    if (-not $candidate) { return }
+    # A pre-bind candidate has no socket to identify it. Match the PID it claimed
+    # before startup, the absolute checkout script, and the unique attempt argument.
+    $tokens = @(Split-CommandLine $candidate.CommandLine)
+    $idIndex = [array]::IndexOf($tokens, '--web-port-attempt')
+    $portIndex = [array]::IndexOf($tokens, '--web-port-candidate')
+    if (-not (Test-OwnsServer $candidate $root) -or $idIndex -lt 0 -or $portIndex -lt 0 -or
+        $tokens[$idIndex + 1] -cne $Attempt.id -or $tokens[$portIndex + 1] -cne "$($Attempt.new_port)") {
+        return
+    }
+    Stop-ProcessSnapshot $candidate
+}
+
 function Restore-Attempt($Launch, $Attempt, [string]$Result) {
     $Launch = Get-LaunchConfig
     Confirm-RestartConfig $Launch $Attempt
-    $runtime = $Launch.runtime
-    if ($runtime -and $runtime.port -eq $Attempt.new_port -and
-        (@(Get-Owners $runtime.port) -contains $runtime.pid)) {
-        $candidate = Get-CheckoutListener $runtime.port
-        if ($candidate.ProcessId -ne $runtime.pid) { throw 'The candidate process changed before recovery.' }
-        $null = Stop-VerifiedServer $runtime.port $candidate
-    }
+    # Close the claim gate before inspecting the candidate. A subprocess that
+    # has not claimed the attempt yet will exit before touching either listener.
+    $Attempt = Invoke-PortState @('recover', $Attempt.id) | ConvertFrom-Json
+    $null = Stop-ClaimedCandidate $Attempt
     $old = Get-CheckoutListener $Attempt.old_port
     if ($old) {
         $null = Get-ManagedListener $Launch

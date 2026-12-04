@@ -176,28 +176,53 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         with (self.root / ".dchatroom-server-control.lock").open("rb"):
             self.assertIn("lock", self.control("restart", 1).stderr)
         self.assertEqual(self.settings(self.old)["pending_port"], self.new)
-        self.store.begin(self.old, read_runtime(self.data_dir)["pid"], self.mcp,
-                         launch_scope(self.data_dir, "127.0.0.1"))
+        self.interrupted_restart(self.new, pause_before_bind=False)
+
+        self.stage(self.old, self.other)
+        self.interrupted_restart(self.other, pause_before_bind=True)
+
+    def interrupted_restart(self, new, *, pause_before_bind):
+        attempt = self.store.begin(self.old, read_runtime(self.data_dir)["pid"], self.mcp,
+                                   launch_scope(self.data_dir, "127.0.0.1"))
         self.control("stop")
+        launcher = self.root / "run.py"
+        if pause_before_bind:
+            source = launcher.read_text("utf-8")
+            launcher.write_text(
+                "import time as _test_time\n"
+                "from dchatroom.common.web_ports import WebPortStore as _TestWebPortStore\n"
+                "_test_claim = _TestWebPortStore.claim_candidate\n"
+                "def _test_claim_then_pause(self, *args):\n"
+                "    _test_claim(self, *args)\n"
+                "    _test_time.sleep(30)\n"
+                "_TestWebPortStore.claim_candidate = _test_claim_then_pause\n" + source, "utf-8",
+            )
         candidate = subprocess.Popen(
-            [str(self.root / ".venv" / "Scripts" / "python.exe"), str(self.root / "run.py"),
-             "--managed-windows-port", "--web-port-candidate", str(self.new)],
+            [str(self.root / ".venv" / "Scripts" / "python.exe"), str(launcher),
+             "--managed-windows-port", "--web-port-candidate", str(new), "--web-port-attempt", attempt["id"]],
             cwd=self.root, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, creationflags=HIDDEN,
         )
         self.addCleanup(self.stop_candidate, candidate)
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
-            try:
-                self.prove_running(self.new)
+            if pause_before_bind and self.store.read()["attempt"].get("candidate_pid"):
                 break
-            except (URLError, OSError):
-                time.sleep(0.1)
+            if not pause_before_bind:
+                try:
+                    self.prove_running(new)
+                    break
+                except (URLError, OSError):
+                    pass
+            time.sleep(0.1)
         else:
-            self.fail("The uncommitted candidate did not reach ready.")
+            self.fail("The uncommitted candidate did not reach the requested startup phase.")
+        if pause_before_bind:
+            with self.assertRaises(OSError):
+                socket.create_connection(("127.0.0.1", new), timeout=0.5)
         self.control("start")
         self.prove_running(self.old)
-        self.assertEqual(self.settings(self.old)["error"], {"code": "startup_failed", "attempted_port": self.new})
+        self.assertEqual(self.settings(self.old)["error"], {"code": "startup_failed", "attempted_port": new})
         self.assertNotIn("attempt", self.store.read())
 
     def stop_candidate(self, candidate):
