@@ -607,7 +607,8 @@ def configure(
         legacy_activities.rename(jobs_path)
 
     jobs = JobStore(str(jobs_path), history_next_id=store.next_job_id_from_history, message_store=store,
-                    boot_id=_SERVER_BOOT_ID, wait_identity=_registered_wait_assignee, record_event=record_event)
+                    boot_id=_SERVER_BOOT_ID, wait_identity=_registered_wait_assignee, record_event=record_event,
+                    notify_decision_closed=_notify_closed_decision)
     jobs.on_change(_on_job_change)
     limits = RotationLimits.from_config(cfg)
     job_store = jobs
@@ -615,6 +616,7 @@ def configure(
     app.state.decision_template_path = data_path / DECISION_TEMPLATE_FILENAME
 
     def rotate_data():
+        job_store.reconcile_decision_cards()
         maintain(data_path, message_store, job_store, limits)
 
     rotate_data()
@@ -857,6 +859,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
             ),
             scope_current=lambda entry: coordinator.scope_is_current(entry),
             resolve_asker=_decision_mail_asker,
+            jobs=jobs,
         )
         coordinator = DecisionMailRelayCoordinator(
             mail_store, store, jobs, select_leader=relay.select_leader,
@@ -877,6 +880,14 @@ def _notify_decision_mail(state):
 
 
 def _notify_decision_message(message):
+    _publish_decision_update(message, lambda current: current.get("decision_emailed") is True)
+
+
+def _notify_closed_decision(message):
+    _publish_decision_update(message, lambda current: bool((current.get("metadata") or {}).get("closed_by_job")))
+
+
+def _publish_decision_update(message, matches):
     loop = _event_loop
     if loop is None or not loop.is_running():
         return
@@ -886,7 +897,7 @@ def _notify_decision_message(message):
         # cannot be overwritten by the worker's earlier message snapshot.
         current = store.get_by_id(message["id"])
         if (current and current.get("uid") == message["uid"]
-                and current.get("decision_emailed") is True):
+                and matches(current)):
             await _broadcast(json.dumps({"type": "message_update", "message": current}))
 
     asyncio.run_coroutine_threadsafe(publish(), loop)

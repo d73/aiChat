@@ -704,15 +704,7 @@ function handleServerEvent(event) {
                 if (activeChannel === 'system') window.SystemChannel.applyFilter();
                 return;
             }
-            window.DecisionMailIndicators.attach(existing?.querySelector('.bubble-header'), updated);
-            if (existing && updated.type === 'decision') {
-                // Update just the choices area within the bubble
-                const choicesEl = existing.querySelector('.decision-choices');
-                const meta = updated.metadata || {};
-                if (choicesEl && meta.resolved) {
-                    choicesEl.innerHTML = `<div class="decision-resolved">You chose: <strong>${escapeHtml(meta.chosen || '')}</strong></div>`;
-                }
-            }
+            updateDecisionCard(existing, updated);
         }
     } else if (event.type === 'message') {
         if (document.getElementById(`message-${event.data.id}`)) return;
@@ -1031,7 +1023,7 @@ function colorMentions(textHtml) {
 // Timeline owns rendering and viewport effects. Legacy chat code still owns transport and session state.
 const {
     appendMessage, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
-    repositionScrollAnchor, scrollToMessage, updateSystemRow, preserveScroll: _preserveScroll,
+    repositionScrollAnchor, scrollToMessage, updateSystemRow, updateDecisionCard, preserveScroll: _preserveScroll,
 } = window.createChatTimeline({
     state: {
         get autoScroll() { return autoScroll; },
@@ -3582,8 +3574,17 @@ async function resolveDecision(msgId, choice) {
             headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
             body: JSON.stringify({ choice }),
         });
+        if (res.status === 409) {
+            const conflict = await res.clone().json().catch(() => null);
+            const current = conflict?.message;
+            if (current?.id === msgId && decisionJobClosure(current)) {
+                updateDecisionCard(document.getElementById(`message-${msgId}`), current);
+                return;
+            }
+        }
         await window.requireOk(res);
     } catch (e) {
+        if (document.getElementById(`message-${msgId}`)?.querySelector('.decision-job-closed')) return;
         window.showActionError('Could not record your decision. Please try again.', e);
         buttons.forEach(btn => { btn.style.opacity = ''; btn.style.pointerEvents = ''; });
     }

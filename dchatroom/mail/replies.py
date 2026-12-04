@@ -325,12 +325,21 @@ class ReplyHandler:
         )
         return outcome.resolved
 
+    def _closed_by_job(self, entry, card):
+        if card and card["uid"] == entry.message_uid:
+            metadata = card.get("metadata")
+            if isinstance(metadata, dict) and metadata.get("closed_by_job"):
+                return True
+        return self.jobs is not None and self.jobs.is_decision_closed_by_job(entry.msg_id, entry.message_uid)
+
     def apply_reply(self, entry: "DecisionMailEntry", message: "InboundMessage") -> ReplyOutcome | None:
         from .store import hash_choices
 
         if message.sender.casefold() != self.address.casefold() or not matches_reply(entry, message):
             return None
         card = self.messages.get_by_id(entry.msg_id)
+        if self._closed_by_job(entry, card):
+            return None
         channel = card.get("channel", "general") if card else "general"
         metadata = (card.get("metadata") or {}) if card and card.get("type") == "decision" else {}
         valid_metadata = isinstance(metadata, dict) and not metadata.keys() - {"choices", "resolved", "chosen"}
@@ -351,6 +360,8 @@ class ReplyHandler:
         note = parsed.note if isinstance(parsed, ChoiceWithNote) else ""
         reply_uid = f"decision-email-reply-{message.message_id}"
         if not self.resolve_choice(entry.msg_id, parsed.choice, reply_note=note, reply_uid=reply_uid):
+            if self._closed_by_job(entry, self.messages.get_by_id(entry.msg_id)):
+                return None
             return ReplyOutcome("already_resolved", channel)
         outcome = "resolved_with_note" if note else "resolved"
         return ReplyOutcome(outcome, channel, parsed.choice, parsed.index + 1)

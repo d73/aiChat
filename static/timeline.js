@@ -1,4 +1,16 @@
 /* Chat timeline. Loaded as a classic script for the existing page startup order. */
+function decisionJobClosure(message) {
+    const meta = message?.metadata;
+    const closed = meta?.closed_by_job;
+    if (message?.type === 'decision' && meta?.resolved === true && !meta.chosen &&
+        Number.isSafeInteger(closed?.job_id) && closed.job_id > 0 &&
+        typeof closed.job_uid === 'string' && closed.job_uid &&
+        Object.keys(meta).every(key => ['choices', 'resolved', 'chosen', 'closed_by_job'].includes(key))) {
+        return closed;
+    }
+    return null;
+}
+
 window.DecisionMailIndicators = (() => {
     const states = new Map();
     const envelope = '<rect x="2" y="3.5" width="12" height="9" rx="1.5"/><path d="m2.5 5 5.5 4 5.5-4"/>';
@@ -110,7 +122,7 @@ window.DecisionMailIndicators = (() => {
             badge.setAttribute('role', 'img');
             header.appendChild(badge);
         }
-        if (isDecision) badge.dataset.decisionMailId = message.id;
+        if (isDecision && !decisionJobClosure(message)) badge.dataset.decisionMailId = message.id;
         else delete badge.dataset.decisionMailId;
         badge.dataset.provenance = provenance;
         render(badge);
@@ -125,6 +137,34 @@ window.createChatTimeline = function createChatTimeline({
     renderChannelTabs, mentionsUser, playNotificationSound, showToast, getTopVisibleMsgId,
 }) {
     let unreadCount = 0;
+    function decisionResolutionMarkup(message, closed = decisionJobClosure(message)) {
+        if (closed) {
+            return `<div class="decision-job-closed"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M5.5 8h5"/></svg><span>Closed because Job #${closed.job_id} closed</span></div>`;
+        }
+        return `<div class="decision-resolved">You chose: <strong>${escapeHtml(message.metadata.chosen || '')}</strong></div>`;
+    }
+
+    function updateDecisionCard(element, message) {
+        if (!element) return;
+        window.DecisionMailIndicators.attach(element.querySelector('.bubble-header'), message);
+        const choices = element.querySelector('.decision-choices');
+        if (message.type !== 'decision' || !choices || !message.metadata?.resolved ||
+            choices.querySelector('.decision-job-closed')) return;
+
+        const closed = decisionJobClosure(message);
+        if (!closed && message.metadata.closed_by_job && !message.metadata.chosen) return;
+        const focused = document.activeElement;
+        const moveFocus = closed && choices.contains(focused) && focused.matches('.decision-choice');
+        choices.innerHTML = decisionResolutionMarkup(message, closed);
+        if (moveFocus) {
+            choices.firstElementChild.tabIndex = -1;
+            choices.firstElementChild.focus();
+        }
+        if (closed && element.dataset.channel === state.activeChannel) {
+            document.getElementById('decision-card-status').textContent =
+                `Decision #${message.id} closed because Job #${closed.job_id} closed.`;
+        }
+    }
 
     const renderers = new Map([
         ['join', renderPresence],
@@ -372,9 +412,10 @@ window.createChatTimeline = function createChatTimeline({
         const meta = msg.metadata || {};
         const ordinaryDecision = Object.keys(meta).every(key => ['choices', 'resolved', 'chosen'].includes(key));
         const choicesList = meta.job_reopen || ordinaryDecision ? meta.choices || [] : [];
-        if (msg.type === 'decision' && choicesList.length > 0) {
+        const closed = decisionJobClosure(msg);
+        if (msg.type === 'decision' && (closed || choicesList.length > 0)) {
             if (meta.resolved) {
-                choicesHtml = `<div class="decision-choices"><div class="decision-resolved">You chose: <strong>${escapeHtml(meta.chosen || '')}</strong></div></div>`;
+                choicesHtml = `<div class="decision-choices">${decisionResolutionMarkup(msg, closed)}</div>`;
             } else {
                 choicesHtml = '<div class="decision-choices">' + choicesList.map((choice, index) =>
                     `<button type="button" class="decision-choice" data-choice-index="${index}">${escapeHtml(choice)}</button>`
@@ -673,6 +714,6 @@ window.createChatTimeline = function createChatTimeline({
         requestAnimationFrame(tick);
     }
 
-    return { appendMessage, updateSystemRow, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
+    return { appendMessage, updateSystemRow, updateDecisionCard, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
         repositionScrollAnchor, scrollToMessage, preserveScroll: _preserveScroll };
 };
