@@ -137,6 +137,7 @@ room_settings: dict = {
 # "agent_colors" ({name: "#rrggbb"}) is deliberately absent until a client first
 # sets it. Absent = never initialized (a client may seed it from its legacy
 # localStorage); present, even as {}, = authoritative (an explicit Reset).
+_AWAY_MUTE_PREF = "mute_sounds_while_away"
 
 def _clean_agent_pill_order(raw: object) -> list[str] | None:
     if not isinstance(raw, list) or len(raw) > _MAX_AGENT_PILL_ORDER:
@@ -166,7 +167,22 @@ def _clean_ui_prefs(raw: dict) -> dict:
         out["sidebar_mode"] = raw["sidebar_mode"]
     if raw.get("channel_attention") in ("off", "highlight", "flash"):
         out["channel_attention"] = raw["channel_attention"]
+    if type(raw.get(_AWAY_MUTE_PREF)) is bool:
+        out[_AWAY_MUTE_PREF] = raw[_AWAY_MUTE_PREF]
     return out
+
+
+def _save_away_mute(enabled: bool) -> None:
+    previous = room_settings.get("ui_prefs")
+    room_settings["ui_prefs"] = {**(previous or {}), _AWAY_MUTE_PREF: enabled}
+    try:
+        _save_settings()
+    except OSError:
+        if previous is None:
+            room_settings.pop("ui_prefs", None)
+        else:
+            room_settings["ui_prefs"] = previous
+        raise
 
 
 # Channel validation
@@ -1323,11 +1339,15 @@ async def broadcast_todo_update(msg_id: int, status: str | None):
     await _broadcast(data)
 
 
-async def broadcast_settings(typography_request_id=None):
+def _settings_event(typography_request_id=None):
     event = {"type": "settings", "data": _settings_payload()}
     if isinstance(typography_request_id, str) and len(typography_request_id) <= 32:
         event["typography_request_id"] = typography_request_id
-    await _broadcast(json.dumps(event))
+    return json.dumps(event)
+
+
+async def broadcast_settings(typography_request_id=None):
+    await _broadcast(_settings_event(typography_request_id))
 
 
 async def broadcast_rule(action: str, rule: dict):
@@ -1692,6 +1712,21 @@ async def websocket_endpoint(websocket: WebSocket):
                 new = event.get("data", {})
                 if not isinstance(new, dict):
                     continue
+                preferences = new.get("ui_prefs")
+                if (new.keys() == {"ui_prefs"} and isinstance(preferences, dict)
+                        and preferences.keys() == {_AWAY_MUTE_PREF}):
+                    request_id = event.get("typography_request_id")
+                    enabled = preferences[_AWAY_MUTE_PREF]
+                    if is_operator() and type(enabled) is bool:
+                        try:
+                            _save_away_mute(enabled)
+                        except OSError:
+                            log.exception("Could not save Away sound preference")
+                        else:
+                            await broadcast_settings(request_id)
+                            continue
+                    await websocket.send_text(_settings_event(request_id))
+                    continue
                 if "title" in new and isinstance(new["title"], str):
                     room_settings["title"] = new["title"].strip() or "dChatroom"
                 apply_room_subtitle(new)
@@ -1725,8 +1760,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 hidden_controls = _normalize_hidden_controls(new.get("hidden_controls"))
                 if hidden_controls is not None and is_operator():
                     room_settings["hidden_controls"] = hidden_controls
-                if isinstance(new.get("ui_prefs"), dict):
-                    room_settings["ui_prefs"] = _clean_ui_prefs(new["ui_prefs"])
+                if isinstance(preferences, dict):
+                    # Older clients replace their preferences from a browser cache.
+                    # Keep the separately acknowledged operator setting across those writes.
+                    saved_mute = room_settings.get("ui_prefs", {}).get(_AWAY_MUTE_PREF)
+                    room_settings["ui_prefs"] = _clean_ui_prefs(preferences)
+                    room_settings["ui_prefs"].pop(_AWAY_MUTE_PREF, None)
+                    if type(saved_mute) is bool:
+                        room_settings["ui_prefs"][_AWAY_MUTE_PREF] = saved_mute
                 if "agent_colors" not in room_settings and isinstance(new.get("agent_colors"), dict):
                     room_settings["agent_colors"] = _clean_agent_colors(new["agent_colors"])
                     room_settings["agent_colors_revision"] = room_settings.get("agent_colors_revision", 0) + 1
