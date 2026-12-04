@@ -192,6 +192,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         })
         self.assertIn("sha256:<sha256>:<absolute path>", request["instructions"])
         self.assertIn("regular, non-inline attachments", request["instructions"])
+        self.assertIn("Attached: Review_preview.png", request["text"])
+        self.assertIn("Attached: Review_preview.png", request["html"])
         self.assertIn("mailto:", request["html"])
         connector = FakeConnector()
         sent = self.fake_send(connector, request)
