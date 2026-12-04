@@ -3,7 +3,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from dchatroom.server import app
+from dchatroom.server import app, web_socket
 
 
 class Socket:
@@ -36,8 +36,10 @@ class WebSocketFanoutTests(unittest.IsolatedAsyncioTestCase):
         slow = Socket(blocked=True)
         store = Mock()
         store.log_status.return_value = {}
-        with patch.multiple(app, store=store, session_token="fixture", ws_clients=set(),
-                            _ws_writers={}, _WS_SEND_TIMEOUT=0.05):
+        with (
+            patch.multiple(app, store=store, session_token="fixture", ws_clients=set()),
+            patch.object(web_socket, "_WS_SEND_TIMEOUT", 0.05),
+        ):
             await asyncio.wait_for(app.websocket_endpoint(slow), 1)
             self.assertTrue(slow.sending.is_set())
             self.assertEqual(slow.close_code, 1013)
@@ -47,7 +49,7 @@ class WebSocketFanoutTests(unittest.IsolatedAsyncioTestCase):
         slow = Socket(blocked=True)
         fast = Socket()
         clients = {slow, fast}
-        with patch.multiple(app, ws_clients=clients, _ws_writers={}, _WS_SEND_TIMEOUT=0.05):
+        with patch.object(app, "ws_clients", clients), patch.object(web_socket, "_WS_SEND_TIMEOUT", 0.05):
             await asyncio.wait_for(app._broadcast("first"), 1)
             await asyncio.wait_for(app._broadcast("second"), 1)
             self.assertTrue(slow.sending.is_set())
@@ -55,16 +57,16 @@ class WebSocketFanoutTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(slow.closed.wait(), 1)
             self.assertEqual(slow.close_code, 1013)
             self.assertEqual(clients, {fast})
-            self.assertEqual(app._ws_writers, {})
+            self.assertEqual(app._websockets._writers, {})
 
     async def test_pending_frames_are_bounded_per_client(self):
         slow = Socket(blocked=True)
         fast = Socket()
         clients = {slow, fast}
-        with patch.multiple(app, ws_clients=clients, _ws_writers={}, _WS_MAX_PENDING=2):
+        with patch.object(app, "ws_clients", clients), patch.object(web_socket, "_WS_MAX_PENDING", 2):
             for frame in ("one", "two", "three", "four"):
                 await app._broadcast(frame)
             await asyncio.wait_for(slow.closed.wait(), 1)
             self.assertEqual(fast.frames, ["one", "two", "three", "four"])
             self.assertEqual(clients, {fast})
-            self.assertEqual(app._ws_writers, {})
+            self.assertEqual(app._websockets._writers, {})
