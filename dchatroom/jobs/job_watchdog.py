@@ -5,6 +5,7 @@ import re
 import time
 import uuid
 
+from dchatroom.common.channel_names import is_system_channel
 from dchatroom.jobs.job_lifecycle import ACTIVE
 
 log = logging.getLogger(__name__)
@@ -17,7 +18,8 @@ class WatchdogConflict(ValueError):
 
 def eligible(job, operator):
     waiting_on = (job.get("waiting_on") or "").casefold()
-    return job["lifecycle"]["core_id"] == ACTIVE and waiting_on not in ("derek", operator.casefold())
+    return (job["lifecycle"]["core_id"] == ACTIVE and not is_system_channel(job.get("channel"))
+            and waiting_on not in ("derek", operator.casefold()))
 
 
 def _snooze_deadline(state: dict, now: float) -> float | None:

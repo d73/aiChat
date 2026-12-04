@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
 from dchatroom.common.attachment_storage import upload_references
+from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import ACTIVE, AGENT_CLOSE_KINDS, CLOSED, LEGACY_STATUS, TODO, core_status
 from dchatroom.jobs.job_lifecycle import new_lifecycle, next_lifecycle, read_lifecycle, validate_lifecycle
 from dchatroom.jobs.job_reopen import ReopenConflict, create_request, record_decision
@@ -625,6 +626,8 @@ class JobStore:
                archived_lifecycle: dict | None = None,
                archived_lifecycle_events: list[dict] | None = None) -> dict:
         """Create a new job. Returns the job dict."""
+        if is_system_channel(channel):
+            raise ValueError(SYSTEM_READ_ONLY)
         core = core_status("open" if status is None else status)
         if core is None:
             raise ValueError(f"unknown Job status: {status!r}")
@@ -704,6 +707,8 @@ class JobStore:
                assignee_identity_id: str, assignee_name: str, instructions: str,
                title: str | None = None, spec: str | None = None) -> dict | None:
         """Create or reassign a creator-owned To Do Job with one bound invitation."""
+        if is_system_channel(channel):
+            raise ValueError(SYSTEM_READ_ONLY)
         if not all(isinstance(value, str) and value.strip() for value in
                    (channel, assigned_by, assigned_by_identity_id, assignee_identity_id, assignee_name, instructions)):
             raise ValueError("Job assignment fields must be nonempty text")
@@ -1417,6 +1422,8 @@ class JobStore:
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
+                    if is_system_channel(a.get("channel")):
+                        return None
                     if expected_scope and any(a.get(key) != value for key, value in expected_scope.items()):
                         return None
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
