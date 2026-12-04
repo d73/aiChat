@@ -6,7 +6,6 @@ from inspect import isawaitable
 import json
 import re as _re
 from dchatroom.common.atomic_io import atomic_write_text
-import subprocess
 import sys
 import threading
 import uuid
@@ -40,7 +39,7 @@ from dchatroom.sessions.session_store import InvalidInlineTemplate, SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
 from dchatroom.server.plugin_host import ASSET_PREFIX
 from dchatroom.server.operator_auth import verify_operator
-from dchatroom.server.readiness import WEB_READY_PATH, is_loopback_request
+from dchatroom.server.readiness import WEB_READY_PATH
 from dchatroom.common.rotation import (
     CHECK_INTERVAL, SERVER_LOGS, RotationJournalError, RotationLimits,
     maintain, missing_record, rotation_pending,
@@ -2294,44 +2293,11 @@ async def api_send(request: Request):
     return JSONResponse(msg)
 
 
-async def service_ready(request: Request):
-    if not is_loopback_request(request):
-        return JSONResponse({"error": "forbidden: loopback required"}, status_code=403)
-
-    readiness = getattr(request.app.state, "mcp_readiness", None)
-    pending = "registration" if registry is None or readiness is None else await readiness.pending_component()
-    result = {"service": "dchatroom", "ready": pending is None}
-    if pending is not None:
-        result["pending"] = pending
-    else:
-        maintenance_failed = getattr(request.app.state, "maintenance_failed", None)
-        if maintenance_failed is not None and maintenance_failed.is_set():
-            result["degraded"] = ["data_maintenance"]
-    return JSONResponse(
-        result, status_code=200 if pending is None else 503, headers={"Cache-Control": "no-store"},
-    )
-
-
-async def get_status():
-    status = agents.get_status()
-    status["paused"] = any(router.is_paused(ch) for ch in room_settings.get("channels", ["general"]))
-    return status
-
-
 async def get_launcher_registrations():
     """Return configured agent types with active registrations on this server."""
     return {"registered_bases": sorted({
         inst["base"] for inst in registry.get_all().values() if inst["state"] == "active"
     })}
-
-
-async def get_browser_clients():
-    """Number of open chat pages (WebSocket clients); lets launchers avoid opening a duplicate tab."""
-    return {"count": len(ws_clients)}
-
-
-async def get_settings():
-    return room_settings
 
 
 async def delete_hat(agent_name: str):
@@ -2649,47 +2615,6 @@ async def heartbeat(agent_name: str, request: Request):
     return resp
 
 
-# --- Open agent session in terminal ---
-
-async def get_platform():
-    """Return the server's platform so the web UI can match path formats."""
-    return JSONResponse({"platform": sys.platform})
-
-
-def _file_manager_command(path: Path, *, is_file: bool) -> list[str]:
-    if sys.platform == "win32":
-        options = ["/select,"] if is_file else []
-        return ["explorer", *options, str(path)]
-    if sys.platform == "darwin":
-        options = ["-R"] if is_file else []
-        return ["open", *options, str(path)]
-    return ["xdg-open", str(path.parent if is_file else path)]
-
-
-async def open_path(body: dict):
-    """Open a file or directory in the native file manager.
-
-    Cross-platform: Explorer on Windows, Finder on macOS, xdg-open on Linux.
-
-    Security note: This endpoint is intended for local-only use (127.0.0.1).
-    Do not expose this server on a public network without additional access controls.
-    """
-    path = body.get("path", "")
-    if not path:
-        return JSONResponse({"error": "no path"}, status_code=400)
-
-    p = Path(path).expanduser().resolve()
-    try:
-        is_file = p.is_file()
-        if not is_file and not p.is_dir():
-            return JSONResponse({"error": "Path not found", "path": str(p)}, status_code=404)
-        subprocess.Popen(_file_manager_command(p, is_file=is_file))
-    except Exception as e:
-        return JSONResponse({"error": str(e), "path": str(p)}, status_code=500)
-
-    return JSONResponse({"ok": True})
-
-
 # Serve uploaded images
 # --- Sessions API ---
 
@@ -2894,10 +2819,6 @@ def _compute_build_version() -> str:
 BUILD_VERSION = _compute_build_version()
 
 
-async def get_build():
-    return {"build": BUILD_VERSION}
-
-
 async def serve_upload(filename: str):
     upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
     filepath = (upload_dir / filename).resolve()
@@ -2947,4 +2868,19 @@ app.include_router(sessions.build_router(
     broadcast=_broadcast,
     refresh_interval=lambda: room_settings.get("rules_refresh_interval", 10),
 ))
-app.include_router(runtime.build_router(legacy_handlers))
+runtime_handlers = runtime.RuntimeHandlers(
+    get_registry=lambda: registry,
+    get_agents=lambda: agents,
+    get_router=lambda: router,
+    get_room_settings=lambda: room_settings,
+    get_ws_clients=lambda: ws_clients,
+    get_build_version=lambda: BUILD_VERSION,
+)
+
+# Keep direct Python entry points used by existing callers.
+service_ready = runtime_handlers.service_ready
+get_browser_clients = runtime_handlers.get_browser_clients
+get_build = runtime_handlers.get_build
+open_path = runtime.open_path
+
+app.include_router(runtime.build_router(runtime_handlers))
