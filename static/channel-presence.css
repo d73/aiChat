@@ -546,6 +546,14 @@
     flex-shrink: 0;
 }
 
+.channel-sidebar-row[data-channel="system"] {
+    column-gap: 4px;
+}
+
+.channel-sidebar-row[data-channel="system"] .channel-sidebar-row-unread {
+    padding-inline: 2px;
+}
+
 .channel-sidebar-row-actions {
     display: flex;
     gap: 2px;

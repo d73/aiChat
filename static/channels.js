@@ -268,7 +268,6 @@ function _buildSidebarRow(name, group) {
     label.textContent = '# ' + name;
     row.appendChild(label);
     showFullChannelNameOnInteraction(row, label, name);
-    if (name === 'system') window.SystemChannel?.channelLabel(row, label);
 
     const unread = window.channelUnread[name] || 0;
     if (unread > 0 && name !== window.activeChannel) {
@@ -277,6 +276,7 @@ function _buildSidebarRow(name, group) {
         dot.textContent = unread > 99 ? '99+' : unread;
         row.appendChild(dot);
     }
+    if (name === 'system') window.SystemChannel?.channelLabel(row);
 
     if (!builtInChannels.includes(name)) {
         const actions = document.createElement('span');

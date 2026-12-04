@@ -23,6 +23,58 @@ def activity(msg_id, category, action, text, **links):
     )
 
 
+def verify_sidebar_lock(page, sidebar):
+    panel = page.locator("#channel-sidebar")
+    system = sidebar.get_by_role("button", name="#system, read-only")
+    general = sidebar.locator('[data-channel="general"]')
+    unread = system.locator(".channel-sidebar-row-unread")
+    expect(system).to_have_attribute("title", "#system is read-only")
+    expect(system.locator(".system-lock svg")).to_have_attribute("aria-hidden", "true")
+
+    def lock_position():
+        return system.evaluate("""row => {
+            const label = row.querySelector('.channel-sidebar-row-label');
+            const general = row.previousElementSibling.querySelector('.channel-sidebar-row-label');
+            const badge = row.querySelector('.channel-sidebar-row-unread');
+            const lock = row.querySelector('.system-lock');
+            const style = getComputedStyle(row);
+            const labelBox = label.getBoundingClientRect();
+            const lockBox = lock.getBoundingClientRect();
+            const badgeBox = badge?.getBoundingClientRect();
+            return {
+                left: lockBox.left,
+                aligned: labelBox.left === general.getBoundingClientRect().left,
+                atRight: Math.abs(row.getBoundingClientRect().right - lockBox.right
+                    - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth)) < 1,
+                fits: label.scrollWidth <= label.clientWidth && lockBox.width > 0
+                    && (badgeBox ? labelBox.right <= badgeBox.left && badgeBox.right <= lockBox.left
+                        : labelBox.right <= lockBox.left),
+            };
+        }""")
+
+    page.set_viewport_size({"width": 1100, "height": 700})
+    for width in (220, 140):
+        panel.evaluate("(el, width) => { el.style.width = `${width}px`; }", width)
+        assert panel.evaluate("el => el.offsetWidth") == width
+        expect(system).not_to_have_attribute("aria-current", "true")
+        expect(unread).to_have_count(0)
+        idle = lock_position()
+        assert idle["aligned"] and idle["atRight"] and idle["fits"], idle
+
+        # Inject the shared count state to exercise the layout with the widest badge.
+        page.evaluate("window.channelUnread.system = 100; window.renderChannelTabs()")
+        expect(unread).to_have_text("99+")
+        with_unread = lock_position()
+        assert with_unread == idle, (width, with_unread, idle)
+
+        system.click()
+        expect(system).to_have_attribute("aria-current", "true")
+        expect(unread).to_have_count(0)
+        active = lock_position()
+        assert active == idle, (width, active, idle)
+        general.click()
+
+
 def verify(page, url, marked):
     sockets, frames, errors = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -76,6 +128,7 @@ def verify(page, url, marked):
         expect(surface.locator('[data-channel="system"] + .system-channel-divider')).to_have_count(1)
         expect(surface.locator('[data-channel="system"] .system-lock svg')).to_have_count(1)
         expect(surface.locator('[data-channel="system"].needs-you, [data-channel="system"] button')).to_have_count(0)
+    expect(system.locator(".system-lock + .channel-tab-label")).to_be_visible()
 
     system.focus()
     page.keyboard.press("Enter")
@@ -144,8 +197,9 @@ def verify(page, url, marked):
     page.wait_for_function("document.getElementById('input').value === ''")
     assert any(frame["type"] == "message" and frame["channel"] == "ops" for frame in frames)
     assert not any(frame["type"] == "message" and frame["channel"] == "system" for frame in frames)
+    verify_sidebar_lock(page, sidebar)
     assert not errors, errors
-    print("PASS: fixed tabs and sidebar, read-only activity, safe links, filters, paging, reload, and ordinary posting")
+    print("PASS: top tabs, sidebar lock at 220px and 140px, read-only activity, filters, paging, and ordinary posting")
 
 
 def main():
