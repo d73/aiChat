@@ -192,7 +192,7 @@ A literal \* star
         self.assertEqual(store.classify(footer + 'I am idle')[0], 'idle')
         self.assertEqual(store.classify(footer + 'I am idle\n• Working (3s • esc to interrupt)')[0], 'working')
         for prose in ('Do not claim I am idle while working', 'The agent said: I am idle', '> I am idle',
-                      footer + 'I am idle again soon', footer + 'Agentchattr status investigation'):
+                      footer + 'I am idle again soon', footer + 'dChatroom status investigation'):
             self.assertIsNone(store.classify(prose)[0], prose)
 
     def test_isolated_claude_fixtures_cover_permission_plan_form_and_status_screens(self):

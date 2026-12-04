@@ -17,7 +17,7 @@ class IdentityHintTests(unittest.TestCase):
                 dir=r"C:\Users\DL\Documents\Github\Temp"
             ) as directory:
                 queue = Path(directory) / "queue"
-                queue.write_text('{"channel":"agentchattr"}\n', encoding="utf-8")
+                queue.write_text('{"channel":"dchatroom"}\n', encoding="utf-8")
                 prompts = []
 
                 def inject(prompt):
@@ -30,4 +30,4 @@ class IdentityHintTests(unittest.TestCase):
                         wrapper._queue_watcher(lambda: ("c2", queue), inject,
                             is_multi_instance=wrapper._needs_identity_hint({"slot": slot}, requested))
                 self.assertEqual("status pill" in prompts[0], expects_hint)
-                self.assertIn("#agentchattr", prompts[0])
+                self.assertIn("#dchatroom", prompts[0])
