@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 from http_ws_fixtures import web_server, web_socket
+from dchatroom.jobs.jobs import JobStore
 
 SCRATCH = os.environ.get("DCHATROOM_PARITY_TEMP")
 SNAPSHOT = (
@@ -201,6 +202,22 @@ class HttpWebSocketParityTests(unittest.TestCase):
                 },
             )
             self.post_job_reply(http, ws, job)
+
+    def test_job_reads_use_storage_loaded_by_configure(self) -> None:
+        data = self.folder / "data"
+        data.mkdir()
+        jobs = JobStore(str(data / "jobs.json"))
+        job = jobs.create("Preconfigured job", "", "general", "user")
+        job_id = job["id"]
+        jobs.add_message(job_id, "user", "Saved before server startup")
+        detail = f"/api/jobs/{job_id}"
+
+        with web_server(self.folder) as http:
+            self.assertEqual(self.payload(http.get("/api/jobs")), [jobs.get(job_id)])
+            self.assertEqual(self.payload(http.get(detail)), jobs.get(job_id))
+            self.assertEqual(self.payload(http.get(f"{detail}/messages")), jobs.get_messages(job_id))
+            self.assertEqual(self.payload(http.get("/api/jobs/9999"), 404), {"error": "Job not found"})
+            self.assertEqual(self.payload(http.get("/api/jobs/9999/messages"), 404), {"error": "not found"})
 
     def create_schedule(self, http, ws) -> dict:
         send_at = int(time.time()) + 86400
