@@ -106,6 +106,7 @@ class CleanupTests(unittest.TestCase):
         self.tick()
 
     def close(self):
+        self.now += 1
         job = self.jobs[21]
         old = job["lifecycle"]
         job["lifecycle"] = {"core_id": "core.closed", "version": old["version"] + 1}
@@ -190,7 +191,7 @@ class CleanupTests(unittest.TestCase):
         self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
 
     def test_closure_during_inflight_ack_schedules_archive_only_after_confirmation(self):
-        self.card()
+        card = self.card()
         self.tick()
         self.send("send")
         self.reply()
@@ -199,7 +200,9 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(self.coordinator.start_send(self.leader, ack["claim_id"])["ok"])
         self.close()
         closed_at = self.now
-        self.tick(1)
+        self.now += 1
+        self.messages.update_message(card['id'], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.tick()
         self.assertIsNotNone(self.coordinator.store.get_cleanup_request("request"))
         self.assertFalse(any(task.kind in ("archive_request", "trash_request")
                              for task in self.coordinator.store.relay_tasks()))
@@ -266,6 +269,7 @@ class CleanupTests(unittest.TestCase):
         self.tick()
         self.send("send")
         self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.tick()
         self.close()
         self.capable = None
         self.tick()
@@ -299,6 +303,7 @@ class CleanupTests(unittest.TestCase):
         evidence = self.evidence(archive, label_ids=["SENT"])
         self.assertEqual(self.report(archive, "cleanup_evidence", **evidence)["status"], "already_applied")
         self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.tick()
         self.close()
         self.tick()
         trash = self.claim("trash_request")
@@ -312,11 +317,34 @@ class CleanupTests(unittest.TestCase):
                                     message_id="request", status="not_found")["ok"])
         self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
 
+    def test_resolution_after_close_before_first_tick_cannot_authorize_trash(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.close()
+        self.now += 1
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.coordinator = self.make_coordinator()
+        self.tick()
+        self.assertFalse(any(task.kind == "trash_request" for task in self.coordinator.store.relay_tasks()))
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+
+    def test_browser_resolution_not_observed_until_close_fails_safely(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.close()
+        self.tick()
+        self.assertFalse(any(task.kind == "trash_request" for task in self.coordinator.store.relay_tasks()))
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+
     def test_report_rejects_reused_job_id_even_if_the_replacement_is_closed(self):
         card = self.card()
         self.tick()
         self.send("send")
         self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.tick()
         self.close()
         self.tick()
         trash = self.claim("trash_request")
@@ -362,6 +390,7 @@ class CleanupTests(unittest.TestCase):
         self.tick()
         self.send("send")
         self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        self.tick()
         self.close()
         self.capable = None
         self.tick()

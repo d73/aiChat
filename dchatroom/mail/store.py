@@ -62,10 +62,9 @@ class CleanupRequest:
     job_uid: str
     ref: str
     token: str
-    resolved: bool = False
+    resolved_at: float | None = None
     archive_at: float | None = None
     archive_done: bool = False
-    archive_only_close_version: int | None = None
 
 
 @dataclass(frozen=True)

@@ -406,8 +406,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         request = self.cleanup.for_entry(entry)
         if request is not None:
             confirmation = replace(confirmation, cleanup_message_id=request.message_id)
-            if outcome.resolved:
-                request = replace(request, resolved=True)
+            if outcome.resolved and request.resolved_at is None:
+                request = replace(request, resolved_at=now)
         self.store.settle_relay_reply(
             entry, confirmation, resolved_at=now if outcome.resolved else None, cleanup_request=request,
         )

@@ -70,9 +70,7 @@ class DecisionRequestCleanup:
                 return at, job["lifecycle"]["version"]
         return None
 
-    def _resolved(self, request):
-        if request.resolved:
-            return True
+    def _card_is_resolved(self, request):
         card = self.messages.get_by_id(request.msg_id)
         if not card or card.get("uid") != request.message_uid or card.get("type") != "decision":
             return False
@@ -91,7 +89,9 @@ class DecisionRequestCleanup:
                 return None
             at, version = closed
             close_until = at + RETENTION_SECONDS
-            if request.archive_only_close_version != version and self._resolved(request):
+            # A current card snapshot cannot prove it was resolved at this close.
+            # Equal timestamps cannot establish ordering either.
+            if request.resolved_at is not None and request.resolved_at < at:
                 return "trash_request", close_until, version
             if archive_until is not None:
                 return "archive_request", min(archive_until, close_until), None
@@ -126,11 +126,10 @@ class DecisionRequestCleanup:
                 ):
                     self.store.update_cleanup_request(request.message_id, None)
                     continue
-                if (action is None or action[0] == "archive_request") and request.archive_only_close_version != closed[1]:
-                    request = replace(request, archive_only_close_version=closed[1])
-                    self.store.update_cleanup_request(request.message_id, request)
-            elif not request.resolved and self._resolved(request):
-                request = replace(request, resolved=True)
+            elif request.resolved_at is None and self._card_is_resolved(request):
+                # Take the timestamp after reading the card. If the Job closed
+                # during that read, its earlier close cannot authorize Trash.
+                request = replace(request, resolved_at=self.clock())
                 self.store.update_cleanup_request(request.message_id, request)
             if action is None:
                 continue
