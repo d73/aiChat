@@ -1,12 +1,15 @@
 import asyncio
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from dchatroom.mail.leader_relay import LeaderRelay, MAX_MAIL_BYTES
+from dchatroom.mail.leader_relay import (
+    LeaderRelay, MAX_GMAIL_CHECK_RESULTS, MAX_MAIL_BYTES, MAX_REPLY_RECORDS,
+)
 from dchatroom.server import mcp_bridge as bridge
 from dchatroom.server.agents import AgentTrigger, take_identity_trigger
 from dchatroom.server.registry import RuntimeRegistry
@@ -65,6 +68,7 @@ class LeaseFixture:
         self.now = 10_000
         self.lease_until = self.now + 300
         self.reports = []
+        self.processed_ids = []
 
     @property
     def claim_id(self):
@@ -90,7 +94,11 @@ class LeaseFixture:
             claim.update(to=TO, subject="Example decision", text=f"Question\n\nRef: {REF}\n{MARKER}",
                          html="<p>Question</p>", thread_id=None, labels={"add": [], "remove": []})
         if self.kind == "check":
-            claim["targets"] = [{"thread_id": "request-thread", "token": REF}]
+            claim["expected_sender"] = TO
+            claim["targets"] = [{
+                "thread_id": "request-thread", "token": REF,
+                "known_message_ids": self.processed_ids[-MAX_GMAIL_CHECK_RESULTS:],
+            }]
         return claim
 
     def start_send(self, identity_id, claim_id):
@@ -106,6 +114,8 @@ class LeaseFixture:
                 or self.state in {"assigned", "completed", "deferred"}):
             return {"ok": False, "error": "Invalid lease"}
         self.reports.append((kind, payload))
+        if kind == "replies":
+            self.processed_ids.extend(reply["message_id"] for reply in payload["replies"])
         if kind == "not_found":
             self.state = "deferred" if self.kind == "reconcile" else "searched"
         else:
@@ -146,7 +156,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         headers = {"Authorization": f"Bearer {agent['token']}"} if agent else {}
         headers = {name.lower(): value for name, value in headers.items()}
         ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
-        return json.loads(getattr(bridge, f"decision_mail_{method}")(*args, ctx=ctx))
+        return json.loads(asyncio.run(getattr(bridge, f"decision_mail_{method}")(*args, ctx=ctx)))
 
     def test_wrong_role_unconfigured_registration_and_no_token_cannot_read_tasks(self):
         for agent in (None, self.worker, self.other_leader):
@@ -274,3 +284,49 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertTrue(self.call("report", self.leader, claim["claim_id"], "replies", payload)["ok"])
         self.assertEqual(self.fixture.reports, [("replies", payload)])
         self.assertFalse(self.call("report", self.leader, claim["claim_id"], "replies", payload)["ok"])
+
+
+    def test_checks_advance_past_twenty_without_repeating_prior_ids(self):
+        connector = FakeConnector()
+        for index in range(45):
+            if index % 2:
+                connector.visible.append(sent_content(f"native-{index:02}", "request-thread", "Native reply"))
+            else:
+                connector.visible.append(sent_content(f"detached-{index:02}", "detached-thread", f"Ref: {REF}"))
+        sizes = []
+        for _ in range(4):
+            self.fixture.reassign(self.leader["identity_id"], kind="check")
+            claim = self.call("claim", self.leader, "task-1")
+            target, = claim["targets"]
+            self.assertIn("max_messages=80", claim["instructions"])
+            self.assertIn("max_results=80", claim["instructions"])
+            self.assertIn("known_message_ids", claim["instructions"])
+            self.assertIn("oldest first", claim["instructions"])
+            self.assertEqual(claim["expected_sender"], TO)
+            candidates = [
+                *connector.read_thread(target["thread_id"], limit=MAX_GMAIL_CHECK_RESULTS),
+                *connector.search_sent(target["token"], limit=MAX_GMAIL_CHECK_RESULTS),
+            ]
+            existing = set(target["known_message_ids"])
+            unseen = sorted((item for item in candidates if item["message_id"] not in existing),
+                            key=lambda item: item["message_id"].rsplit("-", 1)[1])
+            replies = [{**item, "sender": TO} for item in unseen[:MAX_REPLY_RECORDS]]
+            sizes.append(len(replies))
+            self.assertTrue(self.call("report", self.leader, claim["claim_id"], "replies",
+                                      {"replies": replies})["ok"])
+        self.assertEqual(sizes, [20, 20, 5, 0])
+        self.assertEqual(len(set(self.fixture.processed_ids)), 45)
+
+    def test_report_boundary_runs_off_the_mcp_event_loop(self):
+        claim = self.call("claim", self.leader, "task-1")
+        caller_thread = threading.get_ident()
+        called_threads = []
+
+        def report(*args):
+            called_threads.append(threading.get_ident())
+            return {"ok": True}
+
+        with patch.object(self.fixture, "report", side_effect=report):
+            self.assertTrue(self.call("report", self.leader, claim["claim_id"], "not_found", {})["ok"])
+        self.assertEqual(len(called_threads), 1)
+        self.assertNotEqual(called_threads[0], caller_thread)

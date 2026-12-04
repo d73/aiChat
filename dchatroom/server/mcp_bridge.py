@@ -3,6 +3,7 @@
 Serves Streamable HTTP at /mcp.
 """
 
+import asyncio
 import json
 import os
 import time
@@ -1446,19 +1447,20 @@ def _mail_call(ctx, method, token_id, *arguments):
         return _mail_error("Decision mail relay could not complete the operation.")
 
 
-def decision_mail_claim(task_id: str, ctx: Context | None = None) -> str:
+async def decision_mail_claim(task_id: str, ctx: Context | None = None) -> str:
     """Claim only the decision-mail task ID in your authorized leader wake."""
-    return _mail_call(ctx, "claim", task_id)
+    return await asyncio.to_thread(_mail_call, ctx, "claim", task_id)
 
 
-def decision_mail_start_send(claim_id: str, ctx: Context | None = None) -> str:
+async def decision_mail_start_send(claim_id: str, ctx: Context | None = None) -> str:
     """Fence a first send after a complete exact Sent search found no match."""
-    return _mail_call(ctx, "start_send", claim_id)
+    return await asyncio.to_thread(_mail_call, ctx, "start_send", claim_id)
 
 
-def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, ctx: Context | None = None) -> str:
+async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, ctx: Context | None = None) -> str:
     """Report bounded Gmail connector evidence for your leased task using the claim instructions."""
-    return _mail_call(ctx, "report", claim_id, kind, payload)
+    # Reply application can wait for the web loop. Keep the MCP loop responsive too.
+    return await asyncio.to_thread(_mail_call, ctx, "report", claim_id, kind, payload)
 
 
 _ALL_TOOLS = [

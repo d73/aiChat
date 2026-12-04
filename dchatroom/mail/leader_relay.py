@@ -10,6 +10,7 @@ from dchatroom.common.role_labels import is_leader_role
 
 log = logging.getLogger(__name__)
 MAX_REPLY_RECORDS = 20
+MAX_GMAIL_CHECK_RESULTS = 80
 MAX_MAIL_BYTES = 16_384
 MAX_REPORT_BYTES = 65_536
 _TOKEN_PATTERN = r"^[A-Za-z0-9_-]{1,128}$"
@@ -168,6 +169,7 @@ _SEARCH = (
     "For a request, verify it is the first message of its thread and the subject is the decision subject. "
     "For a confirmation, require both the exact dChatroom-Receipt line and the matching dChatroom-Confirm line. "
     "For one proven match report found_sent with message_id, thread_id, subject, plaintext, label_ids, and is_first. "
+    "Use only the verified plain-text excerpt containing the required marker lines for Sent evidence. "
     "If the search fails, is truncated or ambiguous, or you cannot verify evidence, stop without reporting absence. "
 )
 
@@ -189,16 +191,21 @@ _SEND = (
 )
 
 _CHECK = (
-    "Read only the listed thread_ids, with max_messages=20 per thread. "
-    "For each listed active token, use one exact quoted token search in Gmail Sent with "
-    "label_ids=['SENT'] and max_results=20 to find detached clickable replies. Read only those result message IDs. "
-    "Never page beyond these limits or widen the query. Skip anything outside SENT, known outgoing IDs, "
-    "the initial request in its tracked thread, and messages with an exact dChatroom-Confirm line in new text. "
-    "A detached message's active Ref line alone is not an outgoing marker. For a detached reply require the "
-    "exact active Ref token in new text, outside quotations. "
-    "Report at most 20 distinct replies with message_id, thread_id, sender (the From address alone), subject, label_ids "
-    "and plaintext, using kind=replies and payload={replies: [...]}. Preserve reply text for server-side parsing. "
-    "If no matching data is available after a successful bounded check, report an empty replies list."
+    f"Read only the listed thread_ids, with max_messages={MAX_GMAIL_CHECK_RESULTS} per thread. "
+    f"For each listed exact active token, use one quoted token search in Gmail Sent with label_ids=['SENT'] "
+    f"and max_results={MAX_GMAIL_CHECK_RESULTS}. Read only those result message IDs. "
+    "Never page beyond these windows or widen the query. Before choosing a report, skip anything outside SENT, "
+    "any From address different from expected_sender, and every ID listed in known_message_ids on the targets. "
+    "Skip the initial outgoing request and any exact dChatroom-Confirm marker in newly written text, even if "
+    "the outgoing message was not reported. An active Ref line alone is not an outgoing marker. "
+    "Require the exact active Ref token in new text, outside quotations, for a detached reply. "
+    f"Skip reply text larger than {MAX_MAIL_BYTES} UTF-8 bytes. Deduplicate by Gmail message ID and order unseen "
+    "candidates by Gmail internal_date (oldest first), using Gmail message ID to break ties. "
+    f"Report at most {MAX_REPLY_RECORDS} replies and {MAX_REPORT_BYTES} UTF-8 bytes of combined plaintext, "
+    "with each record containing message_id, thread_id, sender (the From address alone), "
+    "subject, label_ids and plaintext, using kind=replies and payload={replies: [...]}. "
+    "Preserve reply text for server-side parsing. If no matching unseen records remain after a successful "
+    "bounded check, report an empty replies list."
 )
 
 

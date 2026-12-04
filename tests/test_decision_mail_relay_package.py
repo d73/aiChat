@@ -159,6 +159,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertEqual(check["kind"], "check")
         target, = check["targets"]
         self.assertEqual(target["thread_id"], sent["thread_id"])
+        self.assertEqual(check["expected_sender"], TO)
+        self.assertIn(sent["id"], target["known_message_ids"])
         native = sent_content("native-reply", sent["thread_id"], "Three weeks is too long.")
         detached = sent_content("detached-reply", "detached-thread", f"2: deploy tonight\nRef: {target['token']}")
         detached["subject"] = "Edited draft subject"
