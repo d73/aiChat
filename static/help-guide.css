@@ -1,4 +1,4 @@
-/* --- Help Guide — row-based layout (anchored) + stacked modal (narrow) --- */
+/* --- Help Guide — anchored cards and stacked modal --- */
 .help-guide {
     position: fixed;
     inset: 0;
@@ -19,7 +19,7 @@
 .hg-svg-layer {
     position: absolute;
     inset: 0;
-    z-index: 10002;
+    z-index: 10000;
     pointer-events: none;
     overflow: visible;
 }
@@ -46,59 +46,79 @@
     50% { border-color: color-mix(in srgb, var(--accent) 80%, transparent); }
 }
 
-/* --- Rows (anchored desktop mode) --- */
-.hg-row {
+.hg-layout {
     position: absolute;
-    left: 0;
-    right: 0;
-    display: flex;
-    gap: 10px;
-    padding: 0 8px;
+    inset: 0;
     pointer-events: none;
-    z-index: 10001;
 }
-.hg-row--top {
-    justify-content: flex-end;
-    align-items: flex-start;
-    flex-wrap: wrap;
-}
-.hg-row--middle {
-    justify-content: flex-start;
-}
-.hg-row--bottom {
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-wrap: wrap-reverse;
-}
-
-/* --- Card (flex child inside rows) --- */
 .hg-card {
-    max-width: 268px;
-    flex-shrink: 0;
+    position: absolute;
+    box-sizing: border-box;
+    z-index: 10001;
     pointer-events: auto;
     background: var(--bg-elevated);
     border: 1px solid var(--border, #2a2a3e);
     border-radius: 12px;
-    padding: 14px 16px;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
-    animation: hgCardIn 0.3s ease both;
+    padding: 12px 14px;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.32);
 }
 .hg-card--light {
     background: var(--bg-header);
 }
-.hg-card--wide {
-    max-width: 320px;
+.hg-layout--compact .hg-card {
+    padding: 4px 7px;
+    font-size: var(--fs-2xs);
+    line-height: 1.2;
 }
+.hg-layout--compact .hg-module-title {
+    font-size: var(--fs-xs);
+    margin-bottom: 2px;
+}
+.hg-layout--compact :is(.hg-module-desc, .hg-module-tip) {
+    font-size: var(--fs-2xs);
+    line-height: 1.15;
+    margin: 1px 0 2px;
+}
+.hg-layout--compact :is(.hg-mock-row, .hg-mock-channels, .hg-mock-away-banner, .hg-mock-wait-row, .hg-mock-mail-row) {
+    gap: 3px;
+    margin-bottom: 1px;
+}
+.hg-layout--compact :is(.hg-mock-panel, .hg-custom-session, .hg-mock-sched-entry) {
+    margin-top: 2px;
+}
+.hg-layout--compact :is(.hg-mock-panel-header, .hg-mock-job-card, .hg-mock-rule-card, .hg-mock-session-card, .hg-custom-session, .hg-mock-sched-entry) {
+    gap: 3px;
+    padding: 1px 4px;
+    font-size: var(--fs-2xs);
+    line-height: 1.2;
+}
+.hg-layout--compact :is(.hg-mock-rule-text, .hg-mock-job-title, .hg-mock-panel-add, .hg-mock-session-name, .hg-mock-session-icon) {
+    font-size: inherit;
+    line-height: inherit;
+}
+.hg-layout--compact :is(.hg-mock-pill, .hg-mock-away-banner, .hg-mock-ch) {
+    padding: 0 4px;
+}
+.hg-layout--compact :is(.hg-mock-wait-chip, .hg-mock-mail-badge, .hg-mock-toggle) {
+    padding: 0 2px;
+}
+.hg-layout--compact :is(.hg-mock-job-toggles, .hg-mock-sessions) { gap: 2px; }
+.hg-layout--compact .hg-mock-sessions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 2px;
+}
+.hg-layout--compact .hg-mock-session-card {
+    flex-direction: column;
+    align-items: flex-start;
+}
+
 @keyframes hgCardIn {
     from { opacity: 0; transform: translateY(8px); }
     to { opacity: 1; transform: translateY(0); }
 }
-.hg-card:nth-child(1) { animation-delay: 0.00s; }
-.hg-card:nth-child(2) { animation-delay: 0.04s; }
-.hg-card:nth-child(3) { animation-delay: 0.08s; }
-.hg-card:nth-child(4) { animation-delay: 0.12s; }
 
-/* --- Stacked modal mode (narrow viewports < 900px) --- */
+/* --- Stacked modal mode --- */
 .hg-modal {
     position: fixed;
     inset: 0;
@@ -162,6 +182,11 @@
     border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.06));
 }
 .hg-module:last-child { border-bottom: none; }
+.hg-hidden-note {
+    margin: 8px 0 0;
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+}
 
 /* --- Module reusable styles --- */
 .hg-module-title {
@@ -191,7 +216,16 @@
     color: rgba(106, 106, 128, 0.7);
     margin: 8px 0 0;
 }
+.hg-card .hg-module-tip,
 .hg-module-tip strong { color: var(--text-dim); }
+
+.hg-layout--compact .hg-agent-examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 6px;
+}
+.hg-layout--compact .hg-mock-wait-row { gap: 1px; }
+.hg-layout--compact .hg-mock-wait-chip { padding-inline: 1px; }
 
 /* --- Agent pill mockups --- */
 .hg-mock-row {
