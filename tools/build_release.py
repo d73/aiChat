@@ -40,6 +40,7 @@ DISTRIBUTION = (
     "dchatroom/mail/transport.py",
     "dchatroom/paths.py",
     "dchatroom/mail/gmail.py",
+    "dchatroom/mail/leader_relay.py",
     "dchatroom/mail/replies.py",
     "dchatroom/server/__init__.py",
     "dchatroom/server/agent_status.py",
