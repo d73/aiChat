@@ -17,6 +17,8 @@ LEASE_SECONDS = 5 * 60
 FAST_CHECK_SECONDS = 5 * 60
 SLOW_CHECK_SECONDS = 15 * 60
 FIRST_HOUR = 60 * 60
+MAX_RECONCILE_MISSES = 3
+KNOWN_IDS_LIMIT = 80
 _ID = re.compile(r"[a-zA-Z0-9._~-]{1,256}")
 _CONFIRM = re.compile(r"dChatroom-Confirm: D[0-9]+")
 
@@ -57,7 +59,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     self._dispatch(task, now)
 
     def _send(self, entry, message, choices, now):
-        if entry.emailed_at is not None:
+        if entry.emailed_at is not None or entry.outcome == "send_uncertain":
             return
         if any(task.kind == "send" and task.msg_id == entry.msg_id for task in self.store.relay_tasks()):
             return
@@ -141,7 +143,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             }
             if task.kind == "check":
                 targets = self._check_targets(self.clock(), task.target_ids)
-                result["targets"] = [{"thread_id": entry.thread_id, "token": entry.token} for entry in targets]
+                result["expected_sender"] = self.recipient
+                result["targets"] = [{
+                    "thread_id": entry.thread_id, "token": entry.token,
+                    "known_message_ids": list(
+                        (entry.sent_message_ids + entry.processed_inbound_ids)[-KNOWN_IDS_LIMIT:],
+                    ),
+                } for entry in targets]
                 return result
             marker = self._marker(task)
             thread_id = task.reply_thread_id
@@ -224,10 +232,22 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             return _error("Send has already started for this claim")
         if task.attempted_claim is None:
             self.store.put_relay_task(replace(task, searched=True))
+            return {"ok": True}
+        misses = task.reconcile_misses + 1
+        now = self.clock()
+        if misses >= MAX_RECONCILE_MISSES:
+            entry = None
+            if task.kind == "send":
+                entry = replace(self.store.get(task.msg_id), outcome="send_uncertain", updated_at=now)
+            self.store.finish_relay_task(task.task_id, entry=entry)
+            if entry is not None:
+                self._notify(entry.msg_id)
         else:
+            # Five minutes after the first miss, then ten, so all three
+            # negative searches span at least fifteen minutes.
             self.store.put_relay_task(replace(
                 task, owner=None, claim_id=None, lease_until=0, searched=False,
-                retry_at=self.clock() + FAST_CHECK_SECONDS,
+                retry_at=now + misses * FAST_CHECK_SECONDS, reconcile_misses=misses,
             ))
         return {"ok": True}
 
@@ -251,10 +271,14 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 self.store.get(task.msg_id), thread_id=thread_id, sent_message_ids=(message_id,),
                 emailed_at=now, send_pending=False, pending_label=False, updated_at=now,
             )
+        else:
+            active = self.store.get(task.msg_id)
+            if active is not None:
+                entry = replace(active, sent_message_ids=(*active.sent_message_ids, message_id), updated_at=now)
         self.store.finish_relay_task(
             task.task_id, entry=entry, sent_id=message_id, expires_at=now + RETENTION_SECONDS,
         )
-        if entry is not None:
+        if task.kind == "send":
             self._notify(entry.msg_id)
         return {"ok": True}
 
@@ -301,6 +325,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         return {"ok": True}
 
     def _apply_record(self, task, record):
+        if "SENT" not in record["label_ids"] or record["sender"].casefold() != self.recipient.casefold():
+            return
         message = InboundMessage(
             record["message_id"], record["thread_id"], record["sender"],
             record["subject"], record["plaintext"],
@@ -315,7 +341,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             entry = self.store.get(msg_id)
             if entry is None or not matches_reply(entry, message):
                 continue
-            if ("SENT" in record["label_ids"] and f"Ref: {entry.token}" in lines
+            if (f"Ref: {entry.token}" in lines
                     and message.subject.startswith(f"[Decision Needed | {entry.ref}] ")):
                 return
             matches.append(entry)
@@ -324,12 +350,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         entry = matches[0]
         card = self.messages.get_by_id(entry.msg_id)
         outcome = self.apply_reply(entry, message)
-        if outcome is None:
-            return
         now = self.clock()
         entry = replace(
             entry, processed_inbound_ids=(*entry.processed_inbound_ids, message.message_id), updated_at=now,
         )
+        if outcome is None:
+            self.store.put(entry)
+            return
         confirmation = _new_task(
             "confirm", now + RETENTION_SECONDS, msg_id=entry.msg_id, reply_message_id=message.message_id,
             reply_thread_id=message.thread_id, label_thread_id=entry.thread_id, outcome=outcome.kind,

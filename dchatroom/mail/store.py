@@ -62,6 +62,7 @@ class RelayTask:
     attempted_claim: str | None = None
     searched: bool = False
     retry_at: float = 0
+    reconcile_misses: int = 0
     reply_message_id: str | None = None
     reply_thread_id: str | None = None
     label_thread_id: str | None = None
@@ -248,8 +249,12 @@ class DecisionMailStore:
     def delivery_state(self) -> dict[str, dict]:
         with self._lock:
             state = {
-                str(key): {"status": "emailed", "emailed_at": item.emailed_at, "resolved_at": None}
-                for key, item in self._entries.items() if item.emailed_at is not None
+                str(key): {
+                    "status": "send_uncertain" if item.outcome == "send_uncertain" else "emailed",
+                    "emailed_at": item.emailed_at, "resolved_at": None,
+                }
+                for key, item in self._entries.items()
+                if item.emailed_at is not None or item.outcome == "send_uncertain"
             }
             state.update({
                 str(key): {

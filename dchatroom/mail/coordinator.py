@@ -143,7 +143,7 @@ class DecisionMailCoordinator:
             resolved = isinstance(metadata, dict) and metadata.get("resolved")
             if now >= entry.expires_at or not message or unavailable_job or resolved:
                 self.store.remove(entry.msg_id, now=now)
-                if entry.emailed_at is not None:
+                if entry.emailed_at is not None or entry.outcome == "send_uncertain":
                     self._notify(entry.msg_id)
         if now >= self._next_sweep:
             for msg_id in self.store.prune_retired(now):

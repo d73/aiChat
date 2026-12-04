@@ -136,6 +136,34 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.coordinator.store.get(card["id"]).sent_message_ids, ("request",))
         self.assertEqual(self.events[-1]["status"], "emailed")
 
+    def test_three_sent_misses_over_fifteen_minutes_stop_reconciliation(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        task = self.payload("send")
+        self.assertTrue(self.report(task, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, task["claim_id"])["ok"])
+        baseline = self.now
+        for minute in (5, 10, 20):
+            self.coordinator = self.make_coordinator()
+            self.now = baseline + minute * 60 - 1
+            expected_wakes = len(self.wakes)
+            self.coordinator.tick()
+            self.assertEqual(len(self.wakes), expected_wakes)
+            self.now += 1
+            self.coordinator.tick()
+            successor = self.payload("send")
+            self.assertEqual(successor["kind"], "reconcile")
+            self.assertTrue(self.report(successor, "not_found")["ok"])
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.assertEqual(self.coordinator.store.delivery_state()[str(card["id"])]["status"], "send_uncertain")
+        self.assertEqual(self.events[-1]["status"], "send_uncertain")
+        expected_wakes = len(self.wakes)
+        self.now += 60 * 60
+        self.coordinator = self.make_coordinator()
+        self.coordinator.tick()
+        self.assertEqual(len(self.wakes), expected_wakes)
+
     def test_batched_five_then_fifteen_minute_checks(self):
         self.activate()
         self.decision()
@@ -216,6 +244,45 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.sent(detached, "confirmation-id", "detached")
         self.coordinator = self.make_coordinator()
         self.assertTrue(self.coordinator.store.seen_mail("confirmation-id"))
+
+    async def test_exact_reference_without_sent_label_cannot_resolve_or_post(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        token = self.coordinator.store.get(card["id"]).token
+        self.now += LEASE_SECONDS
+        self.coordinator.tick()
+        records = [
+            {**self.reply("choice", "detached", f"2\n\nRef: {token}"), "label_ids": ["INBOX"]},
+            {**self.reply("comment", "detached", f"A note\n\nRef: {token}"), "label_ids": ["INBOX"]},
+        ]
+        result = await asyncio.to_thread(self.report, self.payload("check"), "replies", replies=records)
+        self.assertTrue(result["ok"])
+        self.assertNotIn("resolved", self.messages.get_by_id(card["id"])["metadata"])
+        self.assertIsNone(self.messages.get_by_uid("decision-email-reply-choice"))
+        self.assertIsNone(self.messages.get_by_uid("decision-email-reply-comment"))
+
+    async def test_successive_checks_advance_past_twenty_records(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        records = [self.reply(str(i), "thread", f"A note numbered {i}") for i in range(25)]
+        for expected_count in (20, 5):
+            self.now += LEASE_SECONDS
+            self.coordinator = self.make_coordinator()
+            self.coordinator.tick()
+            batch = self.payload("check")
+            self.assertEqual(batch["expected_sender"], OWNER)
+            known = batch["targets"][0]["known_message_ids"]
+            self.assertIn("request", known)
+            remaining = [record for record in records if record["message_id"] not in known][:20]
+            self.assertEqual(len(remaining), expected_count)
+            result = await asyncio.to_thread(self.report, batch, "replies", replies=remaining)
+            self.assertTrue(result["ok"])
+        entry = self.coordinator.store.get(card["id"])
+        self.assertCountEqual(entry.processed_inbound_ids, [record["message_id"] for record in records])
 
     async def test_browser_click_wins_race_without_duplicate_answer(self):
         self.activate()
