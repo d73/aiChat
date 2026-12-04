@@ -116,7 +116,7 @@ class McpWakeParityTests(LocalServerTestCase):
         with connect(f"ws://127.0.0.1:{self.web}/ws?token={token}") as socket:
             request = "/status @status-idle"
             socket.send(json.dumps({"type": "message", "text": request, "channel": "general"}))
-            assert_snapshot(socket, request, "status-idle · Idle")
+            assert_snapshot(socket, request, "status-idle · Idle for <1 min")
             self.assertIsNone(take_identity_trigger(self.data, idle["identity_id"]))
             self.assertIsNone(take_identity_trigger(self.data, busy["identity_id"]))
 
@@ -124,7 +124,7 @@ class McpWakeParityTests(LocalServerTestCase):
             self.assertIn("Sent", self.tool("chat_send", idle, sender=idle["name"],
                                             message=request, channel="general"))
             request_id = assert_snapshot(socket, request,
-                                         "status-busy · Working · details pending\nstatus-idle · Idle")
+                                         "status-busy · Working · details pending\nstatus-idle · Idle for <1 min")
             deadline = time.monotonic() + 3
             wake = None
             while not wake and time.monotonic() < deadline:
