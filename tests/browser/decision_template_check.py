@@ -82,7 +82,8 @@ def exercise(browser, directory):
             *({"message": f"Other problem {index}"} for index in range(5)),
         ])
         verify.press("Space")
-        expect(status).to_have_text("Invalid · using default")
+        expect(badge).to_have_text("Invalid · using default")
+        expect(status).to_have_count(0)
         alert = row.get_by_role("alert")
         expect(alert).to_contain_text("Decision emails use the built-in template")
         expect(alert.locator("li")).to_have_count(5)

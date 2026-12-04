@@ -50,7 +50,7 @@
             element('help').textContent = describeTime('File saved', result.saved_at);
             break;
         case 'invalid':
-            feedback.textContent = states.invalid;
+            feedback.textContent = '';
             element('help').textContent = 'Fix the file in Notepad, then press Verify template.';
             break;
         }
