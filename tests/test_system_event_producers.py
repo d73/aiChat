@@ -13,6 +13,7 @@ from dchatroom.jobs.jobs import JobStore
 from dchatroom.mail.away import AwayState
 from dchatroom.server import app
 from dchatroom.server.registry import RuntimeRegistry
+from dchatroom.server.store import MessageStore
 from dchatroom.server.system_event_producers import BootEvents, RECONNECT_WINDOW, record_system_event
 
 from test_readiness import LocalServerTestCase, reserve_ports
@@ -39,6 +40,7 @@ class ProducerTests(unittest.TestCase):
             [call.args[0] for call in records.call_args_list],
             [f"agent:{registration['identity_id']}:registered" for registration in (first, second)],
         )
+        self.assertEqual([call.kwargs["agent"] for call in records.call_args_list], ["codex", "codex-2"])
         records.reset_mock()
         boot = BootEvents(root, "2" * 32, records, clock=clock)
         registry = RuntimeRegistry(root, record_lifecycle=boot.agent)
@@ -56,6 +58,27 @@ class ProducerTests(unittest.TestCase):
         self.assertEqual(records.call_count, 2)
         self.assertEqual(records.call_args.kwargs,
                          {"category": "agents", "action": "reconnected", "actor": "agent", "count": 2})
+
+    def test_journal_captures_original_chat_id_even_when_renamed_before_append(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        store = MessageStore(root / "messages.jsonl")
+        boot = BootEvents(root, "1" * 32, store.append_system_event)
+        registry = RuntimeRegistry(root, record_lifecycle=boot.agent)
+        registry.seed({"codex": {}, "legacy_default": {}})
+
+        with patch.object(registry, "_notify") as notify:
+            def rename_after_commit():
+                notify.side_effect = None
+                renamed = registry.rename("first-name", "second-name")
+                self.assertEqual(renamed["name"], "second-name")
+
+            notify.side_effect = rename_after_commit
+            registry.register("codex", requested_name="first-name")
+        registry.register("legacy_default")
+
+        events = [row["system_event"] for row in store.get_recent(channel="system")]
+        registration = {"category": "agents", "action": "registered", "actor": "agent"}
+        self.assertEqual(events, [{**registration, "agent": "first-name"}, registration])
 
     def test_watchdog_journals_only_after_commit_and_groups_cycle_nudges(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))

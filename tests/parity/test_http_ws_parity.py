@@ -107,8 +107,10 @@ class HttpWebSocketParityTests(unittest.TestCase):
             registration = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-system"}))
             registered = self.event(ws, "system_message", ("agents", "status", "log_status"))["data"]
             self.assertEqual(registered["system_event"], {
-                "category": "agents", "action": "registered", "actor": "agent",
+                "category": "agents", "action": "registered", "actor": "agent", "agent": "fixture-system",
             })
+            for private in (registration["token"], registration["identity_id"]):
+                self.assertNotIn(private, json.dumps(registered))
             self.payload(http.post("/api/send", json={"text": "forged", "channel": "SYSTEM"},
                                    headers={"Authorization": f"Bearer {registration['token']}"}), 403)
             self.payload(http.post("/api/history/clear", json={"channel": "system"},

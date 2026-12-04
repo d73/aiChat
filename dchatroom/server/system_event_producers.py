@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.server.registry import chat_id_format_error
 
 log = logging.getLogger(__name__)
 RECONNECT_WINDOW = 9
@@ -94,9 +95,12 @@ class BootEvents:
         with self._lock:
             self._prior_agents = set(identities)
 
-    def agent(self, action, identity):
+    def agent(self, action, identity, *, chat_id=None):
         if action == "registered":
-            self.record(f"agent:{identity}:registered", category="agents", action="registered", actor="agent")
+            # A configured default name can predate the current chat ID rules.
+            agent = chat_id if chat_id_format_error(chat_id) is None else None
+            self.record(f"agent:{identity}:registered", category="agents", action="registered",
+                        actor="agent", agent=agent)
         elif action == "reconnected":
             with self._lock:
                 if identity not in self._prior_agents:

@@ -29,6 +29,15 @@ def sanitize_chat_id(value: str) -> str:
     return re.sub(r"[^a-z0-9-]", "", value.lower().replace(" ", "-")).strip("-")
 
 
+def chat_id_format_error(name) -> str | None:
+    """Validate a public chat ID without checking current registry occupancy."""
+    if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", name):
+        return "Name must be 1–40 lowercase letters, digits or internal hyphens"
+    if name in ("system", "user"):
+        return "That name is reserved"
+    return None
+
+
 @dataclass
 class Instance:
     """A live agent instance."""
@@ -54,7 +63,7 @@ class Instance:
 class RuntimeRegistry:
     HEARTBEAT_TIMEOUT = 15
 
-    def __init__(self, data_dir: str = "./data", *, record_lifecycle=lambda _action, _identity: None):
+    def __init__(self, data_dir: str = "./data", *, record_lifecycle=lambda _action, _identity, **_fields: None):
         self._lock = threading.Lock()
         self._persistence_lock = threading.Lock()
         self._bases: dict[str, dict] = {}          # base name → config template
@@ -374,7 +383,7 @@ class RuntimeRegistry:
         self._notify_retirement(retired)
         self._notify()
         self._save_renames()
-        self._record_lifecycle("registered", inst.identity_id)
+        self._record_lifecycle("registered", result["identity_id"], chat_id=result["name"])
         return result
 
     def retire_authenticated(self, token: str) -> str | None:
@@ -789,10 +798,8 @@ class RuntimeRegistry:
         }
 
     def _chat_id_error_locked(self, name: str, base: str, live: dict[str, Instance]) -> str | None:
-        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", name):
-            return "Name must be 1–40 lowercase letters, digits or internal hyphens"
-        if name in ("system", "user"):
-            return "That name is reserved"
+        if error := chat_id_format_error(name):
+            return error
         if name in live:
             return f"Name already in use: {name}"
         for other in self._bases:
