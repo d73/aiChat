@@ -1,5 +1,6 @@
 """Start isolated dChatroom servers without contacting Gmail."""
 
+import json
 import re
 import time
 from contextlib import ExitStack
@@ -31,7 +32,7 @@ def install(coordinator_arg=None, relay=None):
 
 class FakeLeaderRelay:
     def __init__(self, registry, agents, names, **kwargs):
-        assert mode == "fake" and names == [leader_name]
+        assert mode in ("fake", "fake_saved") and names == [leader_name]
 
     def select_leader(self):
         return leader
@@ -99,10 +100,11 @@ def configure(config, session_token=""):
         original_configure(config, session_token)
     assert "dchatroom.mail.gmail" not in sys.modules
     room.room_settings["username"] = "Derek"
-    if mode == "fake":
-        assert coordinator.reply_check_seconds == 60
+    if mode in ("fake", "fake_saved"):
+        assert coordinator.get_reply_check_seconds() == (60 if mode == "fake" else 95)
         fake_now = room.time.time()
         coordinator.clock = lambda: fake_now
+        room.app.state.decision_mail_runner.interval = 0.1
         room.app.state.decision_mail_store.ensure_enabled(fake_now - 2_500)
         room.store.add(
             "asker", "@Derek Select a deployment option", msg_type="decision", sender_kind="agent",
@@ -122,12 +124,12 @@ class RelayStartupTests(LocalServerTestCase):
         with ExitStack() as stack:
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
         config_root = self.temp / "config"
-        config_root.mkdir()
+        config_root.mkdir(exist_ok=True)
         base = (ROOT / "config.toml").read_text(encoding="utf-8")
         base = base.replace("allow_lan = true", "allow_lan = false").replace("auto_shutdown = true", "auto_shutdown = false")
         (config_root / "config.toml").write_text(base, encoding="utf-8")
         local = ['[decision_email]', 'recipient = "owner@example.test"']
-        if mode != "disabled":
+        if mode not in ("disabled", "settings"):
             local.append("enabled = true")
         if mode != "missing":
             local.append('gmail_leaders = ["relay-leader"]')
@@ -137,6 +139,8 @@ class RelayStartupTests(LocalServerTestCase):
             local.append("reply_check_seconds = true")
         if mode == "fake":
             local.append("reply_check_seconds = 60")
+        if mode in ("fake_saved", "settings"):
+            local.append("reply_check_seconds = 95")
         if mode == "invalid_html_only":
             local.append('gmail_html_only_leaders = "relay-leader"')
         if mode == "unlisted_html_only":
@@ -155,6 +159,7 @@ class RelayStartupTests(LocalServerTestCase):
         token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)
         self.assertIsNotNone(token)
         self.headers = {"X-Session-Token": token[1]}
+        return server
 
     def get(self, route):
         response = self.client.get(self.origin + route, headers=self.headers)
@@ -164,6 +169,9 @@ class RelayStartupTests(LocalServerTestCase):
     def test_disabled_startup_does_not_open_credentials(self):
         self.start("disabled")
         self.assertEqual(self.get("/api/decision-mail"), {})
+        self.assertEqual(self.get("/api/settings")["decision_email_reply_check"], {
+            "effective_seconds": 900, "saved_minutes": None, "can_edit": True,
+        })
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 
     def test_enabled_without_explicit_leader_names_starts_with_decision_email_off(self):
@@ -206,17 +214,7 @@ class RelayStartupTests(LocalServerTestCase):
 
     def test_production_wiring_with_local_interval_receives_and_resolves_fake_leader_reply(self):
         self.start("fake")
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            delivery = self.get("/api/decision-mail")
-            resolved = [msg_id for msg_id, value in delivery.items() if value["status"] == "resolved_via_email"]
-            if resolved:
-                break
-            time.sleep(0.05)
-        else:
-            self.fail(f"Fake Gmail reply did not resolve. Last delivery state was {delivery!r}")
-        self.assertEqual(len(resolved), 1)
-        msg_id = int(resolved[0])
+        msg_id = self.wait_for_delivery("resolved_via_email")
         card = self.get(f"/api/messages/{msg_id}")
         self.assertEqual(card["metadata"], {"choices": ["Wait", "Deploy"], "chosen": "Deploy", "resolved": True})
         channel = self.get("/api/messages?channel=general")
@@ -226,3 +224,49 @@ class RelayStartupTests(LocalServerTestCase):
             (replies[0]["sender"], replies[0]["sender_kind"], replies[0]["text"]),
             ("Derek", "human", "@asker Deploy\n\nKeep the worker running."),
         )
+
+    def wait_for_delivery(self, status):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            delivery = self.get("/api/decision-mail")
+            matches = [msg_id for msg_id, value in delivery.items() if value["status"] == status]
+            if matches:
+                self.assertEqual(len(matches), 1)
+                return int(matches[0])
+            time.sleep(0.05)
+        self.fail(f"Expected delivery status {status!r}. Last delivery state was {delivery!r}")
+
+    def test_operator_save_applies_to_pending_mail_and_survives_restart(self):
+        server = self.start("fake_saved")
+        msg_id = self.wait_for_delivery("emailed")
+        key = "decision_email_reply_check"
+        save = self.origin + "/api/settings/decision-email-reply-check"
+        self.assertEqual(self.get("/api/settings")[key], {
+            "effective_seconds": 95, "saved_minutes": None, "can_edit": True,
+        })
+        non_operator = {**self.headers, "X-Agent-Token": "test-agent"}
+        response = self.client.get(self.origin + "/api/settings", headers=non_operator)
+        self.assertFalse(response.json()[key]["can_edit"])
+        response = self.client.post(save, headers=non_operator, json={"minutes": 1})
+        self.assertEqual((response.status_code, response.json()["code"]), (403, "operator_required"))
+        for value in (None, "", "1", True, 0, -1, 1.25, 2**53):
+            with self.subTest(value=value):
+                response = self.client.post(save, headers=self.headers, json={"minutes": value})
+                self.assertEqual((response.status_code, response.json()["code"]), (400, "invalid_minutes"))
+        self.assertEqual(self.get("/api/settings")[key]["effective_seconds"], 95)
+        response = self.client.post(save, headers=self.headers, json={"minutes": 1})
+        self.assertEqual(response.status_code, 200, response.text)
+        saved = {"effective_seconds": 60, "saved_minutes": 1, "can_edit": True}
+        self.assertEqual(response.json(), {key: saved})
+        self.assertEqual(self.wait_for_delivery("resolved_via_email"), msg_id)
+        path = self.temp / "gmail" / "settings.json"
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["decision_email_reply_check_minutes"], 1)
+        self.stop_server(server[0])
+        restarted = self.start("settings")
+        self.assertEqual(self.get("/api/settings")[key], saved)
+        self.stop_server(restarted[0])
+        path.unlink()
+        self.start("settings")
+        self.assertEqual(self.get("/api/settings")[key], {
+            "effective_seconds": 95, "saved_minutes": None, "can_edit": True,
+        })

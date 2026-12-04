@@ -32,7 +32,6 @@ UPLOAD_NAME = "b" * 32 + ".png"
 _SERVER = """
 import time
 from dchatroom.common import config_loader
-from dchatroom.mail import relay
 from dchatroom.server import app as room
 
 original_load = config_loader.load_config
@@ -49,7 +48,6 @@ def configure(config, session_token=""):
     now = time.time()
     room.app.state.decision_mail_store.ensure_enabled(now - 3_000)
     room.app.state.decision_mail_runner.interval = 0.2
-    relay.FAST_CHECK_SECONDS = 0.1
     attachments = None
     if attachment_png:
         room.store.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -129,7 +127,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         registry.set_leader_authority(self.leader["name"], self.leader["identity_id"], True)
         (self.data / "roles.json").write_text(json.dumps({self.leader["name"]: "leader"}), encoding="utf-8")
         local = [
-            "[decision_email]", "enabled = true", f"recipient = {json.dumps(recipient)}",
+            "[decision_email]", "enabled = true", "reply_check_seconds = 1", f"recipient = {json.dumps(recipient)}",
             f"gmail_leaders = [{json.dumps(self.leader['name'])}]",
         ]
         if reply_from is not None:

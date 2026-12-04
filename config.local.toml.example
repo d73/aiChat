@@ -30,8 +30,8 @@
 # gmail_attachment_leaders = []
 # Only list leaders verified for message-level archive and Trash.
 # gmail_cleanup_leaders = []
-# Optional fixed reply-check interval in seconds while mail is pending.
-# Without it, checks run every five minutes for the first hour, then every 15 minutes.
+# Optional fallback interval in seconds while mail is pending. The interval saved
+# in room Settings takes precedence. The default is 15 minutes (900 seconds).
 # reply_check_seconds = 60
 
 # --- Example: Qwen via llama-server ---

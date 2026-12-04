@@ -18,6 +18,11 @@ from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.router import Router
 
 log = logging.getLogger(__name__)
+_MAX_REPLY_CHECK_MINUTES = (2**53 - 1) // 60
+
+
+def valid_reply_check_minutes(value: object) -> bool:
+    return type(value) is int and 0 < value <= _MAX_REPLY_CHECK_MINUTES
 
 
 @dataclass
@@ -33,6 +38,8 @@ class RuntimeHandlers:
     get_web_ports: Callable[[], WebPortSettings | None] = lambda: None
     is_operator: Callable[[Request], bool] = lambda _: False
     publish_settings: Callable | None = None
+    get_reply_check: Callable[[bool], dict] | None = None
+    save_reply_check_minutes: Callable[[int], None] | None = None
 
     async def service_ready(self, request: Request):
         if not is_loopback_request(request):
@@ -73,7 +80,28 @@ class RuntimeHandlers:
         ports = self.get_web_ports()
         if ports is not None:
             settings = {**settings, "web_port": ports.payload(operator=self.is_operator(request))}
+        if self.get_reply_check is not None:
+            settings = {**settings, "decision_email_reply_check": self.get_reply_check(self.is_operator(request))}
         return settings
+
+    async def edit_reply_check(self, request: Request):
+        def reject(status, code, message):
+            return JSONResponse({"code": code, "error": message}, status_code=status)
+
+        if not self.is_operator(request):
+            return reject(403, "operator_required", "Only the local room operator can change the reply-check interval.")
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or set(body) != {"minutes"} or not valid_reply_check_minutes(body["minutes"]):
+            return reject(400, "invalid_minutes", "Enter a positive whole number of minutes within the supported range.")
+        try:
+            self.save_reply_check_minutes(body["minutes"])
+        except OSError:
+            log.warning("Could not save the decision email reply-check interval.")
+            return reject(503, "state_unavailable", "The decision email reply-check interval could not be saved.")
+        return {"decision_email_reply_check": self.get_reply_check(True)}
 
     async def edit_web_port(self, request: Request):
         def reject(status, code, message):
@@ -151,6 +179,8 @@ def build_router(handlers: RuntimeHandlers) -> APIRouter:
     router.add_api_route("/api/browser-clients", handlers.get_browser_clients, methods=["GET"])
     router.add_api_route("/api/settings", handlers.get_settings, methods=["GET"])
     router.add_api_route("/api/settings/web-port", handlers.edit_web_port, methods=["PATCH"])
+    if handlers.get_reply_check is not None and handlers.save_reply_check_minutes is not None:
+        router.add_api_route("/api/settings/decision-email-reply-check", handlers.edit_reply_check, methods=["POST"])
     router.add_api_route("/api/platform", get_platform, methods=["GET"])
     router.add_api_route("/api/open-path", open_path, methods=["POST"])
     router.add_api_route("/api/build", handlers.get_build, methods=["GET"])
