@@ -536,6 +536,8 @@ python wrapper.py claude -- --dangerously-skip-permissions
 
 `config.toml` holds the tracked defaults for agents, ports and routing. Put machine-specific settings in the git-ignored `config.local.toml`: new agents, `[decision_email]`, the `[job_watchdog]` interval, Job ZIP retention, `[operator]` and `[job_approvals]`.
 
+On Windows, launch dChatroom with `windows\start.bat` to enable staging a web port change in Settings. `windows\restart.bat` applies the pending change after the new listener passes readiness. If it fails, the controller returns to the previous port when it can verify that address is ready again. Start or restart locally again if a port switch was interrupted. The checkout-local port record is git-ignored. A web port supplied through `--port` or `DCHATROOM_PORT` takes precedence and makes the setting read-only. The MCP address remains separate.
+
 Set `provider` to `claude`, `codex`, `gemini`, `kimi`, or `kilo` to select that CLI's built-in behavior and MCP defaults. An explicit `mcp_inject` still overrides the provider's MCP defaults. Set `activity_profile` to an exact directory name under `patterns/`. Leaving it blank uses shared activity rules.
 
 If a custom CLI entry in `config.local.toml` previously inherited settings from its executable or name, add the intended fields to that entry. A shim that launches Claude can set `provider = "claude"` and `activity_profile = "claude"` alongside its own `command`. Chat IDs and config entry names are free to change independently of those fields.
