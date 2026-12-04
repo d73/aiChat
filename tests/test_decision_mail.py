@@ -8,6 +8,7 @@ import tempfile
 import time
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed
@@ -260,15 +261,93 @@ class DecisionMailTests(unittest.TestCase):
 
 
 class AwayStateTests(unittest.TestCase):
-    def test_server_timestamps_expire_after_eight_hours(self):
-        state = away.updated(None, {"on": True, "expires_at": 999_999}, now=100)
-        self.assertEqual(state, {"on": True, "since": 100, "expires_at": 28_900})
-        self.assertEqual(away.updated(state, {"on": True}, now=200), state)
-        self.assertEqual(away.updated(state, {"on": 1}, now=200), state)
-        self.assertEqual(away.current(state, now=28_900), away.off())
+    def make_state(self, minutes):
+        self.now = 100
+        self.saved = []
+        self.settings = {"away": away.off(), "idle_away_minutes": minutes}
+        return away.AwayState(
+            self.settings, lambda: self.saved.append(dict(self.settings)),
+            clock=lambda: self.now, wall_clock=lambda: 1_000_000 + self.now,
+        )
+
+    def test_legacy_away_does_not_expire_and_normalizes_without_trusting_expires_at(self):
+        state = away.current({"on": True, "since": 100, "expires_at": 28_900}, now=50_000)
+        self.assertEqual(state, {"on": True, "since": 100, "expires_at": None})
+        self.assertEqual(away.updated(state, {"on": True}, now=50_000), state)
+        self.assertEqual(away.updated(state, {"on": 1}, now=50_000), state)
+        self.assertEqual(away.current({"on": "true"}, now=50_000), away.off())
+        self.assertEqual(away.current({"on": True, "since": float("nan")}, now=50_000)["since"], 50_000)
+
+    def test_all_presets_at_exact_deadline_and_off_never_enters(self):
+        for minutes in (5, 15, 30, 60):
+            with self.subTest(minutes=minutes):
+                state = self.make_state(minutes)
+                original = state.revision
+                self.now += minutes * 60 - 1
+                self.assertFalse(state.tick())
+                self.assertEqual(state.revision, original)
+                self.now += 1
+                self.assertTrue(state.tick())
+                self.assertNotEqual(state.revision, original)
+                self.assertFalse(state.tick())
+                self.assertEqual(len(self.saved), 1)
+                self.assertNotIn("revision", self.saved[0]["away"])
+        state = self.make_state(0)
+        self.now += 100_000
+        self.assertFalse(state.tick())
+        self.assertEqual(self.saved, [])
+
+    def test_stale_activity_and_malformed_settings_do_not_change_countdown(self):
+        state = self.make_state(5)
+        original = state.revision
+        self.now = 200
+        for invalid in (True, 5.0, "5", -5, {}, [], 10):
+            state.update_settings(minutes=invalid, toggle={"on": 1})
+            self.assertEqual(self.settings["idle_away_minutes"], 5)
+            self.assertEqual(state.revision, original)
+        self.now = 400
+        self.assertFalse(state.activity("old-revision"))
+        self.assertTrue(state.tick())
+        self.assertFalse(state.activity(original))
+        self.assertTrue(state.is_on())
+        self.assertTrue(state.activity(state.revision))
+        self.assertFalse(state.is_on())
+        self.now = 699
+        self.assertFalse(state.tick())
+        self.now = 700
+        self.assertTrue(state.tick())
+
+    def test_off_restart_uses_a_fresh_idle_deadline(self):
+        previous = self.make_state(5)
+        self.now = 1_000
+        state = away.AwayState(self.settings, lambda: None, clock=lambda: self.now)
+        self.assertNotEqual(state.revision, previous.revision)
+        self.assertFalse(state.tick())
+        self.now = 1_299
+        self.assertFalse(state.tick())
+        self.now = 1_300
+        self.assertTrue(state.tick())
+
+    def test_manual_off_resets_the_countdown_and_failed_save_keeps_revision(self):
+        state = self.make_state(5)
+        state.update_settings(toggle={"on": True})
+        original = state.payload()
+        self.now = 1_000
+        with patch.object(state, "_save", side_effect=OSError("disk blocked")):
+            with self.assertRaises(OSError):
+                state.update_settings(toggle={"on": False}, minutes=15)
+        self.assertEqual(state.payload(), original)
+        self.assertEqual(self.settings["idle_away_minutes"], 5)
+        state.update_settings(toggle={"on": False})
+        self.assertNotEqual(state.revision, original["revision"])
+        self.now = 1_299
+        self.assertFalse(state.tick())
+        self.now = 1_300
+        self.assertTrue(state.tick())
 
 
 _SERVER = """
+from pathlib import Path
 from dchatroom.common import config_loader
 from dchatroom.mail import away
 from dchatroom.mail.transport import FakeTransport
@@ -276,7 +355,17 @@ from dchatroom.server import app as room
 
 original_configure = room.configure
 original_load_config = config_loader.load_config
-away.AWAY_SECONDS = {away_seconds}
+clock_file = Path({clock_path!r})
+original_away = away.AwayState
+
+def fixture_clock():
+    return float(clock_file.read_text(encoding="utf-8"))
+
+def fixture_away(settings, save):
+    return original_away(settings, save, clock=fixture_clock,
+                         wall_clock=lambda: 1_000_000 + fixture_clock())
+
+away.AwayState = fixture_away
 
 def load_config(root):
     config = original_load_config(root)
@@ -300,11 +389,14 @@ config_loader.load_config = load_config
 
 
 class DecisionMailWebTests(LocalServerTestCase):
-    def start(self, enabled, *, away_seconds=1):
+    def start(self, enabled):
+        self.clock_path = self.temp / "clock.txt"
+        if not self.clock_path.exists():
+            self.advance_clock(100)
         with ExitStack() as stack:
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
         server = self.start_server(
-            "mail", web, mcp, before_run=_SERVER.format(enabled=enabled, away_seconds=away_seconds),
+            "mail", web, mcp, before_run=_SERVER.format(enabled=enabled, clock_path=str(self.clock_path)),
         )
         self.wait_for_readiness(web, server, 200)
         self.origin = base_url(web)
@@ -315,6 +407,22 @@ class DecisionMailWebTests(LocalServerTestCase):
         self.assertIsNotNone(token)
         self.token = token[1]
         self.headers = {"X-Session-Token": self.token}
+        return server[0]
+
+    def advance_clock(self, seconds):
+        from dchatroom.common.atomic_io import atomic_write_text
+
+        atomic_write_text(self.clock_path, str(seconds))
+
+    def settings(self):
+        response = self.client.get(self.origin + "/api/settings", headers=self.headers)
+        response.raise_for_status()
+        return response.json()
+
+    def update_settings(self, ws, data):
+        request_id = uuid4().hex
+        ws.send(json.dumps({"type": "update_settings", "data": data, "typography_request_id": request_id}))
+        return self.event(ws, "settings", lambda event: event.get("typography_request_id") == request_id)["data"]
 
     def event(self, ws, kind, predicate=lambda _: True):
         deadline = time.monotonic() + 6
@@ -328,29 +436,92 @@ class DecisionMailWebTests(LocalServerTestCase):
         ws.send(json.dumps({"type": "update_settings", "data": {"away": {"on": True}}}))
         return self.event(ws, "settings", lambda event: event["data"]["away"]["on"])["data"]["away"]
 
-    def test_away_set_expiry_chat_clear_and_session_auth(self):
-        self.start(False)
+    def test_away_persists_across_restart_has_one_revision_per_room_and_requires_session_auth(self):
+        server = self.start(False)
         for endpoint in ("/api/settings", "/api/decision-mail"):
             self.assertIn(self.client.get(self.origin + endpoint).status_code, (401, 403))
         with connect(self.ws_url) as ws:
             with self.assertRaises(ConnectionClosed) as error:
                 ws.recv(timeout=2)
             self.assertEqual(error.exception.rcvd.code, 4003)
+        with connect(f"{self.ws_url}?token={self.token}") as first, connect(f"{self.ws_url}?token={self.token}") as second:
+            initial = self.event(first, "settings")["data"]["away"]
+            self.assertEqual(initial, self.event(second, "settings")["data"]["away"])
+            self.assertEqual(initial, {**away.off(), "revision": initial["revision"]})
+            state = self.set_away(first)
+            self.assertEqual(state, self.event(second, "settings")["data"]["away"])
+            self.assertNotEqual(state["revision"], initial["revision"])
+            self.assertIsNone(state["expires_at"])
+            self.advance_clock(40_000)
+            self.assertEqual(self.settings()["away"], state)
+        self.stop_server(server)
+
+        settings_path = self.temp / "mail" / "settings.json"
+        persisted = json.loads(settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(persisted["away"], {key: state[key] for key in ("on", "since", "expires_at")})
+        persisted["away"]["expires_at"] = persisted["away"]["since"] + 8 * 60 * 60
+        settings_path.write_text(json.dumps(persisted), encoding="utf-8")
+        self.start(False)
         with connect(f"{self.ws_url}?token={self.token}") as ws:
-            self.assertEqual(self.event(ws, "settings")["data"]["away"], away.off())
-            state = self.set_away(ws)
-            self.assertEqual(state["expires_at"] - state["since"], 1)
-            self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
-            self.set_away(ws)
-            ws.send(json.dumps({"type": "message", "sender": "Derek", "text": "I am back."}))
-            self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
-        response = self.client.get(self.origin + "/api/settings", headers=self.headers)
-        self.assertEqual(response.json()["away"], away.off())
+            current = self.event(ws, "settings")["data"]["away"]
+            self.assertEqual(current, {**state, "revision": current["revision"]})
+            self.assertNotEqual(current["revision"], state["revision"])
+            for value in (None, False, {}, state["revision"]):
+                ws.send(json.dumps({"type": "operator_activity", "revision": value}))
+            self.assertEqual(self.update_settings(ws, {})["away"], current)
+            ws.send(json.dumps({"type": "operator_activity", "revision": current["revision"]}))
+            cleared = self.event(ws, "settings")["data"]["away"]
+            self.assertEqual(cleared, {**away.off(), "revision": cleared["revision"]})
+            self.assertEqual(self.settings()["away"], cleared)
         self.assertEqual(self.client.get(self.origin + "/api/decision-mail", headers=self.headers).json(), {})
         self.assertFalse((self.temp / "mail" / "decision_mail.json").exists())
 
+    def test_idle_timer_resets_for_operator_activity_and_ignores_agent_and_background_traffic(self):
+        self.start(False)
+        ws_address = f"{self.ws_url}?token={self.token}"
+        with connect(ws_address) as ws:
+            self.event(ws, "settings")
+            off = self.update_settings(ws, {"idle_away_minutes": 5})["away"]
+            self.advance_clock(300)
+            ws.send(json.dumps({"type": "operator_activity", "revision": off["revision"]}))
+            self.update_settings(ws, {})
+            self.advance_clock(500)
+            with connect(ws_address) as second:
+                self.assertFalse(self.event(second, "settings")["data"]["away"]["on"])
+            agent = self.client.post(self.origin + "/api/register", json={"base": "codex", "name": "agent"})
+            agent.raise_for_status()
+            auth = {"Authorization": f"Bearer {agent.json()['token']}"}
+            response = self.client.post(self.origin + "/api/send", headers=auth, json={
+                "sender": "Derek", "text": "operator_activity", "revision": off["revision"],
+                "type": "operator_activity", "sender_kind": "human",
+            })
+            response.raise_for_status()
+            self.event(ws, "message", lambda frame: frame["data"]["text"] == "operator_activity")
+            self.advance_clock(600)
+            state = self.event(ws, "settings", lambda frame: frame["data"]["away"]["on"])["data"]["away"]
+            self.assertNotEqual(state["revision"], off["revision"])
+
+            # Both events are handled by the WebSocket server, but a connection
+            # carrying agent credentials is excluded from operator authority.
+            with connect(ws_address, additional_headers=auth) as agent_ws:
+                self.event(agent_ws, "settings")
+                agent_ws.send(json.dumps({"type": "operator_activity", "revision": state["revision"]}))
+                rejected = self.update_settings(agent_ws, {"away": {"on": False}, "idle_away_minutes": 0})
+                self.assertEqual((rejected["away"], rejected["idle_away_minutes"]), (state, 5))
+
+            ws.send(json.dumps({"type": "operator_activity", "revision": off["revision"]}))
+            self.assertEqual(self.update_settings(ws, {})["away"], state)
+            off = self.update_settings(ws, {"away": {"on": False}})["away"]
+            self.assertFalse(off["on"])
+            self.advance_clock(900)
+            self.event(ws, "settings", lambda frame: frame["data"]["away"]["on"])
+            stayed_on = self.update_settings(ws, {"idle_away_minutes": 0})
+            self.assertTrue(stayed_on["away"]["on"])
+            self.assertEqual(stayed_on["idle_away_minutes"], 0)
+            self.assertFalse(self.update_settings(ws, {"away": {"on": False}})["away"]["on"])
+
     def test_chat_and_browser_decisions_clear_away_despite_forged_provenance(self):
-        self.start(False, away_seconds=away.AWAY_SECONDS)
+        self.start(False)
         forged = {
             "from_decision_mail": True, "_from_decision_mail": True,
             "metadata": {"from_decision_mail": True}, "uid": "decision-email-reply-fake",
