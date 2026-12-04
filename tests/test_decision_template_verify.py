@@ -14,6 +14,14 @@ FULL_DOCUMENT = (
 )
 INVALID = "<h1>{{question}}</h1>\n<div>{{choices}}</p>{{reference}}"
 VERIFY = "/api/settings/decision-email-template/verify"
+NON_BODY_REFERENCES = (
+    "{{question}}{{choices}}<!-- {{reference}} -->",
+    FULL_DOCUMENT.replace("{{reference}}", "").replace(
+        "</style>", 'p::after {content: "{{reference}}"}</style>',
+    ),
+    '{{question}}{{choices}}<span title="{{reference}}">Reply reference</span>',
+    "{{question}}{{choices}}<span hidden>{{reference}}</span>",
+)
 
 
 class DecisionTemplateVerifyTests(LocalServerTestCase):
@@ -50,6 +58,12 @@ class DecisionTemplateVerifyTests(LocalServerTestCase):
         self.assertEqual(custom["state"], "custom")
         self.assertTrue(custom["saved_at"].endswith("+00:00"))
         self.assertEqual(custom["diagnostics"], [])
+
+        for source in NON_BODY_REFERENCES[:2]:
+            path.write_text(source, encoding="utf-8")
+            result = self.client.get(url, headers=headers).json()
+            self.assertEqual(result["state"], "invalid")
+            self.assertIn("{{reference}}", result["diagnostics"][0]["message"])
 
         path.write_text(INVALID, encoding="utf-8")
         self.stop_server(server[0])
@@ -94,3 +108,14 @@ class DecisionTemplateVerifyTests(LocalServerTestCase):
         linked = check_decision_template(path)
         self.assertEqual(linked.state, "invalid")
         self.assertIsNone(linked.source)
+
+    def test_required_placeholders_must_appear_in_body_text(self):
+        path = self.temp / "decision_email.html"
+        context = {"question": "Choose one", "choices": ["One"], "token": "D123-ABC123"}
+        shipped = render_decision_email(context)
+        for source in NON_BODY_REFERENCES:
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(ValueError, r"missing from the email body: \{\{reference\}\}"):
+                    validate_decision_html(source)
+                path.write_text(source, encoding="utf-8")
+                self.assertEqual(render_decision_email(context, template_path=path), shipped)

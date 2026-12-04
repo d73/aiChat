@@ -36,9 +36,7 @@ def validate_decision_html(source: str) -> str:
     """Check the public placeholders before saving or rendering an HTML override."""
     if not isinstance(source, str):
         raise ValueError("Decision email HTML must be text")
-    matches = list(_HTML_FIELD.finditer(source))
-    fields = {match[1] for match in matches}
-    for match in matches:
+    for match in _HTML_FIELD.finditer(source):
         if match[1] not in _ALLOWED_HTML_FIELDS:
             raise TemplateMarkupError(
                 "Decision email HTML accepts only documented placeholders.",
@@ -46,9 +44,13 @@ def validate_decision_html(source: str) -> str:
             )
     # Nested CSS rules can end with adjacent braces that aren't placeholders.
     remaining = _HTML_FIELD.sub("", _STYLE_ELEMENT.sub("", source))
-    if "{{" in remaining or "}}" in remaining or not _REQUIRED_HTML_FIELDS <= fields:
-        raise ValueError("Decision email HTML requires question, choices, and reference and accepts only documented placeholders")
-    check_template_markup(source)
+    if "{{" in remaining or "}}" in remaining:
+        raise ValueError("Decision email HTML accepts only documented placeholders.")
+    fields = {field for segment in check_template_markup(source) for field in _HTML_FIELD.findall(segment)}
+    missing = [field for field in REQUIRED_DECISION_HTML_FIELDS if field not in fields]
+    if missing:
+        placeholders = ", ".join("{{" + field + "}}" for field in missing)
+        raise ValueError(f"Required placeholders missing from the email body: {placeholders}.")
     return source
 
 
