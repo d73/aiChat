@@ -787,6 +787,9 @@ def chat_read(
             "anchor_msg_id": job.get("anchor_msg_id"),
         }]
         caller_identity = authenticated["identity_id"] if authenticated else None
+        if wait := job.get("wait_target"):
+            out[0]["wait_target"] = {key: value for key, value in wait.items()
+                                     if key != "job_id" or caller_identity is not None}
         assignment = job.get("assignment")
         if assignment and "spec_message_id" in assignment:
             out[0]["spec_message_id"] = assignment["spec_message_id"]
@@ -1409,6 +1412,31 @@ def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None 
     return json.dumps({**_job_reference(job), "waiting_on": job["waiting_on"]})
 
 
+def job_set_wait_target(job_id: int, wait_target: dict, ctx: Context | None = None) -> str:
+    """As the assignee or assigning leader, wait on a Job or a server restart.
+
+    Use {"kind": "job", "job_id": N} or {"kind": "server_restart"}.
+    Use job_set_waiting_on to replace a wait with a person or clear it.
+    """
+    actor = _assignment_actor(ctx)
+    if not actor:
+        return "Error: an authenticated Job assignee or assigning leader is required."
+    if jobs is None:
+        return "Error: the Job store is unavailable."
+    try:
+        # Authenticated MCP readers can read Jobs across the room's channels.
+        job = jobs.set_wait_target(job_id, wait_target, agent=actor, is_leader=_active_job_leader(actor),
+                                   can_read=lambda job: True)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except OSError:
+        log.exception("Could not persist Job wait target")
+        return "Error: the Job wait target could not be saved."
+    if job is None:
+        return "Error: Job not found."
+    return json.dumps({**_job_reference(job), "waiting_on": None, "wait_target": job["wait_target"]})
+
+
 def set_decision_mail_relay(service=None, relay: LeaderRelay | None = None):
     """Bind the coordinator and its registration policy, or clear the relay."""
     if (service is None) != (relay is None):
@@ -1471,7 +1499,7 @@ async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, c
 _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
-    chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_close,
+    chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
     decision_mail_claim, decision_mail_start_send, decision_mail_report,
 ]
 

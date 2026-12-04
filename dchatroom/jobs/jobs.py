@@ -36,6 +36,9 @@ log = logging.getLogger(__name__)
 
 MAX_JOB_BODY_LENGTH = 1000
 MAX_ASSIGNMENT_SUMMARY_LENGTH = 200
+MAX_WAIT_CHAIN = 50
+_WAIT_TARGET = "_wait_target"
+_WAIT_WAKES = "_wait_wakes"
 
 _PUBLIC_JOB_FIELDS = frozenset({
     "id", "uid", "type", "title", "body", "status", "lifecycle", "channel",
@@ -120,6 +123,20 @@ class AssignmentConflict(ValueError):
     """The Job no longer allows the requested assignment decision."""
 
 
+class WaitPermissionError(ValueError):
+    """The caller cannot change the current or requested wait target."""
+
+
+def parse_wait_target(value):
+    if isinstance(value, dict):
+        if value == {"kind": "server_restart"}:
+            return "server_restart", None
+        if (value.keys() == {"kind", "job_id"} and value["kind"] == "job"
+                and type(value["job_id"]) is int and value["job_id"] > 0):
+            return "job", value["job_id"]
+    raise ValueError("wait_target must specify a positive Job number or server_restart")
+
+
 def authorize_assigning_leader(job, actor, is_leader):
     """Require the active Leader registration that assigned this Job."""
     assignment = job.get("assignment")
@@ -140,9 +157,12 @@ def _waiting_on_history(job, waiting_on, actor, role, now):
 
 class JobStore:
     def __init__(self, path: str, *, history_next_id: Callable[[], int] | None = None,
-                 message_store: "MessageStore | None" = None):
+                 message_store: "MessageStore | None" = None, boot_id: str | None = None,
+                 wait_identity: Callable[[str], str | None] | None = None):
         self._path = Path(path)
         self._message_store = message_store
+        self._boot_id = boot_id or uuid.uuid4().hex
+        self._wait_identity = wait_identity
         self._path.parent.mkdir(parents=True, exist_ok=True)
         recover_rotation(self._path, self._path.parent / "archive")
         self._id_path = self._path.with_name(self._path.name + ".next-id")
@@ -394,8 +414,7 @@ class JobStore:
             except Exception:
                 pass
 
-    @staticmethod
-    def _snapshot(job):
+    def _snapshot(self, job, can_read=None):
         public = {key: value for key, value in job.items() if key in _PUBLIC_JOB_FIELDS}
         public.setdefault("waiting_on", None)
         public["watchdog"] = public_state(job, time.time())
@@ -403,10 +422,19 @@ class JobStore:
         for field in _DETACHED_OPTIONAL_JOB_FIELDS:
             if field in public:
                 public[field] = deepcopy(public[field])
+        wait = job.get(_WAIT_TARGET)
+        if wait and wait["kind"] == "server_restart":
+            public["wait_target"] = {"kind": "server_restart"}
+        elif wait and wait["kind"] == "job":
+            target = next((item for item in self._jobs if item["uid"] == wait["target_uid"]), None)
+            projection = {"kind": "job", "status": wait["status"]}
+            if target is not None and (can_read is None or can_read(target)):
+                projection["job_id"] = target["id"]
+            public["wait_target"] = projection
         return public
 
     def list_all(self, channel: str | None = None,
-                 status: str | None = None) -> list[dict]:
+                 status: str | None = None, *, can_read=None) -> list[dict]:
         """List jobs, optionally filtered by channel and/or status."""
         if status:
             core = core_status(status)
@@ -418,18 +446,19 @@ class JobStore:
             if changed:
                 self._save()
             return [
-                self._snapshot(job) for job in self._jobs
+                self._snapshot(job, can_read) for job in self._jobs
                 if (not channel or job.get("channel") == channel)
                 and (not status or job["status"] == status)
+                and (can_read is None or can_read(job))
             ]
 
-    def _find_snapshot(self, matches: Callable[[dict], bool]) -> dict | None:
+    def _find_snapshot(self, matches: Callable[[dict], bool], can_read=None) -> dict | None:
         with self._lock:
             job = next((item for item in self._jobs if matches(item)), None)
-            return self._snapshot(job) if job is not None else None
+            return self._snapshot(job, can_read) if job is not None and (can_read is None or can_read(job)) else None
 
-    def get(self, job_id: int) -> dict | None:
-        return self._find_snapshot(lambda job: job["id"] == job_id)
+    def get(self, job_id: int, *, can_read=None) -> dict | None:
+        return self._find_snapshot(lambda job: job["id"] == job_id, can_read)
 
     def get_for_proposal(self, anchor_msg_id: int) -> dict | None:
         return self._find_snapshot(lambda job: job.get("anchor_msg_id") == anchor_msg_id)
@@ -802,18 +831,23 @@ class JobStore:
             instructions += f"\n\nRead the full spec in Job thread message #{assignment['spec_message_id']}."
         return instructions
 
-    def _save_job_update_locked(self, job, changes):
-        previous = dict(job)
+    def _save_job_update_locked(self, job, changes, related=()):
         if ("updated_at" in changes and "_watchdog" not in changes
                 and job["lifecycle"]["core_id"] == ACTIVE and not job.get("_watchdog")):
             # Preserve the fallback clock for legacy Jobs before an unrelated edit.
             changes = {"_watchdog": reset_state(job, job["updated_at"]), **changes}
-        job.update(changes)
+        self._save_job_updates_locked([(job, changes), *related])
+
+    def _save_job_updates_locked(self, updates):
+        previous = [(job, dict(job)) for job, _ in updates]
+        for job, changes in updates:
+            job.update(changes)
         try:
             self._save()
         except OSError:
-            job.clear()
-            job.update(previous)
+            for job, original in previous:
+                job.clear()
+                job.update(original)
             raise
 
     def _accept_assignment_locked(self, job: dict, assignment: dict, identity_id: str) -> tuple[dict, dict]:
@@ -877,10 +911,12 @@ class JobStore:
             updated = next_lifecycle(job["lifecycle"], event, "human")
             if updated is None:
                 return None
+            wait_events = []
             result = self._commit_lifecycle_locked(
-                job, updated, event, "legacy-client", "human", str(uuid.uuid4()), None
+                job, updated, event, "legacy-client", "human", str(uuid.uuid4()), None, wait_events=wait_events,
             )
         self._fire("update", result)
+        self._fire_wait_events(wait_events)
         return result
 
     def transition_job(self, job_id: int, event: str, *, actor: str, actor_kind: str,
@@ -922,10 +958,13 @@ class JobStore:
                                      flags=flags, approved_reopen=approved_reopen)
             if updated is None:
                 return None
+            wait_events = []
             result = self._commit_lifecycle_locked(
-                job, updated, event, actor, actor_kind, operation_id, reason, approved_reopen
+                job, updated, event, actor, actor_kind, operation_id, reason, approved_reopen,
+                wait_events=wait_events,
             )
         self._fire("update", result)
+        self._fire_wait_events(wait_events)
         return result
 
     def close_as_leader(self, job_id: int, *, channel: str | None, actor: dict, is_leader: bool,
@@ -973,9 +1012,10 @@ class JobStore:
             message = {"id": len(job["messages"]), "uid": f"close:{operation_id}", "sender": name,
                        "sender_identity": identity_id, "text": text, "time": time.strftime("%H:%M:%S"),
                        "timestamp": now, "attachments": []}
+            wait_events = []
             result = self._commit_lifecycle_locked(
                 job, updated, "complete", identity_id, actor_kind, operation_id, note,
-                actor_name=name, changes={
+                actor_name=name, wait_events=wait_events, changes={
                     "waiting_on": None,
                     "waiting_on_events": _waiting_on_history(job, None, actor, waiting_role, now),
                     "messages": [*job["messages"], message],
@@ -983,11 +1023,12 @@ class JobStore:
             )
         self._fire("update", result)
         self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
+        self._fire_wait_events(wait_events)
         return result
 
     def _commit_lifecycle_locked(self, job, updated, event, actor, actor_kind,
                                  operation_id, reason, approved_reopen=False, *, reopen_requests=None,
-                                 changes=None, actor_name=None):
+                                 changes=None, actor_name=None, wait_events=None):
         changes = dict(changes or {})
         status = LEGACY_STATUS[updated["core_id"]]
         if status != job["status"]:
@@ -1022,7 +1063,16 @@ class JobStore:
                 closed=history.closed or after == CLOSED,
             ))
         changes["_watchdog"] = reset_state(job, now) if updated["core_id"] == ACTIVE else None
-        self._save_job_update_locked(job, changes)
+        related, messages = [], []
+        if after == CLOSED and before != CLOSED:
+            if _WAIT_TARGET in job:
+                changes[_WAIT_TARGET] = None
+            related, messages = self._resolve_waits_locked(
+                "job", lambda wait: wait["target_uid"] == job["uid"], updated["close_outcome"], now,
+            )
+        self._save_job_update_locked(job, changes, related)
+        if wait_events is not None:
+            wait_events.extend(self._wait_events_locked(related, messages))
         return self._snapshot(job)
 
     def request_reopen(self, job_id, *, expected_uid, expected_version, requester, reason):
@@ -1139,26 +1189,44 @@ class JobStore:
         self._fire("update", result)
         return result
 
+    @staticmethod
+    def _is_wait_assignee(job, agent):
+        assignment = job.get("assignment") or {}
+        if assignment.get("state") == "accepted" and job["assignee"] == assignment.get("assignee_name"):
+            return agent["identity_id"] == assignment["assignee_identity_id"]
+        return agent["name"] == job["assignee"]
+
+    def _authorize_typed_wait(self, job, agent, is_leader, is_operator):
+        if is_operator:
+            return
+        if agent is not None:
+            if self._is_wait_assignee(job, agent):
+                return
+            assignment = job.get("assignment") or {}
+            if is_leader and assignment.get("assigned_by_identity_id") == agent["identity_id"]:
+                return
+        raise WaitPermissionError("Only the assignee, assigning leader, or verified operator can change this wait.")
+
     def update_waiting_on(self, job_id: int, waiting_on: str | None, *, agent: dict | None = None,
-                          is_leader: bool = False) -> dict | None:
+                          is_leader: bool = False, is_operator: bool = False) -> dict | None:
         waiting_on = normalize_waiting_on(waiting_on)
         with self._lock:
             job = next((item for item in self._jobs if item["id"] == job_id), None)
             if job is None:
                 return None
+            current_wait = job.get(_WAIT_TARGET)
+            typed = current_wait and current_wait["kind"] != "person"
+            if typed:
+                self._authorize_typed_wait(job, agent, is_leader, is_operator)
             if agent is not None:
                 if job["lifecycle"]["core_id"] != ACTIVE:
                     raise AssignmentConflict(
                         "Only the assignee, assigning leader, or current waiting-on recipient "
                         "of an Active Job can set waiting_on."
                     )
-                assignment = job.get("assignment") or {}
-                if assignment.get("state") == "accepted" and job["assignee"] == assignment.get("assignee_name"):
-                    assigned = agent["identity_id"] == assignment["assignee_identity_id"]
-                else:
-                    assigned = agent["name"] == job["assignee"]
+                assigned = self._is_wait_assignee(job, agent)
                 role = "assignee" if assigned else "assigning_leader"
-                if not assigned:
+                if not assigned and not typed:
                     try:
                         authorize_assigning_leader(job, agent, is_leader)
                     except AssignmentConflict as exc:
@@ -1169,10 +1237,11 @@ class JobStore:
                                 f"can set waiting_on. {exc}"
                             ) from exc
                         role = "waiting_on_recipient"
-            if job.get("waiting_on") == waiting_on:
+            if not typed and job.get("waiting_on") == waiting_on:
                 return self._snapshot(job)
             now = time.time()
-            changes = {"waiting_on": waiting_on, "updated_at": now}
+            target = {"kind": "person", "name": waiting_on, "wait_id": uuid.uuid4().hex} if waiting_on else None
+            changes = {"waiting_on": waiting_on, _WAIT_TARGET: target, "updated_at": now}
             if job["lifecycle"]["core_id"] == ACTIVE:
                 changes["_watchdog"] = reset_state(job, now)
             if agent is not None:
@@ -1181,6 +1250,156 @@ class JobStore:
             result = self._snapshot(job)
         self._fire("update", result)
         return result
+
+    def set_wait_target(self, job_id, value, *, can_read, agent=None, is_leader=False, is_operator=False):
+        kind, target_id = parse_wait_target(value)
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or not can_read(job):
+                return None
+            self._authorize_typed_wait(job, agent, is_leader, is_operator)
+            if job["lifecycle"]["core_id"] != ACTIVE:
+                raise AssignmentConflict("Only Active Jobs can wait on another Job or server restart.")
+            if kind == "job":
+                target = next((item for item in self._jobs if item["id"] == target_id), None)
+                if target is None or not can_read(target):
+                    raise AssignmentConflict("The target Job is unavailable.")
+                if target["lifecycle"]["core_id"] == CLOSED:
+                    raise AssignmentConflict("The target Job is closed.")
+                self._validate_wait_chain_locked(job["uid"], target["uid"])
+                details = {"target_uid": target["uid"], "status": "waiting"}
+            else:
+                details = {"boot_id": self._boot_id}
+            current = job.get(_WAIT_TARGET)
+            if current and all(current.get(key) == val for key, val in {"kind": kind, **details}.items()):
+                return self._snapshot(job, can_read)
+            now = time.time()
+            wait = {"kind": kind, "wait_id": uuid.uuid4().hex, **details}
+            self._save_job_update_locked(job, {"waiting_on": None, _WAIT_TARGET: wait, "updated_at": now,
+                                               "_watchdog": reset_state(job, now)})
+            result = self._snapshot(job, can_read)
+            broadcast = self._snapshot(job)
+        self._fire("update", broadcast)
+        return result
+
+    def _validate_wait_chain_locked(self, owner_uid, target_uid):
+        links = {}
+        incoming = {}
+        for job in self._jobs:
+            wait = job.get(_WAIT_TARGET) or {}
+            if job["uid"] != owner_uid and wait.get("kind") == "job" and wait["status"] == "waiting":
+                links[job["uid"]] = wait["target_uid"]
+                incoming.setdefault(wait["target_uid"], []).append(job["uid"])
+        if target_uid == owner_uid:
+            raise AssignmentConflict("A Job cannot wait on itself.")
+        seen = {owner_uid}
+        depth = 0
+        while target_uid is not None:
+            if target_uid in seen:
+                raise AssignmentConflict("This target would create a circular Job wait.")
+            seen.add(target_uid)
+            depth += 1
+            if depth > MAX_WAIT_CHAIN:
+                raise AssignmentConflict(f"Job wait chains cannot exceed {MAX_WAIT_CHAIN} links.")
+            target_uid = links.get(target_uid)
+        ancestry = [(owner_uid, depth)]
+        while ancestry:
+            uid, length = ancestry.pop()
+            if length > MAX_WAIT_CHAIN:
+                raise AssignmentConflict(f"Job wait chains cannot exceed {MAX_WAIT_CHAIN} links.")
+            ancestry.extend((parent, length + 1) for parent in incoming.get(uid, ()))
+
+    def _wait_resolution_locked(self, job, expected_wait_id, outcome, now):
+        wait = job.get(_WAIT_TARGET)
+        if not wait or wait["wait_id"] != expected_wait_id or job["lifecycle"]["core_id"] == CLOSED:
+            return None
+        if outcome in ("completed", "ready"):
+            target = None
+        else:
+            target = {**wait, "status": outcome}
+        if wait.get("status") in ("cancelled", "deleted"):
+            return ({_WAIT_TARGET: target}, None) if outcome == "deleted" and target != wait else None
+        text = {
+            "completed": "Waiting on Job cleared (target completed).",
+            "cancelled": "Waiting on Job needs review (target cancelled).",
+            "deleted": "Waiting on Job needs review (target deleted).",
+            "ready": "Waiting on Server restart cleared (server ready).",
+        }[outcome]
+        uid = f"job-wait-{expected_wait_id}"
+        message = self._new_message(len(job["messages"]), "system", text, uid=uid, timestamp=now)
+        message["type"] = "system"
+        changes = {_WAIT_TARGET: target, "messages": [*job["messages"], message], "updated_at": now,
+                   "_watchdog": reset_state(job, now)}
+        if job.get("assignee"):
+            assignment = job.get("assignment") or {}
+            assignee = job["assignee"]
+            identity = (assignment.get("assignee_identity_id")
+                        if assignment.get("state") == "accepted" and assignment.get("assignee_name") == assignee
+                        else self._wait_identity(assignee) if self._wait_identity else None)
+            pending = {"uid": uid, "assignee": assignee, "identity": identity, "text": text}
+            changes[_WAIT_WAKES] = [*job.get(_WAIT_WAKES, ()), pending]
+        return changes, dict(message, job_id=job["id"])
+
+    def _resolve_waits_locked(self, kind, matches, outcome, now):
+        updates, messages = [], []
+        for job in self._jobs:
+            wait = job.get(_WAIT_TARGET)
+            if wait and wait["kind"] == kind and matches(wait):
+                resolution = self._wait_resolution_locked(job, wait["wait_id"], outcome, now)
+                if resolution:
+                    changes, message = resolution
+                    updates.append((job, changes))
+                    if message:
+                        messages.append(message)
+        return updates, messages
+
+    def _wait_events_locked(self, updates, messages):
+        return ([('update', self._snapshot(job)) for job, _ in updates]
+                + [('message', {"job_id": msg["job_id"], "message": msg}) for msg in messages])
+
+    def _fire_wait_events(self, events):
+        for action, payload in events:
+            self._fire(action, payload)
+
+    def resolve_restart_waits(self):
+        with self._lock:
+            updates, messages = self._resolve_waits_locked(
+                "server_restart", lambda wait: wait["boot_id"] != self._boot_id, "ready", time.time(),
+            )
+            if updates:
+                self._save_job_updates_locked(updates)
+            events = self._wait_events_locked(updates, messages)
+        self._fire_wait_events(events)
+
+    def pending_wait_wakes(self):
+        with self._lock:
+            return [dict(wake, job_id=job["id"], channel=job["channel"])
+                    for job in self._jobs for wake in job.get(_WAIT_WAKES, ())]
+
+    def bind_wait_wake(self, job_id, wake_uid, identity):
+        """Bind a previously offline manual assignee before publishing its wake."""
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is not None:
+                pending = job.get(_WAIT_WAKES, ())
+                wake = next((item for item in pending if item["uid"] == wake_uid), None)
+                if wake is not None:
+                    if wake["identity"] is not None:
+                        return wake["identity"]
+                    updated = [dict(item, identity=identity) if item is wake else item for item in pending]
+                    self._save_job_update_locked(job, {_WAIT_WAKES: updated})
+                    return identity
+            return None
+
+    def finish_wait_wake(self, job_id, wake_uid):
+        with self._lock:
+            for job in self._jobs:
+                if job["id"] == job_id:
+                    pending = job.get(_WAIT_WAKES, ())
+                    remaining = [item for item in pending if item["uid"] != wake_uid]
+                    if len(remaining) != len(pending):
+                        self._save_job_update_locked(job, {_WAIT_WAKES: remaining})
+                    break
 
     def add_message(self, job_id: int, sender: str, text: str,
                     attachments: list | None = None,
@@ -1297,7 +1516,7 @@ class JobStore:
             return {
                 wake["uid"] for job in self._jobs
                 if (wake := (job.get("_watchdog") or {}).get("wake"))
-            }
+            } | {wake["uid"] for job in self._jobs for wake in job.get(_WAIT_WAKES, ())}
 
     def watchdog_action(self, job_id, now, operator, action, minutes, reping):
         message = None
@@ -1466,16 +1685,21 @@ class JobStore:
                     atomic_write_text(self._id_path, str(self._next_id))
                     removed = self._jobs.pop(i)
                     try:
-                        self._save()
+                        related, messages = self._resolve_waits_locked(
+                            "job", lambda wait: wait["target_uid"] == removed["uid"], "deleted", time.time(),
+                        )
+                        self._save_job_updates_locked(related)
                     except OSError:
                         self._jobs.insert(i, removed)
                         raise
                     self._remove_unreferenced_uploads_locked(removed.get("messages", ()))
                     result = self._snapshot(removed)
+                    wait_events = self._wait_events_locked(related, messages)
                     break
             else:
                 return None
         self._fire("delete", result)
+        self._fire_wait_events(wait_events)
         return result
 
     def reorder(self, status: str, ordered_ids: list[int]) -> list[dict]:

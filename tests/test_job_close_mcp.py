@@ -99,6 +99,28 @@ class JobCloseMcpTests(unittest.TestCase):
         self.assertEqual(json.loads(self.waiting(job, self.leader, "Derek"))["waiting_on"], "Derek")
         self.assertEqual(json.loads(self.close(job))["status"], CLOSED)
 
+    def test_typed_wait_requires_assignment_identity_and_projects_for_mcp_reader(self):
+        job = self.start()
+        target = self.start()
+        selection = {"kind": "job", "job_id": target["id"]}
+        self.waiting(job, self.worker, self.other["name"])
+        self.assertIn("assigning leader", bridge.job_set_wait_target(job["id"], selection,
+                                                                    ctx=self.context(self.other)))
+        worker_ctx = self.context(self.worker)
+        lead_ctx = self.context(self.leader)
+        self.assertIn("must specify", bridge.job_set_wait_target(job["id"], {**selection, "name": "worker"},
+                                                                 ctx=worker_ctx))
+        expected = {**selection, "status": "waiting"}
+        self.assertEqual(json.loads(bridge.job_set_wait_target(job["id"], selection,
+                                                              ctx=lead_ctx))["wait_target"], expected)
+        header = json.loads(bridge.chat_read(job_id=job["id"], ctx=worker_ctx))[0]
+        self.assertEqual(header["wait_target"], expected)
+        anonymous_header = json.loads(bridge.chat_read(job_id=job["id"]))[0]
+        self.assertEqual(anonymous_header["wait_target"], {"kind": "job", "status": "waiting"})
+        self.assertIn("assigning leader", self.waiting(job, self.other, None))
+        self.assertEqual(json.loads(self.waiting(job, self.worker, "Derek"))["waiting_on"], "Derek")
+        self.assertNotIn("wait_target", self.jobs.get(job["id"]))
+
     def test_removing_display_role_revokes_registration_authority(self):
         job = self.start()
         bridge.set_role(self.leader["name"], "")

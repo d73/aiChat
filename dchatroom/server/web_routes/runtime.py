@@ -35,6 +35,9 @@ class RuntimeHandlers:
             "registration" if self.get_registry() is None or readiness is None
             else await readiness.pending_component()
         )
+        wait_readiness = getattr(request.app.state, "job_waits_ready", None)
+        if pending is None and wait_readiness is not None and not wait_readiness.is_set():
+            pending = "job_waits"
         result = {"service": "dchatroom", "ready": pending is None}
         if pending is not None:
             result["pending"] = pending

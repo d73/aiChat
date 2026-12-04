@@ -1,6 +1,8 @@
 """Wire the web application to its MCP listener and server lifecycle."""
 
 import asyncio
+from contextlib import suppress
+import logging
 import threading
 import time
 
@@ -70,14 +72,39 @@ def start_mcp_listener(app, config, plugins):
     return http_port
 
 
-def install_web_startup(app, set_event_loop, session_engine):
+def install_web_startup(app, set_event_loop, session_engine, *, web_started, resolve_restart_waits):
     """Give the store its WebSocket loop before resuming active sessions."""
+    ready = threading.Event()
+    app.state.job_waits_ready = ready
+    task = None
+
+    async def finish_ready_startup():
+        readiness = app.state.mcp_readiness
+        while True:
+            if web_started() and await readiness.pending_component() is None:
+                try:
+                    await asyncio.to_thread(resolve_restart_waits)
+                except OSError:
+                    logging.getLogger(__name__).exception("Could not resolve Job restart waits at startup")
+                else:
+                    ready.set()
+                    return
+            await asyncio.sleep(0.25)
 
     @app.on_event("startup")
     async def on_startup():
+        nonlocal task
         set_event_loop(asyncio.get_running_loop())
         if session_engine:
             session_engine.resume_active_sessions()
+        task = asyncio.create_task(finish_ready_startup())
+
+    @app.on_event("shutdown")
+    async def stop_startup_check():
+        if task is not None:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
 
 def run_web_server(server, set_shutdown_hook, plugins):
