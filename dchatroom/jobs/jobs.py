@@ -1558,9 +1558,12 @@ class JobStore:
                 raise WatchdogConflict("Watchdog actions require an Active Job that is not waiting on the operator.")
             state = job.get("_watchdog") or reset_state(job, job["updated_at"])
             if action == "snooze":
-                self._save_job_update_locked(job, {"_watchdog": dict(state, snoozed_until=now + 60 * minutes)})
+                snoozed_until = now + 60 * minutes
+                key = f"watchdog:{job['uid']}:{state.get('cycle', 'legacy')}:snooze:{snoozed_until}"
+                self._save_job_update_locked(job, {"_watchdog": dict(state, snoozed_until=snoozed_until)})
             else:
                 alert = reping(self._snapshot(job))
+                key = alert["uid"]
                 message = self._watchdog_job_message_locked(job, alert, now)
                 changes = {"_watchdog": dict(state, wake=alert), "messages": [*job["messages"], message]}
                 self._save_job_update_locked(job, changes)
@@ -1568,7 +1571,6 @@ class JobStore:
         if message is not None:
             self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
         self._fire("update", result)
-        key = f"watchdog:{result['uid']}:snooze:{now}" if action == "snooze" else alert["uid"]
         self._record_event(key, category="jobs", action=f"watchdog_{action}", actor="operator", job_id=job_id)
         return result
 

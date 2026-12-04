@@ -453,7 +453,21 @@ def _normalise_channel_prefs():
     room_settings["inactive_hours"] = 24 if hours is None else hours
 
 
-def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "") -> bool:
+def _record_channel_transition(channel: str, action: str, actor: str, *, source: str | None = None):
+    if source is None:
+        # Manual actions have no message ID. Use the identity of the committed
+        # settings file so republishing the same transition reuses its key.
+        try:
+            saved = _settings_path().stat()
+        except OSError:
+            log.warning("Could not identify the committed channel settings for the system journal")
+            return
+        source = f"settings:{saved.st_ino}:{saved.st_mtime_ns}"
+    _system_event(f"channel:{channel}:{source}:{action}", category="channels",
+                  action=action, actor=actor, channel=channel)
+
+
+def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "", *, source=None) -> bool:
     """A message from a person or agent in an archived channel brings it back. Automated notices
     (join/leave/system types, or anything sent by "system") don't count, so an agent disconnecting
     doesn't pull an archived channel out of the Archived group."""
@@ -464,8 +478,7 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "") -> bo
         return False
     room_settings["archived_channels"] = [c for c in archived if c != channel]
     _save_settings()
-    _system_event(f"channel:{uuid.uuid4().hex}:restored", category="channels", action="restored",
-                  actor="activity", channel=channel)
+    _record_channel_transition(channel, "restored", "activity", source=source)
     return True
 
 
@@ -1320,7 +1333,8 @@ def _on_session_change(action: str, session: dict):
 async def _record_chat_activity(msg, channel, msg_type, sender, sender_is_agent):
     # Track last active channel for leave/join messages (skip system messages)
     global _last_active_channel
-    if _unarchive_for_activity(channel, msg_type):
+    source = f"room:{msg.get('id')}:{msg['uid']}" if msg.get("uid") else None
+    if _unarchive_for_activity(channel, msg_type, source=source):
         await broadcast_settings()
     if msg_type not in ("system", "leave", "join"):
         _last_active_channel = channel
@@ -1389,8 +1403,9 @@ async def broadcast_job(action: str, data: dict):
         # path (web UI, MCP, API) fires this callback, so un-archive the job's channel here.
         job = jobs.get(data.get("job_id"))
         message = data.get("message") or {}
+        source = f"job:{data.get('job_id')}:{message['uid']}" if message.get("uid") else None
         unarchived = job and _unarchive_for_activity(
-            job.get("channel", ""), message.get("type", "chat"), message.get("sender", ""),
+            job.get("channel", ""), message.get("type", "chat"), message.get("sender", ""), source=source,
         )
         if unarchived:
             await broadcast_settings()
@@ -1537,8 +1552,7 @@ async def _handle_channel_event(event: dict, *, actor="activity"):
 
     _save_settings()
     if archive_action is not None:
-        _system_event(f"channel:{uuid.uuid4().hex}:{archive_action}", category="channels",
-                      action=archive_action, actor=actor, channel=name)
+        _record_channel_transition(name, archive_action, actor)
     if rename is not None:
         # Keep the rename and its channel list in one event, including during history replay.
         await _broadcast(json.dumps({**rename, "data": _settings_payload()}))

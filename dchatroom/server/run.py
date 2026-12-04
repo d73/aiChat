@@ -54,6 +54,7 @@ def _parse_args():
     parser.add_argument("--startup-error-log", help=argparse.SUPPRESS)
     parser.add_argument("--print-launch-config", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--restart-from-pid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--restart-from-port", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--preview-job-zip-expiry", action="store_true",
                         help="Count closed Job ZIPs eligible for expiry without starting the server.")
     return parser.parse_args()
@@ -158,7 +159,8 @@ def main():
     from dchatroom.server.app import app, configure, set_event_loop, set_shutdown_hook
     configure(config, session_token=session_token)
     boot_events = app.state.system_boot
-    boot_events.restart_requested(port=port, previous_pid=args.restart_from_pid)
+    predecessor_port = port if args.restart_from_port is None else args.restart_from_port
+    boot_events.restart_requested(port=predecessor_port, previous_pid=args.restart_from_pid)
 
     # Share stores with the MCP bridge
     from dchatroom.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine

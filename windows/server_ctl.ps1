@@ -96,7 +96,7 @@ function Start-Server {
     $stderrCursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
     if ($Action -eq 'restart' -and $script:verifiedStoppedPid) {
-        $arguments += ' --restart-from-pid ' + $script:verifiedStoppedPid
+        $arguments += ' --restart-from-pid ' + $script:verifiedStoppedPid + ' --restart-from-port ' + $port
     }
     $p = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $deadline = (Get-Date).AddSeconds(30)

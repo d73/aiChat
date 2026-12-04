@@ -79,6 +79,17 @@ class ProducerTests(unittest.TestCase):
         )
         self.assertEqual(records.call_args.kwargs["job_id"], job["id"])
 
+    def test_snooze_replay_uses_same_committed_deadline_but_extension_does_not(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        records = Mock()
+        jobs = JobStore(root / "jobs.json", record_event=records)
+        job = jobs.create("Fixture", "", "general", "user", status=ACTIVE)
+        for now in (100, 100, 101):
+            jobs.watchdog_action(job["id"], now, "operator", "snooze", 5, Mock())
+        first, replay, extension = [call.args[0] for call in records.call_args_list]
+        self.assertEqual(first, replay)
+        self.assertNotEqual(first, extension)
+
     def test_automatic_wait_outcomes_follow_the_committed_wait(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         path = root / "jobs.json"
@@ -132,8 +143,11 @@ class ActivityProducerTests(unittest.IsolatedAsyncioTestCase):
         saved = Mock(side_effect=OSError)
         event = Mock()
         archive = {"type": "channel_archive", "name": "ops", "archived": True}
+        file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "settings.json"
+        file.touch()
         with patch.multiple(app, room_settings=settings, _save_settings=saved,
-                            _system_event=event, broadcast_settings=AsyncMock()):
+                            _system_event=event, _settings_path=Mock(return_value=file),
+                            broadcast_settings=AsyncMock()):
             with self.assertRaises(OSError):
                 await app._handle_channel_event(archive, actor="operator")
             event.assert_not_called()
@@ -149,6 +163,19 @@ class ActivityProducerTests(unittest.IsolatedAsyncioTestCase):
             {"category": "channels", "action": "archived", "actor": "operator", "channel": "ops"},
             {"category": "channels", "action": "restored", "actor": "activity", "channel": "ops"},
         ])
+
+    async def test_republishing_the_same_settings_commit_or_message_reuses_the_key(self):
+        file = Path(self.enterContext(tempfile.TemporaryDirectory())) / "settings.json"
+        file.touch()
+        event = Mock()
+        with patch.multiple(app, _system_event=event, _settings_path=Mock(return_value=file)):
+            for _ in range(2):
+                app._record_channel_transition("ops", "archived", "operator")
+                app._record_channel_transition("ops", "restored", "activity", source="room:6:fixture-uid")
+            app._record_channel_transition("ops", "restored", "activity", source="room:7:later-uid")
+        archive, restore, same_archive, same_restore, later = [call.args[0] for call in event.call_args_list]
+        self.assertEqual((archive, restore), (same_archive, same_restore))
+        self.assertNotEqual(restore, later)
 
     async def test_away_idle_and_activity_use_committed_revisions(self):
         clock = Mock(return_value=10)
@@ -185,6 +212,9 @@ stop = Path({stop!r})
 restart_from = {restart_from!r}
 if restart_from is not None:
     sys.argv.extend(("--restart-from-pid", str(restart_from)))
+    previous_port = {previous_port!r}
+    if previous_port is not None:
+        sys.argv.extend(("--restart-from-port", str(previous_port)))
 
 base_config = config_loader.load_config
 def local_config(root):
@@ -216,13 +246,13 @@ room.set_shutdown_hook = set_shutdown
 
 
 class BootProcessTests(LocalServerTestCase):
-    def start_boot(self, port, mcp_port, *, restart_from=None):
+    def start_boot(self, port, mcp_port, *, restart_from=None, previous_port=None):
         events = self.temp / "system-events.jsonl"
         stop = self.temp / "stop"
         stop.unlink(missing_ok=True)
         self.events, self.stop = events, stop
         return self.start_server("system-room", port, mcp_port, before_run=_BOOTSTRAP.format(
-            events=str(events), stop=str(stop), restart_from=restart_from,
+            events=str(events), stop=str(stop), restart_from=restart_from, previous_port=previous_port,
         ))
 
     def actions(self):
@@ -253,8 +283,10 @@ class BootProcessTests(LocalServerTestCase):
         self.wait_for_readiness(web, (previous, log), 200)
         previous.kill()
         previous.wait(timeout=10)
-        successor, log = self.start_boot(web, mcp, restart_from=previous.pid)
-        self.wait_for_readiness(web, (successor, log), 200)
+        with ExitStack() as stack:
+            new_web = reserve_ports(stack, 1)[0].getsockname()[1]
+        successor, log = self.start_boot(new_web, mcp, restart_from=previous.pid, previous_port=web)
+        self.wait_for_readiness(new_web, (successor, log), 200)
         self.stop.touch()
         self.assertEqual(successor.wait(timeout=12), 0)
         self.assertEqual(
