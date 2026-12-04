@@ -69,12 +69,13 @@ class ConfigOverrideTests(unittest.TestCase):
 
         local.write_text(
             '[decision_email]\nrecipient = "owner@example.test"\ngmail_leaders = ["test-leader"]\n'
-            'unknown = true\n[server]\nport = 9999\n',
+            'reply_from = "reply@example.test"\nunknown = true\n[server]\nport = 9999\n',
             encoding="utf-8",
         )
         config = config_loader.load_config(root)
         self.assertEqual(config["decision_email"], {
-            "enabled": False, "recipient": "owner@example.test", "gmail_leaders": ["test-leader"],
+            "enabled": False, "recipient": "owner@example.test", "reply_from": "reply@example.test",
+            "gmail_leaders": ["test-leader"],
         })
         self.assertEqual(config["server"], {"port": 8338})
 

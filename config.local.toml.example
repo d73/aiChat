@@ -19,6 +19,11 @@
 # [job_watchdog]
 # interval_minutes = 15
 
+# Decision email sends to recipient. reply_from defaults to recipient if omitted.
+# [decision_email]
+# recipient = "alias@example.test"
+# reply_from = "owner@example.test"
+
 # --- Example: Qwen via llama-server ---
 # [agents.qwen]
 # type = "api"                              # required — marks this as an API agent

@@ -1,6 +1,8 @@
 """dChatroom — FastAPI web UI + agent auto-trigger."""
 
 import asyncio
+from email.errors import HeaderParseError
+from email.headerregistry import Address
 from inspect import isawaitable
 import json
 import re as _re
@@ -831,6 +833,15 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         log.warning("Decision email disabled. One configured recipient is required")
         return
 
+    reply_from = settings.get("reply_from", recipient)
+    if "reply_from" in settings:
+        try:
+            if not isinstance(reply_from, str) or Address(addr_spec=reply_from).addr_spec != reply_from:
+                raise ValueError
+        except (ValueError, HeaderParseError):
+            log.warning("Decision email disabled. reply_from must be one bare email address")
+            return
+
     options = {
         "recipient": recipient, "get_username": _watchdog_operator,
         "is_away": lambda: away.current(room_settings.get("away"), time.time())["on"],
@@ -853,7 +864,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
             return
         relay = LeaderRelay(registry, agents, leader_names, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online)
         handler = ReplyHandler(
-            transport=None, messages=store, address=recipient, username=_watchdog_operator,
+            transport=None, messages=store, address=reply_from, username=_watchdog_operator,
             resolve_choice=bind_decision_resolver(
                 job_write_handlers.resolve_decision_choice, lambda: _event_loop, store,
             ),
@@ -862,7 +873,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         )
         coordinator = DecisionMailRelayCoordinator(
             mail_store, store, jobs, select_leader=relay.select_leader,
-            wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, **options,
+            wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from, **options,
         )
         set_relay(coordinator, relay)
     app.state.decision_mail_store = mail_store

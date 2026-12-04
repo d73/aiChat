@@ -11,6 +11,7 @@ _SERVER = """
 import sys
 import threading
 from pathlib import Path
+from unittest.mock import patch
 from dchatroom.common import config_loader
 from dchatroom.mail import leader_relay, relay as relay_module
 from dchatroom.server import app as room, mcp_bridge
@@ -68,7 +69,13 @@ def load_config(root):
 
 
 def configure(config, session_token=""):
-    original_configure(config, session_token)
+    if mode == "invalid_reply_from":
+        assert config["decision_email"]["reply_from"] == "irrelevant-private@example.test,second@example.test"
+        with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
+            original_configure(config, session_token)
+        warning.assert_called_once_with("Decision email disabled. reply_from must be one bare email address")
+    else:
+        original_configure(config, session_token)
     assert "dchatroom.mail.gmail" not in sys.modules
     room.room_settings["username"] = "Derek"
     if mode == "fake":
@@ -100,6 +107,8 @@ class RelayStartupTests(LocalServerTestCase):
             local.append("enabled = true")
         if mode != "missing":
             local.append('gmail_leaders = ["relay-leader"]')
+        if mode == "invalid_reply_from":
+            local.append('reply_from = "irrelevant-private@example.test,second@example.test"')
         (config_root / "config.local.toml").write_text("\n".join(local) + "\n", encoding="utf-8")
         before_run = _SERVER.format(mode=mode, config_root=str(config_root))
         server = self.start_server("gmail", web, mcp, before_run=before_run)
@@ -128,6 +137,11 @@ class RelayStartupTests(LocalServerTestCase):
 
     def test_bridge_unavailable_leaves_decision_email_off(self):
         self.start("unavailable")
+        self.assertEqual(self.get("/api/decision-mail"), {})
+        self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
+
+    def test_invalid_local_reply_from_leaves_decision_email_off(self):
+        self.start("invalid_reply_from")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 
