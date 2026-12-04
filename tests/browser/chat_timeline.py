@@ -43,6 +43,7 @@ def verify(page, url, marked):
     page.route("**/api/decision-mail", lambda route: route.fulfill(json={
         "15": {"status": "emailed", "emailed_at": "2025-12-01T12:07:00Z"},
         "17": {"status": "send_uncertain", "emailed_at": None, "resolved_at": None},
+        "18": {"status": "attachment_pending", "reason": "unavailable", "emailed_at": None, "resolved_at": None},
     }))
 
     def resolve_choice(route):
@@ -65,6 +66,7 @@ def verify(page, url, marked):
         message(15, "Choose a date", "decision", metadata={"choices": ["Monday", "Tuesday"]}),
         message(16, "Choose a time", "decision", metadata={"choices": ["Morning", "Evening"]}),
         message(17, "Choose a location", "decision", metadata={"choices": ["Inside", "Outside"]}),
+        message(18, "Choose a mockup", "decision", metadata={"choices": ["First", "Second"]}),
         *(message(num, f"Filler {num}") for num in range(20, 60)),
     ]
 
@@ -196,7 +198,43 @@ def verify(page, url, marked):
     expect(uncertain_snapshot).to_have_attribute("title", uncertain_label)
     expect(uncertain_snapshot).to_have_css("color", "rgb(146, 64, 14)")
 
+    held_card = page.locator("#message-18")
+    held = held_card.locator(".decision-mail-badge")
+    reason_label = "Email pending: attachment unavailable. Reply in dChatroom."
+    expect(held_card.get_by_role("img", name=reason_label, exact=True)).to_be_visible()
+    expect(held).to_have_attribute("title", reason_label)
+    expect(held).to_have_css("color", "rgb(146, 64, 14)")
+    clock_icon = held.locator("svg")
+    expect(clock_icon).to_have_attribute("aria-hidden", "true")
+    expect(clock_icon).to_have_css("width", "14px")
+    expect(clock_icon).to_have_css("height", "14px")
+    expect(clock_icon.locator("circle")).to_have_attribute("r", "3.2")
+    expect(clock_icon.locator("path")).to_have_count(2)
+    expect(held_card.get_by_role("button", name="First", exact=True)).to_be_enabled()
+
     send(sockets[0], "settings", data={"theme_mode": "dark"})
+    expect(held).to_have_css("color", "rgb(251, 191, 36)")
+    for reason, description in (
+        ({"reason": "invalid"}, "attachment couldn’t be verified"),
+        ({"reason": "oversized"}, "attachments exceed the size limit"),
+        ({"reason": "no_capable_leader"}, "no available email sender can attach the files"),
+        ({"reason": "<script>unexpected</script>"}, "attachment issue"),
+        ({}, "attachment issue"),
+    ):
+        send(sockets[0], "decision_mail", data={"msg_id": 18, "status": "attachment_pending", **reason})
+        label = f"Email pending: {description}. Reply in dChatroom."
+        expect(held).to_have_attribute("title", label)
+        expect(held).to_have_attribute("aria-label", label)
+    send(sockets[0], "decision_mail", data={
+        "msg_id": 18, "status": None, "emailed_at": None, "resolved_at": None,
+    })
+    expect(held).to_be_hidden()
+    send(sockets[0], "decision_mail", data={"msg_id": 18, "status": "emailed", "emailed_at": 1764580800})
+    expect(held).to_have_attribute("data-status", "emailed")
+    expect(held.locator("svg rect")).to_be_visible()
+    expect(away).to_have_attribute("aria-pressed", "true")
+    print("PASS: held attachment snapshot and updates, reason labels, both themes, clear, and sent transition")
+
     send(sockets[0], "decision_mail", data={
         "msg_id": 15, "status": "send_uncertain", "emailed_at": None, "resolved_at": None,
     })

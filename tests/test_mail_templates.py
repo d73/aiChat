@@ -47,6 +47,7 @@ class MailTemplateTests(unittest.TestCase):
         self.assertNotIn("<script>", html)
         self.assertIn("<div>Ref: D123-abc123</div>\n<div>dChatroom Decision Mail</div>", html)
         self.assertNotIn("internal-uid", text + html)
+        self.assertNotIn("Attached:", text + html)
 
         links = ChoiceLinks(html).links
         self.assertEqual(len(links), 2)
@@ -59,6 +60,31 @@ class MailTemplateTests(unittest.TestCase):
                 "subject": [f"Re: {subject}"],
                 "body": [f"{number}\n\nRef: D123-abc123"],
             })
+
+    def test_attachments_appear_above_choices_without_changing_links_or_reference(self):
+        base_subject, _, base_html = render_decision_email(self.request)
+        subject, text, html = render_decision_email({
+            **self.request, "attachment_names": ["mockup.png", '<preview&"name">.png'],
+        })
+        self.assertEqual(subject, base_subject)
+        self.assertIn('Attached: mockup.png, <preview&"name">.png\n\n1. ', text)
+        self.assertIn("Attached: mockup.png, &lt;preview&amp;&quot;name&quot;&gt;.png", html)
+        self.assertNotIn("<preview", html)
+        self.assertLess(html.index("Attached:"), html.index("mailto:"))
+        self.assertEqual(ChoiceLinks(html).links, ChoiceLinks(base_html).links)
+        self.assertEqual(text.splitlines()[-1], "Ref: D123-abc123")
+        self.assertIn("<div>Ref: D123-abc123</div>", html)
+
+    def test_empty_attachments_match_existing_request_and_confirmations_omit_filenames(self):
+        self.assertEqual(
+            render_decision_email(self.request),
+            render_decision_email({**self.request, "attachment_names": []}),
+        )
+        _, text, html = render_confirmation({
+            **self.request, "attachment_names": ["mockup.png"], "outcome": "free_text",
+        })
+        self.assertNotIn("Attached:", text + html)
+        self.assertNotIn("mockup.png", text + html)
 
     def test_existing_prefix_and_optional_job(self):
         subject, text, html = render_decision_email({
