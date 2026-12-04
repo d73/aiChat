@@ -7,6 +7,7 @@ __pycache__/
 .env
 .*.env
 config.local.toml
+/secrets/gmail.env
 *.log
 .DS_Store
 Thumbs.db
