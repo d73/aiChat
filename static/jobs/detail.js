@@ -609,8 +609,6 @@ export function createJobDetail({
         const options = getJobRecipientOptions();
         if (!activeJobId || options.length === 0) return;
         const selected = _normalizeJobRecipient(jobReplyTargets[activeJobId], options);
-        options.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true })
-            || a.name.localeCompare(b.name));
         closeJobMentionMenu();
         jobRecipientOffset = offset;
         showJobMentionMenu(options, 0, selected);
@@ -619,7 +617,7 @@ export function createJobDetail({
         document.getElementById('job-mention-menu').focus({ preventScroll: true });
     }
 
-    function updateJobMentionMenu() {
+    function updateJobMentionMenu(activeName) {
         const input = document.getElementById('jobs-conv-input-text');
         const text = input.value;
         const cursor = input.selectionStart;
@@ -649,9 +647,29 @@ export function createJobDetail({
             return;
         }
 
-        const index = jobRecipientOffset === null ? Math.min(jobMentionIndex, matches.length - 1) : 0;
+        const activeIndex = matches.findIndex(item => item.name === activeName);
+        const index = activeIndex >= 0 ? activeIndex
+            : jobRecipientOffset === null ? Math.min(jobMentionIndex, matches.length - 1) : 0;
         if (jobRecipientOffset !== null) closeJobMentionMenu();
         showJobMentionMenu(matches, index);
+    }
+
+    function refreshMentionOrder() {
+        if (!jobMentionVisible) return;
+        const activeName = document.querySelector('#job-mention-menu .active')?.dataset.name;
+        if (jobRecipientOffset === null) {
+            updateJobMentionMenu(activeName);
+            return;
+        }
+        const options = getJobRecipientOptions();
+        if (!options.length) {
+            closeJobMentionMenu();
+            document.getElementById('jobs-conv-input-text').focus({ preventScroll: true });
+            return;
+        }
+        const index = Math.max(0, options.findIndex(item => item.name === activeName));
+        showJobMentionMenu(options, index, _normalizeJobRecipient(jobReplyTargets[activeJobId], options));
+        positionJobRecipientMenu();
     }
 
     function showJobMentionMenu(matches, index, selectedRecipient) {
@@ -823,7 +841,7 @@ export function createJobDetail({
     return {
         init, showJobsListView, openJobConversation, jobsBack, handleJobEscape,
         saveJobScroll: () => scroll.save(activeJobId),
-        updateJobReplyTargetUI, cycleJobReplyTarget, toggleJobStatus,
+        updateJobReplyTargetUI, refreshMentionOrder, cycleJobReplyTarget, toggleJobStatus,
         sendJobMessage, uploadJobImage, removeJobAttachment,
         receiveJobMessage, appendLiveMessage, removeLiveMessage,
         updateJobRecord, forgetJobScroll, forgetDeletedJob, reconcileJobs,

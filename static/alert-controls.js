@@ -90,13 +90,14 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
         audio.play().catch(() => {});  // ignore autoplay policy errors
     }
 
-    function renderSoundSettings(agentConfig) {
+    function renderSoundSettings(agentConfig, orderedNames = Object.keys(agentConfig)) {
         const container = document.getElementById('sound-settings');
         if (!container) return;
+        const focusedAgent = container.contains(document.activeElement) ? document.activeElement.dataset.agent : null;
         container.innerHTML = '';
 
         // Default sound + per-agent rows
-        const agents = ['default', ...Object.keys(agentConfig)];
+        const agents = ['default', ...orderedNames];
         for (const name of agents) {
             const row = document.createElement('div');
             row.className = 'sound-row';
@@ -139,6 +140,7 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
             row.appendChild(label);
             row.appendChild(select);
             container.appendChild(row);
+            if (name === focusedAgent) select.focus({ preventScroll: true });
         }
     }
 

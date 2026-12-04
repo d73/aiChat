@@ -31,8 +31,8 @@ export function showSessionLauncher() {
 
     // "Design a session" card -- lets user describe what they want and pick an agent to draft it
     const agents = getAvailableAgents();
-    const agentOptions = agents.map(a =>
-        `<option value="${window.escapeHtml(a)}">${window.escapeHtml(a)}</option>`
+    const agentOptions = window.orderAgentChoices(agents, name => name).map(a =>
+        `<option value="${window.escapeHtml(a)}" ${a === agents[0] ? 'selected' : ''}>${window.escapeHtml(a)}</option>`
     ).join('');
     const designCard = `
         <div class="session-tmpl-card session-design-card">
@@ -90,7 +90,7 @@ export function showCastPreview(templateId) {
     const cast = autoCast(tmpl.roles || [], agents);
 
     // All possible assignees: agents + "user" (self) + "none" (skip)
-    const assignees = [...agents, window.username];
+    const assignees = [...window.orderAgentChoices(agents, name => name), window.username];
 
     const castStep = document.getElementById('session-step-cast');
     const tmplStep = document.getElementById('session-step-templates');

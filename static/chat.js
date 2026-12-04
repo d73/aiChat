@@ -1058,7 +1058,8 @@ function applyAgentConfig(data) {
     refreshRuleRoster(agentConfig);
     presenceUi.render();
     composer.mentions.buildMentionToggles();
-    alertControls.renderSoundSettings(agentConfig);
+    alertControls.renderSoundSettings(agentConfig, presenceUi.orderedAgentEntries().map(([name]) => name));
+    refreshAgentOrderLists();
     // Re-color any messages already rendered (e.g. from a reconnect)
     recolorMessages();
     updateJobReplyTargetUI();
@@ -1267,6 +1268,7 @@ const presenceUi = window.createPresenceUi({
     escapeHtml,
     showPillPopover,
     saveAppearanceSettings,
+    onOrderChange: refreshAgentOrderLists,
     playAttentionSound(name) {
         if (soundEnabled) alertControls.playAttentionSound(name);
     },
@@ -1275,6 +1277,25 @@ const presenceUi = window.createPresenceUi({
         _syncBubbleRolePills(name);
     },
 });
+window.orderedAgentEntries = presenceUi.orderedAgentEntries;
+window.orderAgentChoices = presenceUi.orderAgentChoices;
+
+function refreshAgentOrderLists() {
+    const sounds = document.getElementById('sound-settings');
+    if (sounds) presenceUi.reorderAgentChildren(sounds, row => row.querySelector('.sound-select').dataset.agent);
+    composer?.menus.refreshMentionOrder();
+    window.Jobs.refreshAgentOrder();
+    for (const select of document.querySelectorAll('#session-design-agent, .session-cast-select, #job-wait-person')) {
+        const selected = select.value;
+        presenceUi.reorderAgentChildren(select, option => option.value);
+        select.value = selected;
+    }
+    const schedules = new Map(schedulesList.map(schedule => [schedule.id, schedule]));
+    for (const row of document.querySelectorAll('#schedules-list .schedule-card')) {
+        const schedule = schedules.get(row.dataset.id);
+        if (schedule) row.querySelector('.schedule-targets').textContent = scheduleTargetsLabel(schedule);
+    }
+}
 window.createWorkflowStatusPill = presenceUi.createStatusPill;
 window.registerWorkflowStatusPill = presenceUi.registerWorkflowStatusPill;
 
@@ -2959,6 +2980,11 @@ function scheduleNextLabel(schedule) {
     return remaining ? 'Next in ' + remaining : 'Due now';
 }
 
+function scheduleTargetsLabel(schedule) {
+    return presenceUi.orderAgentChoices(schedule.targets || [], target => target.toLowerCase())
+        .map(target => '@' + target).join(' ');
+}
+
 function renderSchedulesPanel() {
     const list = document.getElementById('schedules-list');
     if (!list) return;
@@ -2994,7 +3020,7 @@ function renderSchedulesPanel() {
         prompt.textContent = schedule.prompt || '';
         const targets = document.createElement('div');
         targets.className = 'schedule-targets';
-        targets.textContent = (schedule.targets || []).map(t => '@' + t).join(' ');
+        targets.textContent = scheduleTargetsLabel(schedule);
         const timing = document.createElement('div');
         timing.className = 'schedule-interval';
         timing.textContent = formatScheduleInterval(schedule);

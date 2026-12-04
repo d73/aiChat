@@ -7,7 +7,7 @@ export const SLASH_COMMANDS = [
     { cmd: '/clear', desc: 'Clear messages in current channel' },
 ];
 
-export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMessage, rememberMention }) {
+export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage, rememberMention }) {
     // --- Slash command menu ---
 
     function showSlashHint(text) {
@@ -80,13 +80,12 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
 
     function getMentionCandidates() {
         // Build the list from registered agents and the broadcast option.
-        const candidates = [];
-        for (const [name, cfg] of Object.entries(state.agentConfig)) {
+        const candidates = [{ name: 'all', label: 'all', color: 'var(--accent)' }];
+        for (const [name, cfg] of orderedAgentEntries()) {
             if (cfg.state === 'pending') continue;
             candidates.push({ name, label: cfg.label || name, color: cfg.color });
         }
-        candidates.push({ name: 'all', label: 'all', color: 'var(--accent)' });
-        return candidates.sort((a, b) => a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) || a.name.localeCompare(b.name));
+        return candidates;
     }
 
     function hideMentionMenu() {
@@ -106,7 +105,7 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         return active;
     }
 
-    function updateMentionMenu() {
+    function updateMentionMenu(activeName) {
         const menu = document.getElementById('mention-menu');
         const input = document.getElementById('input');
         const text = input.value;
@@ -148,7 +147,8 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         }
 
         menu.innerHTML = '';
-        mentionMenuIndex = Math.min(mentionMenuIndex, matches.length - 1);
+        const activeIndex = matches.findIndex(item => item.name === activeName);
+        mentionMenuIndex = activeIndex < 0 ? Math.min(mentionMenuIndex, matches.length - 1) : activeIndex;
 
         matches.forEach((item, i) => {
             const row = document.createElement('div');
@@ -168,6 +168,13 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         menu.classList.remove('hidden');
         mentionMenuVisible = true;
         setActiveMention(menu, mentionMenuIndex);
+    }
+
+    function refreshMentionOrder() {
+        if (mentionMenuVisible) {
+            const active = document.querySelector('#mention-menu .active')?.dataset.name;
+            updateMentionMenu(active);
+        }
     }
 
     function selectMention(name) {
@@ -248,5 +255,5 @@ export function createMenus({ state, escapeHtml, restartVoiceAfterEdit, sendMess
         return false;
     }
 
-    return { showSlashHint, updateSlashMenu, updateMentionMenu, getMentionCandidates, handleMenuKey };
+    return { showSlashHint, updateSlashMenu, updateMentionMenu, refreshMentionOrder, getMentionCandidates, handleMenuKey };
 }

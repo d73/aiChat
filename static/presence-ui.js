@@ -3,9 +3,12 @@
 
 window.createPresenceUi = function createPresenceUi({
     readAgents, colorOverride, escapeHtml, showPillPopover, saveAppearanceSettings, playAttentionSound, updateRole,
+    onOrderChange = () => {},
 }) {
     let agentPillOrder = [];
     const workflowPillKeys = new Map();
+    const labelOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    const labelTie = new Intl.Collator(undefined, { caseFirst: 'lower', numeric: true });
 
     function enableDragScroll(el, ignoreSelector) {
         let isDown = false, startX, scrollLeft;
@@ -59,15 +62,34 @@ window.createPresenceUi = function createPresenceUi({
         return Object.entries(readAgents()).sort(([a, left], [b, right]) => {
             const leftPosition = positions.get(pillKey(a)) ?? agentPillOrder.length;
             const rightPosition = positions.get(pillKey(b)) ?? agentPillOrder.length;
-            return leftPosition - rightPosition ||
-                (left.label || a).localeCompare(right.label || b, undefined, { sensitivity: 'base' });
+            const leftLabel = left.label || a;
+            const rightLabel = right.label || b;
+            return leftPosition - rightPosition || labelOrder.compare(leftLabel, rightLabel)
+                || labelTie.compare(leftLabel, rightLabel) || labelTie.compare(a, b);
         });
+    }
+
+    // Fill only the agent slots, keeping special options and unknown values in place.
+    function orderAgentChoices(choices, nameFor) {
+        const ranks = new Map(orderedAgentEntries().map(([name], index) => [name, index]));
+        const agents = choices.filter(choice => ranks.has(nameFor(choice)))
+            .sort((left, right) => ranks.get(nameFor(left)) - ranks.get(nameFor(right)));
+        let index = 0;
+        return choices.map(choice => ranks.has(nameFor(choice)) ? agents[index++] : choice);
+    }
+
+    function reorderAgentChildren(container, nameFor) {
+        const focused = document.activeElement;
+        const ordered = orderAgentChoices([...container.children], nameFor);
+        reorderPillRow(container, ordered, container.firstElementChild);
+        if (container.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
     }
 
     function applyOrder(order) {
         if (order.length === agentPillOrder.length && order.every((id, index) => id === agentPillOrder[index])) return;
         agentPillOrder = order;
         syncPillRows();
+        onOrderChange();
     }
 
     function statusPillKey(pill) {
@@ -135,6 +157,7 @@ window.createPresenceUi = function createPresenceUi({
         pill.dataset.reorderable = '';
         pill.tabIndex = 0;
         syncPillRows();
+        onOrderChange();
     }
 
     function render() {
@@ -214,5 +237,6 @@ window.createPresenceUi = function createPresenceUi({
         }
     }
 
-    return { setup, render, updateStatus, applyOrder, orderedAgentEntries, createStatusPill, registerWorkflowStatusPill };
+    return { setup, render, updateStatus, applyOrder, orderedAgentEntries, orderAgentChoices, reorderAgentChildren,
+        createStatusPill, registerWorkflowStatusPill };
 };
