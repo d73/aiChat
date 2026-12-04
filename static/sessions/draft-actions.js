@@ -1,5 +1,5 @@
 import { autoCast, buildSessionCastEditor, getAvailableAgents, readLaunchInputs } from './cast.js';
-import { fetchSessionTemplates } from './launcher.js';
+import { fetchSessionTemplates } from './launcher.js?v=2';
 
 export function runDraft(msgId) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
@@ -13,7 +13,7 @@ export function runDraft(msgId) {
 function showDraftCastPreview(tmpl, draftMsgId) {
     const agents = getAvailableAgents();
     const cast = autoCast(tmpl.roles || [], agents);
-    const assignees = [...agents, window.username];
+    const assignees = [...window.orderAgentChoices(agents, name => name), window.username];
 
     let existing = document.getElementById('session-launcher-modal');
     if (existing) existing.remove();

@@ -1,4 +1,4 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js?v=4';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=5';
 import { createMentions } from './mentions.js?v=1';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js';
@@ -11,7 +11,8 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     const voice = createVoiceInput();
     const mentions = createMentions({ state, orderedAgentEntries, updateSchedulePopoverState });
     const replies = createReplies({ renderedSender, senderAppearance, escapeHtml, selectReplyTarget: mentions.selectReplyTarget });
-    const menus = createMenus({ state, escapeHtml, restartVoiceAfterEdit: voice.restartVoiceAfterEdit, sendMessage, rememberMention });
+    const menus = createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit: voice.restartVoiceAfterEdit,
+        sendMessage, rememberMention });
     const uploads = createUploads({ state, uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, updateSendButton });
 
     function setupInput() {

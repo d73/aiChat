@@ -72,7 +72,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=2').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=3').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -231,7 +231,7 @@ function _repairJobGroup(group) {
 
 function getJobRecipientOptions() {
     const opts = [];
-    for (const [name, cfg] of Object.entries(window.agentConfig || {})) {
+    for (const [name, cfg] of window.orderedAgentEntries()) {
         if (cfg.state === 'pending') continue;
         opts.push({
             name,
@@ -1124,4 +1124,5 @@ window.Jobs = {
     init: _jobsInit,
     handleEscape: () => jobDetail?.handleJobEscape() ?? false,
     saveScroll: () => jobDetail?.saveJobScroll(),
+    refreshAgentOrder: rosterChanged => jobDetail?.refreshMentionOrder(rosterChanged),
 };
