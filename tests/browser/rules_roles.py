@@ -34,7 +34,7 @@ def check_rule_roles(page, url):
 
     mock_chat_routes(page, connect)
     page.goto(url)
-    page.wait_for_function("ws.readyState === WebSocket.OPEN")
+    page.wait_for_function("ws?.readyState === WebSocket.OPEN")
 
     legacy = {"id": 10, "text": "Legacy rule", "status": "active"}
     multi = {"id": 8, "text": "Shared rule", "status": "active", "roles": ["Leader", "Reviewer"]}
@@ -176,7 +176,7 @@ def check_rule_roles(page, url):
     role_input.fill("A custom role")
     form.get_by_role("button", name="Draft", exact=True).click()
     expect(form).to_have_count(0)
-    page.wait_for_function("ws.readyState === WebSocket.OPEN")
+    page.wait_for_function("ws?.readyState === WebSocket.OPEN")
     proposal = next(frame for frame in received if frame.get("type") == "rule_propose")
     assert proposal["roles"] == ["Builder", *(f"Role {i}" for i in range(18)), "A custom role"]
     assert proposal["initial_status"] == "draft"
@@ -189,7 +189,7 @@ def check_saved_roles(page, url):
         lambda route: route.fulfill(body="window.marked = {setOptions() {}, parse: text => text};"),
     )
     page.goto(url)
-    page.wait_for_function("ws.readyState === WebSocket.OPEN")
+    page.wait_for_function("ws?.readyState === WebSocket.OPEN")
     rules_toggle = page.get_by_role("button", name="Rules", exact=True)
     rules_toggle.click()
     panel = page.locator("#rules-panel")
