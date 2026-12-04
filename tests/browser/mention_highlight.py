@@ -75,8 +75,11 @@ def check_highlights(page, url, screenshots):
     job_bubble = page.locator("#jobs-conv-messages .job-msg[data-msg-id='10']")
 
     def open_settings():
-        settings_toggle.click()
-        page.locator('[data-section="alerts"] summary').click()
+        if settings_toggle.get_attribute("aria-expanded") != "true":
+            settings_toggle.click()
+        alerts = page.locator('[data-section="alerts"]')
+        if alerts.get_attribute("open") is None:
+            alerts.locator("summary").click()
 
     def open_job():
         jobs_toggle.click()
