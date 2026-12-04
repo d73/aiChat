@@ -3916,6 +3916,22 @@ function _drawHelpArrows(layout, cards) {
     svg.setAttribute('width', '100%');
     svg.setAttribute('height', '100%');
     svg.setAttribute('aria-hidden', 'true');
+    const defs = document.createElementNS(namespace, 'defs');
+    const marker = document.createElementNS(namespace, 'marker');
+    marker.id = 'hg-arrow-head';
+    marker.setAttribute('viewBox', '0 0 9 8');
+    marker.setAttribute('markerWidth', '9');
+    marker.setAttribute('markerHeight', '8');
+    marker.setAttribute('markerUnits', 'userSpaceOnUse');
+    marker.setAttribute('orient', 'auto');
+    marker.setAttribute('refX', '9');
+    marker.setAttribute('refY', '4');
+    const head = document.createElementNS(namespace, 'path');
+    head.setAttribute('class', 'hg-arrow-head');
+    head.setAttribute('d', 'M 0 0.5 L 8 4 L 0 7.5 Z');
+    marker.appendChild(head);
+    defs.appendChild(marker);
+    svg.appendChild(defs);
     for (const { def, element, anchor } of cards) {
         const rect = element.getBoundingClientRect();
         const spot = _helpSpotlight(anchor);
@@ -3938,12 +3954,8 @@ function _drawHelpArrows(layout, cards) {
         line.setAttribute('y1', startY);
         line.setAttribute('x2', endX);
         line.setAttribute('y2', endY);
-        const dot = document.createElementNS(namespace, 'circle');
-        dot.setAttribute('cx', endX);
-        dot.setAttribute('cy', endY);
-        dot.setAttribute('r', 2.5);
-        dot.setAttribute('class', 'hg-arrow-dot');
-        svg.append(line, dot);
+        line.setAttribute('marker-end', 'url(#hg-arrow-head)');
+        svg.appendChild(line);
     }
     layout.appendChild(svg);
 }
