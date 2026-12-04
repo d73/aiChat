@@ -591,6 +591,15 @@ class DecisionMailWebTests(LocalServerTestCase):
             card_response = self.client.get(f"{self.origin}/api/messages/{card['id']}", headers=self.headers)
             self.assertNotIn("decision_emailed", card_response.json())
 
+    def test_disabled_mail_can_start_with_unreadable_legacy_evidence(self):
+        evidence_path = self.temp / "mail" / "decision_mail.json"
+        evidence_path.parent.mkdir()
+        evidence_path.write_text("[]", encoding="utf-8")
+        self.start(False)
+        response = self.client.get(self.origin + "/api/decision-mail", headers=self.headers)
+        self.assertEqual(response.json(), {})
+        self.assertEqual(evidence_path.read_text(encoding="utf-8"), "[]")
+
     def test_browser_resolves_emailed_decision_and_clients_get_delivery_state(self):
         gate = self.temp / "allow-send"
         self.start(True, send_gate=gate)

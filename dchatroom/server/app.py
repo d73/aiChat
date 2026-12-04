@@ -849,7 +849,7 @@ def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
         if mail_path.is_file():
             try:
                 repair_verified_questions(DecisionMailStore(mail_path), store)
-            except (OSError, ValueError, TypeError, KeyError):
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 log.warning("Could not repair decision mail markers from local history")
         return
     reply_check_seconds = settings.get("reply_check_seconds")
