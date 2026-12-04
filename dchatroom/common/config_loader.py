@@ -171,7 +171,7 @@ def load_config(root: Path | None = None) -> dict:
                 key: local_decision_email[key]
                 for key in (
                     "enabled", "recipient", "reply_from", "gmail_leaders",
-                    "gmail_html_only_leaders", "reply_check_seconds",
+                    "gmail_html_only_leaders", "gmail_cleanup_leaders", "reply_check_seconds",
                 )
                 if key in local_decision_email
             }

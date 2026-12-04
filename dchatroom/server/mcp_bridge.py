@@ -1434,6 +1434,8 @@ def _mail_call(ctx, method, token_id, *arguments):
     try:
         if method == "report":
             kind, payload = arguments
+            if kind in ("cleanup_evidence", "cleanup_result") and not relay.allows_cleanup(actor["identity_id"]):
+                return _mail_error("An authorized Gmail cleanup leader registration is required.")
             arguments = (kind, validate_report(kind, payload))
         result = getattr(service, method)(actor["identity_id"], token_id, *arguments)
         if method == "claim" and result.get("ok") is True:

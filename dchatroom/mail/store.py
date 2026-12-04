@@ -51,6 +51,23 @@ class DeliveryProjection:
 
 
 @dataclass(frozen=True)
+class CleanupRequest:
+    """The coordinator retains only verified request linkage, never mailbox bodies."""
+
+    message_id: str
+    thread_id: str
+    msg_id: int
+    message_uid: str
+    job_id: int
+    job_uid: str
+    ref: str
+    token: str
+    resolved_at: float | None = None
+    archive_at: float | None = None
+    archive_done: bool = False
+
+
+@dataclass(frozen=True)
 class RelayTask:
     task_id: str
     kind: str
@@ -72,6 +89,9 @@ class RelayTask:
     channel: str | None = None
     choice: str | None = None
     choice_index: int | None = None
+    cleanup_message_id: str | None = None
+    cleanup_job_version: int | None = None
+    cleanup_attempts: int = 0
 
 
 def _ids_as_tuples(entry: dict) -> dict:
@@ -103,16 +123,20 @@ class DecisionMailStore:
         }
         self._relay_checked_at = saved.get("relay_checked_at")
         self._relay_seen_ids = saved.get("relay_seen_ids", {})
+        self._cleanup_requests = {
+            value["message_id"]: CleanupRequest(**value) for value in saved.get("cleanup_requests", [])
+        }
 
     def _commit(
         self, entries, resolved, cursor, *, retired=None, enabled_at=None,
-        relay_tasks=None, relay_checked_at=None, relay_seen_ids=None,
+        relay_tasks=None, relay_checked_at=None, relay_seen_ids=None, cleanup_requests=None,
     ):
         retired = self._retired if retired is None else retired
         enabled_at = self._enabled_at if enabled_at is None else enabled_at
         relay_tasks = self._relay_tasks if relay_tasks is None else relay_tasks
         relay_checked_at = self._relay_checked_at if relay_checked_at is None else relay_checked_at
         relay_seen_ids = self._relay_seen_ids if relay_seen_ids is None else relay_seen_ids
+        cleanup_requests = self._cleanup_requests if cleanup_requests is None else cleanup_requests
         data = {
             "entries": [asdict(entry) for entry in entries.values()],
             "resolved": [asdict(item) for item in resolved.values()],
@@ -122,6 +146,7 @@ class DecisionMailStore:
             "relay_tasks": [asdict(task) for task in relay_tasks.values()],
             "relay_checked_at": relay_checked_at,
             "relay_seen_ids": relay_seen_ids,
+            "cleanup_requests": [asdict(request) for request in cleanup_requests.values()],
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.path, json.dumps(data, indent=2))
@@ -131,6 +156,7 @@ class DecisionMailStore:
         self._relay_tasks = relay_tasks
         self._relay_checked_at = relay_checked_at
         self._relay_seen_ids = relay_seen_ids
+        self._cleanup_requests = cleanup_requests
 
     def ensure_enabled(self, now: float) -> float:
         with self._lock:
@@ -202,7 +228,7 @@ class DecisionMailStore:
 
     def seen_mail(self, message_id: str) -> bool:
         with self._lock:
-            return message_id in self._relay_seen_ids or any(
+            return message_id in self._cleanup_requests or message_id in self._relay_seen_ids or any(
                 message_id in item.sent_message_ids or message_id in item.processed_inbound_ids
                 for item in (*self._entries.values(), *self._resolved.values())
             )
@@ -222,8 +248,26 @@ class DecisionMailStore:
             tasks = {**self._relay_tasks, task.task_id: task}
             self._commit(entries, self._resolved, self._cursor, relay_tasks=tasks)
 
+    def cleanup_requests(self) -> tuple[CleanupRequest, ...]:
+        with self._lock:
+            return tuple(self._cleanup_requests.values())
+
+    def get_cleanup_request(self, message_id: str) -> CleanupRequest | None:
+        with self._lock:
+            return self._cleanup_requests.get(message_id)
+
+    def update_cleanup_request(self, message_id, request) -> None:
+        with self._lock:
+            requests = self._cleanup_requests.copy()
+            if request is None:
+                requests.pop(message_id, None)
+            else:
+                requests[message_id] = request
+            self._commit(self._entries, self._resolved, self._cursor, cleanup_requests=requests)
+
     def finish_relay_task(
         self, task_id: str, *, entry=None, checked_at=None, sent_id=None, expires_at=None,
+        cleanup_request=None, forget_cleanup=None,
     ) -> None:
         with self._lock:
             tasks = self._relay_tasks.copy()
@@ -236,12 +280,17 @@ class DecisionMailStore:
                     entries = entries.copy()
                     del entries[source.msg_id]
             seen_ids = self._relay_seen_ids if sent_id is None else {**self._relay_seen_ids, sent_id: expires_at}
+            requests = self._cleanup_requests.copy()
+            if cleanup_request is not None:
+                requests[cleanup_request.message_id] = cleanup_request
+            if forget_cleanup is not None:
+                requests.pop(forget_cleanup, None)
             self._commit(
                 entries, self._resolved, self._cursor, relay_tasks=tasks,
-                relay_checked_at=checked_at, relay_seen_ids=seen_ids,
+                relay_checked_at=checked_at, relay_seen_ids=seen_ids, cleanup_requests=requests,
             )
 
-    def settle_relay_reply(self, entry: DecisionMailEntry, confirmation: RelayTask, *, resolved_at=None) -> None:
+    def settle_relay_reply(self, entry: DecisionMailEntry, confirmation: RelayTask, *, resolved_at=None, cleanup_request=None) -> None:
         with self._lock:
             entries = self._entries.copy()
             resolved = self._resolved
@@ -254,7 +303,13 @@ class DecisionMailStore:
                 )}
             tasks = {**self._relay_tasks, confirmation.task_id: confirmation}
             seen_ids = {**self._relay_seen_ids, confirmation.reply_message_id: confirmation.until}
-            self._commit(entries, resolved, self._cursor, relay_tasks=tasks, relay_seen_ids=seen_ids)
+            requests = self._cleanup_requests
+            if cleanup_request is not None:
+                requests = {**requests, cleanup_request.message_id: cleanup_request}
+            self._commit(
+                entries, resolved, self._cursor, relay_tasks=tasks, relay_seen_ids=seen_ids,
+                cleanup_requests=requests,
+            )
 
     @property
     def cursor(self) -> str | None:

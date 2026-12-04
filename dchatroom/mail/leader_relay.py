@@ -22,7 +22,8 @@ ProviderIdentifier = Annotated[
 PlainText = Annotated[str, StringConstraints(strict=True, max_length=MAX_MAIL_BYTES)]
 Subject = Annotated[str, StringConstraints(strict=True, max_length=998)]
 Sender = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=320)]
-ReportKind = Literal["not_found", "sent", "found_sent", "replies"]
+CleanupAction = Literal["archive_request", "trash_request"]
+ReportKind = Literal["not_found", "sent", "found_sent", "replies", "cleanup_evidence", "cleanup_result"]
 
 
 def valid_identifier(value: str) -> bool:
@@ -60,11 +61,23 @@ class RepliesReport(_ReportModel):
     replies: list[ReplyRecord] = Field(max_length=MAX_REPLY_RECORDS)
 
 
+class CleanupEvidence(ReplyRecord):
+    action: CleanupAction
+
+
+class CleanupResult(_ReportModel):
+    message_id: ProviderIdentifier
+    action: CleanupAction
+    status: Literal["applied", "not_found", "mismatch", "retry"]
+
+
 _REPORTS = {
     "not_found": EmptyReport,
     "sent": SentReport,
     "found_sent": FoundSentReport,
     "replies": RepliesReport,
+    "cleanup_evidence": CleanupEvidence,
+    "cleanup_result": CleanupResult,
 }
 
 
@@ -103,7 +116,7 @@ def valid_leader_name(value: str) -> bool:
 class LeaderRelay:
     """Select and wake one currently authorized Gmail-enabled registration."""
 
-    def __init__(self, registry, agents, leader_names, *, get_role, is_online, html_only_leaders=()):
+    def __init__(self, registry, agents, leader_names, *, get_role, is_online, html_only_leaders=(), cleanup_leaders=()):
         self.registry = registry
         self.agents = agents
         self.get_role = get_role
@@ -116,6 +129,11 @@ class LeaderRelay:
         ):
             raise ValueError("HTML-only Gmail leaders must be listed in gmail_leaders")
         self.html_only_leaders = frozenset(html_only_leaders)
+        if not isinstance(cleanup_leaders, (tuple, list)) or not all(
+            valid_leader_name(name) and name in self.leader_names for name in cleanup_leaders
+        ):
+            raise ValueError("Gmail cleanup leaders must be listed in gmail_leaders")
+        self.cleanup_leaders = tuple(dict.fromkeys(cleanup_leaders))
 
     def _authorized(self, instance) -> bool:
         if instance is None or instance["state"] != "active":
@@ -130,8 +148,18 @@ class LeaderRelay:
     def allows(self, identity_id: str) -> bool:
         return self._authorized(self.registry.get_active_instance_by_identity(identity_id))
 
+    def allows_cleanup(self, identity_id: str) -> bool:
+        instance = self.registry.get_active_instance_by_identity(identity_id)
+        return self._authorized(instance) and instance["name"] in self.cleanup_leaders
+
     def select_leader(self) -> str | None:
-        for name in self.leader_names:
+        return self._select(self.leader_names)
+
+    def select_cleanup_leader(self) -> str | None:
+        return self._select(self.cleanup_leaders)
+
+    def _select(self, names) -> str | None:
+        for name in names:
             leader = self.registry.get_instance(name)
             if self._authorized(leader) and self.is_online(name):
                 return leader["identity_id"]
@@ -232,6 +260,19 @@ _CHECK = (
 )
 
 
+_CLEANUP = (
+    "This claim is message-level cleanup only. Never send mail, search Gmail, modify a thread even if it "
+    "has one message, or permanently delete anything. Read only the exact Gmail message_id. Before mutation, "
+    "check its returned message ID, thread ID, SENT label, From address against expected_sender, subject prefix, "
+    "and exact standalone request_ref_line in visible, unquoted text. Do not open links or attachments. "
+    "Report cleanup_evidence with action, message_id, thread_id, sender, subject, label_ids and plaintext "
+    "containing the verified Ref line. Proceed only if the server returns status=authorized for the same ID/action. "
+    "If the exact read proves absence or a mismatch, report cleanup_result with action, message_id and status "
+    "not_found or mismatch. For a transient or uncertain failure report status=retry. "
+    "If the authorized operation succeeds, report cleanup_result with status=applied. "
+)
+
+
 def claim_instructions(kind: str, *, html_only: bool = False) -> str:
     send = _START_SEND + (_HTML_ONLY if html_only else _MULTIPART) + _FINISH_SEND
     workflows = {
@@ -242,5 +283,8 @@ def claim_instructions(kind: str, *, html_only: bool = False) -> str:
             + _LABELS
         ),
         "check": _CHECK,
+        "archive_request": _CLEANUP + "Mark read and archive by removing INBOX and UNREAD from that message only.",
+        "trash_request": _CLEANUP + "Use the connector's verified message-level Move to Trash or trash_message "
+        "operation for that exact ID. If only an ambiguous delete tool is available, stop without mutation.",
     }
     return _EVIDENCE + " " + workflows[kind]
