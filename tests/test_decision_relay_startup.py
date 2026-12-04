@@ -8,49 +8,74 @@ from test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
 _SERVER = """
-from pathlib import Path
+import sys
+from types import ModuleType
+import threading
 from dchatroom.common import config_loader
-from dchatroom.mail import gmail
-from dchatroom.mail.transport import FakeTransport, InboundMessage
-from dchatroom.server import app as room
+from dchatroom.mail import relay as relay_module
+from dchatroom.server import app as room, mcp_bridge
 
 mode = {mode!r}
-gmail.CREDENTIALS_PATH = Path({credentials_path!r})
 mailbox = "owner@example.test"
+leader = "1" * 32
 original_configure = room.configure
 original_load_config = config_loader.load_config
+coordinator = None
+relay_module.FAST_CHECK_SECONDS = 0
 
-class FakeGmail(FakeTransport):
-    address = mailbox
+def install(coordinator_arg=None, relay=None):
+    global coordinator
+    coordinator = coordinator_arg
 
-    def send(self, to, subject, text, html, thread_id=None, in_reply_to=None):
-        ref = super().send(to, subject, text, html, thread_id, in_reply_to)
-        if thread_id is None:
-            self.inbound.append(InboundMessage(
-                "fake-inbound", ref.thread_id, mailbox, subject,
-                "2: Keep the worker running.", "<reply@example.test>",
-            ))
-        return ref
+class FakeLeaderRelay:
+    def __init__(self, registry, agents, identity_ids, **kwargs):
+        assert mode == "fake" and identity_ids == [leader]
 
-    def close(self):
-        pass
+    def select_leader(self):
+        return leader
 
-if mode in ("fake", "mismatch"):
-    gmail.GmailTransport.from_file = lambda path: FakeGmail()
-elif mode == "disabled":
-    def forbidden(path):
-        raise AssertionError("Disabled decision mail attempted to open credentials")
-    gmail.GmailTransport.from_file = forbidden
+    def wake_leader(self, identity, task_id):
+        threading.Thread(target=self.work, args=(identity, task_id), daemon=True).start()
+
+    @staticmethod
+    def work(identity, task_id):
+        task = coordinator.claim(identity, task_id)
+        assert task["ok"]
+        claim = task["claim_id"]
+        if task["kind"] == "check":
+            reply = {{
+                "message_id": "fake-inbound", "thread_id": "request-thread", "sender": mailbox,
+                "subject": "Re: [Decision Needed | D0] Fake decision", "label_ids": ["SENT"],
+                "plaintext": "2: Keep the worker running.",
+            }}
+            assert coordinator.report(identity, claim, "replies", {{"replies": [reply]}})["ok"]
+        else:
+            assert coordinator.report(identity, claim, "not_found", {{}})["ok"]
+            assert coordinator.start_send(identity, claim)["ok"]
+            assert coordinator.report(identity, claim, "sent", {{
+                "message_id": task["kind"] + "-provider-id", "thread_id": "request-thread",
+            }})["ok"]
+
+if mode != "unavailable":
+    mcp_bridge.set_decision_mail_relay = install
+    fake_module = ModuleType("dchatroom.mail.leader_relay")
+    fake_module.LeaderRelay = FakeLeaderRelay
+    sys.modules[fake_module.__name__] = fake_module
+else:
+    mcp_bridge.set_decision_mail_relay = None
 
 def load_config(root):
     config = original_load_config(root)
     config["server"].update(host="127.0.0.1", allow_lan=False, auto_shutdown=False)
-    recipient = "other@example.test" if mode == "mismatch" else mailbox
-    config["decision_email"] = {{"enabled": mode != "disabled", "recipient": recipient}}
+    config["decision_email"] = {{
+        "enabled": mode != "disabled", "recipient": mailbox,
+        "gmail_leader_identity_ids": [] if mode == "missing" else [leader],
+    }}
     return config
 
 def configure(config, session_token=""):
     original_configure(config, session_token)
+    assert "dchatroom.mail.gmail" not in sys.modules
     room.room_settings["username"] = "Derek"
     if mode == "fake":
         room.app.state.decision_mail_store.ensure_enabled(room.time.time() - 2_500)
@@ -67,15 +92,13 @@ config_loader.load_config = load_config
 """
 
 
-class GmailStartupTests(LocalServerTestCase):
+class RelayStartupTests(LocalServerTestCase):
     def start(self, mode):
         with ExitStack() as stack:
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
-        path = self.temp / "secrets" / "gmail.env"
-        before_run = _SERVER.format(mode=mode, credentials_path=str(path))
+        before_run = _SERVER.format(mode=mode)
         server = self.start_server("gmail", web, mcp, before_run=before_run)
         self.wait_for_readiness(web, server, 200)
-        self.log_path = server[1]
         self.origin = base_url(web)
         page = self.client.get(self.origin)
         self.assertEqual(page.status_code, 200)
@@ -93,22 +116,17 @@ class GmailStartupTests(LocalServerTestCase):
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
 
-    def test_enabled_without_credentials_starts_with_decision_email_off(self):
+    def test_enabled_without_explicit_leader_ids_starts_with_decision_email_off(self):
         self.start("missing")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
-        output = self.log_path.read_text(encoding="utf-8", errors="replace")
-        self.assertIn("Decision email disabled. Gmail credentials could not be read", output)
-        self.assertIn(str(self.temp / "secrets" / "gmail.env"), output)
 
-    def test_mailbox_mismatch_starts_with_decision_email_off(self):
-        self.start("mismatch")
+    def test_bridge_unavailable_leaves_decision_email_off(self):
+        self.start("unavailable")
         self.assertEqual(self.get("/api/decision-mail"), {})
         self.assertFalse((self.temp / "gmail" / "decision_mail.json").exists())
-        output = self.log_path.read_text(encoding="utf-8", errors="replace")
-        self.assertIn("The configured recipient must match the Gmail account", output)
 
-    def test_production_wiring_receives_and_resolves_fake_gmail_reply(self):
+    def test_production_wiring_receives_and_resolves_fake_leader_reply(self):
         self.start("fake")
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:

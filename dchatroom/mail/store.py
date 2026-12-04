@@ -49,6 +49,30 @@ class DeliveryProjection:
     processed_inbound_ids: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class RelayTask:
+    task_id: str
+    kind: str
+    until: float
+    msg_id: int | None = None
+    target_ids: tuple[int, ...] = ()
+    owner: str | None = None
+    claim_id: str | None = None
+    lease_until: float = 0
+    attempted_claim: str | None = None
+    searched: bool = False
+    retry_at: float = 0
+    reconcile_misses: int = 0
+    reply_message_id: str | None = None
+    reply_thread_id: str | None = None
+    label_thread_id: str | None = None
+    subject: str | None = None
+    outcome: str | None = None
+    channel: str | None = None
+    choice: str | None = None
+    choice_index: int | None = None
+
+
 def _ids_as_tuples(entry: dict) -> dict:
     for key in ("sent_message_ids", "processed_inbound_ids"):
         if key in entry:
@@ -72,22 +96,40 @@ class DecisionMailStore:
         self._retired = {int(key): expiry for key, expiry in saved.get("retired", {}).items()}
         self._cursor = saved.get("cursor")
         self._enabled_at = saved.get("enabled_at")
+        self._relay_tasks = {
+            value["task_id"]: RelayTask(**{**value, "target_ids": tuple(value.get("target_ids", []))})
+            for value in saved.get("relay_tasks", [])
+        }
+        self._relay_checked_at = saved.get("relay_checked_at")
+        self._relay_seen_ids = saved.get("relay_seen_ids", {})
 
-    def _commit(self, entries, resolved, cursor, *, retired=None, enabled_at=None):
+    def _commit(
+        self, entries, resolved, cursor, *, retired=None, enabled_at=None,
+        relay_tasks=None, relay_checked_at=None, relay_seen_ids=None,
+    ):
         retired = self._retired if retired is None else retired
         enabled_at = self._enabled_at if enabled_at is None else enabled_at
+        relay_tasks = self._relay_tasks if relay_tasks is None else relay_tasks
+        relay_checked_at = self._relay_checked_at if relay_checked_at is None else relay_checked_at
+        relay_seen_ids = self._relay_seen_ids if relay_seen_ids is None else relay_seen_ids
         data = {
             "entries": [asdict(entry) for entry in entries.values()],
             "resolved": [asdict(item) for item in resolved.values()],
             "retired": retired,
             "cursor": cursor,
             "enabled_at": enabled_at,
+            "relay_tasks": [asdict(task) for task in relay_tasks.values()],
+            "relay_checked_at": relay_checked_at,
+            "relay_seen_ids": relay_seen_ids,
         }
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.path, json.dumps(data, indent=2))
         self._entries, self._resolved, self._cursor = entries, resolved, cursor
         self._retired = retired
         self._enabled_at = enabled_at
+        self._relay_tasks = relay_tasks
+        self._relay_checked_at = relay_checked_at
+        self._relay_seen_ids = relay_seen_ids
 
     def ensure_enabled(self, now: float) -> float:
         with self._lock:
@@ -135,8 +177,9 @@ class DecisionMailStore:
             }
             removed = list(self._resolved.keys() - current.keys())
             retired = {key: expiry for key, expiry in self._retired.items() if now < expiry}
-            if removed or retired != self._retired:
-                self._commit(self._entries, current, self._cursor, retired=retired)
+            seen_ids = {key: expiry for key, expiry in self._relay_seen_ids.items() if now < expiry}
+            if removed or retired != self._retired or seen_ids != self._relay_seen_ids:
+                self._commit(self._entries, current, self._cursor, retired=retired, relay_seen_ids=seen_ids)
             return removed
 
     def retired_ids(self) -> set[int]:
@@ -145,10 +188,53 @@ class DecisionMailStore:
 
     def seen_mail(self, message_id: str) -> bool:
         with self._lock:
-            return any(
+            return message_id in self._relay_seen_ids or any(
                 message_id in item.sent_message_ids or message_id in item.processed_inbound_ids
                 for item in (*self._entries.values(), *self._resolved.values())
             )
+
+    def relay_tasks(self) -> tuple[RelayTask, ...]:
+        with self._lock:
+            return tuple(self._relay_tasks.values())
+
+    @property
+    def relay_checked_at(self) -> float | None:
+        with self._lock:
+            return self._relay_checked_at
+
+    def put_relay_task(self, task: RelayTask, *, entry=None) -> None:
+        with self._lock:
+            entries = self._entries if entry is None else {**self._entries, entry.msg_id: entry}
+            tasks = {**self._relay_tasks, task.task_id: task}
+            self._commit(entries, self._resolved, self._cursor, relay_tasks=tasks)
+
+    def finish_relay_task(
+        self, task_id: str, *, entry=None, checked_at=None, sent_id=None, expires_at=None,
+    ) -> None:
+        with self._lock:
+            tasks = self._relay_tasks.copy()
+            del tasks[task_id]
+            entries = self._entries if entry is None else {**self._entries, entry.msg_id: entry}
+            seen_ids = self._relay_seen_ids if sent_id is None else {**self._relay_seen_ids, sent_id: expires_at}
+            self._commit(
+                entries, self._resolved, self._cursor, relay_tasks=tasks,
+                relay_checked_at=checked_at, relay_seen_ids=seen_ids,
+            )
+
+    def settle_relay_reply(self, entry: DecisionMailEntry, confirmation: RelayTask, *, resolved_at=None) -> None:
+        with self._lock:
+            entries = self._entries.copy()
+            resolved = self._resolved
+            if resolved_at is None:
+                entries[entry.msg_id] = entry
+            else:
+                del entries[entry.msg_id]
+                resolved = {**resolved, entry.msg_id: DeliveryProjection(
+                    entry.msg_id, entry.emailed_at, resolved_at, entry.sent_message_ids, entry.processed_inbound_ids,
+                )}
+            tasks = {**self._relay_tasks, confirmation.task_id: confirmation}
+            seen_ids = {**self._relay_seen_ids, confirmation.reply_message_id: confirmation.until}
+            self._commit(entries, resolved, self._cursor, relay_tasks=tasks, relay_seen_ids=seen_ids)
 
     @property
     def cursor(self) -> str | None:
@@ -163,8 +249,12 @@ class DecisionMailStore:
     def delivery_state(self) -> dict[str, dict]:
         with self._lock:
             state = {
-                str(key): {"status": "emailed", "emailed_at": item.emailed_at, "resolved_at": None}
-                for key, item in self._entries.items() if item.emailed_at is not None
+                str(key): {
+                    "status": "send_uncertain" if item.outcome == "send_uncertain" else "emailed",
+                    "emailed_at": item.emailed_at, "resolved_at": None,
+                }
+                for key, item in self._entries.items()
+                if item.emailed_at is not None or item.outcome == "send_uncertain"
             }
             state.update({
                 str(key): {
