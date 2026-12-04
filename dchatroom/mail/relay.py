@@ -70,7 +70,11 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     self.store.finish_relay_task(task.task_id)
                 elif task.lease_until <= now and task.retry_at <= now:
                     if task.kind in CLEANUP_KINDS and task.cleanup_attempts >= MAX_CLEANUP_ATTEMPTS:
-                        self.cleanup.finish(task, self.cleanup.current(task, now))
+                        request = self.cleanup.current(task, now)
+                        if request is None:
+                            self.store.finish_relay_task(task.task_id)
+                        else:
+                            self.cleanup.finish(task, request)
                     else:
                         self._dispatch(task, now)
 
