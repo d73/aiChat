@@ -108,6 +108,7 @@ class JobWriteHandlers:
 
     async def resolve_decision_choice(
         self, msg_id: int, chosen: str, *, reply_note: str = "", reply_uid: str | None = None,
+        from_decision_mail: bool = False,
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
@@ -171,7 +172,8 @@ class JobWriteHandlers:
             reply_text = f"{reply_text}\n\n{reply_note}"
         try:
             store.add(username, reply_text, reply_to=msg_id, channel=channel,
-                      sender_kind="human", metadata=metadata, uid=reply_uid, once=reply_uid is not None)
+                      sender_kind="human", metadata=metadata, uid=reply_uid, once=reply_uid is not None,
+                      _from_decision_mail=from_decision_mail)
         except Exception:
             if reply_uid is not None:
                 raise

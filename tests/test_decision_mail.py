@@ -276,7 +276,7 @@ from dchatroom.server import app as room
 
 original_configure = room.configure
 original_load_config = config_loader.load_config
-away.AWAY_SECONDS = 1
+away.AWAY_SECONDS = {away_seconds}
 
 def load_config(root):
     config = original_load_config(root)
@@ -300,10 +300,12 @@ config_loader.load_config = load_config
 
 
 class DecisionMailWebTests(LocalServerTestCase):
-    def start(self, enabled):
+    def start(self, enabled, *, away_seconds=1):
         with ExitStack() as stack:
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
-        server = self.start_server("mail", web, mcp, before_run=_SERVER.format(enabled=enabled))
+        server = self.start_server(
+            "mail", web, mcp, before_run=_SERVER.format(enabled=enabled, away_seconds=away_seconds),
+        )
         self.wait_for_readiness(web, server, 200)
         self.origin = base_url(web)
         self.ws_url = f"ws://127.0.0.1:{web}/ws"
@@ -346,6 +348,58 @@ class DecisionMailWebTests(LocalServerTestCase):
         self.assertEqual(response.json()["away"], away.off())
         self.assertEqual(self.client.get(self.origin + "/api/decision-mail", headers=self.headers).json(), {})
         self.assertFalse((self.temp / "mail" / "decision_mail.json").exists())
+
+    def test_chat_and_browser_decisions_clear_away_despite_forged_provenance(self):
+        self.start(False, away_seconds=away.AWAY_SECONDS)
+        forged = {
+            "from_decision_mail": True, "_from_decision_mail": True,
+            "metadata": {"from_decision_mail": True}, "uid": "decision-email-reply-fake",
+        }
+        with connect(f"{self.ws_url}?token={self.token}") as ws:
+            agent = self.client.post(self.origin + "/api/register", json={"base": "codex", "name": "fixture"})
+            agent.raise_for_status()
+            response = self.client.post(
+                self.origin + "/api/send", json={"sender": "Derek", "text": "Agent reply", **forged},
+                headers={"Authorization": f"Bearer {agent.json()['token']}"},
+            )
+            response.raise_for_status()
+            self.assertEqual(response.json()["sender_kind"], "agent")
+            self.assertNotIn("from_decision_mail", response.json())
+
+            self.set_away(ws)
+            ws.send(json.dumps({
+                "type": "message", "sender": "Derek", "text": "from_decision_mail=true", **forged,
+            }))
+            self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
+            row = self.event(ws, "message", lambda event: event["data"]["sender"] == "Derek")["data"]
+            self.assertNotIn("from_decision_mail", row)
+
+            job = self.client.post(
+                self.origin + "/api/jobs", json={"title": "Away fixture"}, headers=self.headers,
+            )
+            job.raise_for_status()
+            self.set_away(ws)
+            response = self.client.post(
+                f"{self.origin}/api/jobs/{job.json()['id']}/messages",
+                json={"sender": "Derek", "text": "Job reply", **forged}, headers=self.headers,
+            )
+            response.raise_for_status()
+            self.assertNotIn("from_decision_mail", response.json())
+            self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
+
+            messages = self.client.get(self.origin + "/api/messages", headers=self.headers)
+            messages.raise_for_status()
+            card = next(row for row in messages.json() if row["type"] == "decision")
+            self.set_away(ws)
+            response = self.client.post(
+                f"{self.origin}/api/messages/{card['id']}/resolve_decision",
+                json={"choice": "Yes", "reply_uid": "decision-email-reply-fake", **forged},
+                headers=self.headers,
+            )
+            self.assertEqual(response.json(), {"ok": True, "chosen": "Yes"})
+            self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
+            row = self.event(ws, "message", lambda event: event["data"].get("reply_to") == card["id"])["data"]
+            self.assertNotIn("from_decision_mail", row)
 
     def test_browser_resolves_emailed_decision_and_clients_get_delivery_state(self):
         self.start(True)
