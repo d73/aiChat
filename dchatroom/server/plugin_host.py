@@ -1,4 +1,4 @@
-"""Startup registration for trusted local AgentChattr plugins."""
+"""Startup registration for trusted local dChatroom plugins."""
 
 from collections.abc import Callable
 from copy import copy, deepcopy
@@ -149,7 +149,7 @@ class PluginRegistration:
 class PluginHost:
     def __init__(self, data_dir: Path):
         self.log_path = data_dir.resolve() / PLUGIN_OUTPUT
-        self._log = logging.getLogger(f"agentchattr.plugins.{uuid4().hex}")
+        self._log = logging.getLogger(f"dchatroom.plugins.{uuid4().hex}")
         handler = logging.StreamHandler(ServerLogStream(self.log_path))
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
         self._log.addHandler(handler)
@@ -170,7 +170,7 @@ class PluginHost:
         known_tools = set(core_tools)
         for plugin_id, entry in entries.items():
             phase = "configuration"
-            module_name = f"_agentchattr_plugin_{uuid4().hex}"
+            module_name = f"_dchatroom_plugin_{uuid4().hex}"
             try:
                 if not _ID.fullmatch(plugin_id):
                     raise RegistrationError("use a lowercase plugin ID with letters, digits, and underscores")

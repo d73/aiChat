@@ -6,6 +6,7 @@ import sys
 import time
 import tempfile
 import unittest
+import uuid
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -205,7 +206,11 @@ class OneShotDeliveryTests(unittest.TestCase):
                 self.app._post_scheduled_message(pending, "user", "@codex ping", "general")
             restarted_schedules.delete(pending["id"])
 
-        self.assertEqual(len(restarted_messages.get_recent()), 1)
+        delivered, = restarted_messages.get_recent()
+        self.assertEqual(delivered["uid"], str(uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"dchatroom:one-shot:{pending['id']}:{pending['created_at']}",
+        )))
         self.delivered.assert_called_once()
         self.assertEqual(restarted_schedules.list_all(), [])
 

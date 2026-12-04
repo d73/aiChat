@@ -199,7 +199,7 @@ def _register_instance(server_port: int, base: str, label: str | None = None,
             _retire_registration(server_port, result["name"], result["token"])
         except Exception:
             pass
-        raise RuntimeError(f"{error}; update and restart agentchattr")
+        raise RuntimeError(f"{error}; update and restart dChatroom")
     return result
 
 
@@ -559,7 +559,7 @@ def _prepare_platform_launch(
     else:
         from dchatroom.wrappers.wrapper_unix import get_activity_checker, run_agent
 
-        session_name = f"agentchattr-{assigned_name}"
+        session_name = f"dchatroom-{assigned_name}"
         set_activity_checker(get_activity_checker(
             session_name, trigger_flag=trigger_flag, provider=provider, agent_name=activity_profile,
         ))
@@ -574,16 +574,13 @@ def main():
     import urllib.error
     import urllib.request
 
-    from dchatroom.common.config_loader import LegacyMcpSettingError, apply_cli_overrides, load_config
+    from dchatroom.common.config_loader import apply_cli_overrides, load_config
 
-    # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
+    # Apply DCHATROOM_* overrides (from CLI flags or env) BEFORE loading
     # config so the wrapper connects to the same data_dir/ports as a server
     # launched with matching flags.
     apply_cli_overrides()
-    try:
-        config = load_config(ROOT)
-    except LegacyMcpSettingError as error:
-        raise SystemExit(str(error)) from error
+    config = load_config(ROOT)
     args, extra = _parse_wrapper_args(list(config.get("agents", {})))
 
     agent = args.agent

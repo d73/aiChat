@@ -65,17 +65,14 @@ def _format_transcript(chat_msgs, *, my_name, online, my_role, system_prompt):
 
 
 def main():
-    from dchatroom.common.config_loader import LegacyMcpSettingError, apply_cli_overrides, configured_port, load_config
+    from dchatroom.common.config_loader import apply_cli_overrides, configured_port, load_config
     from dchatroom.wrappers.wrapper import _register_instance, _retire_registration
 
-    # Apply AGENTCHATTR_* overrides (from CLI flags or env) BEFORE loading
+    # Apply DCHATROOM_* overrides (from CLI flags or env) BEFORE loading
     # config so the API wrapper connects to the same data_dir/ports as a
     # server launched with matching flags.
     apply_cli_overrides()
-    try:
-        config = load_config(ROOT)
-    except LegacyMcpSettingError as error:
-        raise SystemExit(str(error)) from error
+    config = load_config(ROOT)
     agent_names = list(config.get("agents", {}).keys())
     api_agents = [n for n in agent_names if config["agents"][n].get("type") == "api"]
 

@@ -28,9 +28,9 @@ class ServerStartupLoggingTests(unittest.TestCase):
         self.env = {
             **os.environ,
             "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
-            "AGENTCHATTR_DATA_DIR": str(self.data),
+            "DCHATROOM_DATA_DIR": str(self.data),
         }
-        self.env.pop("AGENTCHATTR_PORT", None)
+        self.env.pop("DCHATROOM_PORT", None)
 
     def run_hidden(self, args):
         return subprocess.run(
@@ -52,7 +52,7 @@ class ServerStartupLoggingTests(unittest.TestCase):
 
     def test_broken_config_during_launcher_probe_reaches_log_and_details(self):
         (self.root / "config.toml").write_text("[server\n", encoding="utf-8")
-        self.env["AGENTCHATTR_DATA_DIR"] = self.data.name
+        self.env["DCHATROOM_DATA_DIR"] = self.data.name
         result = self.launch()
         self.assertIn("Could not read the server configuration", result.stdout)
         self.assert_logged_config_failure(result)

@@ -16,5 +16,4 @@ def build_router(handlers: ModuleType) -> APIRouter:
     router.add_api_route("/api/platform", handlers.get_platform, methods=["GET"])
     router.add_api_route("/api/open-path", handlers.open_path, methods=["POST"])
     router.add_api_route("/api/build", handlers.get_build, methods=["GET"])
-    router.add_api_route("/api/version_check", handlers.version_check, methods=["GET"])
     return router
