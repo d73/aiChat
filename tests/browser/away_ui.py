@@ -35,7 +35,7 @@ def toolbar_fits(page, narrow):
     }""", narrow)
 
 
-def check_away(browser, directory, screenshot, desktop_screenshot):
+def check_away(browser, directory, screenshot, desktop_screenshot, idle_screenshot=None):
     legacy = [key for key in reversed(DEFAULT_ORDER) if key != "away-toggle"]
     migrated = [*legacy, "away-toggle"]
     settings_path = directory / "data" / "settings.json"
@@ -153,30 +153,78 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         panel.get_by_text("Light", exact=True).click()
         expect(first.locator("html")).to_have_attribute("data-theme", "light")
         panel.get_by_text("Away & Email Notifications", exact=True).click()
-        group = panel.get_by_role("radiogroup", name="Auto-away after dChatroom idle")
-        expect(group.get_by_role("radio", name="Off")).to_be_checked()
-        expect(group.get_by_role("radio")).to_have_count(5)
-        group.get_by_text("15 min", exact=True).click()
-        expect(group.get_by_role("radio", name="15 min")).to_be_checked()
-        group.get_by_role("radio", name="15 min").press("ArrowRight")
-        expect(group.get_by_role("radio", name="30 min")).to_be_checked()
+        minutes = panel.get_by_role("spinbutton", name="Auto-away after dChatroom idle")
+        idle_section = panel.locator('details[data-section="away"]')
+        idle_status = idle_section.get_by_role("status")
+        idle_error = idle_section.get_by_role("alert")
+        other_minutes = second.locator("#idle-away-minutes")
+        expect(minutes).to_have_value("0")
+        expect(idle_status).to_have_text("Disabled")
+        minutes.fill("15")
+        expect(other_minutes).to_have_value("0")
+        minutes.press("Enter")
+        expect(idle_status).to_have_text("Active")
+        expect(other_minutes).to_have_value("15")
+
+        for invalid in ("", "-5", "1.5", "1e2", "9007199254740992"):
+            activity.clear()
+            minutes.fill(invalid)
+            minutes.press("Enter")
+            expect(minutes).to_have_attribute("aria-invalid", "true")
+            expect(idle_error).to_contain_text("Keeping saved value: 15 min.")
+            expect(other_minutes).to_have_value("15")
+            assert not any("idle_away_minutes" in frame.get("data", {}) for frame in activity)
+        minutes.fill("-5")
+        minutes.press("Enter")
+        if idle_screenshot:
+            idle_section.screenshot(path=idle_screenshot)
+
+        # Tamper with the outgoing value once so the real server acknowledges the last saved value.
+        first.evaluate("""() => {
+            const send = ws.send;
+            ws.send = function (payload) {
+                const event = JSON.parse(payload);
+                if (event.type === 'update_settings' && 'idle_away_minutes' in event.data) {
+                    this.send = send;
+                    event.data.idle_away_minutes = -1;
+                    payload = JSON.stringify(event);
+                }
+                return send.call(this, payload);
+            };
+        }""")
+        minutes.fill("7")
+        minutes.press("Enter")
+        expect(idle_error).to_have_text("The room did not save the change. Keeping saved value: 15 min.")
+        expect(minutes).to_have_value("15")
+        expect(other_minutes).to_have_value("15")
+
+        minutes.fill("9007199254740991")
+        minutes.press("Enter")
+        expect(idle_status).to_have_text("Active")
+        expect(other_minutes).to_have_value("9007199254740991")
+        minutes.fill("0")
+        minutes.press("Tab")
+        expect(idle_status).to_have_text("Disabled")
+        expect(other_minutes).to_have_value("0")
+        minutes.fill("1441")
+        minutes.press("Tab")
+        expect(idle_status).to_have_text("Active")
+        expect(other_minutes).to_have_value("1441")
         first.get_by_role("button", name="Close settings").click()
-        first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
-        expect(second.locator('input[name="idle_away_minutes"][value="30"]')).to_be_checked()
         moon.click()
         expect(other_moon).to_have_attribute("aria-pressed", "true")
         assert banner.evaluate("el => getComputedStyle(el).color") != dark
         toolbar_fits(first, True)
         first.evaluate("revision => ws.send(JSON.stringify({type: 'operator_activity', revision}))", stale_revision)
         # Settings sent on the same socket form a round-trip barrier after the stale ping.
-        first.evaluate("saveAppearanceSettings({idle_away_minutes: 30})")
+        first.evaluate("saveAppearanceSettings({idle_away_minutes: 1441})")
         first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
         expect(moon).to_have_attribute("aria-pressed", "true")
 
         activity.clear()
         first.evaluate("window.awayTestSocket = ws; ws.close()")
         first.wait_for_function("ws !== window.awayTestSocket && ws.readyState === WebSocket.OPEN")
-        first.evaluate("saveAppearanceSettings({idle_away_minutes: 30})")
+        first.evaluate("saveAppearanceSettings({idle_away_minutes: 1441})")
         first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
         expect(moon).to_have_attribute("aria-pressed", "true")
         assert not any(frame.get("type") == "operator_activity" for frame in activity)
@@ -187,6 +235,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         first.reload()
         wait_for_order(first, wrapped_order)
         expect(moon).to_have_attribute("aria-pressed", "true")
+        expect(first.locator("#idle-away-minutes")).to_have_value("1441")
         first.goto("about:blank")
         second.goto("about:blank")
 
@@ -196,10 +245,11 @@ def check_away(browser, directory, screenshot, desktop_screenshot):
         wait_for_order(first, wrapped_order)
         expect(moon).to_have_attribute("aria-pressed", "true")
         saved = json.loads(settings_path.read_text(encoding="utf-8"))
-        assert saved["idle_away_minutes"] == 30
+        assert saved["idle_away_minutes"] == 1441
+        expect(first.locator("#idle-away-minutes")).to_have_value("1441")
         assert saved["toolbar_order"] == wrapped_order
         first.evaluate("revision => ws.send(JSON.stringify({type: 'operator_activity', revision}))", stale_revision)
-        first.evaluate("saveAppearanceSettings({idle_away_minutes: 30})")
+        first.evaluate("saveAppearanceSettings({idle_away_minutes: 1441})")
         first.wait_for_function("!pendingAppearanceSettings.has('idle_away_minutes')")
         expect(moon).to_have_attribute("aria-pressed", "true")
         touch = browser.new_page(viewport={"width": 360, "height": 760}, has_touch=True)
@@ -221,10 +271,11 @@ def main():
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--screenshot", type=Path)
     parser.add_argument("--desktop-screenshot", type=Path)
+    parser.add_argument("--idle-screenshot", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="away-ui-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
-        check_away(browser, Path(temporary), args.screenshot, args.desktop_screenshot)
+        check_away(browser, Path(temporary), args.screenshot, args.desktop_screenshot, args.idle_screenshot)
         browser.close()
     print("PASS: desktop and 360px Away UI, trusted activity, two-tab sync, legacy order, reload, and restart")
 

@@ -279,8 +279,8 @@ class AwayStateTests(unittest.TestCase):
         self.assertEqual(away.current({"on": "true"}, now=50_000), away.off())
         self.assertEqual(away.current({"on": True, "since": float("nan")}, now=50_000)["since"], 50_000)
 
-    def test_all_presets_at_exact_deadline_and_off_never_enters(self):
-        for minutes in (5, 15, 30, 60):
+    def test_idle_minutes_at_exact_deadline_and_off_never_enters(self):
+        for minutes in (5, 15, 30, 60, 1441):
             with self.subTest(minutes=minutes):
                 state = self.make_state(minutes)
                 original = state.revision
@@ -302,7 +302,7 @@ class AwayStateTests(unittest.TestCase):
         state = self.make_state(5)
         original = state.revision
         self.now = 200
-        for invalid in (True, 5.0, "5", -5, {}, [], 10):
+        for invalid in (True, 5.0, "5", -5, "", {}, [], float("inf"), float("nan"), away.MAX_IDLE_MINUTES + 1):
             state.update_settings(minutes=invalid, toggle={"on": 1})
             self.assertEqual(self.settings["idle_away_minutes"], 5)
             self.assertEqual(state.revision, original)
@@ -317,6 +317,11 @@ class AwayStateTests(unittest.TestCase):
         self.assertFalse(state.tick())
         self.now = 700
         self.assertTrue(state.tick())
+
+    def test_idle_minutes_has_the_browser_safe_integer_limit(self):
+        self.assertEqual(away.idle_minutes(0), 0)
+        self.assertEqual(away.idle_minutes(9_007_199_254_740_991), 9_007_199_254_740_991)
+        self.assertIsNone(away.idle_minutes(9_007_199_254_740_992))
 
     def test_off_restart_uses_a_fresh_idle_deadline(self):
         previous = self.make_state(5)
@@ -534,6 +539,26 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.assertTrue(stayed_on["away"]["on"])
             self.assertEqual(stayed_on["idle_away_minutes"], 0)
             self.assertFalse(self.update_settings(ws, {"away": {"on": False}})["away"]["on"])
+
+    def test_authenticated_socket_validates_idle_minutes(self):
+        self.start(False)
+        with connect(f"{self.ws_url}?token={self.token}") as ws:
+            initial = self.event(ws, "settings")["data"]
+            self.assertEqual(initial["idle_away_minutes"], 0)
+            for minutes in (1441, 9_007_199_254_740_991, 0, 1441):
+                saved = self.update_settings(ws, {"idle_away_minutes": minutes})
+                self.assertEqual(saved["idle_away_minutes"], minutes)
+                self.assertEqual(saved["away"], initial["away"])
+            for invalid in ("", -1, 1.5, True, None, "15", "1e2", [], {}, 9_007_199_254_740_992):
+                with self.subTest(invalid=invalid):
+                    rejected = self.update_settings(ws, {"idle_away_minutes": invalid})
+                    self.assertEqual(rejected["idle_away_minutes"], 1441)
+                    self.assertEqual(rejected["away"], initial["away"])
+            for literal in ("1e999", "NaN"):
+                request = '{"type":"update_settings","data":{"idle_away_minutes":' + literal + '}}'
+                ws.send(request)
+                self.assertEqual(self.event(ws, "settings")["data"]["idle_away_minutes"], 1441)
+            self.assertEqual(self.settings()["idle_away_minutes"], 1441)
 
     def test_chat_and_browser_decisions_clear_away_despite_forged_provenance(self):
         self.start(False)

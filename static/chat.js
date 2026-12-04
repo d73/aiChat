@@ -1880,6 +1880,7 @@ function saveAppearanceSettings(data) {
 
 function applySettings(data, appearanceRequestId) {
     window.HeaderToolbar.updateAway(data.away, appearanceRequestId);
+    window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes, appearanceRequestId);
     if (data.title) {
         document.getElementById('room-title').textContent = data.title;
         document.title = data.subtitle ? data.title + ' - ' + data.subtitle : data.title;
@@ -1903,9 +1904,6 @@ function applySettings(data, appearanceRequestId) {
     // Older settings snapshots must not roll back newer local edits.
     for (const [key, pending] of pendingAppearanceSettings) {
         if (pending.requestId === appearanceRequestId) pendingAppearanceSettings.delete(key);
-    }
-    if (!pendingAppearanceSettings.has('idle_away_minutes')) {
-        window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes);
     }
     if (Array.isArray(data.agent_pill_order) && !pendingAppearanceSettings.has('agent_pill_order')) {
         presenceUi.applyOrder(data.agent_pill_order);
