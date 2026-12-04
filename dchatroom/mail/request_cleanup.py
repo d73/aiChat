@@ -79,28 +79,57 @@ class DecisionRequestCleanup:
         metadata = card.get("metadata")
         return isinstance(metadata, dict) and metadata.get("resolved") is True
 
-    def _action(self, request):
-        job = self._job(request)
+    def _action(self, request, job):
         if job is None:
             return None
+        archive_until = None
+        if request.archive_at is not None and not request.archive_done:
+            archive_until = request.archive_at + RETENTION_SECONDS
         if _job_closed(job):
             closed = self._closure(job)
-            if closed is not None and self._resolved(request):
-                at, version = closed
-                return "trash_request", at + RETENTION_SECONDS, version
-        elif request.archive_at is not None and not request.archive_done:
-            return "archive_request", request.archive_at + RETENTION_SECONDS, None
+            if closed is None:
+                return None
+            at, version = closed
+            close_until = at + RETENTION_SECONDS
+            if request.archive_only_close_version != version and self._resolved(request):
+                return "trash_request", close_until, version
+            if archive_until is not None:
+                return "archive_request", min(archive_until, close_until), None
+        elif archive_until is not None:
+            return "archive_request", archive_until, None
         return None
 
     def schedule(self, now):
         tasks = self.store.relay_tasks()
+        pending_acks = {
+            task.cleanup_message_id for task in tasks
+            if task.kind == "confirm" and task.outcome == "posted_reply" and now < task.until
+        }
         for request in self.store.cleanup_requests():
             job = self._job(request)
-            action = self._action(request)
-            if job is None or (_job_closed(job) and (action is None or now >= action[1])):
+            if job is None:
                 self.store.update_cleanup_request(request.message_id, None)
                 continue
-            if not request.resolved and self._resolved(request):
+            action = self._action(request, job)
+            if _job_closed(job):
+                closed = self._closure(job)
+                # Keep only a resolved request or one with a posted reply whose
+                # acknowledgement can still make the request eligible to archive.
+                waiting_for_ack = (
+                    not request.archive_done and request.archive_at is None
+                    and request.message_id in pending_acks
+                )
+                if (
+                    closed is None or now >= closed[0] + RETENTION_SECONDS
+                    or (action is None and not waiting_for_ack)
+                    or (action is not None and now >= action[1])
+                ):
+                    self.store.update_cleanup_request(request.message_id, None)
+                    continue
+                if (action is None or action[0] == "archive_request") and request.archive_only_close_version != closed[1]:
+                    request = replace(request, archive_only_close_version=closed[1])
+                    self.store.update_cleanup_request(request.message_id, request)
+            elif not request.resolved and self._resolved(request):
                 request = replace(request, resolved=True)
                 self.store.update_cleanup_request(request.message_id, request)
             if action is None:
@@ -119,7 +148,7 @@ class DecisionRequestCleanup:
         request = self.store.get_cleanup_request(task.cleanup_message_id)
         if request is None or task.msg_id != request.msg_id or now >= task.until:
             return None
-        if self._action(request) != (task.kind, task.until, task.cleanup_job_version):
+        if self._action(request, self._job(request)) != (task.kind, task.until, task.cleanup_job_version):
             return None
         return request
 

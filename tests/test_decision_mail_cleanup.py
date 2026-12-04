@@ -165,6 +165,53 @@ class CleanupTests(unittest.TestCase):
         self.tick()
         self.assertFalse(any(task.kind == "archive_request" for task in self.coordinator.store.relay_tasks()))
 
+    def test_closure_before_archive_dispatch_keeps_acknowledged_request_archive_only(self):
+        card = self.card()
+        self.tick()
+        self.send("send")
+        self.reply()
+        self.send("confirm", "confirmation")
+        self.capable = None
+        self.tick()
+        self.assertIsNone(self.task("archive_request").owner)
+        self.close()
+        self.tick()
+        self.capable = self.leader
+        self.tick()
+        archive = self.claim("archive_request")
+        self.assertEqual(archive["message_id"], "request")
+        self.assertFalse(any(task.kind == "trash_request" for task in self.coordinator.store.relay_tasks()))
+        # A later card change cannot turn this closure's archive task into Trash.
+        self.messages.update_message(card["id"], {"metadata": {"choices": ["yes"], "resolved": True}})
+        mailbox = FakeMailbox()
+        self.assertTrue(self.apply(mailbox, archive)["ok"])
+        self.assertEqual(mailbox.labels["request"], {"SENT"})
+        self.tick()
+        self.assertIsNone(self.coordinator.store.get_cleanup_request("request"))
+
+    def test_closure_during_inflight_ack_schedules_archive_only_after_confirmation(self):
+        self.card()
+        self.tick()
+        self.send("send")
+        self.reply()
+        ack = self.claim("confirm")
+        self.assertTrue(self.report(ack, "not_found")["ok"])
+        self.assertTrue(self.coordinator.start_send(self.leader, ack["claim_id"])["ok"])
+        self.close()
+        closed_at = self.now
+        self.tick(1)
+        self.assertIsNotNone(self.coordinator.store.get_cleanup_request("request"))
+        self.assertFalse(any(task.kind in ("archive_request", "trash_request")
+                             for task in self.coordinator.store.relay_tasks()))
+        self.coordinator = self.make_coordinator()
+        self.assertTrue(self.report(ack, "sent", message_id="confirmation", thread_id="shared")["ok"])
+        self.tick()
+        archive = self.claim("archive_request")
+        self.assertEqual(self.task("archive_request").until, closed_at + RETENTION_SECONDS)
+        mailbox = FakeMailbox()
+        self.assertTrue(self.apply(mailbox, archive)["ok"])
+        self.assertEqual(mailbox.labels["request"], {"SENT"})
+
     def test_unconfirmed_ack_never_archives(self):
         self.card()
         self.tick()

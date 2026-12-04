@@ -64,6 +64,7 @@ class CleanupRequest:
     resolved: bool = False
     archive_at: float | None = None
     archive_done: bool = False
+    archive_only_close_version: int | None = None
 
 
 @dataclass(frozen=True)
