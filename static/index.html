@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=5">
     <link rel="stylesheet" href="/static/timeline.css?v=9">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=8">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=9">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
@@ -519,6 +519,18 @@
                             </div>
                             <p id="idle-away-error" role="alert" hidden></p>
                             <p id="idle-away-help">Enter whole minutes (0 = disabled). Automatically turns on Away after idle time. Away ends when you use dChatroom or click the moon.</p>
+                            <div id="decision-email-check" class="decision-email-check">
+                                <label for="decision-email-check-minutes" class="theme-field-label">Decision email reply-check interval</label>
+                                <div class="decision-email-check-row">
+                                    <input type="text" id="decision-email-check-minutes" inputmode="numeric"
+                                           pattern="[0-9]*" autocomplete="off" readonly
+                                           aria-describedby="decision-email-check-help decision-email-check-error">
+                                    <span aria-hidden="true">minutes</span>
+                                    <span id="decision-email-check-status" role="status"></span>
+                                </div>
+                                <p id="decision-email-check-error" role="alert" hidden></p>
+                                <p id="decision-email-check-help">Enter a positive whole number of minutes (default 15). This interval applies while a decision email is pending.</p>
+                            </div>
                             <section id="decision-template-check" aria-labelledby="decision-template-label" hidden>
                                 <div class="template-check-heading">
                                     <span id="decision-template-label">Decision email template</span>
@@ -780,6 +792,7 @@
     <script src="/static/action-errors.js?v=1"></script>
     <script src="/static/alert-controls.js?v=3"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
+    <script src="/static/decision-email-check.js?v=1"></script>
     <script src="/static/jobs.js?v=250"></script>
     <script src="/static/system-channel.js?v=4"></script>
     <script src="/static/channels.js?v=234"></script>

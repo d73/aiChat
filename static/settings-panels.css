@@ -149,7 +149,7 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
 }
-.idle-away-row {
+.idle-away-row, .decision-email-check-row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -157,7 +157,7 @@
     color: var(--text-dim);
     font-size: var(--fs-sm);
 }
-#idle-away-minutes {
+#idle-away-minutes, #decision-email-check-minutes {
     box-sizing: border-box;
     width: 20ch;
     max-width: 100%;
@@ -168,16 +168,25 @@
     border-radius: var(--radius-md);
     font: inherit;
 }
-#idle-away-minutes:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#idle-away-minutes[aria-invalid="true"] { border-color: var(--error-color); background: var(--error-soft); }
-#idle-away-status {
+:is(#idle-away-minutes, #decision-email-check-minutes):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+:is(#idle-away-minutes, #decision-email-check-minutes)[aria-invalid="true"] {
+    border-color: var(--error-color);
+    background: var(--error-soft);
+}
+#idle-away-status, #decision-email-check-status {
     margin-inline-start: auto;
     padding: 2px 8px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
 }
-#idle-away-status[data-active="true"] { color: var(--accent-ink); border-color: var(--accent); }
-#idle-away-error, #away-mute-error {
+:is(#idle-away-status, #decision-email-check-status)[data-active="true"] {
+    color: var(--accent-ink);
+    border-color: var(--accent);
+}
+#idle-away-error, #away-mute-error, #decision-email-check-error {
     margin: 0;
     padding: 8px;
     white-space: pre-line;
@@ -187,7 +196,22 @@
     border-radius: var(--radius-md);
     font-size: var(--fs-sm);
 }
-#idle-away-help { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); }
+#idle-away-help, #decision-email-check-help { margin: 0; color: var(--text-dim); font-size: var(--fs-sm); }
+
+.decision-email-check {
+    display: grid;
+    gap: 8px;
+    padding: 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-input);
+}
+.decision-email-check:has([aria-invalid="true"]) { border-color: var(--error-color); }
+#decision-email-check-minutes { width: 12ch; }
+#decision-email-check-status {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
 
 #decision-template-check {
     display: grid;
