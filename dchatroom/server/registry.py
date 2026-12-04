@@ -54,7 +54,7 @@ class Instance:
 class RuntimeRegistry:
     HEARTBEAT_TIMEOUT = 15
 
-    def __init__(self, data_dir: str = "./data"):
+    def __init__(self, data_dir: str = "./data", *, record_lifecycle=lambda _action, _identity: None):
         self._lock = threading.Lock()
         self._persistence_lock = threading.Lock()
         self._bases: dict[str, dict] = {}          # base name → config template
@@ -63,6 +63,7 @@ class RuntimeRegistry:
         self._reclaimable: dict[str, Instance] = {}  # name → deregistered Instance, recoverable on reconnect
         self._on_change_cbs: list = []
         self._on_retirement_cbs: list = []
+        self._record_lifecycle = record_lifecycle
         self.has_persisted_snapshot = False
         self.recovered_on_load = False
         self._data_dir = Path(data_dir)
@@ -373,6 +374,7 @@ class RuntimeRegistry:
         self._notify_retirement(retired)
         self._notify()
         self._save_renames()
+        self._record_lifecycle("registered", inst.identity_id)
         return result
 
     def retire_authenticated(self, token: str) -> str | None:
@@ -485,6 +487,8 @@ class RuntimeRegistry:
         self._save_renames()
         if self._save_instances():
             self._notify_retirement(retired)
+            if reclaim:
+                self._record_lifecycle("reconnected", result["identity_id"])
         return result
 
     def confirm_pending(self, name: str) -> bool:
@@ -766,6 +770,8 @@ class RuntimeRegistry:
             self._notify()
         if changed and self._save_instances():
             self._notify_retirement(retired)
+            if reactivated:
+                self._record_lifecycle("reconnected", result["identity_id"])
         return result
 
     def get_pending(self) -> list[dict]:

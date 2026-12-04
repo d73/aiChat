@@ -29,6 +29,7 @@ if ($probeExit -ne 0) {
 $launchConfig = $probe | Select-Object -Last 1 | ConvertFrom-Json
 $port = [int]$launchConfig.port
 $logDir = $launchConfig.data_dir
+$script:verifiedStoppedPid = $null
 
 function Get-ServerPid {
     $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -63,7 +64,11 @@ function Stop-Server {
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
         $alive = $tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }
-        if (-not $alive -and -not (Get-ServerPid)) { Write-Host "dChatroom stopped (PID $srvPid)."; return }
+        if (-not $alive -and -not (Get-ServerPid)) {
+            $script:verifiedStoppedPid = [int]$srvPid
+            Write-Host "dChatroom stopped (PID $srvPid)."
+            return
+        }
         Start-Sleep -Milliseconds 300
     }
     Write-Error "Server PID $srvPid did not exit within 30s."
@@ -90,6 +95,9 @@ function Start-Server {
     $stderrPath = Join-Path $logDir 'server-startup.stderr.log'
     $stderrCursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
+    if ($Action -eq 'restart' -and $script:verifiedStoppedPid) {
+        $arguments += ' --restart-from-pid ' + $script:verifiedStoppedPid
+    }
     $p = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
