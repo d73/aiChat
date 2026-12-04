@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=5">
     <link rel="stylesheet" href="/static/timeline.css?v=9">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=5">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=6">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=3">
@@ -307,14 +307,37 @@
                                 <label for="setting-username">Name</label>
                                 <input type="text" id="setting-username" placeholder="your name" maxlength="20">
                             </div>
+                            <div class="settings-field" title="A short label shown next to the title, to tell this server apart from others.">
+                                <label for="setting-subtitle">Server name</label>
+                                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to dChatroom, to tell this server apart from others">
+                            </div>
                             <div class="settings-field" title="The color of your name, mentions and messages. Synced across browsers.">
                                 <label for="setting-user-color">Your color</label>
                                 <input type="color" id="setting-user-color" value="#a78bfa" title="Color of your name, mentions and messages (synced across browsers)">
                                 <button type="button" class="side-panel-icon" id="setting-user-color-reset" title="Reset color" aria-label="Reset color"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg></button>
                             </div>
-                            <div class="settings-field" title="A short label shown next to the title, to tell this server apart from others.">
-                                <label for="setting-subtitle">This server</label>
-                                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to dChatroom, to tell this server apart from others">
+                            <div id="web-port-settings">
+                                <div class="settings-field">
+                                    <label for="setting-web-port">Port number</label>
+                                    <input type="number" id="setting-web-port" min="1024" max="65535" step="1" inputmode="numeric" readonly
+                                           aria-describedby="web-port-help web-port-access web-port-error">
+                                    <span id="web-port-pending-badge" aria-hidden="true" hidden>Pending · next restart</span>
+                                </div>
+                                <p id="web-port-help">Whole number, 1024–65535.</p>
+                                <p id="web-port-access">Only the operator can edit the port.</p>
+                                <p id="web-port-error" role="alert"></p>
+                                <div id="web-port-pending" hidden>
+                                    <strong id="web-port-pending-title"></strong>
+                                    <p id="web-port-active"></p>
+                                    <p>New address <code id="web-port-new-url"></code></p>
+                                    <p>Bookmarks, open tabs and links in earlier decision emails use the former port and will stop working after the restart.</p>
+                                    <div class="web-port-actions">
+                                        <button type="button" class="decision-choice" id="web-port-copy" title="Copy the new address to the clipboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Copy new URL</button>
+                                        <button type="button" class="decision-choice" id="web-port-undo" title="Clear the pending port change"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h10a5 5 0 0 1 0 10h-3M4 9l4-4M4 9l4 4"/></svg><span id="web-port-undo-label">Undo</span></button>
+                                    </div>
+                                    <p id="web-port-mcp">Agents use the separate MCP port.</p>
+                                </div>
+                                <p id="web-port-status" class="visually-hidden" role="status"></p>
                             </div>
                         </div>
                     </details>
@@ -724,6 +747,7 @@
     <script src="/static/timeline.js?v=8"></script>
     <script type="module" src="/static/composer/index.js?v=7"></script>
     <script src="/static/presence-ui.js?v=2"></script>
-    <script src="/static/chat.js?v=325"></script>
+    <script src="/static/web-port-settings.js?v=1"></script>
+    <script src="/static/chat.js?v=326"></script>
 </body>
 </html>

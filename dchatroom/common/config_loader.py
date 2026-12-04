@@ -1,4 +1,4 @@
-"""Shared config loader — merges config.toml + config.local.toml.
+"""Shared config loader — merges base config and checkout-local overrides.
 
 Used by run.py, wrapper.py, and wrapper_api.py so the server and all
 wrappers see the same agent definitions.
@@ -23,6 +23,7 @@ import tomllib
 from pathlib import Path
 
 from dchatroom.paths import INSTALL_ROOT
+from dchatroom.common.web_ports import WebPortStore
 
 ROOT = INSTALL_ROOT
 
@@ -135,8 +136,8 @@ def load_config(root: Path | None = None) -> dict:
     table is local-only, with relative paths based on the config directory.
     Supported local [decision_email] settings override their base values.
 
-    DCHATROOM_* environment variables override values from config.toml
-    (see module docstring for the list).
+    The managed restart controller can commit a web-only local override.
+    DCHATROOM_* environment variables still take precedence.
     """
     root = root or ROOT
     config_path = root / "config.toml"
@@ -198,6 +199,9 @@ def load_config(root: Path | None = None) -> dict:
             else:
                 print(f"  Warning: Ignoring local agent '{name}' (already defined in config.toml)")
 
+    local_port = WebPortStore(root).read().get("active_port")
+    if local_port is not None:
+        config.setdefault("server", {})["port"] = local_port
     _apply_env_overrides(config)
 
     return config

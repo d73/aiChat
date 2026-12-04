@@ -1,130 +1,340 @@
-# dChatroom server control: server_ctl.ps1 stop|start|restart
-# Finds the server via the configured web port (config.toml + config.local.toml + DCHATROOM_* env),
-# verifies the listener is this checkout's run.py, and never touches agent wrappers.
+# Local Windows controls for this checkout's dChatroom process.
 param([Parameter(Mandatory)][ValidateSet('stop', 'start', 'restart')][string]$Action)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 . "$PSScriptRoot\server_ctl_lib.ps1"
 $venvPy = Join-Path $root '.venv\Scripts\python.exe'
-$py = if (Test-Path $venvPy) { $venvPy } else { 'python' }
+$py = if (Test-Path -LiteralPath $venvPy) { $venvPy } else { 'python' }
 $runPath = Join-Path $root 'run.py'
 
-# Malformed config cannot supply a data path. Use the environment override or the
-# checkout default for the probe traceback, before the child can use configured logs.
-$fallbackDir = if ($env:DCHATROOM_DATA_DIR) { $env:DCHATROOM_DATA_DIR } else { Join-Path $root 'data' }
-$fallbackLog = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
-    (Join-Path $fallbackDir 'server-startup.stderr.log'))
-$probeCursor = Get-StartupLogCursor $fallbackLog
-$prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$probe = & $py $runPath --print-launch-config --startup-error-log $fallbackLog 2>&1
-$probeExit = $LASTEXITCODE
-$ErrorActionPreference = $prevEap
-if ($probeExit -ne 0) {
-    $details = Read-StartupLog $fallbackLog $probeCursor
-    if (-not $details) { $details = $probe | Select-Object -Last 1 }
-    Write-Error "Could not read the server configuration. Details: $details`nError log: $fallbackLog"
-    exit 1
+function Get-LaunchConfig {
+    $fallbackDir = if ($env:DCHATROOM_DATA_DIR) { $env:DCHATROOM_DATA_DIR } else { Join-Path $root 'data' }
+    $fallbackLog = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
+        (Join-Path $fallbackDir 'server-startup.stderr.log'))
+    $cursor = Get-StartupLogCursor $fallbackLog
+    $ErrorActionPreference = 'Continue'
+    $probe = & $py $runPath --print-launch-config --startup-error-log $fallbackLog 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        $details = Read-StartupLog $fallbackLog $cursor
+        throw "Could not read server configuration. Details: $details`nError log: $fallbackLog"
+    }
+    $probe | Select-Object -Last 1 | ConvertFrom-Json
 }
-$launchConfig = $probe | Select-Object -Last 1 | ConvertFrom-Json
-$port = [int]$launchConfig.port
-$logDir = $launchConfig.data_dir
-$script:verifiedStoppedPid = $null
 
-function Get-ServerPid {
-    $c = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c) { $c.OwningProcess } else { $null }
+function Get-Owners([int]$Port) {
+    Get-NetTCPConnection -State Listen -ErrorAction Stop |
+        Where-Object { $_.LocalPort -eq $Port } |
+        Select-Object -ExpandProperty OwningProcess -Unique
 }
 
 function Get-Chain([int]$ProcId) {
-    # the process and up to 3 ancestors (venv launcher -> interpreter), as @{ExecutablePath; CommandLine}
-    $chain = @(); $cur = $ProcId
-    for ($i = 0; $i -lt 4 -and $cur; $i++) {
-        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue
-        if (-not $p) { break }
-        $chain += @{ ExecutablePath = $p.ExecutablePath; CommandLine = $p.CommandLine }
-        $cur = $p.ParentProcessId
+    $chain = @()
+    $current = $ProcId
+    for ($i = 0; $i -lt 4 -and $current; $i++) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -ErrorAction SilentlyContinue
+        if (-not $process) { break }
+        $chain += $process
+        $current = $process.ParentProcessId
     }
     return $chain
 }
 
-function Stop-Server {
-    Write-Host "Checking for the dChatroom server on port $port..."
-    $srvPid = Get-ServerPid
-    if (-not $srvPid) { Write-Host "No server is listening on port $port."; return }
-    $chain = Get-Chain $srvPid
+function Get-CheckoutListener([int]$Port) {
+    $owners = @(Get-Owners $Port)
+    if ($owners.Count -eq 0) { return }
+    if ($owners.Count -ne 1) { throw "Web port $Port has multiple listener owners." }
+    $chain = @(Get-Chain $owners[0])
     if (-not (Test-ChainOwnsServer $chain $root)) {
-        Write-Error "Port $port is held by PID $srvPid ($($chain[0].CommandLine)), which cannot be verified as this checkout's run.py ($root). Not stopping it. (A server started with a relative `python run.py` can't be identified: stop it manually once and relaunch with windows\start.bat.)"
-        exit 2
+        throw "Web port $Port is held by PID $($owners[0]), which is not verified as this checkout's run.py."
     }
-    # the process tree too: the venv python launcher can sit in front of the real interpreter
-    $tree = @($srvPid) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$srvPid" | ForEach-Object { $_.ProcessId })
-    Write-Host "Stopping dChatroom (PID $srvPid)..."
-    & taskkill /PID $srvPid /T /F | Out-Null
-    $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Date) -lt $deadline) {
-        $alive = $tree | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }
-        if (-not $alive -and -not (Get-ServerPid)) {
-            $script:verifiedStoppedPid = [int]$srvPid
-            Write-Host "dChatroom stopped (PID $srvPid)."
-            return
-        }
-        Start-Sleep -Milliseconds 300
-    }
-    Write-Error "Server PID $srvPid did not exit within 30s."
-    exit 3
+    $chain[0]
 }
 
-function Start-Server {
-    Write-Host "Starting dChatroom on port $port..."
-    if (Get-ServerPid) { Write-Error "Port $port is already in use; not starting."; exit 4 }
-    if (-not (Test-Path $venvPy)) {
+function Confirm-ManagedHost($Launch) {
+    return (-not $Launch.locked_by -and $Launch.host -in @('127.0.0.1', 'localhost', '0.0.0.0'))
+}
+
+function Confirm-Ready([int]$Port) {
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromSeconds(1)
+    $request = [System.Net.Http.HttpRequestMessage]::new(
+        [System.Net.Http.HttpMethod]::Get, "http://127.0.0.1:${Port}/api/ready")
+    $request.Headers.Host = "127.0.0.1:$Port"
+    try {
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
+        try {
+            if ([int]$response.StatusCode -ne 200) { return $false }
+            $ready = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+            return ($ready.service -ceq 'dchatroom' -and $ready.ready -eq $true)
+        } finally { $response.Dispose() }
+    } catch {
+        return $false
+    } finally {
+        $request.Dispose()
+        $client.Dispose()
+    }
+}
+
+function Confirm-McpOwner([int]$Port, [int]$ProcessId) {
+    $owners = @(Get-Owners $Port)
+    return ($owners.Count -eq 1 -and $owners[0] -eq $ProcessId)
+}
+
+function Confirm-ManagedMarker($Launch, [int]$WebPort, [int]$ProcessId) {
+    $path = Join-Path $Launch.data_dir 'web-port-runtime.json'
+    try {
+        $marker = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
+    } catch {
+        return $false
+    }
+    return ($marker.pid -eq $ProcessId -and $marker.port -eq $WebPort -and
+        $marker.mcp_port -eq $Launch.mcp_port -and $marker.host -ceq $Launch.host)
+}
+
+function Get-ManagedListener($Launch) {
+    $runtime = $Launch.runtime
+    if (-not $runtime -or $runtime.port -ne $Launch.port -or
+        $runtime.mcp_port -ne $Launch.mcp_port -or $runtime.host -cne $Launch.host) {
+        throw 'The launch source changed or has no managed runtime record. Start the server with the local controller before applying a port change.'
+    }
+    $server = Get-CheckoutListener $runtime.port
+    if (-not $server -or $server.ProcessId -ne $runtime.pid -or
+        -not (Confirm-McpOwner $runtime.mcp_port $server.ProcessId)) {
+        throw 'Could not verify the web and MCP listeners of the recorded process.'
+    }
+    $server
+}
+
+function Stop-VerifiedServer([int]$Port, $Server) {
+    $current = Get-CheckoutListener $Port
+    if (-not $current) { return }
+    if ($current.ProcessId -ne $Server.ProcessId -or $current.CreationDate -ne $Server.CreationDate) {
+        throw 'The server process changed during the operation. No process was stopped.'
+    }
+    Stop-ProcessSnapshot $current
+}
+
+function Stop-ProcessSnapshot($Server) {
+    $serverPid = [int]$Server.ProcessId
+    $current = Get-CimInstance Win32_Process -Filter "ProcessId=$serverPid" -ErrorAction Stop
+    if (-not $current -or $current.CreationDate -ne $Server.CreationDate) { return }
+    Write-Host "Stopping dChatroom (PID $serverPid)..."
+    & taskkill /PID $serverPid /T /F | Out-Null
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline) {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$serverPid" -ErrorAction SilentlyContinue
+        if (-not $process -or $process.CreationDate -ne $Server.CreationDate) { return }
+        Start-Sleep -Milliseconds 250
+    }
+    throw "Server PID $serverPid did not exit within 30 seconds."
+}
+
+function Stop-Server($Launch) {
+    # The recorded listener can differ from config if the file was edited while running.
+    if ($Launch.runtime -and (@(Get-Owners $Launch.runtime.port) -contains $Launch.runtime.pid)) {
+        $server = Get-CheckoutListener $Launch.runtime.port
+        if ($server) {
+            $null = Stop-VerifiedServer $Launch.runtime.port $server
+            return @{ old_port = $Launch.runtime.port; old_pid = $server.ProcessId }
+        }
+        return
+    }
+    $server = Get-CheckoutListener $Launch.port
+    if ($server) {
+        $null = Stop-VerifiedServer $Launch.port $server
+        return @{ old_port = $Launch.port; old_pid = $server.ProcessId }
+    }
+}
+
+function Initialize-Venv {
+    if (-not (Test-Path -LiteralPath $venvPy)) {
         Write-Host 'Creating virtual environment...'
-        & python -m venv .venv; if ($LASTEXITCODE -ne 0) { Write-Error "venv creation failed."; exit 5 }
+        & python -m venv .venv
+        if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
     }
-    # Windows PowerShell 5.1 turns native stderr into a terminating error under 'Stop'; probe under 'Continue'.
-    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $ErrorActionPreference = 'Continue'
     & $venvPy -c "import fastapi, uvicorn, mcp" *> $null
-    $depsOk = ($LASTEXITCODE -eq 0)
-    $ErrorActionPreference = $prevEap
-    if (-not $depsOk) {
+    if ($LASTEXITCODE -ne 0) {
         Write-Host 'Installing dependencies from requirements.txt...'
-        & $venvPy -m pip install -r requirements.txt; if ($LASTEXITCODE -ne 0) { Write-Error "pip install failed."; exit 5 }
+        & $venvPy -m pip install -r requirements.txt
+        if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     }
-    $stdoutPath = Join-Path $logDir 'server-startup.stdout.log'
-    $stderrPath = Join-Path $logDir 'server-startup.stderr.log'
-    $stderrCursor = Get-StartupLogCursor $stderrPath
-    $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
-    if ($Action -eq 'restart' -and $script:verifiedStoppedPid) {
-        $arguments += ' --restart-from-pid ' + $script:verifiedStoppedPid + ' --restart-from-port ' + $port
-    }
-    $p = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
-    $deadline = (Get-Date).AddSeconds(30)
-    while ((Get-Date) -lt $deadline) {
-        if ($p.HasExited) {
-            $details = Read-StartupLog $stderrPath $stderrCursor
-            Write-Error "Server exited during startup (code $($p.ExitCode)). Details: $details`nError log: $stderrPath`nOutput log: $stdoutPath"
-            exit 6
-        }
-        $lp = Get-ServerPid
-        if ($lp) {
-            $parentOf = @{}
-            Get-CimInstance Win32_Process | ForEach-Object { $parentOf[[int]$_.ProcessId] = [int]$_.ParentProcessId }
-            if (Test-InTree ([int]$lp) $p.Id $parentOf) {
-                Write-Host "dChatroom started (PID $lp). Open $($launchConfig.web_ui_url)"
-                return
-            }
-            Write-Error "Port $port is now held by PID $lp, which is not the server I launched (PID $($p.Id))."
-            exit 8
-        }
-        Start-Sleep -Milliseconds 300
-    }
-    Write-Error "Server did not start listening on port $port within 30s. Error log: $stderrPath. Output log: $stdoutPath."
-    exit 7
 }
 
-switch ($Action) {
-    'stop'    { Stop-Server }
-    'start'   { Start-Server }
-    'restart' { Stop-Server; Start-Server }
+function Stop-LaunchedProcess($Process, [int]$WebPort, $Listener) {
+    if ($Listener) { $null = Stop-VerifiedServer $WebPort $Listener }
+    if (-not $Process.HasExited) {
+        & taskkill /PID $Process.Id /T /F | Out-Null
+        if (-not $Process.WaitForExit(5000)) { throw 'The attempted server did not exit.' }
+    }
+}
+
+function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
+    $managed = Confirm-ManagedHost $Launch
+    $port = if ($Candidate) { $Candidate } else { [int]$Launch.port }
+    if (@(Get-Owners $port).Count) {
+        $failure = [InvalidOperationException]::new("Web port $port is already in use.")
+        $failure.Data['PortResult'] = 'port_in_use'
+        throw $failure
+    }
+    Initialize-Venv
+    $stderrPath = Join-Path $Launch.data_dir 'server-startup.stderr.log'
+    $cursor = Get-StartupLogCursor $stderrPath
+    $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
+    if ($managed) { $arguments += ' --managed-windows-port' }
+    if ($Candidate) {
+        $arguments += " --web-port-candidate $Candidate --web-port-attempt $($Predecessor.id)"
+    }
+    if ($Predecessor) {
+        $arguments += " --restart-from-pid $($Predecessor.old_pid) --restart-from-port $($Predecessor.old_port)"
+    }
+    $process = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
+    $listener = $null
+    try {
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $deadline) {
+            if ($process.HasExited) {
+                throw "Server exited during startup (code $($process.ExitCode)). $(Read-StartupLog $stderrPath $cursor)"
+            }
+            $owners = @(Get-Owners $port)
+            if ($owners.Count) {
+                $parentOf = @{}
+                Get-CimInstance Win32_Process | ForEach-Object { $parentOf[[int]$_.ProcessId] = [int]$_.ParentProcessId }
+                if ($owners.Count -ne 1 -or -not (Test-InTree $owners[0] $process.Id $parentOf)) {
+                    $failure = [InvalidOperationException]::new("Web port $port is held by a process other than the one started.")
+                    $failure.Data['PortResult'] = 'port_in_use'
+                    throw $failure
+                }
+                $listener = Get-CheckoutListener $port
+                if ($listener -and (-not $managed -or (
+                    (Confirm-ManagedMarker $Launch $port $listener.ProcessId) -and
+                    (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId) -and (Confirm-Ready $port)
+                ))) {
+                    $confirmed = Get-CheckoutListener $port
+                    if ($confirmed.ProcessId -eq $listener.ProcessId -and $confirmed.CreationDate -eq $listener.CreationDate -and
+                        (-not $managed -or (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId))) {
+                        $state = if ($managed) { 'ready' } else { 'listening' }
+                        Write-Host "dChatroom $state (PID $($listener.ProcessId)) on port $port."
+                        return $listener
+                    }
+                }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "dChatroom did not become ready on port $port in 30 seconds. See $stderrPath."
+    } catch {
+        Stop-LaunchedProcess $process $port $listener
+        throw
+    }
+}
+
+function Invoke-PortState([string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue'
+    $result = & $venvPy -m dchatroom.common.web_ports @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Could not save the restart state: $result" }
+    $result
+}
+
+function Confirm-RestartConfig($Launch, $Attempt) {
+    if (-not (Confirm-ManagedHost $Launch) -or $Launch.port -ne $Attempt.old_port -or
+        $Launch.mcp_port -ne $Attempt.mcp_port -or $Launch.scope -cne $Attempt.scope) {
+        throw 'The launch configuration no longer matches the port attempt. Restore the previous launch options and retry.'
+    }
+}
+
+function Stop-ClaimedCandidate($Attempt) {
+    if (-not $Attempt.candidate_pid) { return }
+    $candidate = Get-CimInstance Win32_Process -Filter "ProcessId=$($Attempt.candidate_pid)" -ErrorAction Stop
+    if (-not $candidate) { return }
+    # A pre-bind candidate has no socket to identify it. Match the PID it claimed
+    # before startup, the absolute checkout script, and the unique attempt argument.
+    $tokens = @(Split-CommandLine $candidate.CommandLine)
+    $idIndex = [array]::IndexOf($tokens, '--web-port-attempt')
+    $portIndex = [array]::IndexOf($tokens, '--web-port-candidate')
+    if (-not (Test-OwnsServer $candidate $root) -or $idIndex -lt 0 -or $portIndex -lt 0 -or
+        $tokens[$idIndex + 1] -cne $Attempt.id -or $tokens[$portIndex + 1] -cne "$($Attempt.new_port)") {
+        return
+    }
+    Stop-ProcessSnapshot $candidate
+}
+
+function Restore-Attempt($Launch, $Attempt, [string]$Result) {
+    $Launch = Get-LaunchConfig
+    Confirm-RestartConfig $Launch $Attempt
+    # Close the claim gate before inspecting the candidate. A subprocess that
+    # has not claimed the attempt yet will exit before touching either listener.
+    $Attempt = Invoke-PortState @('recover', $Attempt.id) | ConvertFrom-Json
+    $null = Stop-ClaimedCandidate $Attempt
+    $old = Get-CheckoutListener $Attempt.old_port
+    if ($old) {
+        $null = Get-ManagedListener $Launch
+        if (-not (Confirm-Ready $Attempt.old_port)) { throw 'The previous listener is not ready. Retry the local restart.' }
+    } else {
+        $null = Start-Server $Launch -Predecessor $Attempt
+    }
+    $null = Invoke-PortState @('finish', "$($Attempt.new_port)", $Result)
+    Write-Host "The port change was cleared. dChatroom is ready on the previous port $($Attempt.old_port)."
+}
+
+function Restart-Server($Launch) {
+    if ($Launch.port_state.attempt) {
+        Restore-Attempt $Launch $Launch.port_state.attempt 'startup_failed'
+        return
+    }
+    if (-not $Launch.port_state.pending_web_port) {
+        $predecessor = Stop-Server $Launch
+        $null = Start-Server $Launch -Predecessor $predecessor
+        return
+    }
+    if (-not (Confirm-ManagedHost $Launch)) {
+        throw 'The current launch overrides the web port. Undo the pending change or restore the original launch options.'
+    }
+    $old = Get-ManagedListener $Launch
+    $attempt = Invoke-PortState @('begin', "$($Launch.port)", "$($old.ProcessId)", "$($Launch.mcp_port)", $Launch.scope) |
+        ConvertFrom-Json
+    try {
+        if (@(Get-Owners $attempt.new_port).Count) {
+            $result = 'port_in_use'
+            throw "Port $($attempt.new_port) became occupied after it was staged."
+        }
+        $null = Stop-VerifiedServer $attempt.old_port $old
+        $null = Start-Server $Launch -Candidate $attempt.new_port -Predecessor $attempt
+        $null = Invoke-PortState @('finish', "$($attempt.new_port)", 'ready')
+    } catch {
+        $reason = $_
+        if (-not $result) { $result = $_.Exception.Data['PortResult'] }
+        if ($result -ne 'port_in_use') { $result = 'startup_failed' }
+        Restore-Attempt $Launch $attempt $result
+        throw "Could not apply port $($attempt.new_port). $reason"
+    }
+}
+
+# Hold a checkout-wide lock across the whole process and config transaction.
+try {
+    $controlLock = [IO.File]::Open((Join-Path $root '.dchatroom-server-control.lock'),
+        [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+} catch {
+    Write-Error 'Could not acquire the server-control lock. Another operation may be running.'
+    exit 1
+}
+try {
+    $launch = Get-LaunchConfig
+    switch ($Action) {
+        'stop' { $null = Stop-Server $launch }
+        'start' {
+            if ($launch.port_state.attempt) {
+                Restore-Attempt $launch $launch.port_state.attempt 'startup_failed'
+            } else {
+                $null = Start-Server $launch
+            }
+        }
+        'restart' { Restart-Server $launch }
+    }
+} finally {
+    $controlLock.Dispose()
 }
