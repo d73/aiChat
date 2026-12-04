@@ -1,0 +1,302 @@
+"""Schedule decision mail and reconcile delivery before retrying."""
+
+from dataclasses import replace
+from html import escape
+import logging
+import re
+import secrets
+import string
+import threading
+import time
+
+from dchatroom.jobs.job_lifecycle import CLOSED, core_status
+from dchatroom.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
+from dchatroom.mail.transport import SendNotAttempted
+from dchatroom.server.router import without_code
+
+log = logging.getLogger(__name__)
+ANSWER_DELAY = 30 * 60
+SWEEP_INTERVAL = 24 * 60 * 60
+PENDING_LABEL = "dChatroom/Decision-Pending"
+
+
+def _choices(message):
+    if not message or message.get("type") != "decision":
+        return None
+    metadata = message.get("metadata")
+    if not isinstance(metadata, dict) or metadata.keys() - {"choices", "resolved", "chosen"}:
+        return None
+    choices = metadata.get("choices")
+    if metadata.get("resolved") or not isinstance(choices, list) or not choices:
+        return None
+    if any(not isinstance(choice, str) or not choice.strip() for choice in choices):
+        return None
+    return choices
+
+
+def _mentions_operator(text, username):
+    mention = rf"(?<![\w@])@{re.escape(username)}(?![\w-])"
+    return bool(re.search(mention, without_code(text), re.IGNORECASE))
+
+
+def _job_closed(job):
+    return core_status(job.get("lifecycle", {}).get("core_id", job.get("status"))) == CLOSED
+
+
+def _links(jobs):
+    links = {}
+    for job in jobs:
+        for key in ("source_msg_id", "anchor_msg_id"):
+            msg_id = job.get(key)
+            if type(msg_id) is int:
+                links.setdefault(msg_id, []).append(job)
+    return links
+
+
+def _fallback_render(ctx):
+    question = ctx["question"]
+    choices = "\n".join(f"{index}. {choice}" for index, choice in enumerate(ctx["choices"], 1))
+    text = f"{question}\n\n{choices}\n\nReply with your choice.\n\nRef: {ctx['token']}"
+    return ctx["subject"], text, f"<pre>{escape(text)}</pre>"
+
+
+def render_email(ctx):
+    try:
+        from dchatroom.mail.templates import render_decision_email
+    except ModuleNotFoundError as error:
+        if error.name != "dchatroom.mail.templates":
+            raise
+        return _fallback_render(ctx)
+    return render_decision_email(ctx)
+
+
+def _unwired_reply(entry, message):
+    raise NotImplementedError("Decision email reply handler is unavailable")
+
+
+class DecisionMailCoordinator:
+    def __init__(
+        self, store, messages, jobs, transport, *, recipient, get_username, is_away,
+        notify, clock=time.time, renderer=render_email, handle_reply=None, matches_reply=None,
+        desktop_origin=None,
+    ):
+        if (handle_reply is None) != (matches_reply is None):
+            raise ValueError("Decision email replies require both a handler and a matcher")
+        self.store = store
+        self.messages = messages
+        self.jobs = jobs
+        self.transport = transport
+        self.recipient = recipient
+        self.get_username = get_username
+        self.is_away = is_away
+        self.notify = notify
+        self.clock = clock
+        self.renderer = renderer
+        self.handle_reply = handle_reply or _unwired_reply
+        self.matches_reply = matches_reply
+        self.desktop_origin = desktop_origin
+        self._next_sweep = 0
+
+    def scope_is_current(self, entry, now=None):
+        now = self.clock() if now is None else now
+        if now >= entry.expires_at:
+            return False
+        message = self.messages.get_by_id(entry.msg_id)
+        choices = _choices(message)
+        if not choices or message.get("uid") != entry.message_uid or hash_choices(choices) != entry.choices_hash:
+            return False
+        if entry.job_id is None:
+            return True
+        job = self.jobs.get(entry.job_id)
+        return bool(
+            job and job.get("uid") == entry.job_uid and not _job_closed(job)
+            and job.get("lifecycle", {}).get("version") == entry.job_version
+            and entry.msg_id in (job.get("source_msg_id"), job.get("anchor_msg_id"))
+        )
+
+    def tick(self, *, should_stop=lambda: False):
+        now = self.clock()
+        enabled_at = self.store.ensure_enabled(now)
+        try:
+            if self.matches_reply is not None and self.store.cursor is None:
+                _, cursor = self.transport.fetch_since(None)
+                self.store.set_cursor(cursor)
+            self._deliver(now, enabled_at, should_stop)
+            if self.matches_reply is not None and not should_stop():
+                self._poll(now, should_stop)
+        finally:
+            self._prune(now)
+
+    def _prune(self, now):
+        for entry in self.store.entries():
+            message = self.messages.get_by_id(entry.msg_id)
+            job = self.jobs.get(entry.job_id) if entry.job_id is not None else None
+            unavailable_job = entry.job_id is not None and (
+                not job or job.get("uid") != entry.job_uid or _job_closed(job)
+            )
+            metadata = (message or {}).get("metadata") or {}
+            resolved = isinstance(metadata, dict) and metadata.get("resolved")
+            if now >= entry.expires_at or not message or unavailable_job or resolved:
+                self.store.remove(entry.msg_id, now=now)
+                if entry.emailed_at is not None:
+                    self._notify(entry.msg_id)
+        if now >= self._next_sweep:
+            for msg_id in self.store.prune_retired(now):
+                self._notify(msg_id)
+            self._next_sweep = now + SWEEP_INTERVAL
+
+    def _notify(self, msg_id):
+        state = self.store.delivery_state().get(
+            str(msg_id), {"status": None, "emailed_at": None, "resolved_at": None},
+        )
+        self.notify({"msg_id": msg_id, **state})
+
+    def _poll(self, now, should_stop):
+        inbound, cursor = self.transport.fetch_since(self.store.cursor)
+        entries = self.store.entries()
+        for message in inbound:
+            if should_stop():
+                return
+            if self.store.seen_mail(message.message_id):
+                continue
+            matches = [
+                entry for entry in entries if entry.thread_id
+                and self.store.get(entry.msg_id) is not None
+                and self.matches_reply(entry, message)
+            ]
+            if len(matches) != 1:
+                continue
+            entry = self.store.get(matches[0].msg_id)
+            current = self.scope_is_current(entry, now)
+            resolved = self.handle_reply(entry, message)
+            entry = replace(
+                entry, processed_inbound_ids=(*entry.processed_inbound_ids, message.message_id),
+                updated_at=now,
+            )
+            if resolved and current:
+                self.store.resolve(entry, now)
+                self._notify(entry.msg_id)
+            else:
+                self.store.put(entry)
+        # A reply can arrive before an uncertain outgoing send is discoverable.
+        # Replay this batch until reconciliation; processed IDs protect other decisions.
+        if not inbound or not any(entry.send_pending for entry in entries):
+            self.store.set_cursor(cursor)
+
+    def _deliver(self, now, enabled_at, should_stop):
+        username = self.get_username()
+        away = self.is_away()
+        cutoff = now - RETENTION_SECONDS
+        messages = self.messages.decision_messages_since(cutoff)
+        if not messages:
+            return
+        links = _links(self.jobs.list_all())
+        retired = self.store.retired_ids()
+        for message in messages:
+            if should_stop():
+                return
+            choices = _choices(message)
+            msg_id = message["id"]
+            if not choices or msg_id in retired:
+                continue
+            entry = self.store.get(msg_id)
+            if entry is None:
+                if message["timestamp"] <= enabled_at:
+                    continue
+                if not away and now - message["timestamp"] < ANSWER_DELAY:
+                    continue
+                related = links.get(msg_id, [])
+                eligible = [
+                    job for job in related if not _job_closed(job)
+                    and (job.get("waiting_on") or "").casefold() == username.casefold()
+                ]
+                if eligible:
+                    job = eligible[0]
+                elif _mentions_operator(message["text"], username):
+                    job = next((job for job in related if not _job_closed(job)), None)
+                    if related and job is None:
+                        continue
+                else:
+                    continue
+                entry = self._prepare(message, choices, job, now)
+            if self.scope_is_current(entry):
+                self._send(entry, message, choices, now)
+
+    def _prepare(self, message, choices, job, now):
+        msg_id = message["id"]
+        ref = f"D{msg_id}"
+        nonce = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+        entry = DecisionMailEntry(
+            msg_id=msg_id, message_uid=message.get("uid"),
+            job_id=job["id"] if job else None, job_uid=job["uid"] if job else None,
+            job_version=job.get("lifecycle", {}).get("version") if job else None,
+            choices_hash=hash_choices(choices), ref=ref, token=f"{ref}-{nonce}",
+            created_at=now, updated_at=now, expires_at=message["timestamp"] + RETENTION_SECONDS,
+        )
+        self.store.put(entry)
+        return entry
+
+    def _send(self, entry, message, choices, now):
+        if entry.emailed_at is None:
+            if entry.send_pending:
+                result = self.transport.find_sent(entry.token)
+                if result is None:
+                    return
+            else:
+                question = message["text"]
+                title = question.strip().splitlines()[0][:60].rstrip() if question.strip() else "dChatroom decision"
+                context = {
+                    "ref": entry.ref, "token": entry.token, "question": question, "choices": choices,
+                    "channel": message.get("channel", "general"), "job_id": entry.job_id,
+                    "reply_to": self.recipient, "subject": f"[Decision Needed | {entry.ref}] {title}",
+                }
+                if self.desktop_origin and entry.job_id is not None:
+                    context["job_url"] = f"{self.desktop_origin}/?job={entry.job_id}"
+                subject, text, html = self.renderer(context)
+                entry = replace(entry, send_pending=True, updated_at=now)
+                self.store.put(entry)
+                try:
+                    result = self.transport.send(self.recipient, subject, text, html)
+                except SendNotAttempted:
+                    self.store.put(replace(entry, send_pending=False))
+                    return
+                except Exception as error:
+                    log.warning("Decision %s send outcome is uncertain (%s)", entry.ref, type(error).__name__)
+                    return
+            entry = replace(
+                entry, sent_message_ids=(result.message_id,), thread_id=result.thread_id,
+                emailed_at=now, send_pending=False, pending_label=True, updated_at=now,
+            )
+            self.store.put(entry)
+            self._notify(entry.msg_id)
+        if entry.pending_label:
+            try:
+                self.transport.set_labels(entry.thread_id, [PENDING_LABEL], [])
+            except Exception as error:
+                log.warning("Decision %s pending label update failed (%s)", entry.ref, type(error).__name__)
+                return
+            self.store.put(replace(entry, pending_label=False))
+
+
+class DecisionMailRunner:
+    def __init__(self, coordinator, *, interval=3):
+        self.coordinator = coordinator
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="decision-mail", daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread.ident is not None:
+            self._thread.join()
+
+    def _run(self):
+        while not self._stop.is_set():
+            try:
+                self.coordinator.tick(should_stop=self._stop.is_set)
+            except Exception as error:
+                log.error("Decision mail check failed (%s)", type(error).__name__)
+            self._stop.wait(self.interval)
