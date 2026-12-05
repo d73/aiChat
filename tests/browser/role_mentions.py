@@ -49,7 +49,14 @@ def check_browser(page, directory, screenshot):
         page.goto(url)
         page.wait_for_function("() => ws?.readyState === WebSocket.OPEN && historyReceived")
 
-        status = page.request.get(f"{url}/api/status").json()
+        headers = {"X-Session-Token": page.evaluate("window.__SESSION_TOKEN__")}
+
+        def read_status():
+            response = page.request.get(f"{url}/api/status", headers=headers)
+            assert response.ok, response.status
+            return response.json()
+
+        status = read_status()
         assert status["rev-a"]["role"] == "Reviewer"
         assert status["rev-a"]["mention_role"] == ["reviewer", "Reviewer"]
         assert status["rev-a"]["mention_roles"] == [["reviewer", "Reviewer"], ["leaders", "Leaders"]]
@@ -121,7 +128,7 @@ def check_browser(page, directory, screenshot):
 
         def set_role(name, role):
             response = page.request.post(f"{url}/api/roles/{name}", data={"role": role},
-                                         headers={"X-Session-Token": page.evaluate("SESSION_TOKEN")})
+                                         headers=headers)
             assert response.ok
 
         reviewer.focus()
@@ -140,7 +147,7 @@ def check_browser(page, directory, screenshot):
         expect(qa).to_have_count(0)
         expect(workers).to_have_attribute("title", "Workers: @builder-a")
         expect(leaders).to_be_focused()
-        status = page.request.get(f"{url}/api/status").json()
+        status = read_status()
         assert status["rev-a"]["role"] == ""
         assert status["rev-a"]["mention_role"] == ["", ""]
         assert status["rev-a"]["mention_roles"] == []
