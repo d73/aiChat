@@ -316,7 +316,8 @@ function renderRulesPanel() {
     }
 
     for (const group of [drafts, ...activeGroups.values(), archive]) {
-        group.items.sort((a, b) => b.id - a.id);
+        // Active cards follow the same store order as their numbers and the export.
+        if (group.key !== 'active') group.items.sort((a, b) => b.id - a.id);
 
         const accordionKey = group.key === 'active' ? `active:${ruleRoles.keyFor(group.label)}` : group.key;
         const itemsId = `rules-group-items-${encodeURIComponent(accordionKey)}`;

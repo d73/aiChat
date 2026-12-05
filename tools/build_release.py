@@ -220,6 +220,7 @@ DISTRIBUTION = (
     "static/presence-ui.js",
     "static/rules-panel.js",
     "static/rules-schedules-pins.css",
+    "static/rules-transfer.js",
     "static/sessions.css",
     "static/sessions.js",
     "static/sessions/active-panel.js",
