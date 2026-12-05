@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 import httpx
 
+from dchatroom.common.config_loader import GMAIL_CREDENTIALS, config_file
 from dchatroom.common.email_client import build_email
 from dchatroom.paths import INSTALL_ROOT
 
@@ -27,7 +28,6 @@ log = logging.getLogger(__name__)
 GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1/users/me"
-CREDENTIALS_PATH = INSTALL_ROOT / "secrets" / "gmail.env"
 CREDENTIAL_KEYS = ("GMAIL_ADDRESS", "GMAIL_CLIENT_ID", "GMAIL_CLIENT_SECRET", "GMAIL_REFRESH_TOKEN")
 DECISION_PENDING = "dChatroom/Decision-Pending"
 DECISION_RESOLVED = "dChatroom/Decision-Resolved"
@@ -54,6 +54,10 @@ class GmailCredentials:
     refresh_token: str = field(repr=False)
 
 
+def credential_path(root: Path = INSTALL_ROOT) -> Path:
+    return config_file(root, GMAIL_CREDENTIALS)
+
+
 def read_credentials_file(path: Path) -> dict[str, str]:
     """Read only recognized KEY=VALUE settings from the specified file."""
     values = {}
@@ -66,8 +70,8 @@ def read_credentials_file(path: Path) -> dict[str, str]:
     return values
 
 
-def load_credentials(path: Path = CREDENTIALS_PATH) -> GmailCredentials | None:
-    path = Path(path)
+def load_credentials(path: Path | None = None) -> GmailCredentials | None:
+    path = credential_path() if path is None else Path(path)
     try:
         values = read_credentials_file(path)
     except (OSError, ValueError):
@@ -98,7 +102,7 @@ class GmailTransport:
         self._access_until = 0.0
 
     @classmethod
-    def from_file(cls, path: Path = CREDENTIALS_PATH, **kwargs):
+    def from_file(cls, path: Path | None = None, **kwargs):
         credentials = load_credentials(path)
         return cls(credentials, **kwargs) if credentials is not None else None
 

@@ -5,7 +5,7 @@
 # LM Studio, vLLM, etc.) and participate in the chat room via @mentions.
 #
 # Usage:
-#   1. cp config.local.toml.example config.local.toml
+#   1. cp config/config.local.toml.example config/config.local.toml
 #   2. Edit the [agents.NAME] section below
 #   3. Start the server: python run.py
 #   4. Start the wrapper: python wrapper_api.py NAME
@@ -48,7 +48,7 @@
 # model = "qwen3-4b"                        # model name (sent in API request)
 # color = "#8b5cf6"                          # status pill color in chat UI
 # label = "Qwen"                             # display name
-# # api_key_env = "OPENAI_API_KEY"          # optional: env var containing API key
+# # api_key_name = "OPENAI_API_KEY"          # optional: key name in config/secrets/providers.env
 # # system_prompt = "You are a helpful AI."  # optional: custom system prompt
 # # context_messages = 20                    # optional: how many recent messages to send as context
 
@@ -80,7 +80,7 @@
 # model = "MiniMax-M3"
 # color = "#2fe898"
 # label = "MiniMax"
-# api_key_env = "MINIMAX_API_KEY"
+# api_key_name = "MINIMAX_API_KEY"
 # temperature = 1.0
 # Optional audit name for local browser approvals. Defaults to the room username.
 # [operator]

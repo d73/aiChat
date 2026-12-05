@@ -1,0 +1,262 @@
+import csv
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from contextlib import chdir
+from pathlib import Path
+from unittest.mock import patch
+
+from dchatroom.common import config_loader, role_labels
+from dchatroom.common.subprocess_helpers import run_hidden
+from dchatroom.mail import gmail
+from dchatroom.wrappers.wrapper_api import _provider_key
+from tools import build_release, gmail_auth, migrate_config_layout as migration
+
+BASE = '[server]\nport = 8338\ndata_dir = "./data"\n[agents.base]\nlabel = "Base"\n'
+LOCAL = (
+    '[plugins.example]\npath = "plugins/example.py"\n'
+    '[operator]\nuser = "operator"\n'
+    '[job_approvals]\nleader_delegates = ["architect"]\n'
+    '[role_groups]\nleaders = ["Architect", "Reviewer"]\n'
+    '[agents.local]\nlabel = "Local"\n'
+)
+GMAIL_STUB = (
+    "GMAIL_ADDRESS=fixture@example.test\nGMAIL_CLIENT_ID=dummy\n"
+    "GMAIL_CLIENT_SECRET=dummy\nGMAIL_REFRESH_TOKEN=dummy\n"
+)
+
+
+class ConfigLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.pane = self.root / "pane"
+        self.pane.mkdir()
+        self.enterContext(patch.dict(os.environ, {
+            name: "" for name, *_ in config_loader._ENV_OVERRIDES
+        }))
+        self.write("config.toml", BASE)
+
+    def write(self, relative, contents):
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(contents, encoding="utf-8", newline="")
+        return path
+
+    def test_legacy_new_and_conflicting_files(self):
+        self.write("config/config.toml", BASE)
+        for relative, payload in (
+            ("config.local.toml", LOCAL),
+            ("secrets/gmail.env", GMAIL_STUB),
+            ("secrets/providers.env", "EXAMPLE_KEY=dummy\n"),
+        ):
+            with self.subTest(file=relative):
+                old = self.write(relative, payload)
+                new = self.root / "config" / relative
+                with self.assertLogs(config_loader.__name__, level="WARNING"):
+                    self.assertEqual(config_loader.config_file(self.root, Path(relative)), old)
+                old.unlink()
+                self.write(f"config/{relative}", payload)
+                self.assertEqual(config_loader.config_file(self.root, Path(relative)), new)
+                self.write(relative, "different")
+                with self.assertRaisesRegex(ValueError, "Choose the authoritative copy"):
+                    config_loader.load_config(self.root)
+                old.unlink()
+                new.unlink()
+
+    def test_unreadable_or_invalid_new_file_never_uses_legacy(self):
+        for relative in ("config.local.toml", "secrets/gmail.env", "secrets/providers.env"):
+            with self.subTest(file=relative):
+                self.write(relative, LOCAL if relative.endswith(".toml") else GMAIL_STUB)
+                current = self.root / "config" / relative
+                current.mkdir(parents=True)
+                with self.assertRaises(OSError):
+                    config_loader.load_config(self.root)
+                current.rmdir()
+        self.write("config/config.local.toml", "[invalid")
+        with self.assertRaises(ValueError):
+            config_loader.load_config(self.root)
+
+    def test_invalid_marker_fails_closed(self):
+        self.write("config.local.toml", LOCAL)
+        self.write(config_loader.LAYOUT_MARKER, "unknown\n")
+        with self.assertRaisesRegex(ValueError, "Invalid config authority marker"):
+            config_loader.load_config(self.root)
+
+    def test_cutover_and_retirement_preserve_precedence_and_disable_legacy(self):
+        self.addCleanup(role_labels.configure_role_groups, None)
+        self.write("config.local.toml", LOCAL)
+        self.write("secrets/gmail.env", GMAIL_STUB)
+        self.write("secrets/providers.env", "EXAMPLE_KEY=dummy\n")
+        self.write(".dchatroom-web-port.json", '{"active_port": 9338}')
+        fixture = {"api_key_name": "EXAMPLE_KEY"}
+        for cwd in (self.root, self.pane):
+            with chdir(cwd), patch.dict(os.environ, {"DCHATROOM_DATA_DIR": "./instance"}):
+                config = config_loader.load_config(self.root)
+                self.assertEqual(config["server"]["data_dir"], str(cwd / "instance"))
+                self.assertEqual(config["server"]["port"], 9338)
+                self.assertEqual(config["plugins"]["example"]["path"], str(self.root / "plugins/example.py"))
+                self.assertEqual(set(config["agents"]), {"base", "local"})
+                self.assertEqual(config["operator"]["user"], "operator")
+                self.assertEqual(config["job_approvals"]["leader_delegates"], ["architect"])
+                role_labels.configure_role_groups(config["role_groups"])
+                self.assertTrue(role_labels.is_leader_role("Architect"))
+                self.assertFalse(role_labels.is_leader_role("Builder"))
+                with patch.dict(os.environ, {"DCHATROOM_PORT": "9339"}):
+                    self.assertEqual(config_loader.load_config(self.root)["server"]["port"], 9339)
+                    config_loader.apply_cli_overrides(["--port=9340"])
+                    self.assertEqual(config_loader.load_config(self.root)["server"]["port"], 9340)
+                self.assertEqual(_provider_key(fixture, self.root), "dummy")
+                if cwd == self.root:
+                    self.assertIn("Would copy config.local.toml", "\n".join(migration.migrate(self.root)))
+                    self.assertFalse((self.root / "config").exists())
+                    migration.migrate(self.root, apply=True)
+                    self.assertEqual(config_loader.load_config(self.root), config)
+        shutil.rmtree(self.root / migration.BACKUP)
+        with chdir(self.pane):
+            (self.root / "config/config.local.toml").unlink()
+            (self.root / "config/secrets/gmail.env").unlink()
+            (self.root / "config/secrets/providers.env").unlink()
+            self.assertNotIn("role_groups", config_loader.load_config(self.root))
+            active_gmail_path = gmail.credential_path(self.root)
+            self.assertEqual(active_gmail_path, self.root / "config/secrets/gmail.env")
+            self.assertIsNone(gmail.load_credentials(active_gmail_path))
+            with self.assertRaisesRegex(ValueError, "providers.env"):
+                _provider_key(fixture, self.root)
+            self.assertEqual(_provider_key({}, self.root), "")
+            self.assertTrue((self.root / "config.local.toml").is_file())
+            self.assertTrue((self.root / "secrets/gmail.env").is_file())
+            self.assertTrue((self.root / "secrets/providers.env").is_file())
+
+    def test_gmail_authorizer_and_adapter_choose_the_same_file(self):
+        self.write("secrets/gmail.env", GMAIL_STUB)
+        active = gmail.credential_path(self.root)
+        with patch.object(gmail_auth, "credential_path", lambda: gmail.credential_path(self.root)), \
+                patch.object(gmail_auth, "_authorization_code", return_value=("fixture", "fixture")), \
+                patch.object(gmail_auth, "_exchange", return_value="updated-stub"):
+            self.assertEqual(gmail_auth.main(), 0)
+        self.assertEqual(gmail.load_credentials(active).refresh_token, "updated-stub")
+        self.assertFalse((self.root / "config/secrets/gmail.env").exists())
+
+    def test_interrupted_copy_collision_and_rollback(self):
+        old = self.write("config.local.toml", LOCAL)
+        link = os.link
+
+        def interrupt(source, destination):
+            if destination == self.root / "config/config.local.toml":
+                raise OSError("simulated interruption")
+            return link(source, destination)
+
+        with patch.object(migration.os, "link", side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, "simulated interruption"):
+                migration.migrate(self.root, apply=True)
+        self.assertFalse(config_loader.uses_new_config_layout(self.root))
+        self.assertEqual(config_loader.load_config(self.root)["role_groups"]["leaders"],
+                         ["Architect", "Reviewer"])
+        collision = self.write("config/config.local.toml", "[operator]\nuser = 'changed'\n")
+        with self.assertRaisesRegex(ValueError, "Conflicting config files"):
+            migration.migrate(self.root, apply=True)
+        self.assertIn("changed", collision.read_text(encoding="utf-8"))
+        collision.unlink()
+        migration.migrate(self.root, apply=True)
+        self.assertEqual(old.read_bytes(), collision.read_bytes())
+        migration.migrate(self.root, rollback=True)
+        self.assertFalse(config_loader.uses_new_config_layout(self.root))
+        self.assertFalse(collision.exists())
+        self.assertEqual(old.read_bytes(),
+                         (self.root / migration.BACKUP / "rolled-back/config.local.toml").read_bytes())
+
+    def test_held_install_control_lock_stops_another_cutover(self):
+        lock = self.root / ".dchatroom-server-control.lock"
+        with migration._control_lock(lock):
+            with self.assertRaises(OSError):
+                migration.migrate(self.root, apply=True)
+        self.assertFalse((self.root / "config").exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows access control lists")
+    def test_cutover_copies_restricted_access(self):
+        source = self.write("secrets/gmail.env", GMAIL_STUB)
+        identity = run_hidden(["whoami", "/user", "/fo", "csv", "/nh"], check=True,
+                              capture_output=True, text=True).stdout
+        sid = next(csv.reader(identity.splitlines()))[1]
+        run_hidden(["icacls", str(source), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
+                   check=True, capture_output=True)
+        migration.migrate(self.root, apply=True)
+
+        def dacl(path):
+            report = self.root / "acl.txt"
+            run_hidden(["icacls", path.name, "/save", str(report)], cwd=path.parent,
+                       check=True, capture_output=True)
+            flags, ace_start, aces = report.read_text(encoding="utf-16-le").splitlines()[1].partition("(")
+            return flags.replace("AI", ""), ace_start + aces
+
+        self.assertEqual(dacl(source), dacl(self.root / "config/secrets/gmail.env"))
+        self.assertEqual(dacl(source), dacl(self.root / migration.BACKUP / "originals/secrets/gmail.env"))
+
+    def test_minimax_launchers_use_file_credentials_only(self):
+        self.write("config/config.toml", BASE + (
+            '[agents.minimax]\nlabel = "MiniMax"\ntype = "api"\n'
+            'base_url = "https://provider.example.test/v1"\napi_key_name = "MINIMAX_API_KEY"\n'
+        ))
+        (self.root / "config.toml").unlink()
+        self.write("wrapper_api.py", (
+            "from pathlib import Path\n"
+            "from unittest.mock import patch\n"
+            "from dchatroom.wrappers import wrapper, wrapper_api\n"
+            "wrapper_api.ROOT = Path(__file__).resolve().parent\n"
+            "with patch.object(wrapper, '_register_instance', "
+            "side_effect=RuntimeError('reached registration fixture')):\n"
+            "    wrapper_api.main()\n"
+        ))
+        project = build_release.ROOT
+        commands = []
+        if os.name == "nt":
+            self.write("windows/ensure_venv.bat", f'@set "VENV_PY={sys.executable}"\n')
+            self.write("windows/start_team.py", "")
+            shutil.copyfile(project / "windows/start_minimax.bat", self.root / "windows/start_minimax.bat")
+            commands.append(["cmd.exe", "/d", "/c", "windows\\start_minimax.bat"])
+            git = shutil.which("git")
+            sh = Path(git).resolve().parents[1] / "bin/sh.exe" if git else None
+            if sh is not None and not sh.is_file():
+                sh = Path("C:/Program Files/Git/bin/sh.exe")
+        else:
+            sh = shutil.which("sh")
+        if sh:
+            executable = self.write(".venv/bin/python", (
+                "#!/bin/sh\n"
+                '[ "$1" = "-c" ] && exit 0\n'
+                f'exec "{Path(sys.executable).as_posix()}" -B "$@"\n'
+            ))
+            executable.chmod(0o700)
+            self.write("macos-linux/start.sh", "#!/bin/sh\nexit 0\n")
+            shutil.copyfile(project / "macos-linux/start_minimax.sh",
+                            self.root / "macos-linux/start_minimax.sh")
+            commands.append([str(sh), "macos-linux/start_minimax.sh"])
+        self.assertTrue(commands)
+        env = dict(os.environ, PYTHONPATH=str(project), PYTHONDONTWRITEBYTECODE="1")
+        env.pop("MINIMAX_API_KEY", None)
+        for command in commands:
+            with self.subTest(launcher=command[-1]):
+                providers = self.write("config/secrets/providers.env", "MINIMAX_API_KEY=dummy\n")
+                success = run_hidden(command, cwd=self.root, env=env, input="", capture_output=True,
+                                     text=True, timeout=20)
+                self.assertIn("reached registration fixture", success.stdout + success.stderr)
+                providers.unlink()
+                error = run_hidden(command, cwd=self.root, env=env, input="", capture_output=True,
+                                   text=True, timeout=20)
+                self.assertIn(str(providers), error.stdout + error.stderr)
+                self.assertNotIn("reached registration fixture", error.stdout + error.stderr)
+
+    def test_release_lists_only_defaults_and_examples(self):
+        release = set(build_release.DISTRIBUTION)
+        self.assertEqual({name for name in release if name.startswith("config/")}, {
+            "config/config.toml", "config/config.local.toml.example",
+            "config/gmail.env.example", "config/providers.env.example",
+        })
+        self.assertTrue(all((build_release.ROOT / name).is_file() for name in release))
+        self.assertIn("tools/migrate_config_layout.py", release)
+
+
+if __name__ == "__main__":
+    unittest.main()

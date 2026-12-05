@@ -19,7 +19,7 @@ import httpx
 
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.mail.gmail import (
-    CREDENTIAL_KEYS, CREDENTIALS_PATH, GMAIL_API, GMAIL_SCOPE, TOKEN_URL, read_credentials_file,
+    CREDENTIAL_KEYS, GMAIL_API, GMAIL_SCOPE, TOKEN_URL, credential_path, read_credentials_file,
 )
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -118,21 +118,26 @@ def _exchange(client, values, code, redirect, verifier) -> str:
 
 def main() -> int:
     try:
-        values = read_credentials_file(CREDENTIALS_PATH)
+        path = credential_path()
+    except (OSError, ValueError) as exc:
+        print(f"Could not resolve Gmail credentials: {exc}", file=sys.stderr)
+        return 1
+    try:
+        values = read_credentials_file(path)
         if any(not values.get(key) for key in CREDENTIAL_KEYS[:-1]):
             raise RuntimeError("Fill in the Gmail address and OAuth desktop client credentials first.")
         verifier = secrets.token_urlsafe(64)
         code, redirect = _authorization_code(values["GMAIL_CLIENT_ID"], verifier)
         with httpx.Client(timeout=15, trust_env=False) as client:
             values["GMAIL_REFRESH_TOKEN"] = _exchange(client, values, code, redirect, verifier)
-        atomic_write_text(CREDENTIALS_PATH, "".join(f"{key}={values[key]}\n" for key in CREDENTIAL_KEYS))
+        atomic_write_text(path, "".join(f"{key}={values[key]}\n" for key in CREDENTIAL_KEYS))
     except (OSError, ValueError):
-        print(f"Could not read or write {CREDENTIALS_PATH}. Copy the example file before authorizing.", file=sys.stderr)
+        print(f"Could not read or write {path}. Copy the example file before authorizing.", file=sys.stderr)
         return 1
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
         return 1
-    print(f"Gmail authorization saved to {CREDENTIALS_PATH}")
+    print(f"Gmail authorization saved to {path}")
     return 0
 
 

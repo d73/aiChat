@@ -20,8 +20,8 @@ def fixture_install(directory):
     root = agent_pill_order.ROOT
     for name in ("dchatroom", "static", "patterns", "session_templates"):
         copytree(root / name, install / name, ignore=ignore_patterns("__pycache__"))
-    for name in ("run.py", "config.toml"):
-        copy2(root / name, install)
+    copy2(root / "run.py", install)
+    copy2(root / "config" / "config.toml", install)
     (install / "config.local.toml").write_text(
         '[role_groups]\n'
         'leaders = ["Architect", "Reviewer", "Orchestrator", "Security Lead", "UX Lead"]\n'
