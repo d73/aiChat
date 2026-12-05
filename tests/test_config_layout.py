@@ -397,6 +397,60 @@ class ConfigLayoutTests(unittest.TestCase):
                 self.assertIn(str(providers), error.stdout + error.stderr)
                 self.assertNotIn("reached registration fixture", error.stdout + error.stderr)
 
+    def test_interrupted_rollback_blocks_fresh_readers_until_retry(self):
+        for interruption in ("config/secrets/gmail.env", config_loader.LAYOUT_MARKER):
+            with self.subTest(interrupted_rename=interruption), \
+                    tempfile.TemporaryDirectory(dir=self.root) as directory:
+                root = Path(directory)
+                (root / "config/secrets").mkdir(parents=True)
+                (root / "secrets").mkdir()
+                (root / "config/config.toml").write_text(BASE, encoding="utf-8")
+                (root / "config.local.toml").write_text(LOCAL, encoding="utf-8")
+                legacy_gmail = root / "secrets/gmail.env"
+                legacy_gmail.write_text(GMAIL_STUB, encoding="utf-8")
+                migration.migrate(root, apply=True)
+                before = config_loader.load_config(root)
+                self.assertEqual(before["role_groups"]["leaders"], ["Architect", "Reviewer"])
+                rename = Path.rename
+
+                def interrupt(path, destination):
+                    if path == root / interruption:
+                        raise PermissionError("simulated sharing violation")
+                    return rename(path, destination)
+
+                with patch.object(Path, "rename", interrupt):
+                    with self.assertRaisesRegex(RuntimeError, "simulated sharing violation"):
+                        migration.migrate(root, rollback=True)
+                self.assertFalse((root / "config/config.local.toml").exists())
+                self.assertEqual((root / "config/secrets/gmail.env").exists(),
+                                 interruption == "config/secrets/gmail.env")
+                self.assertEqual(config_loader.config_layout_state(root), "rollback")
+
+                # Exercise separate processes from a pane, as a real start would.
+                for module, expression in (
+                    ("dchatroom.common.config_loader", "load_config"),
+                    ("dchatroom.mail.gmail", "credential_path"),
+                ):
+                    probe = run_hidden(
+                        [sys.executable, "-B", "-c",
+                         f"import sys; from pathlib import Path; from {module} import {expression}; "
+                         f"{expression}(Path(sys.argv[1]))", str(root)],
+                        cwd=self.pane,
+                        env=dict(os.environ, PYTHONPATH=str(build_release.ROOT)),
+                        text=True, capture_output=True, timeout=15,
+                    )
+                    self.assertNotEqual(probe.returncode, 0)
+                    self.assertIn("Config rollback is in progress", probe.stderr)
+
+                migration.migrate(root, rollback=True)
+                self.assertEqual(config_loader.config_layout_state(root), "legacy")
+                self.assertEqual(config_loader.load_config(root), before)
+                self.assertEqual(gmail.credential_path(root), legacy_gmail)
+                self.assertEqual(gmail.load_credentials(legacy_gmail).refresh_token, "dummy")
+                for name in ("config.local.toml", "secrets/gmail.env"):
+                    self.assertEqual((root / name).read_bytes(),
+                                     (root / migration.BACKUP / "rolled-back" / name).read_bytes())
+
     def test_release_lists_only_defaults_and_examples(self):
         release = set(build_release.DISTRIBUTION)
         self.assertEqual({name for name in release if name.startswith("config/")}, {

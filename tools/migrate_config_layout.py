@@ -16,8 +16,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.config_file_access import copy_access, installation_control_lock, verify_access
 from dchatroom.common.config_loader import (
-    CONFIG_FILES, DEFAULT_CONFIG, LAYOUT_MARKER, LAYOUT_VERSION, LOCAL_CONFIG,
-    config_file, load_config, uses_new_config_layout,
+    CONFIG_FILES, DEFAULT_CONFIG, LAYOUT_MARKER, LAYOUT_ROLLBACK, LAYOUT_VERSION, LOCAL_CONFIG,
+    config_file, config_layout_state, load_config,
 )
 from dchatroom.common.web_ports import WebPortError, WebPortStore
 from dchatroom.paths import INSTALL_ROOT
@@ -147,7 +147,7 @@ def _apply(root):
     atomic_write_text(root / LAYOUT_MARKER, LAYOUT_VERSION)
 
 
-def _rollback(root):
+def _rollback(root, state):
     backup = root / BACKUP
     plan = _saved_plan(root)
     for name, mode in plan.items():
@@ -173,6 +173,10 @@ def _rollback(root):
             raise ValueError(f"Rollback destination already exists: {root / retired}")
         _verify_bytes(root / current, root / saved)
         verify_access(root / current, root / saved)
+    if state == "current":
+        # A retry must be able to distinguish a half-retired layout from one
+        # that is safe to load. Publish that state before removing any path.
+        atomic_write_text(root / LAYOUT_MARKER, LAYOUT_ROLLBACK)
     for name, mode in plan.items():
         current = root / "config" / name
         if mode == COPY and current.is_file():
@@ -185,9 +189,11 @@ def _rollback(root):
 def migrate(root: Path, *, apply=False, rollback=False):
     root = root.resolve(strict=True)
     _status(root, LAYOUT_MARKER)
-    active = uses_new_config_layout(root)
     if not apply and not rollback:
-        if active:
+        state = config_layout_state(root)
+        if state == "rollback":
+            return ["Config rollback is in progress. Run --rollback to finish."]
+        if state == "current":
             return ["The config/ layout is already authoritative."]
         return [f"Would copy {name} to config/{name}" for name, mode in _plan(root).items() if mode == COPY] + [
             "Would record the rollback inventory and make config/ authoritative."
@@ -197,16 +203,18 @@ def migrate(root: Path, *, apply=False, rollback=False):
     with installation_control_lock(root), ports._locked():
         if ports.read().get("attempt"):
             raise ValueError("Finish the web-port restart transaction before changing config layout.")
-        active = uses_new_config_layout(root)
+        state = config_layout_state(root)
         # WebPortStore's lock converts OSErrors from its body into port errors.
         # Keep migration I/O errors attached to their own operation and path.
         try:
             if rollback:
-                if not active:
+                if state == "legacy":
                     raise ValueError("The config/ layout is not active.")
-                _rollback(root)
+                _rollback(root, state)
                 return [f"Restored pre-cutover path selection. Preserved files in {root / BACKUP}"]
-            if active:
+            if state == "rollback":
+                raise ValueError("Config rollback is in progress. Run --rollback to finish.")
+            if state == "current":
                 return ["The config/ layout is already authoritative."]
             _apply(root)
             return [f"Made config/ authoritative. Rollback inventory: {root / BACKUP / INVENTORY}"]

@@ -31,6 +31,7 @@ from dchatroom.common.web_ports import WebPortStore
 ROOT = INSTALL_ROOT
 LAYOUT_MARKER = Path("config/.layout-authority")
 LAYOUT_VERSION = "config-v1\n"
+LAYOUT_ROLLBACK = "rollback-v1\n"
 DEFAULT_CONFIG = Path("config.toml")
 LOCAL_CONFIG = Path("config.local.toml")
 GMAIL_CREDENTIALS = Path("secrets/gmail.env")
@@ -39,18 +40,30 @@ CONFIG_FILES = (DEFAULT_CONFIG, LOCAL_CONFIG, GMAIL_CREDENTIALS, PROVIDER_CREDEN
 _LOG = logging.getLogger(__name__)
 
 
-def uses_new_config_layout(root: Path) -> bool:
+def config_layout_state(root: Path) -> str:
+    """Read the authority marker, including the recoverable rollback state."""
     marker = root / LAYOUT_MARKER
     try:
         info = marker.lstat()
     except FileNotFoundError:
-        return False
+        return "legacy"
     if (not stat.S_ISREG(info.st_mode)
-            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
-            or marker.read_bytes() != LAYOUT_VERSION.encode("ascii")):
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
         raise ValueError(f"Invalid config authority marker: {marker}")
-    return True
+    value = marker.read_bytes()
+    if value == LAYOUT_VERSION.encode("ascii"):
+        return "current"
+    if value == LAYOUT_ROLLBACK.encode("ascii"):
+        return "rollback"
+    raise ValueError(f"Invalid config authority marker: {marker}")
 
+
+def uses_new_config_layout(root: Path) -> bool:
+    state = config_layout_state(root)
+    if state == "rollback":
+        raise ValueError(f"Config rollback is in progress: {root / LAYOUT_MARKER}. "
+                         "Run tools/migrate_config_layout.py --rollback to finish before restarting.")
+    return state == "current"
 
 def _readable_file(path: Path) -> bool:
     try:
