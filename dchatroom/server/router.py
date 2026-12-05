@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 
-from dchatroom.common.role_labels import mention_role
+from dchatroom.common.role_labels import role_memberships
 
 _TARGET_COMMAND = re.compile(
     r"^\s*/(?:summary|summarise|ping|status)(?![\w-])", re.IGNORECASE
@@ -52,12 +52,12 @@ def _role_targets(
     groups = {"leaders": set(), "workers": set()}
     labels = {}
     for name, role in roles.items():
-        alias, label = mention_role(role)
-        if not alias or alias in {"all", "both"}:
-            continue
-        groups.setdefault(alias, set()).add(name.lower())
-        if label.lower() != alias:
-            labels[label.lower()] = alias
+        for alias, label in role_memberships(role):
+            if alias in {"all", "both"}:
+                continue
+            groups.setdefault(alias, set()).add(name.lower())
+            if label.lower() != alias:
+                labels[label.lower()] = alias
     # An exact agent handle takes precedence over a role alias.
     aliases = groups | {label: groups[alias] for label, alias in labels.items()}
     return {

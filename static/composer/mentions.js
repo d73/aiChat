@@ -111,7 +111,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
         const btn = document.getElementById('mention-all-toggle');
         if (btn) syncMentionGroup(btn, availableMentionAgents());
         for (const button of document.querySelectorAll('.mention-role-toggle')) {
-            syncMentionGroup(button, roleMentionGroups.get(button.dataset.role).members);
+            syncMentionGroup(button, [...roleMentionGroups.get(button.dataset.role).members]);
         }
     }
 
@@ -147,35 +147,45 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
 
     function updateMentionRoles(status) {
         const next = Object.fromEntries(Object.entries(status)
-            .filter(([, info]) => info?.mention_role?.[0])
-            .map(([name, info]) => [name, info.mention_role]));
+            .map(([name, info]) => [name, info?.mention_roles ?? [info?.mention_role]])
+            .map(([name, roles]) => [name, roles.filter(role => role?.[0])])
+            .filter(([, roles]) => roles.length));
         if (JSON.stringify(next) === JSON.stringify(mentionRoles)) return;
         mentionRoles = next;
         buildRoleMentionToggles(document.getElementById('mention-toggles'));
     }
 
     function buildRoleMentionToggles(container) {
-        for (const button of container.querySelectorAll('.mention-role-toggle')) button.remove();
+        const oldButtons = container.querySelectorAll('.mention-role-toggle');
+        const focusedAlias = [...oldButtons].find(button => button === document.activeElement)?.dataset.role;
+        for (const button of oldButtons) button.remove();
         roleMentionGroups.clear();
         for (const [name, cfg] of orderedAgentEntries()) {
-            const [alias, label] = mentionRoles[name] || [];
-            if (!alias || cfg.state === 'pending') continue;
-            if (!roleMentionGroups.has(alias)) roleMentionGroups.set(alias, { label, members: [] });
-            roleMentionGroups.get(alias).members.push(name);
+            if (cfg.state === 'pending') continue;
+            for (const [alias, label] of mentionRoles[name] || []) {
+                if (!roleMentionGroups.has(alias)) roleMentionGroups.set(alias, { label, members: new Set() });
+                roleMentionGroups.get(alias).members.add(name);
+            }
         }
 
         const firstIndividual = container.querySelectorAll('.mention-toggle')[0] || null;
         const aliases = [...roleMentionGroups.keys()];
         const custom = aliases.filter(alias => alias !== 'leaders' && alias !== 'workers').sort();
+        let focusTarget;
         for (const alias of ['leaders', 'workers', ...custom]) {
             const group = roleMentionGroups.get(alias);
             if (!group) continue;
-            const members = group.members.map(name => '@' + name).join(', ');
-            const button = makeMentionGroup(container, group.label, `${group.label}: ${members}`, () => group.members);
+            const members = [...group.members];
+            const handles = members.map(name => '@' + name).join(', ');
+            const button = makeMentionGroup(container, group.label, `${group.label}: ${handles}`, () => members);
             button.classList.add('mention-role-toggle');
             button.dataset.role = alias;
-            syncMentionGroup(button, group.members);
+            syncMentionGroup(button, members);
             container.insertBefore(button, firstIndividual);
+            if (alias === focusedAlias) focusTarget = button;
+        }
+        if (focusedAlias) {
+            (focusTarget || document.getElementById('mention-all-toggle') || document.getElementById('input'))?.focus();
         }
     }
 
