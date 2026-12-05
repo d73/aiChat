@@ -535,6 +535,12 @@ python wrapper.py claude
 python wrapper.py claude -- --dangerously-skip-permissions
 ```
 
+To launch an agent in the current terminal or TermGrid pane directory, invoke
+`wrapper.py` by its absolute path and pass `--inherit-cwd` before any `--`
+separator. The wrapper uses that directory for the agent and project-level MCP
+setup. Without the flag, the wrapper uses the agent's configured working
+directory as usual.
+
 ### Configuration
 
 `config.toml` holds the tracked defaults for agents, ports and routing. Put machine-specific settings in the git-ignored `config.local.toml`: new agents, `[decision_email]`, the `[job_watchdog]` interval, Job ZIP retention, `[operator]` and `[job_approvals]`.

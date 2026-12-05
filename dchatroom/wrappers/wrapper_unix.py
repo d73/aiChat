@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 from dchatroom.wrappers.pattern_loader import PatternStore
 from dchatroom.wrappers.restart_policy import RestartPolicy
@@ -216,7 +217,7 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider="", agent_
 def run_agent(
     command,
     extra_args,
-    cwd,
+    cwd: str | Path,
     env,
     queue_file,
     agent,
@@ -251,9 +252,9 @@ def run_agent(
     if env_parts:
         agent_cmd = f"env {' '.join(env_parts)} {agent_cmd}"
 
-    # Resolve cwd to absolute path (tmux -c needs it)
-    from pathlib import Path
-    abs_cwd = str(Path(cwd).resolve())
+    # The wrapper passes a resolved Path for opt-in launches and the
+    # configured string for standalone launches.
+    abs_cwd = str(cwd if isinstance(cwd, Path) else Path(cwd).resolve())
 
     # Wire up injection with the tmux session name
     inject_fn = lambda text: inject(text, tmux_session=session_name, delay=inject_delay)
