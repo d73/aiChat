@@ -1328,7 +1328,7 @@ function refreshAgentOrderLists(rosterChanged = false) {
     if (sounds) presenceUi.reorderAgentChildren(sounds, row => row.querySelector('.sound-select').dataset.agent);
     composer?.menus.refreshMentionOrder(rosterChanged);
     window.Jobs.refreshAgentOrder(rosterChanged);
-    for (const select of document.querySelectorAll('#session-design-agent, .session-cast-select, #job-wait-person')) {
+    for (const select of document.querySelectorAll('#session-design-agent, .session-cast-select')) {
         const selected = select.value;
         presenceUi.reorderAgentChildren(select, option => option.value);
         select.value = selected;

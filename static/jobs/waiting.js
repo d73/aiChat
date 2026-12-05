@@ -229,8 +229,11 @@ export function createWaitingPicker({
         const options = new Map(getJobRecipientOptions().map(({ name, label }) => [name, label]));
         if (window.username) options.set(window.username, window.username);
         if (job.waiting_on && !options.has(job.waiting_on)) options.set(job.waiting_on, job.waiting_on);
+        const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+        const sortedOptions = [...options].sort(([nameA, labelA], [nameB, labelB]) =>
+            collator.compare(labelA, labelB) || collator.compare(nameA, nameB));
         people.replaceChildren(new Option('Choose a person', ''));
-        for (const [name, label] of options) people.add(new Option(label, name));
+        for (const [name, label] of sortedOptions) people.add(new Option(label, name));
         people.value = job.waiting_on || '';
         personAction.disabled = !people.value;
         feedback.textContent = '';
