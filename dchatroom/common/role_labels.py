@@ -84,9 +84,10 @@ def role_memberships(role: str | None) -> tuple[tuple[str, str], ...]:
         return ()
     exact = mention_role(role)
     group = _group_for_label(normalize_role(role))
+    memberships = () if exact[0] in _GROUP_LABELS and exact[0] != group else (exact,)
     if group and group != exact[0]:
-        return exact, (group, _GROUP_LABELS[group])
-    return (exact,)
+        return (*memberships, (group, _GROUP_LABELS[group]))
+    return memberships
 
 
 def is_leader_role(role: object) -> bool:

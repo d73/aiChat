@@ -53,6 +53,64 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
                     "reviewer", replacement["identity_id"], role="Reviewer",
                 ))
 
+    def test_startup_preserves_grant_when_role_snapshot_cannot_be_loaded(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        registry_file = root / "registry.json"
+        roles_file = root / "roles.json"
+        registry = RuntimeRegistry(root)
+        registry.seed({"codex": {}})
+        registration = registry.register("codex", requested_name="reviewer")
+        identity = registration["identity_id"]
+        configure_role_groups({"leaders": ["Reviewer"]})
+        self.addCleanup(configure_role_groups, {})
+        self.enterContext(patch.multiple(
+            mcp_bridge, _roles={}, _ROLES_FILE=roles_file, _cursors={}, _CURSORS_FILE=None,
+        ))
+        mcp_bridge.set_role("reviewer", "Reviewer", registration=(registry, identity))
+        original_registry = registry_file.read_bytes()
+        original_roles = roles_file.read_bytes()
+
+        def restart():
+            fresh = RuntimeRegistry(root)
+            fresh.seed({"codex": {}})
+            mcp_bridge.initialize_registration_storage(root, fresh, Mock())
+            return fresh
+
+        read_text = Path.read_text
+
+        def fail_role_read(path, *args, **kwargs):
+            if path == roles_file:
+                raise PermissionError("temporary read failure")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", autospec=True, side_effect=fail_role_read):
+            with self.assertRaisesRegex(RuntimeError, r"Could not load roles from .*roles\.json"):
+                restart()
+        self.assertEqual(registry_file.read_bytes(), original_registry)
+        self.assertEqual(roles_file.read_bytes(), original_roles)
+
+        for damaged in (b'{"reviewer":', b'{"reviewer": null}'):
+            with self.subTest(damaged=damaged):
+                roles_file.write_bytes(damaged)
+                with self.assertRaisesRegex(RuntimeError, "Startup stopped before reconciling grants"):
+                    restart()
+                self.assertEqual(registry_file.read_bytes(), original_registry)
+                self.assertEqual(roles_file.read_bytes(), damaged)
+
+        roles_file.write_bytes(original_roles)
+        recovered = restart()
+        self.assertEqual(registry_file.read_bytes(), original_registry)
+        self.assertEqual(recovered.resolve_token(registration["token"])["identity_id"], identity)
+        self.assertTrue(recovered.has_active_leader_authority("reviewer", identity, role="Reviewer"))
+
+        roles_file.write_text("{}", encoding="utf-8")
+        empty = restart()
+        self.assertEqual(mcp_bridge.get_all_roles(), {})
+        roles_file.write_bytes(original_roles)
+        empty = restart()
+        self.assertEqual(empty.resolve_token(registration["token"])["identity_id"], identity)
+        self.assertFalse(empty.has_active_leader_authority("reviewer", identity, role="Reviewer"))
+
     async def test_in_flight_operator_role_write_cannot_grant_a_replacement_authority(self):
         with tempfile.TemporaryDirectory() as directory:
             registry = RuntimeRegistry(directory)

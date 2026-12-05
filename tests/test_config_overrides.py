@@ -88,6 +88,16 @@ class ConfigOverrideTests(unittest.TestCase):
                 self.assertEqual(role_labels.rule_audience(role), (expected_group[0],))
                 self.assertEqual(role_labels.matches_leader_grant(role, None), expected_group[0] == "leaders")
 
+    def test_saved_custom_labels_cannot_claim_reserved_group_mentions(self):
+        role_labels.configure_role_groups({"leaders": ["Reviewer"], "workers": ["QA"]})
+        self.addCleanup(role_labels.configure_role_groups, {})
+        for role, reserved_alias in (("-Leaders-", "leaders"), ("-Workers-", "workers")):
+            with self.subTest(role=role):
+                self.assertEqual(role_labels.mention_role(role)[0], reserved_alias)
+                self.assertEqual(role_labels.role_memberships(role), ())
+                self.assertEqual(role_labels.rule_audience(role), (role.casefold(),))
+                self.assertFalse(role_labels.is_leader_role(role))
+
     def test_role_group_startup_log_identifies_the_effective_mapping(self):
         self.addCleanup(role_labels.configure_role_groups, {})
 

@@ -550,19 +550,21 @@ def _write_cursors(snapshot: str):
         atomic_write_text(_CURSORS_FILE, snapshot)
 
 
-def _load_roles():
-    """Load persisted roles from disk."""
+def _load_roles() -> None:
+    """Load the role snapshot before reconciling any saved grants."""
     global _roles
-    _roles = {}
-    if _ROLES_FILE is None or not _ROLES_FILE.exists():
+    if _ROLES_FILE is None:
+        _roles = {}
         return
     try:
         roles = json.loads(_ROLES_FILE.read_text("utf-8"))
-        if not isinstance(roles, dict):
-            raise ValueError("Expected role state object")
-        _roles = roles
-    except Exception:
-        log.warning("Failed to load roles from %s", _ROLES_FILE)
+        if not isinstance(roles, dict) or not all(isinstance(role, str) for role in roles.values()):
+            raise ValueError("Expected a mapping of chat IDs to role strings")
+    except FileNotFoundError:
+        roles = {}
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"Could not load roles from {_ROLES_FILE}. Startup stopped before reconciling grants.") from exc
+    _roles = roles
 
 
 def _write_roles(roles: dict[str, str]) -> None:
