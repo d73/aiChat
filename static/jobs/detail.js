@@ -1,3 +1,4 @@
+import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js';
 import { jobWaitingOnChip } from './presentation.js?v=1';
@@ -606,7 +607,7 @@ export function createJobDetail({
     }
 
     function openJobRecipientMenu(offset) {
-        const options = getJobRecipientOptions();
+        const options = [...getJobRecipientOptions()].sort(comparePersonOptions);
         if (!activeJobId || options.length === 0) return;
         const selected = _normalizeJobRecipient(jobReplyTargets[activeJobId], options);
         closeJobMentionMenu();
@@ -655,20 +656,14 @@ export function createJobDetail({
     }
 
     function refreshMentionOrder(rosterChanged) {
-        if (!jobMentionVisible) return;
+        if (!jobMentionVisible || !rosterChanged) return;
         const menu = document.getElementById('job-mention-menu');
-        const active = menu.children[jobMentionIndex];
-        if (!rosterChanged) {
-            window.reorderAgentChildren(menu, row => row.dataset.name);
-            jobMentionIndex = [...menu.children].indexOf(active);
-            return;
-        }
-        const activeName = active?.dataset.name;
+        const activeName = menu.children[jobMentionIndex]?.dataset.name;
         if (jobRecipientOffset === null) {
             updateJobMentionMenu(activeName);
             return;
         }
-        const options = getJobRecipientOptions();
+        const options = [...getJobRecipientOptions()].sort(comparePersonOptions);
         if (!options.length) {
             closeJobMentionMenu();
             document.getElementById('jobs-conv-input-text').focus({ preventScroll: true });
