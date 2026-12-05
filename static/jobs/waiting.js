@@ -1,3 +1,5 @@
+import { comparePersonOptions } from '../composer/menus.js';
+
 const icons = {
     person: '<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2"/>',
     job: '<path d="M10 13a5 5 0 0 0 7.1.5l3-3a5 5 0 0 0-7.1-7.1l-1.7 1.7m2.7 6a5 5 0 0 0-7.1-.5l-3 3a5 5 0 0 0 7.1 7.1l1.7-1.7"/>',
@@ -229,11 +231,9 @@ export function createWaitingPicker({
         const options = new Map(getJobRecipientOptions().map(({ name, label }) => [name, label]));
         if (window.username) options.set(window.username, window.username);
         if (job.waiting_on && !options.has(job.waiting_on)) options.set(job.waiting_on, job.waiting_on);
-        const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
-        const sortedOptions = [...options].sort(([nameA, labelA], [nameB, labelB]) =>
-            collator.compare(labelA, labelB) || collator.compare(nameA, nameB));
+        const sortedOptions = [...options].map(([name, label]) => ({ name, label })).sort(comparePersonOptions);
         people.replaceChildren(new Option('Choose a person', ''));
-        for (const [name, label] of sortedOptions) people.add(new Option(label, name));
+        for (const { name, label } of sortedOptions) people.add(new Option(label, name));
         people.value = job.waiting_on || '';
         personAction.disabled = !people.value;
         feedback.textContent = '';

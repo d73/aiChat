@@ -7,6 +7,14 @@ export const SLASH_COMMANDS = [
     { cmd: '/clear', desc: 'Clear messages in current channel' },
 ];
 
+const personCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+export function comparePersonOptions(first, second) {
+    return personCollator.compare(first.label, second.label)
+        || personCollator.compare(first.name, second.name)
+        || first.name.localeCompare(second.name, 'en');
+}
+
 export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage, rememberMention }) {
     // --- Slash command menu ---
 
@@ -68,12 +76,13 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
 
     function getMentionCandidates() {
         // Build the list from registered agents and the broadcast option.
-        const candidates = [{ name: 'all', label: 'all', color: 'var(--accent)' }];
+        const agents = [];
         for (const [name, cfg] of orderedAgentEntries()) {
             if (cfg.state === 'pending') continue;
-            candidates.push({ name, label: cfg.label || name, color: cfg.color });
+            agents.push({ name, label: cfg.label || name, color: cfg.color });
         }
-        return candidates;
+        agents.sort(comparePersonOptions);
+        return [{ name: 'all', label: 'all', color: 'var(--accent)' }, ...agents];
     }
 
     function hideMentionMenu() {
@@ -159,16 +168,9 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
     }
 
     function refreshMentionOrder(rosterChanged) {
-        if (!mentionMenuVisible) return;
+        if (!mentionMenuVisible || !rosterChanged) return;
         const menu = document.getElementById('mention-menu');
-        const active = menu.children[mentionMenuIndex];
-        if (rosterChanged) {
-            updateMentionMenu(active?.dataset.name);
-            return;
-        }
-        // Keep the live option and aria-activedescendant during an order-only update.
-        window.reorderAgentChildren(menu, row => row.dataset.name);
-        mentionMenuIndex = [...menu.children].indexOf(active);
+        updateMentionMenu(menu.children[mentionMenuIndex]?.dataset.name);
     }
 
     function selectMention(name) {
