@@ -931,15 +931,19 @@ async def _stop_decision_mail():
         set_relay()
 
 
-def _away_operator(request: Request | WebSocket, *, browser_token: str | None = None) -> bool:
+def _browser_operator(request: Request | WebSocket, *, browser_token: str | None = None) -> str | None:
     origin = request.headers.get("origin")
     if origin and not origin_allowed(origin, configured_port(config)):
-        return False
+        return None
     return verify_operator(
         request, config, session_token,
         room_username=_watchdog_operator(), is_host_interface=is_local_client,
         browser_token=browser_token,
-    ) is not None
+    )
+
+
+def _away_operator(request: Request | WebSocket, *, browser_token: str | None = None) -> bool:
+    return _browser_operator(request, browser_token=browser_token) is not None
 
 
 @app.get("/api/settings/decision-email-template/verify")
@@ -1438,8 +1442,11 @@ async def broadcast_settings(typography_request_id=None):
 
 
 async def broadcast_rule(action: str, rule: dict):
-    data = json.dumps({"type": "rule", "action": action, "data": rule})
-    await _broadcast(data)
+    if action == "import":
+        event = {"type": "rules", "data": rule["rules"]}
+    else:
+        event = {"type": "rule", "action": action, "data": rule}
+    await _broadcast(json.dumps(event))
 
 
 async def broadcast_job(action: str, data: dict):
@@ -2212,6 +2219,7 @@ app.include_router(sessions.build_router(
     missing_message=_missing_message,
     broadcast=_broadcast,
     refresh_interval=lambda: room_settings.get("rules_refresh_interval", 10),
+    operator_for=_browser_operator,
 ))
 runtime_handlers = runtime.RuntimeHandlers(
     get_registry=lambda: registry,

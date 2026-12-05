@@ -1,11 +1,15 @@
 """Rules store — shared working style for agents. Agents propose, humans approve."""
 
 import json
-from dchatroom.common.atomic_io import atomic_write_text
 import time
 import threading
 import uuid
 from pathlib import Path
+
+from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.server.rules_text import (
+    StaleRulePreview, active_rule_lines, parse_rules_text, plan_rule_import, set_rule_tag,
+)
 
 MAX_TEXT_CHARS = 160
 MAX_REASON_CHARS = 240
@@ -86,18 +90,19 @@ class RuleStore:
                 r["author"] = r.get("owner", "user")
 
     def _save(self):
-        data = {
-            "epoch": self._epoch,
-            "rules": self._rules,
-        }
-        atomic_write_text(self._path, 
+        self._write_snapshot(self._rules, self._epoch)
+
+    def _write_snapshot(self, rules: list[dict], epoch: int):
+        data = {"epoch": epoch, "rules": rules}
+        atomic_write_text(
+            self._path,
             json.dumps(data, indent=2, ensure_ascii=False) + "\n",
             "utf-8",
         )
 
     def on_change(self, callback):
         """Register a callback(action, rule) fired on any change.
-        action is 'propose', 'activate', 'deactivate', 'edit', or 'delete'."""
+        An 'import' event carries the full list in its 'rules' field."""
         self._callbacks.append(callback)
 
     def _fire(self, action: str, rule: dict):
@@ -142,11 +147,79 @@ class RuleStore:
                 "rules": rules,
             }
 
+    def _active_records(self) -> list[dict]:
+        return [rule for rule in self._rules if rule.get("status") == "active"]
+
+    def export_text(self) -> str:
+        with self._lock:
+            rows = active_rule_lines(self._active_records())
+        return "".join(f"{tag} {text}\n" for text, tag in rows)
+
+    def preview_text(self, text: str) -> dict:
+        with self._lock:
+            new = parse_rules_text(text)
+            old = active_rule_lines(self._active_records())
+            changes, summary, _ = plan_rule_import(old, new)
+            return dict(epoch=self._epoch, active_count=len(new), changes=changes, summary=summary)
+
     @property
     def epoch(self) -> int:
         return self._epoch
 
     # --- Writes ---
+
+    def apply_text(self, text: str, epoch: int, author: str) -> dict:
+        with self._lock:
+            if epoch != self._epoch:
+                raise StaleRulePreview("Active rules changed. Preview again before applying.")
+            new = parse_rules_text(text)
+            active = self._active_records()
+            old = active_rule_lines(active)
+            _, summary, matches = plan_rule_import(old, new)
+            if summary["unchanged"] == len(new) and not summary["archived"]:
+                return dict(epoch=self._epoch, active_count=len(new), changed=False)
+
+            now = time.time()
+            next_id = self._next_id
+            ordered = []
+            for index, (rule_text, tag) in enumerate(new):
+                old_index = matches.get(index)
+                if old_index is None:
+                    rule = dict(id=next_id, uid=str(uuid.uuid4()), text=rule_text, author=author, reason="",
+                                status="active", created_at=now)
+                    rule = set_rule_tag(rule, tag)
+                    next_id += 1
+                else:
+                    rule = active[old_index]
+                    if tag != old[old_index][1]:
+                        rule = set_rule_tag(rule, tag)
+                ordered.append(rule)
+
+            # Preserve inactive records and replace the surviving active slots in file order.
+            surviving = set(matches.values())
+            replacements = iter(ordered)
+            updated = []
+            active_index = 0
+            for rule in self._rules:
+                if rule.get("status") == "active":
+                    if active_index in surviving:
+                        rule = next(replacements)
+                    else:
+                        rule = dict(rule, status="archived", archived_at=now)
+                    active_index += 1
+                updated.append(rule)
+            updated.extend(replacements)
+
+            # A failed write leaves the live state, epoch and ID allocator untouched.
+            new_epoch = self._epoch + 1
+            self._write_snapshot(updated, new_epoch)
+            self._rules = updated
+            self._epoch = new_epoch
+            self._next_id = next_id
+            snapshot = [dict(rule) for rule in updated]
+
+        self._fire("import", {"rules": snapshot})
+        return dict(epoch=new_epoch, active_count=len(new), changed=True)
 
     def propose(self, text: str, author: str, reason: str = "",
                 *, initial_status: str = "pending", roles: object = _UNSET) -> dict:
