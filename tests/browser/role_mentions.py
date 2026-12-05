@@ -152,6 +152,27 @@ def check_browser(page, directory, screenshot):
         assert status["rev-a"]["mention_role"] == ["", ""]
         assert status["rev-a"]["mention_roles"] == []
 
+        for group, label, ordinary, fullwidth, wide_label, wide_alias, members in (
+            ("leaders", "Leaders", "legacy-lead", "wide-lead", "Ｌｅａｄｅｒ", "ｌｅａｄｅｒ",
+             leaders_before - {"rev-a"}),
+            ("workers", "Workers", "legacy-work", "wide-work", "Ｗｏｒｋｅｒ", "ｗｏｒｋｅｒ",
+             {"builder-a"}),
+        ):
+            ordinary_label = label[:-1]
+            for name, role in ((ordinary, ordinary_label), (fullwidth, wide_label)):
+                agents[name] = post(url, "/api/register", {"base": "codex", "name": name, "role": role})
+            expect(row.get_by_role("button", name=wide_label, exact=True)).to_be_visible()
+            status = read_status()
+            assert status[ordinary]["role"] == ordinary_label
+            assert status[fullwidth]["role"] == wide_label
+            assert status[ordinary]["mention_role"] == [group, label]
+            assert status[fullwidth]["mention_role"] == [wide_alias, wide_label]
+            assert status[ordinary]["mention_roles"] == [[group, label]]
+            assert status[fullwidth]["mention_roles"] == [[wide_alias, wide_label], [group, label]]
+            send_and_check(f"@{wide_alias} exact full-width role", {fullwidth})
+            send_and_check(f"@{group} built-in parity", members | {ordinary, fullwidth})
+            send_and_check(f"@{wide_alias} @{group} built-in overlap", members | {ordinary, fullwidth})
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -164,7 +185,7 @@ def main():
         )
         check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
         browser.close()
-    print("PASS: grouped role pills, overlap, focus, typed routing, deduplication, and reassignment")
+    print("PASS: grouped role pills, focus, reassignment, and full-width routing and status parity")
 
 
 if __name__ == "__main__":

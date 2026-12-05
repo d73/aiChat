@@ -178,6 +178,25 @@ class RouterMentionTests(unittest.TestCase):
             self.assertEqual(router.parse_mentions("@workers @QA"), ["rev"])
             self.assertEqual(router.parse_mentions("@reviewer"), [])
 
+    def test_fullwidth_built_in_roles_share_groups_and_keep_exact_aliases(self):
+        roles = {
+            "legacy-lead": "Leader",
+            "wide-lead": "Ｌｅａｄｅｒ",
+            "legacy-work": "Worker",
+            "wide-work": "Ｗｏｒｋｅｒ",
+        }
+        router = Router(list(roles), roles_checker=lambda: roles)
+        for group, ordinary, fullwidth, exact in (
+            ("leaders", "legacy-lead", "wide-lead", "ｌｅａｄｅｒ"),
+            ("workers", "legacy-work", "wide-work", "ｗｏｒｋｅｒ"),
+        ):
+            with self.subTest(group=group):
+                self.assertCountEqual(router.parse_mentions(f"@{group}"), [ordinary, fullwidth])
+                self.assertEqual(router.parse_mentions(f"@{exact}"), [fullwidth])
+                self.assertCountEqual(
+                    router.parse_mentions(f"@{exact} @{group}"), [ordinary, fullwidth]
+                )
+
     def test_exact_agent_handle_wins_over_role_alias(self):
         router = Router(["reviewer", "c1"], roles_checker=lambda: {"c1": "Reviewer"})
         self.assertEqual(router.parse_mentions("@reviewer"), ["reviewer"])
