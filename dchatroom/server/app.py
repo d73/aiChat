@@ -107,7 +107,7 @@ THEME_MODES = (DEFAULT_THEME_MODE, "light", "auto")
 THEME_PALETTES = (DEFAULT_THEME_PALETTE, "green", "blue", "amber")
 _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
-_legacy_pill_order_names: dict[str, str] = {}
+_loaded_pill_order_names: dict[str, str] = {}
 DEFAULT_TOOLBAR_ORDER = (
     "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
     "pins-toggle", "away-toggle", "help-btn",
@@ -173,25 +173,26 @@ def _known_pill_order_names() -> dict[str, str]:
     return result
 
 
-def _load_legacy_pill_order_names(order: list[str], saved: dict[str, str]) -> dict[str, str]:
-    # Multiple saved IDs can refer to one pane. Registration event IDs record
-    # generation order even when the user placed the older ID later in the list.
+def _recover_pill_order_names(order: list[str], saved: dict[str, str]) -> dict[str, str]:
     known = _known_pill_order_names()
-    saved_names = set(saved.values())
-    newest_by_name: dict[str, tuple[int, str]] = {}
+    newest_by_name: dict[str, tuple[tuple[bool, int, bool], str]] = {}
     for identity in order:
-        if identity in saved:
-            continue
+        hint = saved.get(identity)
         record = {}
         if store is not None:
             uid, _, _ = build_system_event(f"agent:{identity}:registered", category="agents", action="registered")
             record = store.get_by_uid(uid) or {}
-        name = known.get(identity) or record.get("system_event", {}).get("agent")
-        if chat_id_format_error(name) is not None or name in saved_names:
+        name = known.get(identity) or hint or record.get("system_event", {}).get("agent")
+        if chat_id_format_error(name) is not None:
             continue
         sequence = record.get("id", -1)
-        if sequence >= newest_by_name.get(name, (-1, ""))[0]:
-            newest_by_name[name] = (sequence, identity)
+        # An older build can keep the hints while saving new IDs, so compare
+        # both generations. If the hinted registration has no journal record,
+        # keep its position unless the browser has an exact saved current ID.
+        rank = (hint is not None and sequence < 0, sequence, hint is not None)
+        previous = newest_by_name.get(name)
+        if previous is None or rank >= previous[0]:
+            newest_by_name[name] = (rank, identity)
     return {identity: name for name, (_, identity) in newest_by_name.items()}
 
 
@@ -413,7 +414,7 @@ def _normalize_hidden_controls(value: object) -> list[str] | None:
 
 
 def _load_settings():
-    global room_settings, _legacy_pill_order_names
+    global room_settings, _loaded_pill_order_names
     room_settings.pop("toolbar_order", None)
     room_settings.pop("agent_pill_order_names", None)
     room_settings["away"] = away.off()
@@ -469,7 +470,7 @@ def _load_settings():
     names = _clean_pill_order_names(pill_order, room_settings.pop("agent_pill_order_names", None))
     if names:
         room_settings["agent_pill_order_names"] = names
-    _legacy_pill_order_names = _load_legacy_pill_order_names(pill_order, names)
+    _loaded_pill_order_names = _recover_pill_order_names(pill_order, names)
     room_settings["toolbar_order"] = (
         _normalize_toolbar_order(room_settings.get("toolbar_order")) or list(DEFAULT_TOOLBAR_ORDER)
     )
@@ -548,16 +549,23 @@ def _settings_payload() -> dict:
 
 
 def _pill_order_names(order: list[str], current: dict[str, str] | None = None) -> dict[str, str]:
-    # A persisted hint supersedes recovery from the journal. On a reorder the
-    # current registration can supersede either, if its ID is being saved.
+    # On an explicit reorder, save the current ID and name where available.
     names = {}
     used_names = set()
-    for source in (current, room_settings.get("agent_pill_order_names"), _legacy_pill_order_names):
+    for source in (current, _loaded_pill_order_names):
         for identity, name in reversed(_clean_pill_order_names(order, source).items()):
             if identity not in names and name not in used_names:
                 names[identity] = name
                 used_names.add(name)
     return names
+
+
+def _set_pill_order(order: list[str]) -> None:
+    global _loaded_pill_order_names
+    names = _pill_order_names(order, _known_pill_order_names())
+    room_settings["agent_pill_order"] = order
+    room_settings["agent_pill_order_names"] = names
+    _loaded_pill_order_names = names
 
 
 def _channel_activity() -> dict[str, float]:
@@ -1941,9 +1949,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     room_settings["theme_palette"] = new["theme_palette"]
                 pill_order = _clean_agent_pill_order(new.get("agent_pill_order"))
                 if pill_order is not None:
-                    names = _pill_order_names(pill_order, _known_pill_order_names())
-                    room_settings["agent_pill_order"] = pill_order
-                    room_settings["agent_pill_order_names"] = names
+                    _set_pill_order(pill_order)
                 if "max_agent_hops" in new:
                     try:
                         hops = int(new["max_agent_hops"])

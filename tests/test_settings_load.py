@@ -21,7 +21,7 @@ from dchatroom.server.store import MessageStore
 class SettingsLoadTests(unittest.TestCase):
     def setUp(self):
         self._saved = copy.deepcopy(app.room_settings)
-        self.addCleanup(setattr, app, "_legacy_pill_order_names", app._legacy_pill_order_names)
+        self.addCleanup(setattr, app, "_loaded_pill_order_names", app._loaded_pill_order_names)
         self._tmp = tempfile.TemporaryDirectory()
         self.path = Path(self._tmp.name) / "settings.json"
         patcher = mock.patch.object(app, "_settings_path", return_value=self.path)
@@ -399,6 +399,28 @@ class SettingsLoadTests(unittest.TestCase):
             self.assertEqual(app._pill_order_names(order, {old: "same-pane"}), {old: "same-pane"})
             self.assertEqual(app._pill_order_names(order, {newer: "renamed-pane"}), {newer: "renamed-pane"})
         self.assertEqual(app.room_settings["agent_pill_order"], order)
+
+    def test_pill_order_hint_yields_to_a_newer_saved_registration_with_journal_evidence(self):
+        old, newer = "a" * 32, "b" * 32
+        order = [old, newer]
+        stored = {"agent_pill_order": order, "agent_pill_order_names": {old: "same-pane"}}
+        self.path.write_text(json.dumps(stored), "utf-8")
+        messages = MessageStore(str(self.path.with_name("messages.jsonl")))
+        messages.append_system_event(f"agent:{newer}:registered", category="agents",
+                                     action="registered", actor="agent", agent="same-pane")
+        with mock.patch.multiple(app, registry=None, store=messages):
+            app._load_settings()
+            self.assertEqual(app._pill_order_names(order), {old: "same-pane"})
+            # Reload in a separate store that still has both registrations, in
+            # their original order, rather than appending the old event late.
+            complete = MessageStore(str(self.path.with_name("complete.jsonl")))
+            for identity in order:
+                complete.append_system_event(f"agent:{identity}:registered", category="agents",
+                                             action="registered", actor="agent", agent="same-pane")
+        with mock.patch.multiple(app, registry=None, store=complete):
+            app._load_settings()
+            self.assertEqual(app._pill_order_names(order), {newer: "same-pane"})
+        self.assertEqual(json.loads(self.path.read_text("utf-8")), stored)
 
     def test_pill_order_hints_round_trip_for_absent_panes_and_ignore_extra_keys(self):
         old, other, invalid, extra = (character * 32 for character in "abcd")
