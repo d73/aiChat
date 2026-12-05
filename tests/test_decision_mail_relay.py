@@ -856,6 +856,57 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.now = first_at + 300
         self.assertNotEqual(self.coordinator.check_replies_now(lambda: True)["task_id"], first["task_id"])
 
+    def test_on_demand_replaces_an_unclaimed_check_whose_targets_aged_out(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600, reply_check_max_age_seconds=3605)
+        self.activate()
+        first = self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request-a", "thread-a")
+
+        self.now += 3600
+        self.decision()
+        self.coordinator.tick()
+        old = next(task for task in self.coordinator.store.relay_tasks() if task.kind == "check")
+        self.assertEqual(old.target_ids, (first["id"],))
+        self.assertIsNone(old.claim_id)
+        self.sent(self.payload("send"), "request-b", "thread-b")
+
+        self.now += 6
+        result = self.coordinator.check_replies_now(lambda: True)
+        self.assertEqual(result["eligible_count"], 1)
+        self.assertNotEqual(result["task_id"], old.task_id)
+        self.assertEqual([task.task_id for task in self.coordinator.store.relay_tasks()], [result["task_id"]])
+        self.coordinator.tick()
+        self.assertFalse(self.coordinator.claim(self.leader, old.task_id)["ok"])
+        claim = self.payload("check")
+        self.assertEqual(claim["task_id"], result["task_id"])
+        self.assertEqual([target["thread_id"] for target in claim["targets"]], ["thread-b"])
+        self.assertTrue(self.report(claim, "replies", replies=[])["ok"])
+        self.assertIsNone(self.coordinator.store.relay_checked_at)
+        self.assertFalse(self.coordinator.check_replies_now(lambda: True)["ok"])
+
+    def test_on_demand_preserves_an_issued_lease_when_its_targets_age_out(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600, reply_check_max_age_seconds=3605)
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request-a", "thread-a")
+
+        self.now += 3600
+        self.decision()
+        self.coordinator.tick()
+        claim = self.payload("check")
+        self.sent(self.payload("send"), "request-b", "thread-b")
+        self.now += 6
+
+        before = self.coordinator.store.relay_tasks()
+        result = self.coordinator.check_replies_now(lambda: True)
+        self.assertEqual(result, {"ok": True, "task_id": claim["task_id"], "eligible_count": 0})
+        self.assertEqual(self.coordinator.store.relay_tasks(), before)
+        self.assertTrue(self.report(claim, "replies", replies=[])["ok"])
+        self.assertEqual(self.coordinator.store.relay_checked_at, self.now)
+        self.assertEqual(self.coordinator.check_replies_now(lambda: True)["eligible_count"], 1)
+
     def test_on_demand_report_after_restart_does_not_shift_hourly_check(self):
         self.coordinator = self.make_coordinator(reply_check_seconds=3600)
         self.activate()

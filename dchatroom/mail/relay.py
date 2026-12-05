@@ -189,12 +189,18 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             pending = self._pending_check()
             if pending is not None:
                 count = len(set(pending.target_ids).intersection(entry.msg_id for entry in entries))
-                return {"ok": True, "task_id": pending.task_id, "eligible_count": count}
+                claim_active = _check_claim_issued(pending) and now < min(pending.lease_until, pending.until)
+                if count or claim_active:
+                    return {"ok": True, "task_id": pending.task_id, "eligible_count": count}
             if self._last_on_demand_check is not None:
                 next_allowed = self._last_on_demand_check + ON_DEMAND_CHECK_SECONDS
                 if now < next_allowed:
                     return {"ok": False, "error": "Reply check rate limit reached.",
                             "next_allowed_at": next_allowed}
+            if pending is not None:
+                # The old task has no reachable target or valid issued claim.
+                # Retiring it must not move the automatic reply-check clock.
+                self.store.finish_relay_task(pending.task_id)
             task = self._queue_check(entries, on_demand=True)
             self._last_on_demand_check = now
             return {"ok": True, "task_id": task.task_id, "eligible_count": len(entries)}
