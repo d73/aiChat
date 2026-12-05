@@ -33,6 +33,10 @@ def fixture_install(directory):
 
 def check_browser(page, directory, screenshot):
     install = fixture_install(directory)
+    saved_roles = {"custom-lead": "-Leaders-", "custom-work": "-Workers-"}
+    data = directory / "data"
+    data.mkdir()
+    (data / "roles.json").write_text(json.dumps(saved_roles), encoding="utf-8")
     with patch.object(agent_pill_order, "ROOT", install), server(directory, free_ports()) as url:
         agents = {
             name: post(url, "/api/register", {"base": "codex", "name": name, "role": role})
@@ -42,6 +46,8 @@ def check_browser(page, directory, screenshot):
                 ("watch-a", "Observer"),
             )
         }
+        for name in saved_roles:
+            agents[name] = post(url, "/api/register", {"base": "codex", "name": name})
         page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
             content_type="text/javascript",
             body="window.marked = {setOptions() {}, parse: text => text};",
@@ -61,6 +67,9 @@ def check_browser(page, directory, screenshot):
         assert status["rev-a"]["mention_role"] == ["reviewer", "Reviewer"]
         assert status["rev-a"]["mention_roles"] == [["reviewer", "Reviewer"], ["leaders", "Leaders"]]
         assert status["watch-a"]["mention_roles"] == [["observer", "Observer"]]
+        for name, role in saved_roles.items():
+            assert status[name]["role"] == role
+            assert {"leaders", "workers"}.isdisjoint(alias for alias, _ in status[name]["mention_roles"])
 
         row = page.locator("#mention-toggles")
         all_agents = row.get_by_role("button", name="@all", exact=True)
@@ -77,8 +86,10 @@ def check_browser(page, directory, screenshot):
         )
         expect(reviewer).to_have_attribute("title", "Reviewer: @rev-a")
         expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @orch-a, @rev-a, @sec-a, @ux-a")
+        expect(workers).to_have_attribute("title", "Workers: @builder-a")
+        ordered_names = [name for name in reversed(agents) if name not in saved_roles]
         page.evaluate("order => applySettings({agent_pill_order: order})",
-                      [agents[name]["identity_id"] for name in reversed(agents)])
+                      [agents[name]["identity_id"] for name in ordered_names])
         expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
 
         observer.click()
@@ -123,6 +134,7 @@ def check_browser(page, directory, screenshot):
         leaders_before = {"arch-a", "rev-a", "orch-a", "sec-a", "ux-a"}
         send_and_check("@reviewer reviewer only", {"rev-a"})
         send_and_check("@Reviewer @LeAdErS overlapping test", leaders_before)
+        send_and_check("@workers saved alias collision", {"builder-a"})
         send_and_check("@Orchestrator @SECURITY-LEAD @ux lead multi-word roles", {"orch-a", "sec-a", "ux-a"})
         send_and_check("@observer ungrouped role", {"watch-a"})
 
@@ -185,7 +197,7 @@ def main():
         )
         check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
         browser.close()
-    print("PASS: grouped role pills, focus, reassignment, and full-width routing and status parity")
+    print("PASS: grouped role pills, focus, reassignment, full-width parity, and reserved-alias isolation")
 
 
 if __name__ == "__main__":

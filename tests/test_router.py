@@ -197,6 +197,17 @@ class RouterMentionTests(unittest.TestCase):
                     router.parse_mentions(f"@{exact} @{group}"), [ordinary, fullwidth]
                 )
 
+    def test_saved_custom_aliases_cannot_join_reserved_groups(self):
+        roles = {
+            "lead": "Leader",
+            "work": "Worker",
+            "custom-lead": "-Leaders-",
+            "custom-work": "-Workers-",
+        }
+        router = Router(list(roles), roles_checker=lambda: roles)
+        self.assertEqual(router.parse_mentions("@leaders"), ["lead"])
+        self.assertEqual(router.parse_mentions("@workers"), ["work"])
+
     def test_exact_agent_handle_wins_over_role_alias(self):
         router = Router(["reviewer", "c1"], roles_checker=lambda: {"c1": "Reviewer"})
         self.assertEqual(router.parse_mentions("@reviewer"), ["reviewer"])
