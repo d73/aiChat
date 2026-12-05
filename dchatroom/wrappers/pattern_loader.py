@@ -26,7 +26,7 @@ MAX_FILE_BYTES = 512_000
 MAX_SCREEN_ROW = 2000
 LOG = logging.getLogger(__name__)
 KNOWN_AGENTS = frozenset(('codex', 'claude', 'antigravity', 'gemini', 'kimi', 'qwen',
-                          'kilo', 'codebuddy', 'copilot', 'minimax'))
+                          'kilo', 'codebuddy', 'copilot'))
 
 # These match the original screen row, including terminal UI decoration.
 NAMED_MATCHERS = {

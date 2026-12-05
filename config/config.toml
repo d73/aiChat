@@ -133,15 +133,6 @@ mcp_transport = "http"
 mcp_http_key = "url"
 enter_backend = "wm_setfocus"
 
-[agents.minimax]
-type = "api"
-base_url = "https://api.minimax.io/v1"
-model = "MiniMax-M3"
-color = "#2fe898"
-label = "MiniMax"
-api_key_name = "MINIMAX_API_KEY"
-temperature = 1.0
-
 [routing]
 # "none" = only route on explicit @mention. "all" = route to all agents by default.
 default = "none"
