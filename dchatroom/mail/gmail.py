@@ -60,8 +60,13 @@ def credential_path(root: Path = INSTALL_ROOT) -> Path:
 
 def read_credentials_file(path: Path) -> dict[str, str]:
     """Read only recognized KEY=VALUE settings from the specified file."""
+    return parse_credentials(path.read_bytes())
+
+
+def parse_credentials(data: bytes) -> dict[str, str]:
+    """Parse the recognized settings from a credential snapshot."""
     values = {}
-    for line in path.read_text(encoding="utf-8-sig").splitlines():
+    for line in data.decode("utf-8-sig").splitlines():
         key, sep, value = line.strip().partition("=")
         if sep and key in CREDENTIAL_KEYS:
             if key in values:

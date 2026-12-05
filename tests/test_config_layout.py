@@ -4,12 +4,13 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import chdir
+from contextlib import chdir, redirect_stderr
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from dchatroom.common import config_loader, role_labels
-from dchatroom.common.config_file_access import verify_access
+from dchatroom.common.config_file_access import installation_control_lock, verify_access
 from dchatroom.common.subprocess_helpers import run_hidden
 from dchatroom.mail import gmail
 from dchatroom.wrappers.wrapper_api import _provider_key
@@ -133,10 +134,9 @@ class ConfigLayoutTests(unittest.TestCase):
     def test_gmail_authorizer_and_adapter_choose_the_same_file(self):
         self.write("secrets/gmail.env", GMAIL_STUB)
         active = gmail.credential_path(self.root)
-        with patch.object(gmail_auth, "credential_path", lambda: gmail.credential_path(self.root)), \
-                patch.object(gmail_auth, "_authorization_code", return_value=("fixture", "fixture")), \
+        with patch.object(gmail_auth, "_authorization_code", return_value=("fixture", "fixture")), \
                 patch.object(gmail_auth, "_exchange", return_value="updated-stub"):
-            self.assertEqual(gmail_auth.main(), 0)
+            self.assertEqual(gmail_auth.main(self.root), 0)
         self.assertEqual(gmail.load_credentials(active).refresh_token, "updated-stub")
         self.assertFalse((self.root / "config/secrets/gmail.env").exists())
 
@@ -169,8 +169,7 @@ class ConfigLayoutTests(unittest.TestCase):
                          (self.root / migration.BACKUP / "rolled-back/config.local.toml").read_bytes())
 
     def test_held_install_control_lock_stops_another_cutover(self):
-        lock = self.root / ".dchatroom-server-control.lock"
-        with migration._control_lock(lock):
+        with installation_control_lock(self.root):
             with self.assertRaises(OSError):
                 migration.migrate(self.root, apply=True)
         self.assertFalse((self.root / "config").exists())
@@ -230,13 +229,89 @@ class ConfigLayoutTests(unittest.TestCase):
                        check=True, capture_output=True)
         migration.migrate(self.root, apply=True)
         current = gmail.credential_path(self.root)
-        with patch.object(gmail_auth, "credential_path", lambda: gmail.credential_path(self.root)), \
-                patch.object(gmail_auth, "_authorization_code", return_value=("fixture", "fixture")), \
+        with patch.object(gmail_auth, "_authorization_code", return_value=("fixture", "fixture")), \
                 patch.object(gmail_auth, "_exchange", return_value="updated-stub"):
-            self.assertEqual(gmail_auth.main(), 0)
+            self.assertEqual(gmail_auth.main(self.root), 0)
         self.assertEqual(gmail.load_credentials(current).refresh_token, "updated-stub")
         self.assertEqual(gmail.load_credentials(legacy).refresh_token, "dummy")
         verify_access(legacy, current)
+
+    def test_gmail_auth_rejects_duplicate_files_before_oauth(self):
+        legacy = self.write("secrets/gmail.env", GMAIL_STUB)
+        current = self.write("config/secrets/gmail.env", GMAIL_STUB)
+        original = legacy.read_bytes()
+        error = StringIO()
+        with patch.object(gmail_auth, "_authorization_code") as oauth, redirect_stderr(error):
+            self.assertEqual(gmail_auth.main(self.root), 1)
+        oauth.assert_not_called()
+        self.assertIn("Choose one location or complete cutover", error.getvalue())
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(current.read_bytes(), original)
+        config_loader.load_config(self.root)
+        self.assertEqual(gmail.load_credentials(gmail.credential_path(self.root)).refresh_token, "dummy")
+
+    def test_gmail_auth_aborts_when_credentials_change_during_oauth(self):
+        legacy = self.write("secrets/gmail.env", GMAIL_STUB)
+        current = self.root / "config/secrets/gmail.env"
+        original = legacy.read_bytes()
+        updated = GMAIL_STUB.replace("GMAIL_CLIENT_ID=dummy", "GMAIL_CLIENT_ID=operator-edit")
+
+        def replace_legacy():
+            replacement = self.write("secrets/.replacement.env", updated)
+            replacement.replace(legacy)
+
+        def apply_layout():
+            migration.migrate(self.root, apply=True)
+
+        def add_matching_copy():
+            self.write("config/secrets/gmail.env", GMAIL_STUB)
+
+        def drop_legacy():
+            legacy.unlink()
+
+        for action in (replace_legacy, add_matching_copy, drop_legacy, apply_layout):
+            with self.subTest(action=action.__name__):
+                def callback(*args):
+                    action()
+                    return "fixture", "fixture"
+
+                error = StringIO()
+                with patch.object(gmail_auth, "_authorization_code", side_effect=callback), \
+                        patch.object(gmail_auth, "_exchange", return_value="obsolete-stub"), \
+                        redirect_stderr(error):
+                    self.assertEqual(gmail_auth.main(self.root), 1)
+                self.assertIn("Retry authorization", error.getvalue())
+                self.assertNotIn("obsolete-stub", error.getvalue())
+                if action == replace_legacy:
+                    self.assertEqual(legacy.read_bytes(), updated.encode())
+                    self.write("secrets/gmail.env", GMAIL_STUB)
+                elif action == drop_legacy:
+                    self.assertFalse(legacy.exists())
+                    self.write("secrets/gmail.env", GMAIL_STUB)
+                else:
+                    self.assertEqual(legacy.read_bytes(), original)
+                    self.assertEqual(current.read_bytes(), original)
+                    if action == add_matching_copy:
+                        config_loader.load_config(self.root)
+                        current.unlink()
+
+    def test_gmail_auth_rechecks_duplicates_when_active_path_is_unchanged(self):
+        current = self.write("config/secrets/gmail.env", GMAIL_STUB)
+
+        def callback(*args):
+            self.write("secrets/gmail.env", GMAIL_STUB)
+            self.assertEqual(gmail.credential_path(self.root), current)
+            return "fixture", "fixture"
+
+        error = StringIO()
+        with patch.object(gmail_auth, "_authorization_code", side_effect=callback), \
+                patch.object(gmail_auth, "_exchange", return_value="obsolete-stub"), \
+                redirect_stderr(error):
+            self.assertEqual(gmail_auth.main(self.root), 1)
+        self.assertIn("Retry authorization", error.getvalue())
+        self.assertIn("complete cutover", error.getvalue())
+        self.assertEqual(current.read_bytes(), (self.root / "secrets/gmail.env").read_bytes())
+        self.assertEqual(gmail.load_credentials(current).refresh_token, "dummy")
 
     def test_rollback_refuses_deleted_or_edited_preexisting_copies(self):
         self.write("config.local.toml", LOCAL)

@@ -1,9 +1,12 @@
 """Preserve private configuration file access before writing contents."""
 
+import hashlib
 import os
 import shutil
 import stat
 import tempfile
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -95,9 +98,63 @@ def copy_access(source: Path, target: Path) -> None:
     verify_access(source, target)
 
 
-def replace_credential(path: Path, contents: str) -> None:
-    """Write an existing credential through a protected, same-directory replacement."""
-    before = path.stat()
+@contextmanager
+def installation_control_lock(root: Path):
+    """Share the installation-wide Windows controller lock with credential writers."""
+    path = root / ".dchatroom-server-control.lock"
+    if os.name == "nt":
+        # Match the Windows controller's FileShare.None.
+        from ctypes import WinDLL, WinError, get_last_error, wintypes
+
+        kernel = WinDLL("kernel32", use_last_error=True)
+        open_file = kernel.CreateFileW
+        open_file.argtypes = (
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+        )
+        open_file.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = open_file(str(path), 0xC0000000, 0, None, 4, 0x80, None)
+        if handle == wintypes.HANDLE(-1).value:
+            raise WinError(get_last_error())
+        try:
+            yield
+        finally:
+            kernel.CloseHandle(handle)
+    else:
+        import fcntl
+
+        with path.open("a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+
+
+@dataclass(frozen=True)
+class CredentialVersion:
+    metadata: tuple[int, ...]
+    digest: bytes = field(repr=False)
+
+
+def _metadata(info: os.stat_result) -> tuple[int, ...]:
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def credential_snapshot(path: Path) -> tuple[CredentialVersion, bytes]:
+    """Read the bytes and version from one open file, checking that its path still names it."""
+    before = _metadata(path.stat())
+    with path.open("rb") as source:
+        # On Windows fstat may report different identity fields from stat.
+        opened = _metadata(os.fstat(source.fileno()))
+        data = source.read()
+        if _metadata(os.fstat(source.fileno())) != opened or _metadata(path.stat()) != before:
+            raise OSError(f"Credential file changed while reading: {path}")
+    return CredentialVersion(before, hashlib.sha256(data).digest()), data
+
+
+def replace_credential(path: Path, contents: str, expected: CredentialVersion) -> None:
+    """Stage a protected replacement after confirming the credential version."""
+    if credential_snapshot(path)[0] != expected:
+        raise OSError(f"Credential file changed while authorizing: {path}")
     staged = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -109,10 +166,9 @@ def replace_credential(path: Path, contents: str) -> None:
             output.write(contents)
             output.flush()
             os.fsync(output.fileno())
-        current = path.stat()
-        if not os.path.samestat(before, current) or current.st_mtime_ns != before.st_mtime_ns:
-            raise OSError(f"Credential file changed while authorizing: {path}")
         verify_access(path, staged)
+        if credential_snapshot(path)[0] != expected:
+            raise OSError(f"Credential file changed while authorizing: {path}")
         os.replace(staged, path)
     finally:
         if staged is not None:

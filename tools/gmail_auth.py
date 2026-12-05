@@ -17,10 +17,15 @@ if not __package__:
 
 import httpx
 
-from dchatroom.common.config_file_access import replace_credential
-from dchatroom.mail.gmail import (
-    CREDENTIAL_KEYS, GMAIL_API, GMAIL_SCOPE, TOKEN_URL, credential_path, read_credentials_file,
+from dchatroom.common.config_file_access import (
+    credential_snapshot, installation_control_lock, replace_credential,
 )
+from dchatroom.common.config_loader import GMAIL_CREDENTIALS, uses_new_config_layout
+from dchatroom.mail.gmail import (
+    CREDENTIAL_KEYS, GMAIL_API, GMAIL_SCOPE, TOKEN_URL, credential_path, parse_credentials,
+)
+
+from dchatroom.paths import INSTALL_ROOT
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 CALLBACK_PATH = "/oauth2callback"
@@ -116,26 +121,46 @@ def _exchange(client, values, code, redirect, verifier) -> str:
         raise RuntimeError("Gmail authorization failed. Check the OAuth client settings and try again.") from None
 
 
-def main() -> int:
+def _authorization_path(root: Path) -> Path:
+    active = credential_path(root)
+    current = root / "config" / GMAIL_CREDENTIALS
+    legacy = root / GMAIL_CREDENTIALS
+    if (not uses_new_config_layout(root) and active == current
+            and current.is_file() and legacy.is_file()):
+        raise ValueError(f"Both Gmail credential files exist: {current} and {legacy}. "
+                         "Choose one location or complete cutover before authorizing.")
+    return active
+
+
+def main(root: Path = INSTALL_ROOT) -> int:
     try:
-        path = credential_path()
-    except (OSError, ValueError) as exc:
-        print(f"Could not resolve Gmail credentials: {exc}", file=sys.stderr)
-        return 1
-    try:
-        values = read_credentials_file(path)
+        with installation_control_lock(root):
+            path = _authorization_path(root)
+            version, data = credential_snapshot(path)
+            try:
+                values = parse_credentials(data)
+            except UnicodeError:
+                raise ValueError(f"Gmail credential file is not UTF-8: {path}") from None
         if any(not values.get(key) for key in CREDENTIAL_KEYS[:-1]):
             raise RuntimeError("Fill in the Gmail address and OAuth desktop client credentials first.")
         verifier = secrets.token_urlsafe(64)
         code, redirect = _authorization_code(values["GMAIL_CLIENT_ID"], verifier)
         with httpx.Client(timeout=15, trust_env=False) as client:
             values["GMAIL_REFRESH_TOKEN"] = _exchange(client, values, code, redirect, verifier)
-        replace_credential(path, "".join(f"{key}={values[key]}\n" for key in CREDENTIAL_KEYS))
-    except (OSError, ValueError):
-        print(f"Could not read or write {path}. Copy the example file before authorizing.", file=sys.stderr)
+    except (OSError, ValueError) as exc:
+        print(f"Could not start Gmail authorization: {exc}", file=sys.stderr)
         return 1
     except RuntimeError as exc:
         print(str(exc), file=sys.stderr)
+        return 1
+
+    try:
+        with installation_control_lock(root):
+            if _authorization_path(root) != path:
+                raise ValueError(f"The active Gmail credential location changed from {path}")
+            replace_credential(path, "".join(f"{key}={values[key]}\n" for key in CREDENTIAL_KEYS), version)
+    except (OSError, ValueError) as exc:
+        print(f"Gmail authorization was not saved. Retry authorization. {exc}", file=sys.stderr)
         return 1
     print(f"Gmail authorization saved to {path}")
     return 0

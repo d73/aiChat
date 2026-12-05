@@ -8,14 +8,13 @@ import shutil
 import stat
 import sys
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
 # Support direct invocation from outside the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dchatroom.common.atomic_io import atomic_write_text
-from dchatroom.common.config_file_access import copy_access, verify_access
+from dchatroom.common.config_file_access import copy_access, installation_control_lock, verify_access
 from dchatroom.common.config_loader import (
     CONFIG_FILES, DEFAULT_CONFIG, LAYOUT_MARKER, LAYOUT_VERSION, LOCAL_CONFIG,
     config_file, load_config, uses_new_config_layout,
@@ -48,35 +47,6 @@ def _status(root, relative):
         if not expected(info.st_mode):
             raise ValueError(f"Unexpected migration path type: {current}")
     return info
-
-
-@contextmanager
-def _control_lock(path):
-    if os.name == "nt":
-        # Match the Windows controller's FileShare.None.
-        from ctypes import WinDLL, WinError, get_last_error, wintypes
-
-        kernel = WinDLL("kernel32", use_last_error=True)
-        open_file = kernel.CreateFileW
-        open_file.argtypes = (
-            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-            wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
-        )
-        open_file.restype = wintypes.HANDLE
-        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-        handle = open_file(str(path), 0xC0000000, 0, None, 4, 0x80, None)
-        if handle == wintypes.HANDLE(-1).value:
-            raise WinError(get_last_error())
-        try:
-            yield
-        finally:
-            kernel.CloseHandle(handle)
-    else:
-        import fcntl
-
-        with path.open("a+b") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            yield
 
 
 
@@ -224,7 +194,7 @@ def migrate(root: Path, *, apply=False, rollback=False):
         ]
 
     ports = WebPortStore(root)
-    with _control_lock(root / ".dchatroom-server-control.lock"), ports._locked():
+    with installation_control_lock(root), ports._locked():
         if ports.read().get("attempt"):
             raise ValueError("Finish the web-port restart transaction before changing config layout.")
         active = uses_new_config_layout(root)
