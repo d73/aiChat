@@ -482,20 +482,22 @@ function addCodeCopyButtons(container) {
     const blocks = container.querySelectorAll('pre');
     for (const pre of blocks) {
         if (pre.querySelector('.code-copy-btn')) continue;
+        const code = pre.querySelector('code')?.textContent ?? pre.textContent;
         const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.title = 'Copy code';
         btn.className = 'code-copy-btn';
         btn.textContent = 'copy';
+        let resetTimer;
+        let copyAttempt = 0;
         btn.onclick = async (e) => {
             e.stopPropagation();
-            const code = pre.querySelector('code')?.textContent || pre.textContent;
-            try {
-                await navigator.clipboard.writeText(code);
-                btn.textContent = 'copied!';
-                setTimeout(() => { btn.textContent = 'copy'; }, 1500);
-            } catch (err) {
-                btn.textContent = 'failed';
-                setTimeout(() => { btn.textContent = 'copy'; }, 1500);
-            }
+            clearTimeout(resetTimer);
+            const attempt = ++copyAttempt;
+            const copied = await writePlainTextClipboard(code);
+            if (attempt !== copyAttempt) return;
+            btn.textContent = copied ? 'copied!' : 'failed';
+            resetTimer = setTimeout(() => { btn.textContent = 'copy'; }, 1500);
         };
         pre.style.position = 'relative';
         pre.appendChild(btn);
@@ -2515,7 +2517,9 @@ function copySelectedText(text) {
     input.value = text;
     input.readOnly = true;
     input.tabIndex = -1;
+    input.setAttribute('aria-hidden', 'true');
     input.style.position = 'fixed';
+    input.style.top = '0';
     input.style.left = '-9999px';
     document.body.appendChild(input);
     try {
@@ -2525,12 +2529,25 @@ function copySelectedText(text) {
         return false;
     } finally {
         input.remove();
-        focused?.focus({ preventScroll: true });
+        if (focused?.isConnected) focused.focus({ preventScroll: true });
         if (ranges.length) {
             selection.removeAllRanges();
             ranges.forEach(range => selection.addRange(range));
         }
     }
+}
+
+async function writePlainTextClipboard(text) {
+    const clipboard = navigator.clipboard;
+    if (clipboard?.writeText) {
+        try {
+            await clipboard.writeText(text);
+            return true;
+        } catch {
+            // The selection-based fallback can still succeed.
+        }
+    }
+    return copySelectedText(text);
 }
 
 async function writeMessageClipboard(markdown, html) {
@@ -2546,15 +2563,7 @@ async function writeMessageClipboard(markdown, html) {
             // Some browsers allow plain text even when they reject HTML.
         }
     }
-    if (clipboard?.writeText) {
-        try {
-            await clipboard.writeText(markdown);
-            return true;
-        } catch {
-            // Fall back to a selection-based copy while the click is still active.
-        }
-    }
-    return copySelectedText(markdown);
+    return writePlainTextClipboard(markdown);
 }
 
 async function copyMessage(msgId, event) {
