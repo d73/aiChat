@@ -72,6 +72,7 @@ class RouterMentionTests(unittest.TestCase):
             router.get_targets("@all", sender_is_agent=False, allow_default=False), []
         )
         self.assertEqual(router.get_targets(" /PING @all", sender_is_agent=False), [])
+        self.assertEqual(router.get_targets(" /PING\t", sender_is_agent=False), [])
         self.assertEqual(router.get_targets("No mention", sender_is_agent=True), [])
 
     def test_online_scope_is_read_once_and_explicit_handles_can_be_offline(self):
@@ -111,7 +112,7 @@ class RouterMentionTests(unittest.TestCase):
         self.assertTrue(router.is_guard_emitted("ops"))
 
         self.assertEqual(
-            router.get_targets(" /summary", "ops", sender_is_agent=False), []
+            router.get_targets(" /summary", "ops", sender_is_agent=False), ["codex"]
         )
         self.assertFalse(router.is_paused("ops"))
         self.assertFalse(router.is_guard_emitted("ops"))
@@ -155,14 +156,34 @@ class RouterMentionTests(unittest.TestCase):
         self.assertEqual(router.parse_mentions("@old @all"), ["old"])
         self.assertEqual(router.parse_mentions("@new @all"), ["new"])
 
-    def test_summary_requires_explicit_target_even_when_default_is_all(self):
-        router = Router(["codex", "claude", "agy"], default_mention="all",
-                        online_checker=lambda: {"codex", "agy"})
-        for command in ("/summary", "/summarise", "/summary please", "/summary @unknown"):
-            with self.subTest(command=command):
-                self.assertEqual(router.get_targets(command, sender_is_agent=False), [])
-        self.assertEqual(set(router.get_targets("/summary @all", sender_is_agent=False)), {"codex", "agy"})
-        self.assertEqual(router.get_targets("/summary @codex", sender_is_agent=False), ["codex"])
+    def test_bare_commands_use_the_same_broadcast_as_explicit_all(self):
+        for installed, online in ((["codex", "claude", "agy"], {"codex", "agy"}), ([], set())):
+            router = Router(installed, default_mention="claude", online_checker=lambda: online)
+            for command in ("/ping", "/status", "/summary", "/summarise"):
+                with self.subTest(command=command, installed=installed):
+                    explicit = router.get_targets(f"{command} @all", sender_is_agent=False)
+                    self.assertEqual(set(explicit), online)
+                    self.assertEqual(router.get_targets(command, sender_is_agent=False), explicit)
+                    self.assertEqual(router.get_targets(f" {command.upper()}\t \n", sender_is_agent=False), explicit)
+
+    def test_command_arguments_cannot_fall_back_or_partially_broadcast(self):
+        router = Router(["codex", "agy"], default_mention="all", roles_checker=lambda: {"agy": "Red Team"})
+        for command in ("/ping", "/status", "/summary", "/summarise"):
+            for arguments in ("please", "@unknown", "@all @unknown", "please @all", "`@all`",
+                              "@all!", "@codex@all", "@"):
+                with self.subTest(command=command, arguments=arguments):
+                    self.assertEqual(router.get_targets(f"{command} {arguments}", sender_is_agent=False), [])
+            self.assertEqual(router.get_targets(f"{command}@all", sender_is_agent=False), [])
+            self.assertEqual(router.get_targets(f"{command}: @all", sender_is_agent=False), [])
+            self.assertEqual(router.get_targets(f"{command} @agy", sender_is_agent=False), ["agy"])
+        self.assertEqual(router.get_targets("/summary @red team", sender_is_agent=False), ["agy"])
+
+    def test_agent_bare_commands_use_the_existing_channel_loop_guard(self):
+        router = Router(["agy"], max_hops=1)
+        self.assertEqual(router.get_targets("/summary", "ops", sender_is_agent=True), ["agy"])
+        self.assertEqual(router.get_targets("/summary", "ops", sender_is_agent=True), [])
+        self.assertTrue(router.is_paused("ops"))
+        self.assertEqual(router.get_targets("/summary @all", "other", sender_is_agent=True), ["agy"])
 
     def test_summary_targets_only_named_agent_even_when_default_is_all(self):
         router = Router(["agy", "c1", "c2"], default_mention="all")

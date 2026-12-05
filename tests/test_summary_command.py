@@ -24,7 +24,7 @@ class SummaryCommandTests(unittest.TestCase):
                            ("/summary-more", "chat"), ("/summary", "summary")]:
             self.assertNotIn("command_instruction", json.loads(_serialize_messages([message(text, kind)]))[0])
         self.assertIn("command_instruction", json.loads(_serialize_messages([message(" /SUMMARY ")]))[0])
-        for text in ("/summarise @agent", "/summary @all"):
+        for text in ("/summarise", "/summarise @agent", "/summary @all"):
             self.assertIn("your own current work item", json.loads(_serialize_messages([message(text)]))[0]["command_instruction"])
 
 

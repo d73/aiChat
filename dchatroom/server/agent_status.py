@@ -6,14 +6,14 @@ from dchatroom.jobs.job_lifecycle import ACTIVE
 
 STATUS_COMMAND = re.compile(r"^\s*/status(?:\s|$)", re.IGNORECASE)
 TARGET = re.compile(r"@[\w-]+")
-USAGE = "Status requires an agent target. Use /status @agent or /status @all."
+USAGE = "No status targets matched. Use /status for all agents or /status @agent for one."
 DETAILS_PENDING = "Working · details pending"
 
 
 def resolve_targets(text, roster, configured):
     """Use chat IDs, family aliases and @all from a single roster snapshot."""
-    mentions = STATUS_COMMAND.sub("", text, count=1).lower().split()
-    if not mentions or any(not TARGET.fullmatch(mention) for mention in mentions):
+    mentions = STATUS_COMMAND.sub("", text, count=1).lower().split() or ["@all"]
+    if any(not TARGET.fullmatch(mention) for mention in mentions):
         return []
     targets = []
     registered = roster or {}
@@ -27,6 +27,8 @@ def resolve_targets(text, roster, configured):
         elif name in configured:
             family = [key for key, agent in named.items() if agent["base"] == name]
             targets.extend(sorted(family) or [name])
+        else:
+            return []
     return list(dict.fromkeys(targets))
 
 

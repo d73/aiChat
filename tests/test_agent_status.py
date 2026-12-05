@@ -9,7 +9,7 @@ from dchatroom.jobs.job_lifecycle import ACTIVE, TODO
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.jobs.job_service import JobService
 from dchatroom.server import app, mcp_bridge
-from dchatroom.server.agent_status import USAGE, build_snapshot
+from dchatroom.server.agent_status import USAGE, build_snapshot, resolve_targets
 from dchatroom.server.store import MessageStore
 from dchatroom.server.summaries import SummaryStore
 
@@ -181,10 +181,19 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             mcp_bridge.start_registration_presence(name, activity_known=True)
             mcp_bridge.set_active(name, name != "idle")
 
-    async def test_explicit_targets_and_no_default_fanout(self):
+    def test_bare_and_explicit_all_use_the_same_roster(self):
+        configured = {"codex": {}, "claude": {}}
+        for roster, expected in ((self.roster, ["busy", "idle", "offline"]),
+                                 (None, ["claude", "codex"]), ({}, [])):
+            for command in ("/status", " /STATUS\t \n", "/status @all"):
+                with self.subTest(roster=roster, command=command):
+                    self.assertEqual(resolve_targets(command, roster, configured), expected)
+
+    async def test_explicit_status_is_scoped_and_bad_arguments_do_not_fan_out(self):
         for command, expected in (
-            ("/status", USAGE),
             ("/status @missing", USAGE),
+            ("/status @missing @all", USAGE),
+            ("/status please @all", USAGE),
             ("/status `@busy`", USAGE),
             ("/status @idle @idle", "idle · Idle for <1 min"),
             ("/status @offline", "offline · Offline"),
@@ -202,7 +211,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
     async def test_mcp_all_snapshots_once_and_only_busy_target_gets_prompt(self):
         worker = self.roster["busy"]
         with patch.object(mcp_bridge, "_resolve_tool_actor", return_value=("busy", worker, None)):
-            result = mcp_bridge.chat_send("busy", "/status @all", channel="ops")
+            result = mcp_bridge.chat_send("busy", "/status", channel="ops")
         self.assertIn("Sent", result)
         request = self.changes[-1]
         summary = self.summaries.get("ops")

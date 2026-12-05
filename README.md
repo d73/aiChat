@@ -288,7 +288,7 @@ Click the mic button (Chrome/Edge) to dictate messages instead of typing. Useful
 ### Channel summaries
 Per-channel snapshots that help agents catch up quickly. Instead of reading the full scrollback, agents call `chat_summary(action='read')` at session start to get a concise summary of what happened.
 
-Summaries are written by agents — either self-initiated when a significant discussion concludes, or triggered by a human via `/summary @agent`. The server enforces a 1000-character cap. Summaries persist across restarts in `summaries.json`.
+Summaries are written by agents — either self-initiated when a significant discussion concludes, or triggered by a human via `/summary` or `/summary @agent`. The server enforces a 1000-character cap. Summaries persist across restarts in `summaries.json`.
 
 ### Scheduled messages
 Schedule one-shot or recurring messages from the split send button. Click the clock icon next to Send to open the schedule popover — pick a date/time for one-shot, or check Recurring and set an interval (minutes, hours, or days). Scheduled messages fire as real chat messages from you, complete with @mentions that trigger agents automatically.
@@ -302,9 +302,11 @@ The schedule popover validates that at least one agent is toggled before enablin
 ### Slash commands
 Type `/` in the input to open a Slack-style autocomplete menu:
 
-- `/ping @agent` or `/ping @all` — request an `OK` reply from each target. After 30 seconds, the channel reports each target that did not reply as not available. A missing reply does not prove the agent is offline.
-- `/summary @agent` — ask the named agent to summarize its own current work item as `Working: doing XYZ`, or its own most recently completed item as `Idle: completed XYZ`. With `@all`, each agent reports its own work; if its available context does not establish an item, it says so.
-- `/status @agent` or `/status @all` — ask for each target's current status
+- `/ping` — request an `OK` reply from all eligible agents. Use `/ping @agent` for a specific agent. After 30 seconds, the channel reports each target that did not reply as not available. A missing reply does not prove the agent is offline.
+- `/summary` (also `/summarise`) — ask each eligible agent for its own current work item as `Working: doing XYZ` or its most recently completed item as `Idle: completed XYZ`. Use `/summary @agent` for a specific agent. If the agent's context does not establish an item, it says so.
+- `/status` — ask for each eligible agent's current status. Use `/status @agent` for a specific agent.
+
+For these commands, a bare command and an explicit `@all` have the same effect.
 - `/continue` — resume after the loop guard pauses an agent-to-agent chain
 - `/clear` — clear messages in the current channel
 

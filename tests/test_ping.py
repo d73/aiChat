@@ -13,7 +13,7 @@ class PingTests(unittest.IsolatedAsyncioTestCase):
         app.message_dispatcher.pending_pings.clear()
     def test_targets_and_instruction(self):
         router = Router(['c1', 'c2'], default_mention='all', online_checker=lambda: {'c1', 'c2'})
-        self.assertEqual(router.get_targets('/ping', sender_is_agent=False), [])
+        self.assertEqual(set(router.get_targets('/ping', sender_is_agent=False)), {'c1', 'c2'})
         self.assertEqual(router.get_targets('/ping @unknown', sender_is_agent=False), [])
         self.assertEqual(router.get_targets('/ping @c1', sender_is_agent=False), ['c1'])
         self.assertEqual(set(router.get_targets('/ping @all', sender_is_agent=False)), {'c1', 'c2'})
@@ -47,7 +47,7 @@ class PingTests(unittest.IsolatedAsyncioTestCase):
              patch.object(app, '_unarchive_for_activity', return_value=False), \
              patch.object(app, 'broadcast', AsyncMock()), patch.object(app, 'store') as store, \
              patch('dchatroom.server.mcp_bridge.is_online', return_value=True):
-            await app._handle_new_message({'id': 42, 'sender': 'Derek', 'sender_kind': 'human', 'text': '/ping @all', 'type': 'chat', 'channel': 'ops'})
+            await app._handle_new_message({'id': 42, 'sender': 'Derek', 'sender_kind': 'human', 'text': '/ping', 'type': 'chat', 'channel': 'ops'})
             self.assertEqual(app.message_dispatcher.pending_pings[42][1], {'c1', 'c2'})
             self.assertEqual(agents.trigger.await_count, 2)
             await app._handle_new_message({'id': 43, 'sender': 'c1', 'sender_kind': 'agent', 'text': 'OK', 'type': 'chat', 'channel': 'ops', 'reply_to': 42})
