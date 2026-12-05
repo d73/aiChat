@@ -1385,6 +1385,10 @@ pre:hover .code-copy-btn { opacity: 1; }
     animation: picker-in 0.1s ease-out;
 }
 
+.configured-role-picker-enabled .bubble-role-picker {
+    width: max-content;
+}
+
 .bubble-role-picker .role-preset-chip {
     padding: 3px 8px;
     font-size: var(--fs-xs);

@@ -87,6 +87,7 @@ def check_picker(page, directory, setting, screenshot_dir):
             open_picker(trigger)
             chips = picker.locator(".role-preset-chip")
             expect(chips).to_have_text(TITLES)
+            expect(chips.first).to_be_enabled()
             expect(picker.locator("input[placeholder^=Custom]")).to_have_count(0)
             expect(picker.locator('[aria-pressed="true"]')).to_have_count(0)
             if screenshot_dir:
@@ -120,6 +121,7 @@ def check_picker(page, directory, setting, screenshot_dir):
             expect(picker).to_have_count(0)
             expect(bubble).to_have_text("choose a role")
             open_picker(trigger)
+            expect(reviewer).to_be_enabled()
             expect(picker.locator('[aria-pressed="true"]')).to_have_count(0)
             if screenshot_dir:
                 picker.screenshot(path=screenshot_dir / f"job181-{prefix}-cleared.png")
@@ -129,6 +131,44 @@ def check_picker(page, directory, setting, screenshot_dir):
         for title in TITLES:
             result = page.request.post(f"{url}/api/roles/legacy", headers=headers, data={"role": title})
             assert result.ok and result.json()["role"] == title, title
+
+
+def check_equivalent_leader_title(page, directory):
+    install = fixture_install(directory)
+    (install / "config.local.toml").write_text('[role_groups]\nleaders = ["Boss"]\n', encoding="utf-8")
+    (directory / "data").mkdir()
+    with patch.object(agent_pill_order, "ROOT", install), server(directory, free_ports()) as url:
+        leader = post(url, "/api/register", {"base": "codex", "name": "boss", "role": "Boß"})
+        post(url, "/api/send", {"text": "Boss fixture"}, {"Authorization": f"Bearer {leader['token']}"})
+        page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+            content_type="text/javascript", body="window.marked = {setOptions() {}, parse: text => text};",
+        ))
+        page.goto(url)
+        page.wait_for_function("() => ws?.readyState === WebSocket.OPEN && historyReceived")
+        headers = {"X-Session-Token": page.evaluate("window.__SESSION_TOKEN__")}
+        registry = directory / "data" / "registry.json"
+        message = page.locator("#messages .message[data-sender=boss]")
+        bubble = message.locator(".bubble-role")
+        for trigger, picker in (
+            (page.locator("#status-boss"), page.locator(".pill-popover")),
+            (bubble, page.locator(".bubble-role-picker")),
+        ):
+            restored = page.request.post(f"{url}/api/roles/boss", headers=headers, data={"role": "Boß"})
+            assert restored.ok and restored.json()["role"] == "Boß"
+            expect(bubble).to_have_text("Boß")
+            instance = json.loads(registry.read_text(encoding="utf-8"))["instances"]["boss"]
+            assert instance["identity_id"] == leader["identity_id"] and instance["leader_authority"]
+            if trigger is bubble:
+                message.hover()
+            trigger.click()
+            boss = picker.get_by_role("button", name="Boss", exact=True)
+            expect(boss).to_have_attribute("aria-pressed", "true")
+            boss.click()
+            expect(picker).to_have_count(0)
+            expect(bubble).to_have_text("choose a role")
+            instance = json.loads(registry.read_text(encoding="utf-8"))["instances"]["boss"]
+            assert instance["identity_id"] == leader["identity_id"] and not instance.get("leader_authority")
+            assert not page.request.get(f"{url}/api/roles").json().get("boss")
 
 
 def main():
@@ -149,8 +189,10 @@ def main():
                 page = browser.new_page(viewport={"width": 1200, "height": 800})
                 check_picker(page, Path(work_dir), setting, args.screenshot_dir)
                 page.close()
+        with TemporaryDirectory(prefix="role-equivalence-", dir=args.work_dir) as work_dir:
+            check_equivalent_leader_title(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir))
         browser.close()
-    print("PASS: both configured role pickers, rejected wrapper roles, empty and absent tables")
+    print("PASS: configured pickers, Unicode-equivalent Leader clear, rejected wrapper roles, empty and absent tables")
 
 
 if __name__ == "__main__":

@@ -86,6 +86,11 @@ def configured_role_titles() -> tuple[str, ...] | None:
     return _configured_titles
 
 
+def configured_title_for_role(role: str) -> str | None:
+    key = normalize_role(role)
+    return next((title for title in _configured_titles or () if normalize_role(title) == key), None)
+
+
 def check_role_assignment(role: str) -> None:
     """Allow clearing any role and reject new unlisted assignments when configured."""
     if _configured_titles is None or role == "":

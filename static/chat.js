@@ -1474,7 +1474,7 @@ function _closeAgentNameModal() {
 
 // --- Pill popover (rename + role) ---
 
-function appendConfiguredRoleChips(container, agentName, close) {
+async function appendConfiguredRoleChips(container, agentName, close) {
     if (!configuredRoleTitles.length) {
         const note = document.createElement('div');
         note.className = 'configured-role-note';
@@ -1486,21 +1486,22 @@ function appendConfiguredRoleChips(container, agentName, close) {
     const error = document.createElement('div');
     error.className = 'configured-role-error';
     error.setAttribute('role', 'alert');
-    const currentRole = (_agentRoles[agentName] || '').normalize('NFKC').trim().toLowerCase();
+    const chips = new Map();
+    container.setAttribute('aria-busy', 'true');
     for (const role of configuredRoleTitles) {
-        const active = currentRole === role.normalize('NFKC').toLowerCase();
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'role-preset-chip pill-role-chip';
-        chip.classList.toggle('active', active);
         chip.textContent = role;
-        chip.setAttribute('aria-pressed', String(active));
-        if (active) chip.title = 'Click to clear role';
+        chip.disabled = true;
+        chip.setAttribute('aria-pressed', 'false');
+        chips.set(role, chip);
         chip.addEventListener('click', async () => {
             if (container.getAttribute('aria-busy') === 'true') return;
             container.setAttribute('aria-busy', 'true');
             error.textContent = '';
             try {
+                const active = chip.getAttribute('aria-pressed') === 'true';
                 await _setRole(agentName, active ? '' : role);
                 if (container.isConnected) close();
             } catch (err) {
@@ -1512,6 +1513,30 @@ function appendConfiguredRoleChips(container, agentName, close) {
         container.appendChild(chip);
     }
     container.appendChild(error);
+
+    try {
+        const response = await fetch(`/api/roles/${encodeURIComponent(agentName)}`, {
+            cache: 'no-store',
+            headers: { 'X-Session-Token': SESSION_TOKEN },
+        });
+        if (!response.ok) throw new Error('Could not load agent role');
+        const { title } = await response.json();
+        if (!container.isConnected) return;
+        const activeChip = chips.get(title);
+        if (activeChip) {
+            activeChip.classList.add('active');
+            activeChip.setAttribute('aria-pressed', 'true');
+            activeChip.title = 'Click to clear role';
+        }
+        for (const chip of chips.values()) chip.disabled = false;
+        if (document.activeElement === container) {
+            chips.values().next().value.focus({ preventScroll: true });
+        }
+    } catch {
+        error.textContent = 'Could not load agent role';
+    } finally {
+        container.removeAttribute('aria-busy');
+    }
 }
 
 function bindConfiguredRoleEscape(picker, close) {
@@ -1794,7 +1819,7 @@ function showBubbleRolePicker(btn) {
     bubble.appendChild(picker);
     if (configuredRoleTitles !== null) {
         picker.tabIndex = -1;
-        (picker.querySelector('button') || picker).focus({ preventScroll: true });
+        picker.focus({ preventScroll: true });
     }
 
     // Position picker below the button that was clicked
