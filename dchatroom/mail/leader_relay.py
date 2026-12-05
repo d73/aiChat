@@ -157,6 +157,10 @@ class LeaderRelay:
     def allows(self, identity_id: str) -> bool:
         return self._authorized(self.registry.get_active_instance_by_identity(identity_id))
 
+    def allows_online(self, identity_id: str) -> bool:
+        instance = self.registry.get_active_instance_by_identity(identity_id)
+        return self._authorized(instance) and self.is_online(instance["name"])
+
     def allows_cleanup(self, identity_id: str) -> bool:
         instance = self.registry.get_active_instance_by_identity(identity_id)
         return self._authorized(instance) and instance["name"] in self.cleanup_leaders

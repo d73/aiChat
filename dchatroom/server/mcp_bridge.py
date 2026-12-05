@@ -1600,6 +1600,28 @@ def _mail_call(ctx, method, token_id, *arguments):
         return _mail_error("Decision mail relay could not complete the operation.")
 
 
+def _mail_check_replies_now(ctx):
+    denied = "An authorized online Gmail leader registration is required."
+    binding = _decision_mail_relay
+    actor = _authenticated_instance(ctx)
+    if binding is None or actor is None:
+        return _mail_error(denied)
+    service, relay = binding
+    try:
+        result = service.check_replies_now(
+            lambda: _decision_mail_relay is binding and relay.allows_online(actor["identity_id"]),
+        )
+        return _mail_error(denied) if result is None else json.dumps(result)
+    except Exception as error:
+        log.warning("Decision mail reply check failed (%s)", type(error).__name__)
+        return _mail_error("Decision mail relay could not complete the operation.")
+
+
+async def decision_mail_check_replies_now(ctx: Context | None = None) -> str:
+    """On the operator's request, queue one Gmail reply lookup through normal relay claims."""
+    return await asyncio.to_thread(_mail_check_replies_now, ctx)
+
+
 async def decision_mail_claim(task_id: str, ctx: Context | None = None) -> str:
     """Claim only the decision-mail task ID in your authorized leader wake."""
     return await asyncio.to_thread(_mail_call, ctx, "claim", task_id)
@@ -1621,7 +1643,7 @@ _ALL_TOOLS = [
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
     job_set_decision_cards, decision_resolve,
-    decision_mail_claim, decision_mail_start_send, decision_mail_report,
+    decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,
 ]
 
 
