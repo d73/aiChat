@@ -232,6 +232,49 @@ a.job-wait-badge:hover { text-decoration: underline; }
     border-inline-start: 4px solid var(--warning);
 }
 
+.job-card.needs-you {
+    border-inline-start: 4px solid var(--warning);
+    outline: 1px solid var(--warning);
+    outline-offset: -1px;
+    background-color: color-mix(in srgb, #fbbf24 14%, transparent);
+    box-shadow: inset 0 0 8px color-mix(in srgb, #fbbf24 30%, transparent);
+    z-index: 1;
+}
+
+.job-attention-reasons {
+    margin-block-start: 4px;
+    color: var(--warning);
+    font-size: var(--fs-sm);
+}
+
+.job-attention-strip:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 12px;
+    border-block-end: 1px solid var(--warning);
+    background: color-mix(in srgb, #fbbf24 18%, var(--bg));
+    color: var(--text);
+}
+
+.job-attention-strip > span { flex: 1; }
+
+.job-attention-strip > button {
+    border: 1px solid var(--warning);
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+    padding: 3px 6px;
+    cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root[data-channel-attention] .job-card.needs-you {
+        box-shadow: inset 0 0 10px color-mix(in srgb, #fbbf24 50%, transparent);
+    }
+}
+
 .job-attention-dot {
     width: 8px;
     height: 8px;

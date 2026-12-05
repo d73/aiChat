@@ -22,10 +22,12 @@
 
     function apply() {
         const value = mode();
+        const changed = document.documentElement.dataset.channelAttention !== value;
         document.documentElement.dataset.channelAttention = value;
         const select = document.getElementById('setting-channel-attention');
         if (select) select.value = value;
         if (typeof renderChannelTabs === 'function') renderChannelTabs();
+        if (changed) window.Hub?.emit('attention_preference');
     }
 
     function setup() {

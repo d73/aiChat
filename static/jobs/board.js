@@ -7,7 +7,7 @@ import { openWaitTarget } from './waiting.js';
 // The Jobs panel owns the live records and detail view. The board owns their
 // list presentation, filters, selection, drag state and focus restoration.
 export function createJobsBoard({
-    getJobs, getUnread, normalizeRecipient, openJobConversation,
+    getJobs, getUnread, attentionReasons = () => [], normalizeRecipient, openJobConversation,
     reorderJobWithinGroup, changeJobStatus, deleteArchiveIds,
 }) {
     let _draggedJobId = null;
@@ -298,6 +298,13 @@ export function createJobsBoard({
         }
 
         const visibleGroups = pipelineMode ? groups.filter(group => selectedJobStatuses.has(group.filter)) : groups;
+        if (pipelineMode) {
+            for (const group of groups.filter(group => !selectedJobStatuses.has(group.filter))) {
+                for (const job of group.items.filter(job => attentionReasons(job.id).length)) {
+                    list.appendChild(createAttentionReveal(job, group.filter));
+                }
+            }
+        }
         if (pipelineMode && (visibleGroups.length === 0
             || (channelJobs.length > 0 && !visibleGroups.some(group => group.items.length > 0)))) {
             const empty = document.createElement('div');
@@ -450,10 +457,49 @@ export function createJobsBoard({
         }
     }
 
+    function createAttentionReveal(job, filter) {
+        const banner = document.createElement('div');
+        banner.className = 'job-attention-strip';
+        const label = document.createElement('span');
+        label.textContent = `#${job.id} needs your input (hidden by filter)`;
+        const show = document.createElement('button');
+        show.type = 'button';
+        show.textContent = 'Show';
+        show.setAttribute('aria-label', `Show Job #${job.id} in the list`);
+        show.onclick = () => {
+            selectedJobStatuses.add(filter);
+            revealAttention([job.id]);
+            focusJob(job.id, { preventScroll: true });
+        };
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.textContent = 'Open';
+        open.setAttribute('aria-label', `Open Job #${job.id}`);
+        open.onclick = () => openJobConversation(job.id);
+        banner.append(label, show, open);
+        return banner;
+    }
+
+    function revealAttention(ids) {
+        if (!jobPresentation.hasPlugins()) {
+            for (const job of getJobs()) if (ids.includes(job.id)) _expandedGroups.add(job.status);
+        }
+        renderJobsList();
+        const list = document.getElementById('jobs-list');
+        const card = ids.map(id => list.querySelector(`.job-card[data-id="${id}"]`)).find(Boolean);
+        const target = card || list.querySelector('.job-attention-strip');
+        if (!target) return;
+        const viewport = list.getBoundingClientRect();
+        const bounds = target.getBoundingClientRect();
+        if (bounds.top < viewport.top) list.scrollTop += bounds.top - viewport.top;
+        else if (bounds.bottom > viewport.bottom) list.scrollTop += bounds.bottom - viewport.bottom;
+    }
+
     function createJobCard(a, group, presentation, pipelineMode, itemsContainer) {
         const card = document.createElement('div');
         card.className = 'job-card';
-        const { attention, workflow } = presentation;
+        const { workflow } = presentation;
+        const attention = presentation.attention || a.lifecycle?.flags?.includes('attention');
         const assignmentChips = jobAssignmentChips(a, presentation, normalizeRecipient)
             + jobWaitingOnChip(a, normalizeRecipient, getJobs());
         const editableOrder = !group.readOnly && (!pipelineMode || !workflow);
@@ -462,6 +508,9 @@ export function createJobsBoard({
         card.addEventListener('selectstart', (e) => e.preventDefault());
 
         const unread = getUnread(a.id) || 0;
+        const reasons = attentionReasons(a.id);
+        card.classList.toggle('needs-you', reasons.length > 0);
+        if (reasons.length) card.title = `Needs your input: ${reasons.join(', ')}`;
 
         const unreadHtml = unread > 0
             ? `<span class="job-unread-dot" role="img" title="Unread messages" aria-label="${unread} unread messages">${unread > 99 ? '99+' : unread}</span>`
@@ -471,14 +520,11 @@ export function createJobsBoard({
         const id = escape(String(a.id));
         const channel = typeof a.channel === 'string' ? a.channel.trim() : '';
         const channelHtml = channel ? `<span class="job-channel" tabindex="0">#${escape(channel)}</span>` : '';
-        const openLabel = `Job #${id}: ${title}`.replaceAll('"', '&quot;');
-        if (pipelineMode) {
-            card.classList.add('job-pipeline-card');
-            card.classList.toggle('job-card-attention', attention);
-        }
-        const status = pipelineMode
-            ? (attention ? '<span class="job-attention-dot" title="Needs your attention"></span>' : '')
-            : `<span class="job-status-dot ${a.status}" title="${group.label}"></span>`;
+        const openLabel = `Job #${id}: ${title}${card.title ? `. ${escape(card.title)}` : ''}`.replaceAll('"', '&quot;');
+        card.classList.toggle('job-pipeline-card', pipelineMode);
+        card.classList.toggle('job-card-attention', Boolean(attention));
+        const status = attention ? '<span class="job-attention-dot" title="Workflow attention"></span>'
+            : pipelineMode ? '' : `<span class="job-status-dot ${a.status}" title="${group.label}"></span>`;
         const stage = pipelineMode
             ? `<span class="job-stage-badge" data-stage="${group.filter}" title="${escape(group.label)}">${escape(group.label)}</span>`
             : '';
@@ -494,6 +540,7 @@ export function createJobsBoard({
             </div>
             <button type="button" class="job-title job-open" aria-label="${openLabel}">${title}</button>
             ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}
+            ${reasons.length ? `<div class="job-attention-reasons">${escape(reasons.join(' · '))}</div>` : ''}
         `;
 
         for (const anchor of card.querySelectorAll('.job-title, .job-channel, [data-wait-tooltip]')) {
@@ -682,13 +729,13 @@ export function createJobsBoard({
         }
     }
 
-    function focusJob(jobId) {
+    function focusJob(jobId, options) {
         const list = document.getElementById('jobs-list');
         const card = list.querySelector(`.job-card[data-id="${jobId}"]`);
         if (card && !card.closest('.jobs-group-items.collapsed')) {
-            card.querySelector('.job-open').focus();
+            card.querySelector('.job-open').focus(options);
         } else {
-            list.focus();
+            list.focus(options);
         }
     }
 
@@ -696,6 +743,7 @@ export function createJobsBoard({
         initialize,
         render: renderJobsList,
         focusJob,
+        revealAttention,
         registerPresentation: jobPresentation.register,
         orderedIds: _orderedIdsForJobGroup,
         flipRender: _flipRenderJobs,

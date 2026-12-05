@@ -30,6 +30,17 @@ const dismissedWatchdogAlerts = new Set();
 const jobLinkParam = new URLSearchParams(window.location.search).get('job');
 const linkedJobId = /^\d+$/.test(jobLinkParam ?? '') ? Number(jobLinkParam) : null;
 let openInitialJob = null;
+const jobAttention = window.createJobAttention({
+    getJobs: () => jobsData,
+    isViewing: id => activeJobId === id && !document.getElementById('jobs-panel')?.classList.contains('hidden'),
+    onChange: refreshJobAttention,
+    lookupDecision: async id => {
+        const response = await fetch(`/api/messages/${id}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
+        if (response.status === 404) return null;
+        if (!response.ok) throw new Error(`Could not load decision #${id}`);
+        return response.json();
+    },
+});
 const proposalWriterOptions = [
     ['antigravity', 'Agy (Default)'],
     ['claude', 'Claude'],
@@ -38,10 +49,11 @@ const proposalWriterOptions = [
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=3').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=4').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
+        attentionReasons: jobAttention.reasons,
         normalizeRecipient: _normalizeJobRecipient,
         openJobConversation,
         reorderJobWithinGroup,
@@ -257,9 +269,79 @@ function _normalizeJobRecipient(name, options = null) {
 function toggleJobsPanel(options) {
     window.toggleSidePanel('jobs', () => {
         jobDetail?.showJobsListView();
-        renderJobsList();
+        const targets = jobAttention.attentionJobs();
+        if (targets.length) withJobsBoard(board => board.revealAttention(targets));
+        else renderJobsList();
     }, options);
 }
+
+const dismissedJobAttention = new Set();
+
+function refreshJobAttention(newRequests = [], { render = true } = {}) {
+    for (const id of newRequests) dismissedJobAttention.delete(id);
+    const ids = jobAttention.attentionJobs();
+    for (const id of dismissedJobAttention) if (!ids.includes(id)) dismissedJobAttention.delete(id);
+    const toggle = document.getElementById('jobs-toggle');
+    const back = document.querySelector('.jobs-back-btn');
+    const notice = document.getElementById('jobs-attention-notice');
+    const label = ids.map(id => `#${id}`).join(', ');
+    for (const [button, base, tooltip] of [[toggle, 'Jobs', 'Jobs'], [back, 'Back to Jobs', 'Back to Jobs (Esc)']]) {
+        if (!button) continue;
+        const text = ids.length ? `${base} — ${label} needs your input` : base;
+        button.classList.toggle('needs-you', ids.length > 0);
+        button.title = ids.length ? text : tooltip;
+        button.setAttribute('aria-label', text);
+    }
+
+    if (notice) {
+        const id = ids.find(id => !dismissedJobAttention.has(id));
+        const text = activeJobId != null && id != null ? `#${id} needs your input · ${jobAttention.reasons(id).join(', ')}` : '';
+        const hadFocus = notice.contains(document.activeElement);
+        notice.hidden = !text;
+        if (notice.dataset.jobId !== String(id) || notice.firstElementChild.textContent !== text) {
+            notice.dataset.jobId = String(id);
+            const [message, jump, dismiss] = notice.children;
+            message.textContent = text;
+            jump.textContent = `Jump to #${id}`;
+            jump.onclick = () => openJobConversation(id);
+            dismiss.onclick = () => {
+                dismissedJobAttention.add(id);
+                refreshJobAttention([], { render: false });
+                back?.focus({ preventScroll: true });
+            };
+            if (!text && hadFocus) back?.focus({ preventScroll: true });
+        }
+    }
+
+    const targets = newRequests.filter(id => ids.includes(id));
+    const panel = document.getElementById('jobs-panel');
+    const opening = targets.length > 0 && panel?.classList.contains('hidden');
+    if (opening) {
+        const focused = document.activeElement;
+        const replaced = focused?.closest('#rules-panel, #schedules-panel, #settings-bar, #pins-panel');
+        window._preserveScroll(() => {
+            window.setSidePanelOpen('jobs', true);
+            jobDetail?.showJobsListView();
+            if (replaced?.classList.contains('hidden')) {
+                document.getElementById('jobs-list')?.focus({ preventScroll: true });
+            }
+        });
+    }
+    if (_isJobsListVisible()) {
+        if (targets.length) withJobsBoard(board => board.revealAttention(targets));
+        else if (render) renderJobsList();
+    }
+    if (targets.length) {
+        const status = document.getElementById('job-attention-status');
+        if (status) status.textContent = targets.map(id =>
+            `Job #${id} needs your input: ${jobAttention.reasons(id).join(', ')}.`
+        ).join(' ') + (opening ? ' Jobs panel opened.' : '');
+    }
+}
+
+Hub.on('attention_preference', () => refreshJobAttention());
+Hub.on('message_update', event => jobAttention.noteDecision(event.message));
+Hub.on('delete', event => jobAttention.removeDecisions(event.ids || []));
 
 // ---------------------------------------------------------------------------
 // Job sorting and ordering helpers
@@ -479,12 +561,13 @@ function handleJobEvent(action, data) {
     } else if (action === 'message') {
         // data = { job_id, message }
         const job = jobsData.find(a => a.id === data.job_id);
+        const sender = data.message.sender ? String(data.message.sender) : '';
+        const isSelfMessage = sender.toLowerCase() === window.username.toLowerCase();
+        if (!jobAttention.noteMessage(data.job_id, data.message, isSelfMessage)) return;
         if (job) {
             if (!job.messages) job.messages = [];
             job.messages.push(data.message);
         }
-        const sender = (data.message && data.message.sender) ? String(data.message.sender) : '';
-        const isSelfMessage = sender.toLowerCase() === window.username.toLowerCase();
         const msgType = data.message.type || 'chat';
         const isViewingThis = jobDetail?.receiveJobMessage(data, sender, isSelfMessage);
 
@@ -517,6 +600,7 @@ function handleJobEvent(action, data) {
             }
         }
         jobDetail?.removeLiveMessage(data.job_id, data.message_id);
+        jobAttention.removeMention(data.job_id, data.message_id);
     } else if (action === 'delete') {
         jobsData = jobsData.filter(a => a.id !== data.id);
         delete jobUnread[data.id];
@@ -536,6 +620,9 @@ function handleJobEvent(action, data) {
     }
     if (['create', 'update', 'delete'].includes(action)) jobDetail?.renderWaiting();
     updateJobsBadge();
+    const requests = jobAttention.sync(true);
+    refreshJobAttention(requests, { render: false });
+    if (requests.length && _isJobsListVisible()) return;
     // Re-render list if visible
     const panel = document.getElementById('jobs-panel');
     if (panel && !panel.classList.contains('hidden') && !activeJobId) {
@@ -1029,6 +1116,8 @@ function markJobRead(jobId) {
     if (jobId == null) return;
     jobUnread[jobId] = 0;
     updateJobsBadge();
+    jobAttention.markRead(jobId);
+    refreshJobAttention(jobAttention.sync(), { render: false });
 }
 
 // ---------------------------------------------------------------------------
@@ -1037,6 +1126,8 @@ function markJobRead(jobId) {
 
 Hub.on('jobs', function (event) {
     jobsData = event.data || [];
+    for (const job of jobsData) jobAttention.seedThread(job);
+    refreshJobAttention(jobAttention.sync(), { render: false });
     const extantIds = new Set(jobsData.map(job => job.id));
     jobDetail?.reconcileJobs(extantIds);
     syncJobUnreadCache();
