@@ -11,8 +11,10 @@ import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Annotated
 
 from mcp.server.fastmcp import Context, FastMCP
+from pydantic import Field
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import TODO
@@ -256,21 +258,30 @@ def chat_send(
     image_path: str = "",
     reply_to: int = -1,
     channel: str = "",
-    job_id: int = 0,
+    job_id: Annotated[int, Field(description="Job ID. Use this alone to target an ordinary Job reply.")] = 0,
     ctx: Context | None = None,
     *,
     recipient: str = "",
     recipient_identity: str = "",
-    job_uid: str = "",
-    job_channel: str = "",
+    job_uid: Annotated[str, Field(description="Scoped Job UID. Requires job_channel and an open Job assigned to you.")] = "",
+    job_channel: Annotated[str, Field(description="Scoped Job channel. Requires job_uid and an open Job assigned to you.")] = "",
 ) -> str:
-    (
-        "Post as your own chat ID. Supply channel or job_id to target it explicitly. Omitting both uses "
-        "your last-read channel or Job, then general as the fallback. Use reply_to for a message ID, "
-        "image_path for an absolute local image path, and recipient plus recipient_identity for a Job "
-        "reply bound to a registered session. Always pass choices: give clickable options for decisions "
-        "and [] for ordinary messages."
-    )
+    """Post as your own chat ID.
+
+    Set channel for a channel message. For an ordinary Job reply, use job_id
+    as the only destination argument. Omitting both defaults to your last-read
+    channel or Job, then general.
+
+    Supplying job_uid or job_channel requests a stricter check. Both must
+    match the Job, which must be open and assigned to you. If you receive
+    "the selected Job is outside this sender's scope" for an ordinary reply,
+    retry with job_id alone.
+
+    Use reply_to for a message ID, image_path for an absolute local image
+    path, and recipient plus recipient_identity for a Job reply bound to a
+    registered session. Pass clickable choices for decisions or [] for
+    ordinary messages.
+    """
     job = jobs.get(job_id) if jobs and job_id and (job_uid or job_channel) else None
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=True)
     if err:
@@ -310,14 +321,18 @@ def chat_send(
 
     job_scope = None
     if job_uid or job_channel:
+        scope_error = (
+            "the selected Job is outside this sender's scope. "
+            "For an ordinary Job reply, retry with job_id alone."
+        )
         if job is None and job_id:
-            error = _missing_job_message(job_id, "the selected Job is outside this sender's scope.")
+            error = _missing_job_message(job_id, scope_error)
             return f"Error: {error}"
         owner = str(job.get("assignee", "") if job else "")
         if (not job or not job_uid or not job_channel or job.get("uid") != job_uid
                 or job.get("channel") != job_channel or job.get("type") != "job"
                 or job.get("status") != "open" or not owner or owner.casefold() != sender.casefold()):
-            return "Error: the selected Job is outside this sender's scope."
+            return f"Error: {scope_error}"
         job_scope = {key: job[key] for key in ("uid", "channel", "type", "status", "assignee")}
 
     # Job-scoped send: post into a job conversation instead of main timeline

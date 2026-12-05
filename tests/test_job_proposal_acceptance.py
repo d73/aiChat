@@ -152,6 +152,34 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         self.assertEqual(first["uid"], second["uid"])
         self.assertEqual(len(JobStore(str(self.job_path)).list_all()), 1)
 
+    def test_non_assignee_job_reply_uses_job_id_alone(self):
+        reviewer = self.registry.register("codex", requested_name="reviewer")
+        job = self.jobs.create("Review", "job", "tools", "Derek", assignee=self.writer["name"], status="open")
+        service = JobService(self.jobs, Router([]), self.registry, Mock())
+        ctx = Mock()
+        ctx.request_context.request.headers = {"authorization": f"Bearer {reviewer['token']}"}
+
+        with patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service):
+            sent = mcp_bridge.chat_send("reviewer", "Review complete", job_id=job["id"], ctx=ctx)
+            self.assertTrue(sent.startswith("Sent to job"), sent)
+
+            for scope in (
+                {"job_uid": job["uid"]},
+                {"job_channel": job["channel"]},
+                {"job_uid": job["uid"], "job_channel": job["channel"]},
+            ):
+                with self.subTest(scope=scope):
+                    rejected = mcp_bridge.chat_send(
+                        "reviewer", "Review complete", job_id=job["id"], ctx=ctx, **scope
+                    )
+                    self.assertEqual(
+                        rejected,
+                        "Error: the selected Job is outside this sender's scope. "
+                        "For an ordinary Job reply, retry with job_id alone.",
+                    )
+
+        self.assertEqual([row["text"] for row in self.jobs.get_messages(job["id"])], ["Review complete"])
+
     def test_manual_job_mentions_keep_the_job_context_over_http_and_mcp(self):
         reviewer = self.registry.register("codex", requested_name="reviewer")
         job = self.jobs.create("Review", "job", "tools", "Derek", assignee=self.writer["name"], status="open")
