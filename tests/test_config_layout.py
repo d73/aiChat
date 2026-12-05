@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dchatroom.common import config_loader, role_labels
+from dchatroom.common.config_file_access import verify_access
 from dchatroom.common.subprocess_helpers import run_hidden
 from dchatroom.mail import gmail
 from dchatroom.wrappers.wrapper_api import _provider_key
@@ -193,6 +194,79 @@ class ConfigLayoutTests(unittest.TestCase):
 
         self.assertEqual(dacl(source), dacl(self.root / "config/secrets/gmail.env"))
         self.assertEqual(dacl(source), dacl(self.root / migration.BACKUP / "originals/secrets/gmail.env"))
+
+    @staticmethod
+    def make_private(path):
+        if os.name != "nt":
+            path.chmod(0o600)
+            return
+        identity = run_hidden(["whoami", "/user", "/fo", "csv", "/nh"], check=True,
+                              capture_output=True, text=True).stdout
+        sid = next(csv.reader(identity.splitlines()))[1]
+        run_hidden(["icacls", str(path), "/inheritance:r", "/grant:r", f"*{sid}:(F)"],
+                   check=True, capture_output=True)
+
+    def test_cutover_refuses_identical_files_with_broader_access(self):
+        legacy = self.write("secrets/providers.env", "EXAMPLE_KEY=dummy\n")
+        self.make_private(legacy)
+        current = self.write("config/secrets/providers.env", legacy.read_text(encoding="utf-8"))
+        if os.name == "nt":
+            run_hidden(["icacls", str(current), "/grant", "*S-1-1-0:(R)"],
+                       check=True, capture_output=True)
+        else:
+            current.chmod(0o644)
+        with self.assertRaisesRegex(RuntimeError, "File access differs"):
+            migration.migrate(self.root, apply=True)
+        self.assertFalse(config_loader.uses_new_config_layout(self.root))
+        self.assertEqual(legacy.read_bytes(), current.read_bytes())
+
+    def test_gmail_auth_preserves_private_access_after_cutover(self):
+        legacy = self.write("secrets/gmail.env", GMAIL_STUB)
+        self.make_private(legacy)
+        current_directory = self.root / "config/secrets"
+        current_directory.mkdir(parents=True)
+        if os.name == "nt":
+            run_hidden(["icacls", str(current_directory), "/grant", "*S-1-1-0:(OI)(CI)(R)"],
+                       check=True, capture_output=True)
+        migration.migrate(self.root, apply=True)
+        current = gmail.credential_path(self.root)
+        with patch.object(gmail_auth, "credential_path", lambda: gmail.credential_path(self.root)), \
+                patch.object(gmail_auth, "_authorization_code", return_value=("fixture", "fixture")), \
+                patch.object(gmail_auth, "_exchange", return_value="updated-stub"):
+            self.assertEqual(gmail_auth.main(), 0)
+        self.assertEqual(gmail.load_credentials(current).refresh_token, "updated-stub")
+        self.assertEqual(gmail.load_credentials(legacy).refresh_token, "dummy")
+        verify_access(legacy, current)
+
+    def test_rollback_refuses_deleted_or_edited_preexisting_copies(self):
+        self.write("config.local.toml", LOCAL)
+        self.write("secrets/gmail.env", GMAIL_STUB)
+        override = self.write("config/config.local.toml", LOCAL)
+        credential = self.write("config/secrets/gmail.env", GMAIL_STUB)
+        migration.migrate(self.root, apply=True)
+        for path, content in ((override, LOCAL), (credential, GMAIL_STUB)):
+            with self.subTest(path=path):
+                path.unlink()
+                with self.assertRaisesRegex(ValueError, "Current file was removed"):
+                    migration.migrate(self.root, rollback=True)
+                self.assertTrue(config_loader.uses_new_config_layout(self.root))
+                self.assertFalse(path.exists())
+                self.write(path.relative_to(self.root), content)
+        edited = LOCAL.replace('user = "operator"', 'user = "changed"')
+        self.write("config/config.local.toml", edited)
+        with self.assertRaisesRegex(ValueError, "File changed"):
+            migration.migrate(self.root, rollback=True)
+        self.assertTrue(config_loader.uses_new_config_layout(self.root))
+        self.assertEqual(config_loader.load_config(self.root)["operator"]["user"], "changed")
+        self.assertEqual(override.read_text(encoding="utf-8"), edited)
+        self.assertEqual((self.root / "config.local.toml").read_text(encoding="utf-8"), LOCAL)
+
+    def test_cutover_rejects_invalid_new_only_override(self):
+        current = self.write("config/config.local.toml", "[malformed\n")
+        with self.assertRaisesRegex(ValueError, r"config\.local\.toml: Expected"):
+            migration.migrate(self.root, apply=True)
+        self.assertFalse(config_loader.uses_new_config_layout(self.root))
+        self.assertEqual(current.read_text(encoding="utf-8"), "[malformed\n")
 
     def test_minimax_launchers_use_file_credentials_only(self):
         self.write("config/config.toml", BASE + (

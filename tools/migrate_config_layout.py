@@ -15,14 +15,21 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.common.config_file_access import copy_access, verify_access
 from dchatroom.common.config_loader import (
-    CONFIG_FILES, LAYOUT_MARKER, LAYOUT_VERSION, config_file, uses_new_config_layout,
+    CONFIG_FILES, DEFAULT_CONFIG, LAYOUT_MARKER, LAYOUT_VERSION, LOCAL_CONFIG,
+    config_file, load_config, uses_new_config_layout,
 )
 from dchatroom.common.web_ports import WebPortError, WebPortStore
 from dchatroom.paths import INSTALL_ROOT
 
 BACKUP = Path("config/secrets/.layout-rollback")
 INVENTORY = "inventory.json"
+
+# Whether the legacy file existed and whether the tool owns the destination.
+ABSENT = "no-legacy-file"
+EXISTING = "matched-existing-file"
+COPY = "copy-required"
 
 
 def _status(root, relative):
@@ -72,82 +79,13 @@ def _control_lock(path):
             yield
 
 
-def _copy_windows_access(source, target):
-    from ctypes import WinDLL, WinError, byref, create_string_buffer, get_last_error, wintypes
-
-    security = WinDLL("advapi32", use_last_error=True)
-    read = security.GetFileSecurityW
-    read.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
-                     wintypes.LPDWORD)
-    write = security.SetFileSecurityW
-    write.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.LPVOID)
-    control = security.GetSecurityDescriptorControl
-    control.argtypes = (wintypes.LPVOID, wintypes.LPWORD, wintypes.LPDWORD)
-    render = security.ConvertSecurityDescriptorToStringSecurityDescriptorW
-    render.argtypes = (wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
-                       wintypes.LPVOID,
-                       wintypes.LPDWORD)
-    release = WinDLL("kernel32", use_last_error=True).LocalFree
-    release.argtypes = (wintypes.HLOCAL,)
-    release.restype = wintypes.HLOCAL
-    owner_group_dacl = 0x07
-
-    def descriptor(path):
-        size = wintypes.DWORD()
-        read(str(path), owner_group_dacl, None, 0, byref(size))
-        if get_last_error() != 122:  # ERROR_INSUFFICIENT_BUFFER
-            raise WinError(get_last_error())
-        buffer = create_string_buffer(size.value)
-        if not read(str(path), owner_group_dacl, buffer, size, byref(size)):
-            raise WinError(get_last_error())
-        return buffer
-
-    def sddl(buffer):
-        output = wintypes.LPWSTR()
-        if not render(buffer, 1, owner_group_dacl, byref(output), None):
-            raise WinError(get_last_error())
-        try:
-            # AI records that Windows processed inheritance. Compare the actual
-            # ACEs and protection flags, even when Windows drops that history.
-            owner_group, _, dacl = output.value.partition("D:")
-            flags, ace_start, aces = dacl.partition("(")
-            return owner_group, flags.replace("AI", ""), ace_start + aces
-        finally:
-            release(output)
-
-    source_descriptor = descriptor(source)
-    expected = sddl(source_descriptor)
-    if sddl(descriptor(target)) == expected:
-        return
-    flags, revision = wintypes.WORD(), wintypes.DWORD()
-    if not control(source_descriptor, byref(flags), byref(revision)):
-        raise WinError(get_last_error())
-    inheritance = 0x80000000 if flags.value & 0x1000 else 0x20000000
-    if not write(str(target), owner_group_dacl | inheritance, source_descriptor):
-        raise WinError(get_last_error())
-    if sddl(descriptor(target)) != expected:
-        raise OSError(f"Could not preserve file access restrictions for {source}")
-
-
-def _copy_access(source, target):
-    if os.name == "nt":
-        _copy_windows_access(source, target)
-        return
-    info = source.stat()
-    current = target.stat()
-    if (current.st_uid, current.st_gid) != (info.st_uid, info.st_gid):
-        os.chown(target, info.st_uid, info.st_gid)
-    shutil.copystat(source, target)
-    if stat.S_IMODE(target.stat().st_mode) != stat.S_IMODE(info.st_mode):
-        raise OSError(f"Could not preserve file access restrictions for {source}")
-
 
 def _copy_verified(source, target, backup):
     target.parent.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory(prefix="stage-", dir=backup) as directory:
         stage = Path(directory) / "copy"
         with source.open("rb") as input_file, stage.open("xb") as output:
-            _copy_access(source, stage)
+            copy_access(source, stage)
             shutil.copyfileobj(input_file, output)
             output.flush()
             os.fsync(output.fileno())
@@ -159,16 +97,26 @@ def _copy_verified(source, target, backup):
 
 
 def _plan(root):
-    moves = []
+    plan = {}
     for relative in CONFIG_FILES:
         legacy = _status(root, relative)
         current = _status(root, Path("config") / relative)
         config_file(root, relative)
-        if legacy is not None and current is None:
-            moves.append(relative.as_posix())
-    if _status(root, Path("config/config.toml")) is None and "config.toml" not in moves:
-        raise ValueError(f"Missing default configuration under {root}")
-    return moves
+        if legacy is None:
+            mode = ABSENT
+        elif current is None:
+            mode = COPY
+        else:
+            verify_access(root / relative, root / "config" / relative)
+            mode = EXISTING
+        plan[relative.as_posix()] = mode
+    try:
+        load_config(root)
+    except ValueError as exc:
+        default = config_file(root, DEFAULT_CONFIG)
+        local = config_file(root, LOCAL_CONFIG)
+        raise ValueError(f"Cannot load config from {default} and {local}: {exc}") from exc
+    return plan
 
 
 def _saved_plan(root):
@@ -176,10 +124,9 @@ def _saved_plan(root):
     if _status(root, inventory) is None:
         raise ValueError(f"Rollback inventory is unavailable: {root / inventory}")
     found = json.loads((root / inventory).read_text(encoding="utf-8"))
-    allowed = {path.as_posix() for path in CONFIG_FILES}
-    if (not isinstance(found, list)
-            or any(not isinstance(item, str) or item not in allowed for item in found)
-            or len(set(found)) != len(found)):
+    if (not isinstance(found, dict)
+            or found.keys() != {path.as_posix() for path in CONFIG_FILES}
+            or any(mode not in (ABSENT, EXISTING, COPY) for mode in found.values())):
         raise ValueError(f"Invalid rollback inventory: {root / inventory}")
     return found
 
@@ -193,57 +140,72 @@ def _apply(root):
     backup = root / BACKUP
     if _status(root, BACKUP / "rolled-back-authority") is not None:
         raise ValueError(f"Retire the previous rollback inventory before a new cutover: {backup}")
+    observed = _plan(root)
     if _status(root, BACKUP / INVENTORY) is None:
-        moves = _plan(root)
+        plan = observed
         backup.mkdir(mode=0o700, exist_ok=True, parents=True)
-        atomic_write_text(backup / INVENTORY, json.dumps(moves, indent=2) + "\n")
+        atomic_write_text(backup / INVENTORY, json.dumps(plan, indent=2) + "\n")
     else:
-        moves = _saved_plan(root)
-        if set(_plan(root)) - set(moves):
-            raise ValueError("New legacy files appeared after the cutover was planned.")
-    for name in moves:
+        plan = _saved_plan(root)
+    for name, mode in plan.items():
+        if mode != observed[name] and not (mode == COPY and observed[name] == EXISTING):
+            raise ValueError(f"Config paths changed since the cutover was planned: {root / name}")
+        if mode == ABSENT:
+            continue
         relative = Path(name)
         saved = BACKUP / "originals" / relative
-        published = BACKUP / "published" / relative
         current = Path("config") / relative
         if _status(root, saved) is None:
             _copy_verified(root / relative, root / saved, backup)
         _verify_bytes(root / relative, root / saved)
-        if _status(root, published) is None:
-            _copy_verified(root / saved, root / published, backup)
-        if _status(root, current) is None:
-            (root / current).parent.mkdir(exist_ok=True, parents=True)
-            os.link(root / published, root / current)
-        if not (root / current).samefile(root / published):
-            raise ValueError(f"Cutover destination already exists: {root / current}")
+        verify_access(root / relative, root / saved)
+        if mode == COPY:
+            published = BACKUP / "published" / relative
+            if _status(root, published) is None:
+                _copy_verified(root / saved, root / published, backup)
+            if _status(root, current) is None:
+                (root / current).parent.mkdir(exist_ok=True, parents=True)
+                os.link(root / published, root / current)
+            if not (root / current).samefile(root / published):
+                raise ValueError(f"Cutover destination already exists: {root / current}")
         _verify_bytes(root / current, root / saved)
-    if _plan(root):
-        raise ValueError("Legacy config changed while copying. Stop writers and retry.")
+        verify_access(root / saved, root / current)
+    after = _plan(root)
+    if any(after[name] != (ABSENT if mode == ABSENT else EXISTING)
+           for name, mode in plan.items()):
+        raise ValueError("Config paths changed while copying. Stop writers and retry.")
     atomic_write_text(root / LAYOUT_MARKER, LAYOUT_VERSION)
 
 
 def _rollback(root):
     backup = root / BACKUP
-    moves = _saved_plan(root)
-    for name in moves:
+    plan = _saved_plan(root)
+    for name, mode in plan.items():
         relative = Path(name)
+        if mode == ABSENT:
+            if _status(root, relative) is not None:
+                raise ValueError(f"Legacy file appeared after cutover: {root / relative}. Reconcile before rollback.")
+            continue
         saved = BACKUP / "originals" / relative
         if _status(root, saved) is None:
             raise ValueError(f"Missing rollback copy: {root / saved}")
         _verify_bytes(root / relative, root / saved)
+        verify_access(root / relative, root / saved)
         current = Path("config") / relative
         retired = BACKUP / "rolled-back" / relative
         if _status(root, current) is None:
-            if _status(root, retired) is None:
-                raise ValueError(f"Missing migrated file: {root / current}")
+            if mode == EXISTING or _status(root, retired) is None:
+                raise ValueError(f"Current file was removed: {root / current}. Reconcile before rollback.")
             _verify_bytes(root / retired, root / saved)
+            verify_access(root / retired, root / saved)
             continue
         if _status(root, retired) is not None:
             raise ValueError(f"Rollback destination already exists: {root / retired}")
         _verify_bytes(root / current, root / saved)
-    for name in moves:
+        verify_access(root / current, root / saved)
+    for name, mode in plan.items():
         current = root / "config" / name
-        if current.is_file():
+        if mode == COPY and current.is_file():
             retired = backup / "rolled-back" / name
             retired.parent.mkdir(exist_ok=True, parents=True)
             current.rename(retired)
@@ -257,7 +219,7 @@ def migrate(root: Path, *, apply=False, rollback=False):
     if not apply and not rollback:
         if active:
             return ["The config/ layout is already authoritative."]
-        return [f"Would copy {name} to config/{name}" for name in _plan(root)] + [
+        return [f"Would copy {name} to config/{name}" for name, mode in _plan(root).items() if mode == COPY] + [
             "Would record the rollback inventory and make config/ authoritative."
         ]
 

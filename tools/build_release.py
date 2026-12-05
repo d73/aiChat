@@ -23,6 +23,7 @@ DISTRIBUTION = (
     "dchatroom/common/channel_names.py",
     "dchatroom/common/decision_cards.py",
     "dchatroom/common/attachment_storage.py",
+    "dchatroom/common/config_file_access.py",
     "dchatroom/common/config_loader.py",
     "dchatroom/common/email_client.py",
     "dchatroom/common/web_ports.py",

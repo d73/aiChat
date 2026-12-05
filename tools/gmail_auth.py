@@ -17,7 +17,7 @@ if not __package__:
 
 import httpx
 
-from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.common.config_file_access import replace_credential
 from dchatroom.mail.gmail import (
     CREDENTIAL_KEYS, GMAIL_API, GMAIL_SCOPE, TOKEN_URL, credential_path, read_credentials_file,
 )
@@ -130,7 +130,7 @@ def main() -> int:
         code, redirect = _authorization_code(values["GMAIL_CLIENT_ID"], verifier)
         with httpx.Client(timeout=15, trust_env=False) as client:
             values["GMAIL_REFRESH_TOKEN"] = _exchange(client, values, code, redirect, verifier)
-        atomic_write_text(path, "".join(f"{key}={values[key]}\n" for key in CREDENTIAL_KEYS))
+        replace_credential(path, "".join(f"{key}={values[key]}\n" for key in CREDENTIAL_KEYS))
     except (OSError, ValueError):
         print(f"Could not read or write {path}. Copy the example file before authorizing.", file=sys.stderr)
         return 1
