@@ -386,6 +386,61 @@ def check_fresh_registrations(page, directory, screenshot):
         drag_before(page, "bravo", "charlie")
         check_order(page, ["alpha", "bravo", "charlie", "delta"])
 
+
+def check_mixed_generations(page, directory, screenshot):
+    ports = free_ports()
+    old_order = ["alpha", "bravo", "charlie"]
+    saved_order = ["charlie", "alpha", "bravo"]
+    late = "alpha"
+    settings_path = directory / "data" / "settings.json"
+    registry_path = settings_path.with_name("registry.json")
+
+    with server(directory, ports) as url:
+        old = {name: register(url, name, name.capitalize()) for name in old_order}
+    registry_path.unlink()
+
+    with server(directory, ports) as url:
+        current = {name: register(url, name, name.capitalize()) for name in old_order}
+    assert all(old[name]["identity_id"] != current[name]["identity_id"] for name in old_order)
+    saved_ids = [old[name]["identity_id"] for name in old_order]
+    saved_ids.extend(current[name]["identity_id"] for name in saved_order)
+    settings_path.write_text(json.dumps({"agent_pill_order": saved_ids}), "utf-8")
+
+    with server(directory, ports) as url:
+        for name in reversed(saved_order):
+            if name != late:
+                heartbeat(url, current[name])
+        page.goto(url)
+        check_order(page, [name for name in saved_order if name != late])
+        heartbeat(url, current[late])
+        check_order(page, saved_order)
+        # A valid hint saved when the newer registration was absent can
+        # coexist with the exact ID that has now returned.
+        page.evaluate("data => applySettings(data)", {
+            "agent_pill_order": saved_ids,
+            "agent_pill_order_names": {old[name]["identity_id"]: name for name in old_order},
+        })
+        check_order(page, saved_order)
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-mixed-current"))
+        page.goto("about:blank")
+
+    # Both saved generations are gone. The newer journal event must still select
+    # the position the user saved most recently for each returning pane.
+    registry_path.unlink()
+    with server(directory, ports) as url:
+        newest = {name: register(url, name, name.capitalize())
+                  for name in reversed(saved_order) if name != late}
+        page.goto(url)
+        check_order(page, [name for name in saved_order if name != late])
+        newest[late] = register(url, late, late.capitalize())
+        assert all(newest[name]["identity_id"] not in saved_ids for name in old_order)
+        check_order(page, saved_order)
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        assert json.loads(settings_path.read_text("utf-8"))["agent_pill_order"] == saved_ids
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-mixed-replaced"))
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-dir", type=Path)
@@ -398,15 +453,17 @@ def main():
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         check_browser(page, Path(temporary), args.screenshot)
         page.close()
-        fresh_directory = Path(temporary) / "fresh"
-        fresh_directory.mkdir()
-        page = browser.new_page(viewport={"width": 1400, "height": 900})
-        page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
-            body="window.marked = {setOptions() {}, parse: text => text};",
-        ))
-        check_fresh_registrations(page, fresh_directory, args.screenshot)
+        for scenario, check in (("fresh", check_fresh_registrations), ("mixed", check_mixed_generations)):
+            directory = Path(temporary) / scenario
+            directory.mkdir()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+                body="window.marked = {setOptions() {}, parse: text => text};",
+            ))
+            check(page, directory, args.screenshot)
+            page.close()
         browser.close()
-    print("PASS: shared pill order, drag and keyboard controls, token reconnect, legacy recovery, and fresh restart")
+    print("PASS: shared pill order, drag and keyboard controls, token reconnect, legacy recovery, fresh restart, and mixed generations")
 
 
 if __name__ == "__main__":

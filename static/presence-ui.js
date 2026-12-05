@@ -54,9 +54,15 @@ window.createPresenceUi = function createPresenceUi({
         for (const [name, cfg] of Object.entries(agentConfig)) {
             if (cfg.identity_id) currentKeys.set(cfg.identity_id, pillKey(name));
         }
+        const exactSlots = new Set(agentPillOrder);
         return [...new Set(agentPillOrder.map(key => {
-            const savedName = savedPillNames.get(key);
-            return currentKeys.get(key) ?? (savedName && pillKey(savedName)) ?? key;
+            if (currentKeys.has(key)) return currentKeys.get(key);
+            const name = savedPillNames.get(key);
+            if (!name) return key;
+            const currentId = agentConfig[name]?.identity_id;
+            // Historical hints only fill in for a replacement without its own saved slot.
+            if (currentId && exactSlots.has(currentId)) return key;
+            return pillKey(name) ?? key;
         }))];
     }
 

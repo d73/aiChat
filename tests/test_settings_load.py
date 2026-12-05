@@ -380,10 +380,25 @@ class SettingsLoadTests(unittest.TestCase):
         self.path.write_text(json.dumps(legacy), "utf-8")
         with mock.patch.multiple(app, registry=None, store=messages):
             app._load_settings()
-            self.assertEqual(app._pill_order_names(), {old: "old-pane"})
+            self.assertEqual(app._pill_order_names(app.room_settings["agent_pill_order"]), {old: "old-pane"})
         self.assertEqual(app.room_settings["agent_pill_order"], [unknown, old])
         self.assertNotIn("agent_pill_order_names", app.room_settings)
         self.assertEqual(json.loads(self.path.read_text("utf-8")), legacy)
+
+    def test_legacy_pill_order_prefers_newest_registration_for_each_pane(self):
+        old, newer = "a" * 32, "b" * 32
+        messages = MessageStore(str(self.path.with_name("messages.jsonl")))
+        for identity in (old, newer):
+            messages.append_system_event(f"agent:{identity}:registered", category="agents",
+                                         action="registered", actor="agent", agent="same-pane")
+        order = [newer, old]
+        self.path.write_text(json.dumps({"agent_pill_order": order}), "utf-8")
+        with mock.patch.multiple(app, registry=None, store=messages):
+            app._load_settings()
+            self.assertEqual(app._pill_order_names(order), {newer: "same-pane"})
+            self.assertEqual(app._pill_order_names(order, {old: "same-pane"}), {old: "same-pane"})
+            self.assertEqual(app._pill_order_names(order, {newer: "renamed-pane"}), {newer: "renamed-pane"})
+        self.assertEqual(app.room_settings["agent_pill_order"], order)
 
     def test_pill_order_hints_round_trip_for_absent_panes_and_ignore_extra_keys(self):
         old, other, invalid, extra = (character * 32 for character in "abcd")
@@ -394,7 +409,7 @@ class SettingsLoadTests(unittest.TestCase):
         }), "utf-8")
         with mock.patch.multiple(app, registry=None, store=None):
             app._load_settings()
-            self.assertEqual(app._pill_order_names(), {old: "absent-pane"})
+            self.assertEqual(app._pill_order_names(app.room_settings["agent_pill_order"]), {old: "absent-pane"})
             app._save_settings()
             app._load_settings()
         saved = json.loads(self.path.read_text("utf-8"))

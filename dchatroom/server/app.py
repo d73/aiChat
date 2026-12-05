@@ -174,21 +174,25 @@ def _known_pill_order_names() -> dict[str, str]:
 
 
 def _load_legacy_pill_order_names(order: list[str], saved: dict[str, str]) -> dict[str, str]:
-    # Fresh registrations replace registry entries. The trusted journal can
-    # still identify an old registration by its deterministic event UID.
+    # Multiple saved IDs can refer to one pane. Registration event IDs record
+    # generation order even when the user placed the older ID later in the list.
     known = _known_pill_order_names()
-    names = {}
+    saved_names = set(saved.values())
+    newest_by_name: dict[str, tuple[int, str]] = {}
     for identity in order:
         if identity in saved:
             continue
-        name = known.get(identity)
-        if name is None and store is not None:
+        record = {}
+        if store is not None:
             uid, _, _ = build_system_event(f"agent:{identity}:registered", category="agents", action="registered")
-            event = (store.get_by_uid(uid) or {}).get("system_event", {})
-            name = event.get("agent")
-        if chat_id_format_error(name) is None:
-            names[identity] = name
-    return names
+            record = store.get_by_uid(uid) or {}
+        name = known.get(identity) or record.get("system_event", {}).get("agent")
+        if chat_id_format_error(name) is not None or name in saved_names:
+            continue
+        sequence = record.get("id", -1)
+        if sequence >= newest_by_name.get(name, (-1, ""))[0]:
+            newest_by_name[name] = (sequence, identity)
+    return {identity: name for name, (_, identity) in newest_by_name.items()}
 
 
 def _clean_ui_prefs(raw: dict) -> dict:
@@ -538,15 +542,22 @@ def _settings_payload() -> dict:
     return {
         **_room_settings_with_away(),
         "channel_activity": _channel_activity(),
-        "agent_pill_order_names": _pill_order_names(),
+        "agent_pill_order_names": _pill_order_names(room_settings.get("agent_pill_order", [])),
         **({"web_port": ports.payload()} if ports is not None else {}),
     }
 
 
-def _pill_order_names() -> dict[str, str]:
-    return _clean_pill_order_names(room_settings.get("agent_pill_order", []), {
-        **_legacy_pill_order_names, **room_settings.get("agent_pill_order_names", {}),
-    })
+def _pill_order_names(order: list[str], current: dict[str, str] | None = None) -> dict[str, str]:
+    # A persisted hint supersedes recovery from the journal. On a reorder the
+    # current registration can supersede either, if its ID is being saved.
+    names = {}
+    used_names = set()
+    for source in (current, room_settings.get("agent_pill_order_names"), _legacy_pill_order_names):
+        for identity, name in reversed(_clean_pill_order_names(order, source).items()):
+            if identity not in names and name not in used_names:
+                names[identity] = name
+                used_names.add(name)
+    return names
 
 
 def _channel_activity() -> dict[str, float]:
@@ -1930,9 +1941,9 @@ async def websocket_endpoint(websocket: WebSocket):
                     room_settings["theme_palette"] = new["theme_palette"]
                 pill_order = _clean_agent_pill_order(new.get("agent_pill_order"))
                 if pill_order is not None:
-                    names = {**_pill_order_names(), **_known_pill_order_names()}
+                    names = _pill_order_names(pill_order, _known_pill_order_names())
                     room_settings["agent_pill_order"] = pill_order
-                    room_settings["agent_pill_order_names"] = _clean_pill_order_names(pill_order, names)
+                    room_settings["agent_pill_order_names"] = names
                 if "max_agent_hops" in new:
                     try:
                         hops = int(new["max_agent_hops"])
