@@ -83,6 +83,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
 
     let mentionRoles = {};
     const roleMentionGroups = new Map();
+    const groupPillAliases = ['workers', 'leaders'];
 
     // Called by switchChannel (channels.js) so the sticky @-tag toggles are
     // remembered per channel. Prevents carrying a tag (e.g. @codex from #bugfixing)
@@ -163,16 +164,15 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
         for (const [name, cfg] of orderedAgentEntries()) {
             if (cfg.state === 'pending') continue;
             for (const [alias, label] of mentionRoles[name] || []) {
+                if (!groupPillAliases.includes(alias)) continue;
                 if (!roleMentionGroups.has(alias)) roleMentionGroups.set(alias, { label, members: new Set() });
                 roleMentionGroups.get(alias).members.add(name);
             }
         }
 
         const firstIndividual = container.querySelectorAll('.mention-toggle')[0] || null;
-        const aliases = [...roleMentionGroups.keys()];
-        const custom = aliases.filter(alias => alias !== 'leaders' && alias !== 'workers').sort();
         let focusTarget;
-        for (const alias of ['leaders', 'workers', ...custom]) {
+        for (const alias of groupPillAliases) {
             const group = roleMentionGroups.get(alias);
             if (!group) continue;
             const members = [...group.members];

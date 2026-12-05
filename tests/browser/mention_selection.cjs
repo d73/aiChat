@@ -31,7 +31,8 @@ test('double-click selects only the target, persists per channel, and preserves 
     const container = new Element();
     const storage = new Map();
     const state = { activeChannel: 'one', agentConfigReady: true, colorOverrides: {},
-        agentConfig: { agy: { color: 'purple' }, claude: { color: 'orange' }, codex: { color: 'green' } } };
+        agentConfig: { agy: { color: 'purple' }, claude: { color: 'orange' }, codex: { color: 'green' },
+            pending: { state: 'pending' } } };
     const context = vm.createContext({
         localStorage: { getItem: (key) => storage.get(key), setItem: (key, value) => storage.set(key, value) },
         document: {
@@ -51,8 +52,10 @@ test('double-click selects only the target, persists per channel, and preserves 
         claude: { mention_role: ['leaders', 'Leaders'] },
         codex: { mention_role: ['workers', 'Workers'] },
     });
-    const leaders = container.children[1];
-    const workers = container.children[2];
+    assert.deepEqual(container.children.map(c => c.dataset.role || c.textContent),
+        ['@all', 'workers', 'leaders', '@agy', '@claude', '@codex']);
+    const workers = container.children[1];
+    const leaders = container.children[2];
     assert.equal(leaders.title, 'Leaders: @agy, @claude');
     assert.equal(workers.dataset.role, 'workers');
     button('agy').onclick();
@@ -89,23 +92,19 @@ test('double-click selects only the target, persists per channel, and preserves 
         claude: { mention_role: ['reviewer', 'Reviewer'],
             mention_roles: [['reviewer', 'Reviewer'], ['leaders', 'Leaders'], ['leaders', 'Leaders']] },
         codex: { mention_role: ['workers', 'Workers'], mention_roles: [] },
+        pending: { mention_roles: [['workers', 'Workers']] },
     });
     const roleButton = alias => container.children.find(c => c.dataset.role === alias);
     const groupedLeaders = roleButton('leaders');
-    const reviewer = roleButton('reviewer');
-    const architect = roleButton('architect');
     assert.equal(groupedLeaders.title, 'Leaders: @agy, @claude');
-    assert.equal(roleButton('workers'), undefined);
-    assert.equal(reviewer.attrs['aria-pressed'], 'true');
+    assert.deepEqual(container.querySelectorAll('.mention-role-toggle').map(c => c.dataset.role), ['leaders']);
     assert.equal(groupedLeaders.attrs['aria-pressed'], 'false');
     groupedLeaders.onclick();
     assert.deepEqual([...mentions.activeMentions].sort(), ['agy', 'claude']);
-    assert.equal(reviewer.attrs['aria-pressed'], 'true');
-    assert.equal(architect.attrs['aria-pressed'], 'true');
-    reviewer.onclick();
+    assert.equal(groupedLeaders.attrs['aria-pressed'], 'true');
+    button('claude').onclick();
     assert.deepEqual([...mentions.activeMentions], ['agy']);
     assert.equal(groupedLeaders.attrs['aria-pressed'], 'false');
-    assert.equal(architect.attrs['aria-pressed'], 'true');
 
     mentions.updateMentionRoles({});
     assert.equal(container.querySelectorAll('.mention-role-toggle').length, 0);
