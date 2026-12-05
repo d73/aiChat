@@ -4,21 +4,42 @@ import argparse
 import json
 import os
 from pathlib import Path
+from shutil import copy2, copytree, ignore_patterns
 from tempfile import TemporaryDirectory
 import time
+from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
+import agent_pill_order
 from agent_pill_order import free_ports, post, server
 
 
+def fixture_install(directory):
+    install = directory / "install"
+    root = agent_pill_order.ROOT
+    for name in ("dchatroom", "static", "patterns", "session_templates"):
+        copytree(root / name, install / name, ignore=ignore_patterns("__pycache__"))
+    for name in ("run.py", "config.toml"):
+        copy2(root / name, install)
+    (install / "config.local.toml").write_text(
+        '[role_groups]\n'
+        'leaders = ["Architect", "Reviewer", "Orchestrator", "Project Lead", "UX Lead"]\n'
+        'workers = ["Builder", "QA"]\n',
+        encoding="utf-8",
+    )
+    return install
+
+
 def check_browser(page, directory, screenshot):
-    with server(directory, free_ports()) as url:
+    install = fixture_install(directory)
+    with patch.object(agent_pill_order, "ROOT", install), server(directory, free_ports()) as url:
         agents = {
             name: post(url, "/api/register", {"base": "codex", "name": name, "role": role})
             for name, role in (
-                ("lead-a", "Leader"), ("lead-b", "LEADERS"),
-                ("worker-a", "Worker"), ("review-a", "Release Review"),
+                ("arch-a", "Architect"), ("rev-a", "Reviewer"), ("orch-a", "Orchestrator"),
+                ("proj-a", "Project Lead"), ("ux-a", "UX Lead"), ("builder-a", "Builder"),
+                ("watch-a", "Observer"),
             )
         }
         page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
@@ -28,39 +49,51 @@ def check_browser(page, directory, screenshot):
         page.goto(url)
         page.wait_for_function("() => ws?.readyState === WebSocket.OPEN && historyReceived")
 
+        status = page.request.get(f"{url}/api/status").json()
+        assert status["rev-a"]["role"] == "Reviewer"
+        assert status["rev-a"]["mention_role"] == ["reviewer", "Reviewer"]
+        assert status["rev-a"]["mention_roles"] == [["reviewer", "Reviewer"], ["leaders", "Leaders"]]
+        assert status["watch-a"]["mention_roles"] == [["observer", "Observer"]]
+
         row = page.locator("#mention-toggles")
-        all_agents = row.locator("#mention-all-toggle")
+        all_agents = row.get_by_role("button", name="@all", exact=True)
         leaders = row.get_by_role("button", name="Leaders", exact=True)
         workers = row.get_by_role("button", name="Workers", exact=True)
-        review = row.get_by_role("button", name="Release Review", exact=True)
+        reviewer = row.get_by_role("button", name="Reviewer", exact=True)
+        architect = row.get_by_role("button", name="Architect", exact=True)
+        observer = row.get_by_role("button", name="Observer", exact=True)
+        qa = row.get_by_role("button", name="QA", exact=True)
         expect(row.locator(":scope > button").nth(0)).to_have_text("@all")
-        expect(row.locator(":scope > button").nth(1)).to_have_text("Leaders")
-        expect(row.locator(":scope > button").nth(2)).to_have_text("Workers")
-        expect(row.locator(":scope > button").nth(3)).to_have_text("Release Review")
-        expect(review).to_have_attribute("title", "Release Review: @review-a")
-        expect(leaders).to_have_attribute("title", "Leaders: @lead-a, @lead-b")
-        assert leaders.evaluate("button => button.classList.contains('mention-all-toggle')")
+        expect(row.locator(".mention-role-toggle")).to_have_text(
+            ["Leaders", "Workers", "Architect", "Builder", "Observer",
+             "Orchestrator", "Project Lead", "Reviewer", "UX Lead"]
+        )
+        expect(reviewer).to_have_attribute("title", "Reviewer: @rev-a")
+        expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @rev-a, @orch-a, @proj-a, @ux-a")
         page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in reversed(agents)])
-        expect(row.locator(":scope > button").nth(3)).to_have_text("Release Review")
-        expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "review-a")
+        expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
 
-        first_lead = row.locator('[data-agent="lead-a"]')
-        second_lead = row.locator('[data-agent="lead-b"]')
-        first_lead.click()
+        observer.click()
+        reviewer.focus()
+        reviewer.press("Space")
+        expect(reviewer).to_have_attribute("aria-pressed", "true")
         expect(leaders).to_have_attribute("aria-pressed", "false")
+        if screenshot:
+            row.screenshot(path=str(screenshot.with_stem(screenshot.stem + "-partial")))
         leaders.click()
         expect(leaders).to_have_attribute("aria-pressed", "true")
-        expect(second_lead).to_have_class("mention-toggle active")
+        expect(reviewer).to_have_attribute("aria-pressed", "true")
+        expect(architect).to_have_attribute("aria-pressed", "true")
         expect(workers).to_have_attribute("aria-pressed", "false")
         if screenshot:
             row.screenshot(path=str(screenshot))
-        leaders.click()
+        reviewer.click()
         expect(leaders).to_have_attribute("aria-pressed", "false")
-        expect(first_lead).to_have_class("mention-toggle")
+        expect(reviewer).to_have_attribute("aria-pressed", "false")
+        expect(architect).to_have_attribute("aria-pressed", "true")
+        expect(observer).to_have_attribute("aria-pressed", "true")
         all_agents.click()
-        expect(leaders).to_have_attribute("aria-pressed", "true")
-        expect(workers).to_have_attribute("aria-pressed", "true")
         all_agents.click()
 
         def wakes(name, text):
@@ -68,12 +101,8 @@ def check_browser(page, directory, screenshot):
             return [entry for path in queue.glob("*.json")
                     if text in (entry := json.loads(path.read_text(encoding="utf-8")))["text"]]
 
-        input_box = page.locator("#input")
-        for text, targets in (
-            ("@LeAdErS leader test", {"lead-a", "lead-b"}),
-            ("@wOrKeRs worker test", {"worker-a"}),
-            ("@RELEASE-REVIEW review test", {"review-a"}),
-        ):
+        def send_and_check(text, targets):
+            input_box = page.locator("#input")
             input_box.fill(text)
             input_box.press("Enter")
             expect(input_box).to_have_value("")
@@ -82,12 +111,39 @@ def check_browser(page, directory, screenshot):
                 assert time.monotonic() < deadline, (text, targets)
                 page.wait_for_timeout(50)
             assert {name for name in agents if wakes(name, text)} == targets
+            assert all(len(wakes(name, text)) == 1 for name in targets)
 
-        response = page.request.post(f"{url}/api/roles/review-a", data={"role": ""},
-                                     headers={"X-Session-Token": page.evaluate("SESSION_TOKEN")})
-        assert response.ok
-        expect(review).to_have_count(0)
-        expect(leaders).to_have_count(1)
+        leaders_before = {"arch-a", "rev-a", "orch-a", "proj-a", "ux-a"}
+        send_and_check("@reviewer reviewer only", {"rev-a"})
+        send_and_check("@Reviewer @LeAdErS overlapping test", leaders_before)
+        send_and_check("@Orchestrator @PROJECT-LEAD @ux lead multi-word roles", {"orch-a", "proj-a", "ux-a"})
+        send_and_check("@observer ungrouped role", {"watch-a"})
+
+        def set_role(name, role):
+            response = page.request.post(f"{url}/api/roles/{name}", data={"role": role},
+                                         headers={"X-Session-Token": page.evaluate("SESSION_TOKEN")})
+            assert response.ok
+
+        reviewer.focus()
+        set_role("rev-a", "QA")
+        expect(reviewer).to_have_count(0)
+        expect(qa).to_be_visible()
+        expect(all_agents).to_be_focused()
+        expect(workers).to_have_attribute("title", "Workers: @builder-a, @rev-a")
+        send_and_check("@leaders after reassignment", leaders_before - {"rev-a"})
+        send_and_check("@QA @workers after reassignment", {"builder-a", "rev-a"})
+        if screenshot:
+            row.screenshot(path=str(screenshot.with_stem(screenshot.stem + "-reassigned")))
+
+        leaders.focus()
+        set_role("rev-a", "")
+        expect(qa).to_have_count(0)
+        expect(workers).to_have_attribute("title", "Workers: @builder-a")
+        expect(leaders).to_be_focused()
+        status = page.request.get(f"{url}/api/status").json()
+        assert status["rev-a"]["role"] == ""
+        assert status["rev-a"]["mention_role"] == ["", ""]
+        assert status["rev-a"]["mention_roles"] == []
 
 
 def main():
@@ -101,7 +157,7 @@ def main():
         )
         check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
         browser.close()
-    print("PASS: role pill order, tooltips, binary selection, typed routing, and role removal")
+    print("PASS: grouped role pills, overlap, focus, typed routing, deduplication, and reassignment")
 
 
 if __name__ == "__main__":

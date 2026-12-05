@@ -83,6 +83,30 @@ test('double-click selects only the target, persists per channel, and preserves 
     assert.deepEqual([...mentions.activeMentions].sort(), ['claude', 'codex']);
     target.onclick();
     assert.deepEqual([...mentions.activeMentions], ['claude']);
+    mentions.updateMentionRoles({
+        agy: { mention_role: ['architect', 'Architect'],
+            mention_roles: [['architect', 'Architect'], ['leaders', 'Leaders']] },
+        claude: { mention_role: ['reviewer', 'Reviewer'],
+            mention_roles: [['reviewer', 'Reviewer'], ['leaders', 'Leaders'], ['leaders', 'Leaders']] },
+        codex: { mention_role: ['workers', 'Workers'], mention_roles: [] },
+    });
+    const roleButton = alias => container.children.find(c => c.dataset.role === alias);
+    const groupedLeaders = roleButton('leaders');
+    const reviewer = roleButton('reviewer');
+    const architect = roleButton('architect');
+    assert.equal(groupedLeaders.title, 'Leaders: @agy, @claude');
+    assert.equal(roleButton('workers'), undefined);
+    assert.equal(reviewer.attrs['aria-pressed'], 'true');
+    assert.equal(groupedLeaders.attrs['aria-pressed'], 'false');
+    groupedLeaders.onclick();
+    assert.deepEqual([...mentions.activeMentions].sort(), ['agy', 'claude']);
+    assert.equal(reviewer.attrs['aria-pressed'], 'true');
+    assert.equal(architect.attrs['aria-pressed'], 'true');
+    reviewer.onclick();
+    assert.deepEqual([...mentions.activeMentions], ['agy']);
+    assert.equal(groupedLeaders.attrs['aria-pressed'], 'false');
+    assert.equal(architect.attrs['aria-pressed'], 'true');
+
     mentions.updateMentionRoles({});
     assert.equal(container.querySelectorAll('.mention-role-toggle').length, 0);
 });

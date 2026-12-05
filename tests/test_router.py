@@ -143,6 +143,41 @@ class RouterMentionTests(unittest.TestCase):
         online.add("c")
         self.assertEqual(set(router.parse_mentions("@leaders")), {"a", "b", "c"})
 
+    def test_exact_role_and_group_use_current_memberships_and_deduplicate(self):
+        roles = {"arch": "Architect", "rev": "Reviewer", "watcher": "Observer",
+                 "orch": "Orchestrator", "project": "Project Lead", "ux": "UX Lead"}
+        memberships = {
+            role: ((role.lower().replace(" ", "-"), role), ("leaders", "Leaders"))
+            for role in ("Architect", "Reviewer", "Orchestrator", "Project Lead", "UX Lead")
+        }
+        memberships["QA"] = (("qa", "QA"), ("workers", "Workers"))
+        memberships["Observer"] = (("observer", "Observer"),)
+        online = set(roles)
+        router = Router(
+            list(roles),
+            default_mention="all",
+            online_checker=lambda: online,
+            roles_checker=lambda: roles,
+        )
+        with patch("dchatroom.server.router.role_memberships", side_effect=memberships.__getitem__):
+            self.assertEqual(router.parse_mentions("@reviewer"), ["rev"])
+            self.assertCountEqual(
+                router.parse_mentions("@reviewer @leaders"),
+                ["arch", "rev", "orch", "project", "ux"],
+            )
+            self.assertCountEqual(
+                router.parse_mentions("@Orchestrator @project-lead @ux lead"),
+                ["orch", "project", "ux"],
+            )
+            self.assertEqual(router.parse_mentions("@observer"), ["watcher"])
+            roles["rev"] = "QA"
+            self.assertCountEqual(
+                router.get_targets("@leaders", sender_is_agent=False),
+                ["arch", "orch", "project", "ux"],
+            )
+            self.assertEqual(router.parse_mentions("@workers @QA"), ["rev"])
+            self.assertEqual(router.parse_mentions("@reviewer"), [])
+
     def test_exact_agent_handle_wins_over_role_alias(self):
         router = Router(["reviewer", "c1"], roles_checker=lambda: {"c1": "Reviewer"})
         self.assertEqual(router.parse_mentions("@reviewer"), ["reviewer"])

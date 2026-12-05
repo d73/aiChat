@@ -14,7 +14,7 @@ import uuid
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.mention_recovery import MentionRecovery
-from dchatroom.common.role_labels import mention_role
+from dchatroom.common.role_labels import mention_role, role_memberships
 
 log = logging.getLogger(__name__)
 PROPOSAL_WRITER_BASES = ("antigravity", "claude", "codex")
@@ -394,6 +394,7 @@ class AgentTrigger:
                 "color": info["color"],
                 "role": roles.get(name, ""),
                 "mention_role": mention_role(roles.get(name, "")),
+                "mention_roles": role_memberships(roles.get(name, "")),
             }
             for name, info in instances.items()
         }
