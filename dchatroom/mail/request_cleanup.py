@@ -202,7 +202,9 @@ class DecisionRequestCleanup:
                     or f"Ref: {request.token}" not in _new_lines(plaintext, exact=True)):
                 return {"ok": False, "error": "Gmail evidence does not match the tracked request"}
             trashed = "TRASH" in labels
-            if trashed or (task.kind == "archive_request" and not {"INBOX", "UNREAD"}.intersection(labels)):
+            if task.kind != RELABEL_REQUEST and (
+                trashed or (task.kind == "archive_request" and not {"INBOX", "UNREAD"}.intersection(labels))
+            ):
                 self.finish(task, request)
                 return {"ok": True, "status": "already_applied"}
             self.store.put_relay_task(replace(task, searched=True))
