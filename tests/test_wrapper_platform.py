@@ -1,7 +1,8 @@
 """Exercise wrapper platform delegation without starting an agent."""
 
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 import io
+import json
 import os
 from pathlib import Path
 import sys
@@ -15,6 +16,11 @@ from dchatroom.wrappers import wrapper
 
 
 class WrapperPlatformTests(unittest.TestCase):
+    def test_inherit_cwd_after_separator_is_forwarded_to_the_provider(self):
+        args, extra = wrapper._parse_wrapper_args(["worker"], ["worker", "--", "--inherit-cwd"])
+        self.assertFalse(args.inherit_cwd)
+        self.assertEqual(extra, ["--inherit-cwd"])
+
     @contextmanager
     def launch_fixture(self, platform, bridge_env, *, tuning=None):
         backends = {
@@ -119,6 +125,92 @@ class WrapperPlatformTests(unittest.TestCase):
                     self.assertEqual(kwargs["activity_agent"], "kimi")
                     self.assertEqual(kwargs["trigger_flag"], [False])
                     self.assertTrue(callable(kwargs["set_activity_checker"]))
+
+    def test_inherited_cwd_keeps_two_instances_in_their_own_projects(self):
+        bridge_env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
+        cases = (
+            ("win32", {}, "wrapper_windows"),
+            ("win32", bridge_env, "wrapper_pty"),
+            ("darwin", {}, "wrapper_unix"),
+            ("linux", {}, "wrapper_unix"),
+        )
+        for platform, environment, selected in cases:
+            with self.subTest(platform=platform, backend=selected):
+                with self.launch_fixture(platform, environment) as (root, backends, register, _):
+                    runner = backends[selected].run_agent
+                    for slot, name in enumerate(("first", "second"), start=1):
+                        project = root / f"{name} project"
+                        project.mkdir()
+                        (project / ".mcp.json").write_text(json.dumps({
+                            "mcpServers": {
+                                name: {"command": "fixture-mcp"},
+                                "dchatroom": {"url": "https://fixture.invalid"},
+                            },
+                        }), encoding="utf-8")
+                        register.return_value = {
+                            "name": name, "token": f"fixture-{name}", "base": "worker", "slot": slot,
+                        }
+                        wrapper.sys.argv[:] = [
+                            "wrapper.py", "worker", "--name", name, "--inherit-cwd", "--", "--fixture",
+                        ]
+                        with chdir(project):
+                            wrapper.main()
+
+                        launch = runner.call_args.kwargs
+                        self.assertEqual(launch["cwd"], project.resolve())
+                        self.assertEqual(launch["queue_file"], root / "data" / f"{name}_queue.jsonl")
+                        config_path = root / "data" / "provider-config" / f"{name}-mcp.json"
+                        self.assertEqual(launch["extra_args"], ["--mcp-config", str(config_path), "--fixture"])
+                        servers = json.loads(config_path.read_text("utf-8"))["mcpServers"]
+                        self.assertEqual(set(servers), {name, "dchatroom"})
+                        self.assertEqual(servers["dchatroom"]["headers"], {
+                            "Authorization": f"Bearer fixture-{name}",
+                        })
+
+                    first_config = root / "data" / "provider-config" / "first-mcp.json"
+                    self.assertIn("first", json.loads(first_config.read_text("utf-8"))["mcpServers"])
+
+    def test_inherited_cwd_is_reused_when_project_settings_are_rewritten(self):
+        tuning = {
+            "provider": "gemini",
+            "mcp_inject": "settings_file",
+            "mcp_settings_path": ".fixture/settings.json",
+        }
+        with self.launch_fixture("win32", {}, tuning=tuning) as (root, backends, _, urlopen):
+            project = root / "pane project"
+            project.mkdir()
+            trust_path = root / "trust.json"
+            settings_path = project / ".fixture" / "settings.json"
+
+            def run(**launch):
+                self.assertEqual(launch["cwd"], project.resolve())
+                self.assertTrue(settings_path.is_file())
+                heartbeat = wrapper.threading.Thread.call_args_list[0].kwargs["target"]
+                urlopen.side_effect = [
+                    urllib.error.HTTPError("http://127.0.0.1", 409, "fixture", {}, io.BytesIO()),
+                    Mock(),
+                ]
+                with (
+                    chdir(root),
+                    patch.object(wrapper, "_register_instance", return_value={
+                        "name": "registered", "token": "fixture-replacement",
+                    }),
+                    patch.object(wrapper.time, "sleep", side_effect=InterruptedError),
+                    self.assertRaises(InterruptedError),
+                ):
+                    heartbeat()
+
+            backends["wrapper_windows"].run_agent.side_effect = run
+            wrapper.sys.argv.insert(4, "--inherit-cwd")
+            with chdir(project), patch.dict(os.environ, {"GEMINI_CLI_TRUSTED_FOLDERS_PATH": str(trust_path)}):
+                wrapper.main()
+
+            self.assertFalse((root / ".fixture").exists())
+            self.assertEqual(json.loads(trust_path.read_text("utf-8")), {str(project.resolve()): "TRUST_FOLDER"})
+            servers = json.loads(settings_path.read_text("utf-8"))["mcpServers"]
+            self.assertEqual(servers["dchatroom"]["headers"], {
+                "Authorization": "Bearer fixture-replacement",
+            })
 
     def test_invalid_bridge_fails_before_registration(self):
         cases = (

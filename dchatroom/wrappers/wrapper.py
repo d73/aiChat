@@ -501,6 +501,10 @@ def _parse_wrapper_args(agent_names, argv=None):
 
     parser = argparse.ArgumentParser(description="Agent wrapper with chat auto-trigger")
     parser.add_argument("agent", choices=agent_names, help=f"Agent to wrap ({', '.join(agent_names)})")
+    parser.add_argument(
+        "--inherit-cwd", action="store_true",
+        help="Use the wrapper's working directory for the agent and project MCP setup",
+    )
     parser.add_argument("--no-restart", action="store_true", help="Do not restart on exit")
     parser.add_argument("--label", type=str, default=None, help="Custom display label")
     parser.add_argument("--name", type=str, default=None, help="Requested name (converted to a lowercase chat ID)")
@@ -586,6 +590,11 @@ def main():
     agent = args.agent
     agent_cfg = config.get("agents", {}).get(agent, {})
     cwd = agent_cfg.get("cwd", ".")
+    if args.inherit_cwd:
+        project_dir = Path.cwd().resolve()
+        cwd = project_dir
+    else:
+        project_dir = (ROOT / cwd).resolve()
     command = agent_cfg.get("command", agent)
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     data_dir.mkdir(parents=True, exist_ok=True)
@@ -681,7 +690,7 @@ def main():
                 _apply_mcp_inject(
                     inject_cfg, instance_name, data_dir, proxy_url,
                     token=new_token, mcp_cfg=mcp_cfg,
-                    project_dir=(ROOT / cwd).resolve(),
+                    project_dir=project_dir,
                 )
             except Exception:
                 pass
@@ -720,8 +729,6 @@ def main():
 
         strip_vars = {"CLAUDECODE"} | set(agent_cfg.get("strip_env", []))
         env = {k: v for k, v in os.environ.items() if k not in strip_vars}
-
-        project_dir = (ROOT / cwd).resolve()
 
         # Gemini: ensure the project directory is trusted so MCPs are allowed.
         # Gemini blocks ALL MCPs for untrusted folders — even system-settings ones.
