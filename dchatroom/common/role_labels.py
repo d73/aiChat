@@ -12,6 +12,7 @@ _GROUP_LABELS = {"leaders": "Leaders", "workers": "Workers"}
 _BUILTIN_GROUPS = {"leader": "leaders", "leaders": "leaders", "worker": "workers", "workers": "workers"}
 _RESERVED_ALIASES = {"leaders", "workers", "all", "both"}
 _role_groups: dict[str, str] = {}
+_configured_titles: tuple[str, ...] | None = None
 
 # Match the role picker's ROLE_PRESETS in static/chat.js.
 PRESET_ROLES = frozenset({
@@ -68,11 +69,30 @@ def validate_role_groups(settings: object) -> dict[str, str]:
 
 
 def configure_role_groups(settings: object) -> None:
-    global _role_groups
-    _role_groups = validate_role_groups(settings)
+    global _role_groups, _configured_titles
+    groups = {} if settings is None else validate_role_groups(settings)
+    titles = None if settings is None else tuple(sorted(
+        (validate_role_label(value) for labels in settings.values() for value in labels),
+        key=normalize_role,
+    ))
+    _role_groups = groups
+    _configured_titles = titles
     policy = json.dumps(_role_groups | _BUILTIN_GROUPS, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(policy.encode("utf-8")).hexdigest()
     role_audit_log.info("Effective role groups: %s (sha256=%s)", policy, digest)
+
+
+def configured_role_titles() -> tuple[str, ...] | None:
+    return _configured_titles
+
+
+def check_role_assignment(role: str) -> None:
+    """Allow clearing any role and reject new unlisted assignments when configured."""
+    if _configured_titles is None or role == "":
+        return
+    label = validate_role_label(role)
+    if normalize_role(label) not in _role_groups:
+        raise ValueError(f"Role {label!r} is not in [role_groups].")
 
 
 def _group_for_label(label: str) -> str | None:

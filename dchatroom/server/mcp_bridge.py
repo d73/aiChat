@@ -20,7 +20,7 @@ from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import TODO
 from dchatroom.jobs.job_reopen import ReopenConflict, delegate_role
 from dchatroom.jobs.job_service import JobAssignmentService, JobPostContext, JobService
-from dchatroom.common.role_labels import is_leader_role, normalize_role
+from dchatroom.common.role_labels import check_role_assignment, is_leader_role, normalize_role
 from dchatroom.common.rotation import missing_record
 from dchatroom.mail.coordinator import record_chat_outcome
 from dchatroom.mail.leader_relay import (
@@ -598,6 +598,7 @@ def _commit_roles(roles: dict[str, str]) -> None:
 def set_role(name: str, role: str, *, registration=None, source: str = "role picker"):
     """Set or clear a display role and update authority for the selected registration."""
     global _roles
+    check_role_assignment(role)
     with _roles_lock:
         previous = _roles
         roles = dict(previous)

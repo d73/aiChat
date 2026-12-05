@@ -175,6 +175,28 @@
     font-size: var(--fs-xs);
     padding: 4px 10px;
 }
+.configured-role-note,
+.configured-role-error {
+    flex-basis: 100%;
+    font-size: var(--fs-xs);
+}
+.configured-role-note {
+    padding: 6px 8px;
+    background: var(--white-03);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    color: var(--text-dim);
+}
+.configured-role-error {
+    color: var(--error-color);
+}
+.configured-role-error:empty {
+    position: absolute;
+}
+.role-preset-chip[aria-pressed]:focus-visible {
+    outline: 2px solid var(--accent-action);
+    outline-offset: 2px;
+}
 /* Custom role chip — trash inside, confirm mode */
 .pill-custom-chip {
     display: inline-flex;

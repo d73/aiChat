@@ -10,7 +10,7 @@ from re import Pattern
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from dchatroom.common.role_labels import validate_role_label
+from dchatroom.common.role_labels import check_role_assignment, validate_role_label
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
 from dchatroom.server.store import MessageStore
@@ -69,6 +69,7 @@ class IdentityHandlers:
         raw_role = body.get("role", "")
         try:
             role = "" if isinstance(raw_role, str) and not raw_role.strip() else validate_role_label(raw_role)
+            check_role_assignment(role)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         try:
@@ -98,6 +99,7 @@ class IdentityHandlers:
         if "role" in body:
             try:
                 role = validate_role_label(body["role"])
+                check_role_assignment(role)
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
         color = body.get("color")

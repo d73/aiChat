@@ -33,7 +33,12 @@ def fixture_install(directory):
 
 def check_browser(page, directory, screenshot):
     install = fixture_install(directory)
-    saved_roles = {"custom-lead": "-Leaders-", "custom-work": "-Workers-"}
+    saved_roles = {
+        "watch-a": "Observer",
+        "custom-lead": "-Leaders-", "custom-work": "-Workers-",
+        "legacy-lead": "Leader", "wide-lead": "Ｌｅａｄｅｒ",
+        "legacy-work": "Worker", "wide-work": "Ｗｏｒｋｅｒ",
+    }
     data = directory / "data"
     data.mkdir()
     (data / "roles.json").write_text(json.dumps(saved_roles), encoding="utf-8")
@@ -43,10 +48,9 @@ def check_browser(page, directory, screenshot):
             for name, role in (
                 ("fischer", "Architect"), ("rev-a", "Reviewer"), ("orch-a", "Orchestrator"),
                 ("sec-a", "Security Lead"), ("ux-a", "UX Lead"), ("builder-a", "Builder"),
-                ("watch-a", "Observer"),
             )
         }
-        for name in saved_roles:
+        for name in ("watch-a", "custom-lead", "custom-work"):
             agents[name] = post(url, "/api/register", {"base": "codex", "name": name})
         page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
             content_type="text/javascript",
@@ -67,7 +71,8 @@ def check_browser(page, directory, screenshot):
         assert status["rev-a"]["mention_role"] == ["reviewer", "Reviewer"]
         assert status["rev-a"]["mention_roles"] == [["reviewer", "Reviewer"], ["leaders", "Leaders"]]
         assert status["watch-a"]["mention_roles"] == [["observer", "Observer"]]
-        for name, role in saved_roles.items():
+        for name in ("custom-lead", "custom-work"):
+            role = saved_roles[name]
             assert status[name]["role"] == role
             assert {"leaders", "workers"}.isdisjoint(alias for alias, _ in status[name]["mention_roles"])
 
@@ -87,7 +92,7 @@ def check_browser(page, directory, screenshot):
         expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
         expect(leaders).to_have_attribute("title", "Leaders: @fischer, @orch-a, @rev-a, @sec-a, @ux-a")
         expect(workers).to_have_attribute("title", "Workers: @builder-a")
-        ordered_names = [name for name in reversed(agents) if name not in saved_roles]
+        ordered_names = [name for name in reversed(agents) if name not in {"custom-lead", "custom-work"}]
         page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in ordered_names])
         expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
@@ -177,8 +182,8 @@ def check_browser(page, directory, screenshot):
              {"builder-a"}),
         ):
             ordinary_label = label[:-1]
-            for name, role in ((ordinary, ordinary_label), (fullwidth, wide_label)):
-                agents[name] = post(url, "/api/register", {"base": "codex", "name": name, "role": role})
+            for name in (ordinary, fullwidth):
+                agents[name] = post(url, "/api/register", {"base": "codex", "name": name})
             expect(row.locator(f'[data-agent="{fullwidth}"]')).to_be_visible()
             expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
             status = read_status()
