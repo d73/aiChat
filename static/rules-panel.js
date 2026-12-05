@@ -286,6 +286,7 @@ function renderRulesPanel() {
     // Update header counter
     const counter = document.getElementById('rules-counter');
     if (counter) counter.textContent = `${activeCount} active`;
+    window.RulesTransfer.updateExport(activeCount);
 
     if (panelRules.length === 0) {
         const ghost = document.createElement('div');
@@ -708,6 +709,7 @@ async function dismissRuleProposal(msgId) {
 
 function _rulesPanelInit() {
     setupRuleForm();
+    window.RulesTransfer.init();
 }
 
 // ---------------------------------------------------------------------------

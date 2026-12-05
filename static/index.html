@@ -22,7 +22,7 @@
     <link rel="stylesheet" href="/static/timeline.css?v=11">
     <link rel="stylesheet" href="/static/composer.css?v=1">
     <link rel="stylesheet" href="/static/settings-panels.css?v=8">
-    <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=1">
+    <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=2">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
@@ -286,11 +286,41 @@
                 <div class="side-panel-header">
                     <span class="side-panel-title">Rules</span>
                     <span class="rules-counter" id="rules-counter"></span>
+                    <button type="button" class="side-panel-icon" id="rules-export-btn" title="No active rules to export" aria-label="Export active rules (.txt)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4m-12 4v5h16v-5"/></svg></button>
+                    <button type="button" class="side-panel-icon" id="rules-import-btn" title="Import rules (.txt)" aria-label="Import rules (.txt)" aria-expanded="false" aria-controls="rules-import-drawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4m-12 8v5h16v-5"/></svg></button>
                     <button type="button" class="side-panel-icon rules-remind-btn" onclick="remindAgents()" title="Remind agents" aria-label="Remind agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg></button>
                     <button type="button" class="side-panel-icon" onclick="showCreateRule()" title="Add Rule" aria-label="Add Rule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                     <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('rules')" title="Close Rules" aria-label="Close Rules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <span id="rules-remind-status" class="visually-hidden" role="status"></span>
+                <div id="rules-transfer-status" role="status"></div>
+                <div id="rules-transfer-error" class="rules-transfer-alert" role="alert" tabindex="-1"></div>
+                <section id="rules-import-drawer" aria-labelledby="rules-import-heading" hidden>
+                    <div class="rules-import-body">
+                        <div class="rules-import-heading-row">
+                            <h2 id="rules-import-heading" tabindex="-1">Import active rules</h2>
+                            <button type="button" id="rules-import-choose" class="cancel-btn">Choose .txt file</button>
+                            <input type="file" id="rules-import-file" accept=".txt,text/plain" hidden>
+                        </div>
+                        <div id="rules-import-error" class="rules-transfer-alert" role="alert" tabindex="-1"></div>
+                        <div id="rules-import-input">
+                            <p id="rules-import-format">One rule per line. Start with <code>#all</code>, <code>#leader</code>, or <code>#worker</code>, a space, and 1–159 characters.</p>
+                            <textarea id="rules-import-text" aria-label="Active rules text" aria-describedby="rules-import-format rules-import-scope" placeholder="#all Write one rule per line" spellcheck="false" rows="5"></textarea>
+                            <p class="rules-import-note" id="rules-import-scope"><strong>Full-list replace.</strong> Rules follow file order. Omitted active rules move to Archive. Drafts and archive history stay intact. Tags group rules in this panel. All agents still receive the full active list.</p>
+                        </div>
+                        <div id="rules-import-preview" hidden>
+                            <ul id="rules-import-summary" aria-label="Change summary"></ul>
+                            <ul id="rules-import-diff" aria-label="Rule changes" tabindex="0"></ul>
+                            <p id="rules-import-noop" hidden>No changes. The imported list matches the current active rules.</p>
+                            <p id="rules-import-preservation" class="rules-import-note"></p>
+                        </div>
+                    </div>
+                    <div class="job-create-actions rules-import-actions">
+                        <button type="button" id="rules-import-edit" class="cancel-btn" hidden>Edit text</button>
+                        <button type="button" id="rules-import-cancel" class="cancel-btn">Cancel</button>
+                        <button type="button" id="rules-import-submit" class="create-btn" disabled>Preview changes</button>
+                    </div>
+                </section>
                 <div id="rules-list"></div>
             </aside>
             <aside id="settings-bar" class="side-panel hidden" aria-label="Settings" inert>
@@ -784,7 +814,8 @@
     <script src="/static/jobs.js?v=250"></script>
     <script src="/static/system-channel.js?v=5"></script>
     <script src="/static/channels.js?v=235"></script>
-    <script src="/static/rules-panel.js?v=229"></script>
+    <script src="/static/rules-transfer.js?v=1"></script>
+    <script src="/static/rules-panel.js?v=230"></script>
     <script src="/static/mention-alerts.js?v=4"></script>
     <script src="/static/channel-attention.js?v=4"></script>
     <script src="/static/horizontal-reorder.js?v=5"></script>
