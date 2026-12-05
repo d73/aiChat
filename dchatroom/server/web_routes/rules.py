@@ -115,7 +115,14 @@ def add_routes(
 
     async def get_active_rules(request: Request):
         """Get compact active rules for agent injection."""
-        data = request.app.state.rule_store.active_list()
+        from dchatroom.server.mcp_bridge import get_role
+
+        resolve_agent = getattr(request.app.state, "resolve_rule_agent", None)
+        agent = resolve_agent(request) if resolve_agent else None
+        role = get_role(agent["name"]) if agent else ""
+        if not agent and operator_for(request):
+            role = None
+        data = request.app.state.rule_store.active_list(role)
         data["refresh_interval"] = refresh_interval()
         return JSONResponse(data)
 

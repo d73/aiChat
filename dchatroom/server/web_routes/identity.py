@@ -64,7 +64,13 @@ class IdentityHandlers:
             body = await request.json()
         except Exception:
             return JSONResponse({"error": "invalid json"}, status_code=400)
-        role = body.get("role", "").strip()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "expected a role object"}, status_code=400)
+        raw_role = body.get("role", "")
+        try:
+            role = "" if isinstance(raw_role, str) and not raw_role.strip() else validate_role_label(raw_role)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
         try:
             mcp_bridge.set_role(agent_name, role, registration=registration)
         except ValueError as exc:

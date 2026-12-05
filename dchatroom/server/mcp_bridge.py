@@ -18,7 +18,7 @@ from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import TODO
 from dchatroom.jobs.job_reopen import ReopenConflict, delegate_role
 from dchatroom.jobs.job_service import JobAssignmentService, JobPostContext, JobService
-from dchatroom.common.role_labels import is_leader_role
+from dchatroom.common.role_labels import is_leader_role, normalize_role
 from dchatroom.common.rotation import missing_record
 from dchatroom.mail.coordinator import record_chat_outcome
 from dchatroom.mail.leader_relay import (
@@ -553,6 +553,7 @@ def _write_cursors(snapshot: str):
 def _load_roles():
     """Load persisted roles from disk."""
     global _roles
+    _roles = {}
     if _ROLES_FILE is None or not _ROLES_FILE.exists():
         return
     try:
@@ -564,16 +565,20 @@ def _load_roles():
         log.warning("Failed to load roles from %s", _ROLES_FILE)
 
 
-def _commit_roles(roles: dict[str, str]):
-    """Persist the proposed roles before publishing them. Caller holds the roles lock."""
-    global _roles
+def _write_roles(roles: dict[str, str]) -> None:
     if _ROLES_FILE is not None:
         _ROLES_FILE.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(_ROLES_FILE, json.dumps(roles))
+
+
+def _commit_roles(roles: dict[str, str]) -> None:
+    """Persist the proposed roles before publishing them. Caller holds the roles lock."""
+    global _roles
+    _write_roles(roles)
     _roles = roles
 
 
-def set_role(name: str, role: str, *, registration=None):
+def set_role(name: str, role: str, *, registration=None, source: str = "role picker"):
     """Set or clear a display role and update authority for the selected registration."""
     global _roles
     with _roles_lock:
@@ -583,18 +588,20 @@ def set_role(name: str, role: str, *, registration=None):
             roles[name] = role
         else:
             roles.pop(name, None)
-        _commit_roles(roles)
+        _write_roles(roles)
         if registration is not None:
             role_registry, identity_id = registration
             try:
-                role_registry.set_leader_authority(name, identity_id, is_leader_role(role))
+                role_registry.set_leader_authority(
+                    name, identity_id, is_leader_role(role), role=normalize_role(role), source=source,
+                )
             except (OSError, ValueError):
                 try:
-                    _commit_roles(previous)
+                    _write_roles(previous)
                 except OSError:
-                    _roles = previous
-                    log.exception("Could not restore the role display for %s", name)
+                    log.exception("Could not restore the saved role for %s", name)
                 raise
+        _roles = roles
 
 
 def get_role(name: str) -> str:
@@ -614,6 +621,7 @@ def initialize_registration_storage(data_dir: Path, registry, agents):
     _ROLES_FILE = data_dir / "roles.json"
     _load_cursors()
     _load_roles()
+    registry.reconcile_leader_authority(_roles)
     if registry.recovered_on_load:
         log.warning("Skipped registration data cleanup because the registry recovered from corruption")
         return
@@ -1107,7 +1115,7 @@ def chat_rules(
     action = action.strip().lower()
 
     if action == "list":
-        active = rules.active_list()
+        active = rules.active_list(get_role(sender) if authenticated else "")
         if not active["rules"]:
             return "No active rules."
         lines = [f"Active rules (epoch {active['epoch']}):"]
@@ -1290,8 +1298,9 @@ def _assignment_actor(ctx):
 def _active_job_leader(actor):
     with _roles_lock:
         name = actor["name"]
-        return (is_leader_role(get_role(name))
-                and registry.has_active_leader_authority(name, actor["identity_id"]))
+        return registry.has_active_leader_authority(
+            name, actor["identity_id"], role=get_role(name),
+        )
 
 
 def _assignment_service() -> JobAssignmentService:

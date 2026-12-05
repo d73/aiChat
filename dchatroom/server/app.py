@@ -564,7 +564,10 @@ def configure(
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
     global job_watchdog
-    configure_role_groups(cfg.get("role_groups", {}))
+    role_groups = cfg.get("role_groups", {})
+    configure_role_groups(role_groups)
+    log.info("Configured role groups: %d Leaders labels, %d Workers labels",
+             len(role_groups.get("leaders", [])), len(role_groups.get("workers", [])))
     watchdog_interval = interval_seconds(cfg)
     config = cfg
     approvals = cfg.get("job_approvals", {})
@@ -597,6 +600,7 @@ def configure(
     rules = RuleStore(str(rules_path))
     rules.on_change(_on_rule_change)
     app.state.rule_store = rules
+    app.state.resolve_rule_agent = _resolve_authenticated_agent
     app.state.rule_message_store = store
 
     summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
@@ -2078,7 +2082,7 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
     lower = role.lower()
     registration = (registry, identity_id)
     if lower in PRESET_ROLES or any(saved.lower() == lower for saved in previous):
-        mcp_bridge.set_role(name, role, registration=registration)
+        mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
         return False
 
     room_settings["custom_roles"] = [*previous, role][-20:]
@@ -2088,7 +2092,7 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
         room_settings["custom_roles"] = previous
         raise
     try:
-        mcp_bridge.set_role(name, role, registration=registration)
+        mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
     except (OSError, ValueError):
         room_settings["custom_roles"] = previous
         try:

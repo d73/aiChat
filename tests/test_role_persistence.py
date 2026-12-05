@@ -4,12 +4,55 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from dchatroom.common.role_labels import configure_role_groups
 from dchatroom.server import app
 from dchatroom.server import mcp_bridge
 from dchatroom.server.registry import RuntimeRegistry
 
 
 class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
+    def test_removed_group_grant_is_persistently_revoked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            registry = RuntimeRegistry(directory)
+            registry.seed({"codex": {}})
+            registration = registry.register("codex", requested_name="reviewer")
+            identity = registration["identity_id"]
+            configure_role_groups({"leaders": ["Reviewer"]})
+            self.addCleanup(configure_role_groups, {})
+            with (
+                patch.object(mcp_bridge, "_roles", {}),
+                patch.object(mcp_bridge, "_ROLES_FILE", root / "roles.json"),
+                patch.object(mcp_bridge, "_CURSORS_FILE", None),
+                patch.object(mcp_bridge, "_cursors", {}),
+            ):
+                mcp_bridge.set_role("reviewer", "Reviewer", registration=(registry, identity))
+                self.assertTrue(registry.has_active_leader_authority("reviewer", identity, role="Reviewer"))
+                with patch.object(registry, "_write_instances", side_effect=OSError("write failed")):
+                    with self.assertRaisesRegex(OSError, "write failed"):
+                        mcp_bridge.set_role("reviewer", "QA", registration=(registry, identity))
+                self.assertEqual(mcp_bridge.get_role("reviewer"), "Reviewer")
+                self.assertEqual(json.loads((root / "roles.json").read_text(encoding="utf-8")),
+                                 {"reviewer": "Reviewer"})
+
+                configure_role_groups({})
+                registry = RuntimeRegistry(directory)
+                registry.seed({"codex": {}})
+                mcp_bridge.initialize_registration_storage(root, registry, Mock())
+
+                configure_role_groups({"leaders": ["Reviewer"]})
+                registry = RuntimeRegistry(directory)
+                registry.seed({"codex": {}})
+                mcp_bridge.initialize_registration_storage(root, registry, Mock())
+                self.assertEqual(registry.resolve_token(registration["token"])["identity_id"], identity)
+                self.assertFalse(registry.has_active_leader_authority("reviewer", identity, role="Reviewer"))
+
+                registry.deregister("reviewer", identity_id=identity)
+                replacement = registry.register("codex", requested_name="reviewer")
+                self.assertFalse(registry.has_active_leader_authority(
+                    "reviewer", replacement["identity_id"], role="Reviewer",
+                ))
+
     async def test_in_flight_operator_role_write_cannot_grant_a_replacement_authority(self):
         with tempfile.TemporaryDirectory() as directory:
             registry = RuntimeRegistry(directory)

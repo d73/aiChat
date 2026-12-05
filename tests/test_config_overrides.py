@@ -47,6 +47,29 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(config["mcp"]["http_port"], 8238)
         self.assertNotIn("sse_port", config["mcp"])
 
+    def test_role_groups_are_local_and_validate_normalized_labels(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (root / "config.toml").write_text('[role_groups]\nleaders = ["Ignored"]\n', encoding="utf-8")
+        self.assertNotIn("role_groups", config_loader.load_config(root))
+        local = root / "config.local.toml"
+        leaders = ["Orchestrator", "Architect", "Reviewer", "Security Lead", "UX Lead"]
+        local.write_text(f'[role_groups]\nleaders = {leaders!r}\nworkers = ["Builder", "QA"]\n',
+                         encoding="utf-8")
+        self.assertEqual(config_loader.load_config(root)["role_groups"],
+                         {"leaders": leaders, "workers": ["Builder", "QA"]})
+        for contents in (
+            'role_groups = true',
+            '[role_groups]\nleaders = "Reviewer"',
+            '[role_groups]\nleaders = ["Reviewer"]\nworkers = [" Ｒｅｖｉｅｗｅｒ "]',
+            '[role_groups]\nleaders = ["All"]',
+            '[role_groups]\nworkers = ["leader"]',
+            '[role_groups]\nguests = ["Observer"]',
+        ):
+            with self.subTest(contents=contents):
+                local.write_text(contents, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "role_groups"):
+                    config_loader.load_config(root)
+
     def test_port_resolution_with_partial_config(self):
         self.assertEqual(config_loader.configured_port({}), 8338)
         self.assertEqual(config_loader.configured_port({}, "mcp", "http_port"), 8238)

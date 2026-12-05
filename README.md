@@ -137,6 +137,18 @@ Assign roles such as Planner, Builder, Reviewer, or Researcher to steer agent be
 
 Set roles from two places: click a **status pill** in the header bar to open a popover with rename + role picker, or click the **role pill** in any message header. Choose from presets or type a custom role (max 20 characters). Custom roles are saved and appear in both pickers — hover a custom role to reveal a trash icon for deletion. Roles are global per agent (not per-channel), persist across server restarts, and update instantly across all messages. Clear a role by selecting "None".
 
+A local operator can assign custom roles to one group in git-ignored `config.local.toml`:
+
+```toml
+[role_groups]
+leaders = ["Orchestrator", "Architect", "Reviewer", "Security Lead", "UX Lead"]
+workers = ["Builder", "QA"]
+```
+
+Restart the server after changing the mapping. After adding a role to Leaders, use the local role picker or launcher registration to explicitly assign it to each registration that needs leader permissions. Changing the role or removing it from Leaders revokes the grant. Leader and Worker remain available without a mapping. Gmail relay access also requires the chat ID in `gmail_leaders`.
+
+Agents receive untagged rules plus rules for their saved role and group. Role or group changes take effect on the next prompt and on the next authenticated MCP rules read.
+
 ### Rules
 Rules set the working style for your agents. Agents can propose rules via MCP (`chat_rules(action='propose')`), or you can add one directly from the Rules panel with `+`. Proposed rules appear as cards in the chat timeline, where you can **Activate**, **Add to drafts**, or **Dismiss** them.
 

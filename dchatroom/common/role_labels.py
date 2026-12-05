@@ -81,3 +81,22 @@ def is_leader_role(role: object) -> bool:
         return False
     label = normalize_role(role)
     return label in {"leader", "leaders"} or _role_groups.get(label) == "leaders"
+
+
+def matches_leader_grant(role: str, granted_role: str | None) -> bool:
+    if not is_leader_role(role):
+        return False
+    label = normalize_role(role)
+    if granted_role is None:
+        return label in {"leader", "leaders"}
+    return label == granted_role
+
+
+def rule_audience(role: str) -> tuple[str, ...]:
+    label = normalize_role(role)
+    if not label:
+        return ()
+    if label in {"leader", "leaders", "worker", "workers"}:
+        return (label.rstrip("s") + "s",)
+    group = _role_groups.get(label)
+    return (label, group) if group else (label,)
