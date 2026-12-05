@@ -1085,8 +1085,21 @@ function applyAgentConfig(data) {
     };
     composer.mentions.reconcileNames(currentName);
     refreshRuleRoster(agentConfig);
+    const focusedPill = document.activeElement?.closest('#agent-status [data-agent], #mention-toggles .mention-toggle');
+    const pillRow = focusedPill?.parentElement;
+    const statusRow = document.getElementById('agent-status');
+    const mentionRow = document.getElementById('mention-toggles');
+    const statusScroll = statusRow.scrollLeft;
+    const mentionScroll = mentionRow.scrollLeft;
     presenceUi.render();
     composer.mentions.buildMentionToggles();
+    if (pillRow && !focusedPill.isConnected) {
+        const name = focusedPill.dataset.agent;
+        const restored = currentName(name) || name;
+        [...pillRow.children].find(pill => pill.dataset.agent === restored)?.focus({ preventScroll: true });
+    }
+    statusRow.scrollLeft = statusScroll;
+    mentionRow.scrollLeft = mentionScroll;
     alertControls.renderSoundSettings(agentConfig, presenceUi.orderedAgentEntries().map(([name]) => name));
     refreshAgentOrderLists(true);
     // Re-color any messages already rendered (e.g. from a reconnect)
@@ -1961,7 +1974,7 @@ function applySettings(data, appearanceRequestId) {
         if (pending.requestId === appearanceRequestId) pendingAppearanceSettings.delete(key);
     }
     if (Array.isArray(data.agent_pill_order) && !pendingAppearanceSettings.has('agent_pill_order')) {
-        presenceUi.applyOrder(data.agent_pill_order);
+        presenceUi.applyOrder(data.agent_pill_order, new Map(Object.entries(data.agent_pill_order_names || {})));
     }
     if (data.theme_mode && !pendingAppearanceSettings.has('theme_mode')) {
         themeMode = data.theme_mode;

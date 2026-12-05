@@ -6,6 +6,7 @@ window.createPresenceUi = function createPresenceUi({
     onOrderChange = () => {},
 }) {
     let agentPillOrder = [];
+    let savedPillNames = new Map();
     const workflowPillKeys = new Map();
     const labelOrder = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
     const labelTie = new Intl.Collator(undefined, { caseFirst: 'lower', numeric: true });
@@ -49,12 +50,14 @@ window.createPresenceUi = function createPresenceUi({
 
     function canonicalPillOrder() {
         const agentConfig = readAgents();
-        const aliases = new Map();
-        for (const [name, key] of workflowPillKeys) {
-            const identity = agentConfig[name]?.identity_id;
-            if (identity) aliases.set(identity, key);
+        const currentKeys = new Map();
+        for (const [name, cfg] of Object.entries(agentConfig)) {
+            if (cfg.identity_id) currentKeys.set(cfg.identity_id, pillKey(name));
         }
-        return [...new Set(agentPillOrder.map(key => aliases.get(key) ?? key))];
+        return [...new Set(agentPillOrder.map(key => {
+            const savedName = savedPillNames.get(key);
+            return currentKeys.get(key) ?? (savedName && pillKey(savedName)) ?? key;
+        }))];
     }
 
     function orderedAgentEntries() {
@@ -85,9 +88,11 @@ window.createPresenceUi = function createPresenceUi({
         if (container.contains(focused) && document.activeElement !== focused) focused.focus({ preventScroll: true });
     }
 
-    function applyOrder(order) {
-        if (order.length === agentPillOrder.length && order.every((id, index) => id === agentPillOrder[index])) return;
+    function applyOrder(order, names = savedPillNames) {
+        if (order.length === agentPillOrder.length && order.every((id, index) =>
+            id === agentPillOrder[index] && names.get(id) === savedPillNames.get(id))) return;
         agentPillOrder = order;
+        savedPillNames = names;
         syncPillRows();
         onOrderChange();
     }

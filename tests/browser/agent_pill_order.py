@@ -325,6 +325,67 @@ def check_browser(page, directory, screenshot):
     assert not errors, errors
 
 
+
+def check_fresh_registrations(page, directory, screenshot):
+    ports = free_ports()
+    saved_order = ["charlie", "alpha", "delta", "bravo"]
+    late = "alpha"
+    settings_path = directory / "data" / "settings.json"
+    registry_path = settings_path.with_name("registry.json")
+    journal_path = settings_path.with_name("dchatroom_log.jsonl")
+
+    with server(directory, ports) as url:
+        old = {name: register(url, name, name.capitalize())["identity_id"] for name in saved_order}
+    # Reproduce an older settings file after those registration records have been retired.
+    registry_path.unlink()
+    legacy_order = [old[name] for name in saved_order]
+    settings_path.write_text(json.dumps({"agent_pill_order": legacy_order}), "utf-8")
+
+    with server(directory, ports) as url:
+        fresh = {name: register(url, name, name.capitalize())["identity_id"]
+                 for name in reversed(saved_order) if name != late}
+        assert set(old.values()).isdisjoint(fresh.values())
+        page.goto(url)
+        check_order(page, [name for name in saved_order if name != late])
+        focused = page.locator("#mention-toggles [data-agent='charlie']")
+        focused.focus()
+        fresh[late] = register(url, late, late.capitalize())["identity_id"]
+        assert set(old.values()).isdisjoint(fresh.values())
+        check_order(page, saved_order)
+        expect(focused).to_be_focused()
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        assert json.loads(settings_path.read_text("utf-8"))["agent_pill_order"] == legacy_order
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-legacy-restored"))
+
+        focused.press("Alt+Shift+ArrowRight")
+        new_order = ["alpha", "charlie", "delta", "bravo"]
+        check_order(page, new_order)
+        page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
+        saved = json.loads(settings_path.read_text("utf-8"))
+        assert saved["agent_pill_order"] == [fresh[name] for name in new_order]
+        assert saved["agent_pill_order_names"] == {identity: name for name, identity in fresh.items()}
+        page.goto("about:blank")
+
+    # A later restart can rely on the saved hints even without the journal.
+    registry_path.unlink()
+    journal_path.unlink()
+    with server(directory, ports) as url:
+        replacement = {name: register(url, name, name.capitalize())["identity_id"]
+                       for name in reversed(new_order) if name != "delta"}
+        page.goto(url)
+        check_order(page, [name for name in new_order if name != "delta"])
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-late-pane-absent"))
+        replacement["delta"] = register(url, "delta", "Delta")["identity_id"]
+        assert set(fresh.values()).isdisjoint(replacement.values())
+        check_order(page, new_order)
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-late-pane-restored"))
+        drag_before(page, "bravo", "charlie")
+        check_order(page, ["alpha", "bravo", "charlie", "delta"])
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-dir", type=Path)
@@ -336,8 +397,16 @@ def main():
         )
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         check_browser(page, Path(temporary), args.screenshot)
+        page.close()
+        fresh_directory = Path(temporary) / "fresh"
+        fresh_directory.mkdir()
+        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+            body="window.marked = {setOptions() {}, parse: text => text};",
+        ))
+        check_fresh_registrations(page, fresh_directory, args.screenshot)
         browser.close()
-    print("PASS: shared pill order, drag and keyboard controls, reconnect, reload, and server restart")
+    print("PASS: shared pill order, drag and keyboard controls, token reconnect, legacy recovery, and fresh restart")
 
 
 if __name__ == "__main__":

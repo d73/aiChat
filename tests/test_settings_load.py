@@ -21,6 +21,7 @@ from dchatroom.server.store import MessageStore
 class SettingsLoadTests(unittest.TestCase):
     def setUp(self):
         self._saved = copy.deepcopy(app.room_settings)
+        self.addCleanup(setattr, app, "_legacy_pill_order_names", app._legacy_pill_order_names)
         self._tmp = tempfile.TemporaryDirectory()
         self.path = Path(self._tmp.name) / "settings.json"
         patcher = mock.patch.object(app, "_settings_path", return_value=self.path)
@@ -368,6 +369,37 @@ class SettingsLoadTests(unittest.TestCase):
         app._load_settings()
         self.assertEqual(app.room_settings["agent_pill_order"], [left, right])
         self.assertEqual(self.path.read_text("utf-8"), saved)
+
+
+    def test_legacy_pill_order_recovers_names_without_rewriting_settings(self):
+        old, unknown = "a" * 32, "b" * 32
+        messages = MessageStore(str(self.path.with_name("messages.jsonl")))
+        messages.append_system_event(f"agent:{old}:registered", category="agents",
+                                     action="registered", actor="agent", agent="old-pane")
+        legacy = {"agent_pill_order": [unknown, old]}
+        self.path.write_text(json.dumps(legacy), "utf-8")
+        with mock.patch.multiple(app, registry=None, store=messages):
+            app._load_settings()
+            self.assertEqual(app._pill_order_names(), {old: "old-pane"})
+        self.assertEqual(app.room_settings["agent_pill_order"], [unknown, old])
+        self.assertNotIn("agent_pill_order_names", app.room_settings)
+        self.assertEqual(json.loads(self.path.read_text("utf-8")), legacy)
+
+    def test_pill_order_hints_round_trip_for_absent_panes_and_ignore_extra_keys(self):
+        old, other, invalid, extra = (character * 32 for character in "abcd")
+        order = [old, other, invalid]
+        self.path.write_text(json.dumps({
+            "agent_pill_order": order,
+            "agent_pill_order_names": {old: "absent-pane", invalid: "Bad Name", extra: "extra-pane"},
+        }), "utf-8")
+        with mock.patch.multiple(app, registry=None, store=None):
+            app._load_settings()
+            self.assertEqual(app._pill_order_names(), {old: "absent-pane"})
+            app._save_settings()
+            app._load_settings()
+        saved = json.loads(self.path.read_text("utf-8"))
+        self.assertEqual(saved["agent_pill_order"], order)
+        self.assertEqual(saved["agent_pill_order_names"], {old: "absent-pane"})
 
 
 if __name__ == "__main__":
