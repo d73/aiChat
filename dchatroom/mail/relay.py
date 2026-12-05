@@ -21,6 +21,8 @@ LEASE_SECONDS = 5 * 60
 FAST_CHECK_SECONDS = 5 * 60
 SLOW_CHECK_SECONDS = 15 * 60
 FIRST_HOUR = 60 * 60
+ON_DEMAND_CHECK_SECONDS = 5 * 60
+_ON_DEMAND_CHECK_PREFIX = "on-demand-"
 MAX_RECONCILE_MISSES = 3
 KNOWN_IDS_LIMIT = 80
 _ID = re.compile(r"[a-zA-Z0-9._~-]{1,256}")
@@ -59,6 +61,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         self.wake_leader = wake_leader
         self.apply_reply = apply_reply
         self._relay_lock = threading.Lock()
+        self._last_on_demand_check = None
         self.select_cleanup_leader = select_cleanup_leader
         self.allows_cleanup = allows_cleanup
         self.select_attachment_leader = select_attachment_leader
@@ -162,8 +165,42 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             and self.scope_is_current(entry, now)
         ]
 
+    def _pending_check(self):
+        return next((task for task in self.store.relay_tasks() if task.kind == "check"), None)
+
+    def _queue_check(self, entries, *, on_demand=False):
+        # Keep the origin in the persisted task ID so finishing a manual check
+        # after restart still leaves the automatic check clock alone.
+        prefix = _ON_DEMAND_CHECK_PREFIX if on_demand else ""
+        task = RelayTask(prefix + uuid4().hex, "check", max(entry.expires_at for entry in entries),
+                         target_ids=tuple(entry.msg_id for entry in entries))
+        self.store.put_relay_task(task)
+        return task
+
+    def check_replies_now(self, is_authorized):
+        """Queue one check for normal dispatch, or return the check already pending."""
+        with self._relay_lock:
+            if not is_authorized():
+                return None
+            now = self.clock()
+            entries = self._check_targets(now)
+            if not entries:
+                return {"ok": True, "status": "nothing_to_check"}
+            pending = self._pending_check()
+            if pending is not None:
+                count = len(set(pending.target_ids).intersection(entry.msg_id for entry in entries))
+                return {"ok": True, "task_id": pending.task_id, "eligible_count": count}
+            if self._last_on_demand_check is not None:
+                next_allowed = self._last_on_demand_check + ON_DEMAND_CHECK_SECONDS
+                if now < next_allowed:
+                    return {"ok": False, "error": "Reply check rate limit reached.",
+                            "next_allowed_at": next_allowed}
+            task = self._queue_check(entries, on_demand=True)
+            self._last_on_demand_check = now
+            return {"ok": True, "task_id": task.task_id, "eligible_count": len(entries)}
+
     def _schedule_check(self, now):
-        if any(task.kind == "check" for task in self.store.relay_tasks()):
+        if self._pending_check() is not None:
             return
         entries = self._check_targets(now)
         if not entries:
@@ -175,10 +212,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if delay is None:
             delay = FAST_CHECK_SECONDS if last - oldest < FIRST_HOUR else SLOW_CHECK_SECONDS
         if now - last >= delay:
-            self.store.put_relay_task(_new_task(
-                "check", max(entry.expires_at for entry in entries),
-                target_ids=tuple(entry.msg_id for entry in entries),
-            ))
+            self._queue_check(entries)
 
     def _task_current(self, task, now):
         if now >= task.until:
@@ -583,7 +617,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if self.clock() >= task.lease_until:
                 return _error("Claim expired during processing")
             self._apply_record(task, record)
-        self.store.finish_relay_task(task.task_id, checked_at=self.clock())
+        checked_at = None if task.task_id.startswith(_ON_DEMAND_CHECK_PREFIX) else self.clock()
+        self.store.finish_relay_task(task.task_id, checked_at=checked_at)
         return {"ok": True}
 
     def _apply_record(self, task, record):

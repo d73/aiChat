@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -246,10 +247,38 @@ class DecisionMailMcpTests(unittest.TestCase):
             "ok": False, "error": "Decision mail relay is disabled.",
         })
         tools = {tool.name: tool for tool in asyncio.run(bridge.mcp_http.list_tools())}
-        for method in ("claim", "start_send", "report"):
-            params = tools[f"decision_mail_{method}"].inputSchema["properties"]
+        for method in ("claim", "start_send", "report", "check_replies_now"):
+            params = tools[f"decision_mail_{method}"].inputSchema.get("properties", {})
             self.assertNotIn("sender", params)
             self.assertNotIn("identity_id", params)
+
+    def test_check_replies_now_requires_an_online_allowlisted_registration_with_a_grant(self):
+        magnus = self.register("magnus", leader=True)
+        fischer = self.register("fischer", leader=True)
+        self.roles.update(magnus="leader", fischer="leader")
+        now = time.monotonic()
+        bridge._presence.update(magnus=now, fischer=now, worker=now)
+        relay = LeaderRelay(
+            self.registry, self.agents, ["magnus", "worker"],
+            get_role=bridge.get_role, is_online=bridge.is_online,
+        )
+        queued = {"ok": True, "task_id": "task-1", "eligible_count": 1}
+        queue = Mock(return_value=queued)
+        bridge.set_decision_mail_relay(SimpleNamespace(
+            check_replies_now=lambda allowed: queue() if allowed() else None,
+        ), relay)
+        self.assertEqual(self.call("check_replies_now", magnus), queued)
+        denied = {"ok": False, "error": "An authorized online Gmail leader registration is required."}
+        for agent in (fischer, self.worker, {"name": "unknown", "token": "invalid"}, None):
+            with self.subTest(agent=agent and agent["name"]):
+                self.assertEqual(self.call("check_replies_now", agent), denied)
+        bridge._presence["magnus"] = time.monotonic() - bridge.PRESENCE_TIMEOUT - 1
+        self.assertEqual(self.call("check_replies_now", magnus), denied)
+        self.assertFalse(bridge.is_online("magnus"))
+        bridge._presence["magnus"] = time.monotonic()
+        self.registry.set_leader_authority("magnus", magnus["identity_id"], False)
+        self.assertEqual(self.call("check_replies_now", magnus), denied)
+        queue.assert_called_once_with()
 
     def test_identity_bound_wake_survives_relaunch_and_skips_other_leaders(self):
         for agent in (self.worker, self.leader, self.successor):

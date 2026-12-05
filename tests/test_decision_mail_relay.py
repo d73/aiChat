@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
@@ -18,11 +19,13 @@ from starlette.responses import JSONResponse
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.mail import away
 from dchatroom.mail.attachments import MAX_BYTES, PNG_SIGNATURE
+from dchatroom.mail.leader_relay import LeaderRelay
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
 from dchatroom.mail.store import CleanupRequest, DecisionMailStore, RETENTION_SECONDS
 from dchatroom.mail.transport import InboundMessage
 from dchatroom.server import app as chat_app, mcp_bridge
+from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.router import Router
 from dchatroom.server.store import MessageStore
 from dchatroom.server.web_routes.jobs import JobWriteHandlers
@@ -822,6 +825,102 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.now += 1
         self.coordinator.tick()
         self.assertEqual(len(self.payload("check")["targets"]), 2)
+
+    def test_on_demand_check_coalesces_queued_and_leased_tasks_and_limits_new_requests(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600)
+        self.activate()
+        self.assertEqual(self.coordinator.check_replies_now(lambda: True),
+                         {"ok": True, "status": "nothing_to_check"})
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        first_at = self.now
+        with patch.object(self.coordinator, "wake_leader", wraps=self.coordinator.wake_leader) as wake:
+            first = self.coordinator.check_replies_now(lambda: True)
+            self.assertEqual(first, {"ok": True, "task_id": first["task_id"], "eligible_count": 1})
+            self.assertEqual(self.coordinator.check_replies_now(lambda: True), first)
+            self.assertEqual([task.task_id for task in self.coordinator.store.relay_tasks()], [first["task_id"]])
+            wake.assert_not_called()
+            self.coordinator.tick()
+            wake.assert_called_once_with(self.leader, first["task_id"])
+        claim = self.payload("check")
+        self.assertEqual(claim["task_id"], first["task_id"])
+        self.assertEqual(self.coordinator.check_replies_now(lambda: True), first)
+        self.assertTrue(self.report(claim, "replies", replies=[])["ok"])
+
+        self.now = first_at + 299
+        limited = self.coordinator.check_replies_now(lambda: True)
+        self.assertEqual(limited, {"ok": False, "error": "Reply check rate limit reached.",
+                                   "next_allowed_at": first_at + 300})
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.now = first_at + 300
+        self.assertNotEqual(self.coordinator.check_replies_now(lambda: True)["task_id"], first["task_id"])
+
+    def test_on_demand_report_after_restart_does_not_shift_hourly_check(self):
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600)
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        sent_at = self.now
+
+        self.now = sent_at + 3600
+        self.coordinator.tick()
+        hourly = self.payload("check")
+        self.assertTrue(self.report(hourly, "replies", replies=[])["ok"])
+        checked_at = self.coordinator.store.relay_checked_at
+
+        self.now = checked_at + 1200
+        manual = self.coordinator.check_replies_now(lambda: True)
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600)
+        self.coordinator.tick()
+        claim = self.payload("check")
+        self.assertEqual(claim["task_id"], manual["task_id"])
+        self.assertTrue(self.report(claim, "replies", replies=[])["ok"])
+        self.assertEqual(self.coordinator.store.relay_checked_at, checked_at)
+
+        self.now = checked_at + 3599
+        self.coordinator.tick()
+        self.assertEqual(self.coordinator.store.relay_tasks(), ())
+        self.now += 1
+        self.coordinator.tick()
+        follow_up = self.payload("check")
+        self.assertEqual(self.coordinator.check_replies_now(lambda: True)["task_id"], follow_up["task_id"])
+
+    async def test_on_demand_mcp_check_uses_normal_reply_matching_and_resolution(self):
+        registry = RuntimeRegistry(data_dir=str(self.root))
+        registry.seed({"codex": {}})
+        magnus = registry.register("codex", requested_name="magnus")
+        self.leader = magnus["identity_id"]
+        registry.set_leader_authority("magnus", self.leader, True)
+        relay = LeaderRelay(
+            registry, None, ["magnus"], get_role=lambda name: "leader", is_online=lambda name: True,
+        )
+        ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(
+            headers={"authorization": f"Bearer {magnus['token']}"},
+        )))
+        self.coordinator = self.make_coordinator(reply_check_seconds=3600)
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        self.sent(self.payload("send"), "request", "thread")
+        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(self.coordinator, relay)):
+            queued = json.loads(await mcp_bridge.decision_mail_check_replies_now(ctx=ctx))
+            self.assertEqual(queued, {"ok": True, "task_id": queued["task_id"], "eligible_count": 1})
+            self.assertEqual(json.loads(await mcp_bridge.decision_mail_check_replies_now(ctx=ctx)), queued)
+            self.assertEqual(len(self.coordinator.store.relay_tasks()), 1)
+            self.coordinator.tick()
+            claim = json.loads(await mcp_bridge.decision_mail_claim(queued["task_id"], ctx=ctx))
+            self.assertTrue(claim["ok"])
+            self.assertEqual(claim["kind"], "check")
+            replies = [
+                self.reply("wrong-sender", "thread", "2", sender="other@example.test"),
+                self.reply("accepted", "thread", "1"),
+            ]
+            result = await mcp_bridge.decision_mail_report(claim["claim_id"], "replies", {"replies": replies}, ctx=ctx)
+        self.assertTrue(json.loads(result)["ok"])
+        self.assertTrue(self.messages.get_by_id(card["id"])["metadata"]["resolved"])
+        self.assertIsNone(self.coordinator.store.relay_checked_at)
 
     def test_fixed_interval_skips_checks_without_pending_mail(self):
         self.coordinator = self.make_coordinator(reply_check_seconds=60)
