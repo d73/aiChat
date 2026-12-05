@@ -35,7 +35,9 @@ const jobAttention = window.createJobAttention({
     isViewing: id => activeJobId === id && !document.getElementById('jobs-panel')?.classList.contains('hidden'),
     onChange: refreshJobAttention,
     lookupDecision: async id => {
-        const response = await fetch(`/api/messages/${id}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
+        const response = await fetch(`/api/messages/${id}`, {
+            cache: 'no-store', headers: { 'X-Session-Token': window.SESSION_TOKEN },
+        });
         if (response.status === 404) return null;
         if (!response.ok) throw new Error(`Could not load decision #${id}`);
         return response.json();
@@ -566,7 +568,7 @@ function handleJobEvent(action, data) {
         if (!jobAttention.noteMessage(data.job_id, data.message, isSelfMessage)) return;
         if (job) {
             if (!job.messages) job.messages = [];
-            job.messages.push(data.message);
+            if (!job.messages.some(message => message.id === data.message.id)) job.messages.push(data.message);
         }
         const msgType = data.message.type || 'chat';
         const isViewingThis = jobDetail?.receiveJobMessage(data, sender, isSelfMessage);
@@ -1127,7 +1129,7 @@ function markJobRead(jobId) {
 Hub.on('jobs', function (event) {
     jobsData = event.data || [];
     for (const job of jobsData) jobAttention.seedThread(job);
-    refreshJobAttention(jobAttention.sync(), { render: false });
+    refreshJobAttention(jobAttention.sync(false, { refreshDecisions: true }), { render: false });
     const extantIds = new Set(jobsData.map(job => job.id));
     jobDetail?.reconcileJobs(extantIds);
     syncJobUnreadCache();

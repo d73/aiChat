@@ -6,7 +6,7 @@ window.createJobAttention = function ({ getJobs, isViewing, onChange, lookupDeci
     const requests = new Map();
     const acknowledged = new Map();
     const mentions = new Map();
-    const latestMessageIds = new Map();
+    const seenMessageIds = new Map();
     const decisions = new Map();
 
     function reasons(jobId) {
@@ -27,7 +27,23 @@ window.createJobAttention = function ({ getJobs, isViewing, onChange, lookupDeci
             && !meta.resolved && Object.keys(meta).every(key => ['choices', 'resolved', 'chosen'].includes(key));
     }
 
-    function sync(notify = false) {
+    function loadDecision(key, entry, notify) {
+        const lookup = lookupDecision(entry.id);
+        entry.lookup = lookup;
+        lookup.then(message => {
+            if (decisions.get(key) !== entry || entry.lookup !== lookup) return;
+            delete entry.lookup;
+            entry.pending = isOperatorDecision(message)
+                && decisionKey(message.channel, message.id, message.uid) === key;
+            onChange(sync(notify));
+        }).catch(() => {
+            if (decisions.get(key) !== entry || entry.lookup !== lookup) return;
+            delete entry.lookup;
+            if (!Object.hasOwn(entry, 'pending')) decisions.delete(key);
+        });
+    }
+
+    function sync(notify = false, { refreshDecisions = false } = {}) {
         const jobs = getJobs();
         const ids = new Set(jobs.map(job => job.id));
         const referenced = new Set();
@@ -46,19 +62,16 @@ window.createJobAttention = function ({ getJobs, isViewing, onChange, lookupDeci
                 for (const link of job.decision_cards || []) {
                     const key = decisionKey(job.channel, link.message_id, link.message_uid);
                     referenced.add(key);
-                    if (!decisions.has(key)) {
-                        const entry = { id: link.message_id };
+                    let entry = decisions.get(key);
+                    if (!entry) {
+                        entry = { id: link.message_id };
                         decisions.set(key, entry);
-                        lookupDecision(entry.id).then(message => {
-                            if (decisions.get(key) !== entry || Object.hasOwn(entry, 'pending')) return;
-                            entry.pending = isOperatorDecision(message)
-                                && decisionKey(message.channel, message.id, message.uid) === key;
-                            onChange(sync(notify));
-                        }).catch(() => {
-                            if (decisions.get(key) === entry && !Object.hasOwn(entry, 'pending')) decisions.delete(key);
-                        });
+                        loadDecision(key, entry, notify);
+                    } else if (refreshDecisions) {
+                        // A snapshot follows reconnect, but its history may omit the linked card.
+                        loadDecision(key, entry, false);
                     }
-                    if (decisions.get(key)?.pending) next.set(key, 'Decision awaiting your choice');
+                    if (entry.pending) next.set(key, 'Decision awaiting your choice');
                 }
             }
 
@@ -72,24 +85,31 @@ window.createJobAttention = function ({ getJobs, isViewing, onChange, lookupDeci
             }
         }
 
-        for (const map of [requests, acknowledged, mentions, latestMessageIds]) {
+        for (const map of [requests, acknowledged, mentions, seenMessageIds]) {
             for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
         }
         for (const key of decisions.keys()) if (!referenced.has(key)) decisions.delete(key);
         return added;
     }
 
+    function threadIds(jobId) {
+        if (!seenMessageIds.has(jobId)) seenMessageIds.set(jobId, new Set());
+        return seenMessageIds.get(jobId);
+    }
+
     function seedThread(job) {
+        const seen = threadIds(job.id);
         for (const { id } of job.messages || []) {
-            if (Number.isInteger(id) && id > (latestMessageIds.get(job.id) ?? -1)) latestMessageIds.set(job.id, id);
+            if (Number.isInteger(id)) seen.add(id);
         }
     }
 
     function noteMessage(jobId, message, own) {
         const id = message.id;
         if (!Number.isInteger(id)) return true;
-        if (id <= (latestMessageIds.get(jobId) ?? -1)) return false;
-        latestMessageIds.set(jobId, id);
+        const seen = threadIds(jobId);
+        if (seen.has(id)) return false;
+        seen.add(id);
         if (!own && !isViewing(jobId) && !message.deleted && message.sender
             && message.sender !== 'system' && ['chat', 'decision'].includes(message.type || 'chat')
             && window.mentionsUser?.(message.text)) {
@@ -108,13 +128,17 @@ window.createJobAttention = function ({ getJobs, isViewing, onChange, lookupDeci
         const key = decisionKey(message?.channel, message?.id, message?.uid);
         const entry = decisions.get(key);
         if (!entry) return;
+        delete entry.lookup;
         entry.pending = isOperatorDecision(message);
         onChange(sync(true));
     }
 
     function removeDecisions(ids) {
         for (const entry of decisions.values()) {
-            if (ids.includes(entry.id)) entry.pending = false;
+            if (ids.includes(entry.id)) {
+                delete entry.lookup;
+                entry.pending = false;
+            }
         }
         onChange(sync());
     }
