@@ -24,7 +24,7 @@ def fixture_install(directory):
         copy2(root / name, install)
     (install / "config.local.toml").write_text(
         '[role_groups]\n'
-        'leaders = ["Architect", "Reviewer", "Orchestrator", "Project Lead", "UX Lead"]\n'
+        'leaders = ["Architect", "Reviewer", "Orchestrator", "Security Lead", "UX Lead"]\n'
         'workers = ["Builder", "QA"]\n',
         encoding="utf-8",
     )
@@ -38,7 +38,7 @@ def check_browser(page, directory, screenshot):
             name: post(url, "/api/register", {"base": "codex", "name": name, "role": role})
             for name, role in (
                 ("arch-a", "Architect"), ("rev-a", "Reviewer"), ("orch-a", "Orchestrator"),
-                ("proj-a", "Project Lead"), ("ux-a", "UX Lead"), ("builder-a", "Builder"),
+                ("sec-a", "Security Lead"), ("ux-a", "UX Lead"), ("builder-a", "Builder"),
                 ("watch-a", "Observer"),
             )
         }
@@ -73,10 +73,10 @@ def check_browser(page, directory, screenshot):
         expect(row.locator(":scope > button").nth(0)).to_have_text("@all")
         expect(row.locator(".mention-role-toggle")).to_have_text(
             ["Leaders", "Workers", "Architect", "Builder", "Observer",
-             "Orchestrator", "Project Lead", "Reviewer", "UX Lead"]
+             "Orchestrator", "Reviewer", "Security Lead", "UX Lead"]
         )
         expect(reviewer).to_have_attribute("title", "Reviewer: @rev-a")
-        expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @orch-a, @proj-a, @rev-a, @ux-a")
+        expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @orch-a, @rev-a, @sec-a, @ux-a")
         page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in reversed(agents)])
         expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
@@ -120,10 +120,10 @@ def check_browser(page, directory, screenshot):
             assert {name for name in agents if wakes(name, text)} == targets
             assert all(len(wakes(name, text)) == 1 for name in targets)
 
-        leaders_before = {"arch-a", "rev-a", "orch-a", "proj-a", "ux-a"}
+        leaders_before = {"arch-a", "rev-a", "orch-a", "sec-a", "ux-a"}
         send_and_check("@reviewer reviewer only", {"rev-a"})
         send_and_check("@Reviewer @LeAdErS overlapping test", leaders_before)
-        send_and_check("@Orchestrator @PROJECT-LEAD @ux lead multi-word roles", {"orch-a", "proj-a", "ux-a"})
+        send_and_check("@Orchestrator @SECURITY-LEAD @ux lead multi-word roles", {"orch-a", "sec-a", "ux-a"})
         send_and_check("@observer ungrouped role", {"watch-a"})
 
         def set_role(name, role):

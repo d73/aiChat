@@ -145,10 +145,10 @@ class RouterMentionTests(unittest.TestCase):
 
     def test_exact_role_and_group_use_current_memberships_and_deduplicate(self):
         roles = {"arch": "Architect", "rev": "Reviewer", "watcher": "Observer",
-                 "orch": "Orchestrator", "project": "Project Lead", "ux": "UX Lead"}
+                 "orch": "Orchestrator", "security": "Security Lead", "ux": "UX Lead"}
         memberships = {
             role: ((role.lower().replace(" ", "-"), role), ("leaders", "Leaders"))
-            for role in ("Architect", "Reviewer", "Orchestrator", "Project Lead", "UX Lead")
+            for role in ("Architect", "Reviewer", "Orchestrator", "Security Lead", "UX Lead")
         }
         memberships["QA"] = (("qa", "QA"), ("workers", "Workers"))
         memberships["Observer"] = (("observer", "Observer"),)
@@ -163,17 +163,17 @@ class RouterMentionTests(unittest.TestCase):
             self.assertEqual(router.parse_mentions("@reviewer"), ["rev"])
             self.assertCountEqual(
                 router.parse_mentions("@reviewer @leaders"),
-                ["arch", "rev", "orch", "project", "ux"],
+                ["arch", "rev", "orch", "security", "ux"],
             )
             self.assertCountEqual(
-                router.parse_mentions("@Orchestrator @project-lead @ux lead"),
-                ["orch", "project", "ux"],
+                router.parse_mentions("@Orchestrator @security-lead @ux lead"),
+                ["orch", "security", "ux"],
             )
             self.assertEqual(router.parse_mentions("@observer"), ["watcher"])
             roles["rev"] = "QA"
             self.assertCountEqual(
                 router.get_targets("@leaders", sender_is_agent=False),
-                ["arch", "orch", "project", "ux"],
+                ["arch", "orch", "security", "ux"],
             )
             self.assertEqual(router.parse_mentions("@workers @QA"), ["rev"])
             self.assertEqual(router.parse_mentions("@reviewer"), [])
