@@ -47,7 +47,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.data = self.temp / "assignments"
         self.config_root = self.temp / "config"
         self.config_root.mkdir()
-        shutil.copyfile(Path(__file__).resolve().parents[1] / "config.toml", self.config_root / "config.toml")
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "config" / "config.toml", self.config_root / "config.toml")
         with ExitStack() as stack:
             self.web, self.mcp = [
                 sock.getsockname()[1] for sock in reserve_ports(stack, 2)

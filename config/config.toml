@@ -139,7 +139,7 @@ base_url = "https://api.minimax.io/v1"
 model = "MiniMax-M3"
 color = "#2fe898"
 label = "MiniMax"
-api_key_env = "MINIMAX_API_KEY"
+api_key_name = "MINIMAX_API_KEY"
 temperature = 1.0
 
 [routing]
@@ -197,7 +197,7 @@ allowed_extensions = ["*"]
 #   model = "qwen3-4b"
 #   color = "#8b5cf6"
 #   label = "Qwen"
-#   # api_key_env = "MY_API_KEY"     # optional: env var name for API key
+#   # api_key_name = "MY_API_KEY"     # optional: key name in config/secrets/providers.env
 #   # system_prompt = "You are ..."   # optional: custom system prompt
 #
 # Then run: python wrapper_api.py qwen

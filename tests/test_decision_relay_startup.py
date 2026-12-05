@@ -124,7 +124,7 @@ class RelayStartupTests(LocalServerTestCase):
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
         config_root = self.temp / "config"
         config_root.mkdir()
-        base = (ROOT / "config.toml").read_text(encoding="utf-8")
+        base = (ROOT / "config" / "config.toml").read_text(encoding="utf-8")
         base = base.replace("allow_lan = true", "allow_lan = false").replace("auto_shutdown = true", "auto_shutdown = false")
         (config_root / "config.toml").write_text(base, encoding="utf-8")
         local = ['[decision_email]', 'recipient = "owner@example.test"']

@@ -118,7 +118,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         finally:
             output.unlink()
 
-        settings = tomllib.loads((checkout / "config.toml").read_text(encoding="utf-8"))
+        settings = tomllib.loads((checkout / "config" / "config.toml").read_text(encoding="utf-8"))
         self.assertFalse(settings["decision_email"]["enabled"])
         self.data = self.temp / "relay"
         self.data.mkdir()

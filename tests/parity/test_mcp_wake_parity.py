@@ -55,7 +55,7 @@ class McpWakeParityTests(LocalServerTestCase):
         self.data = self.temp / "parity-data"
         config_dir = self.temp / "config"
         config_dir.mkdir()
-        shutil.copyfile(ROOT / "config.toml", config_dir / "config.toml")
+        shutil.copyfile(ROOT / "config" / "config.toml", config_dir / "config.toml")
         with ExitStack() as stack:
             self.web, self.mcp = [port.getsockname()[1] for port in reserve_ports(stack, 2)]
         self.server_config = _LOOPBACK_CONFIG.format(config_dir=str(config_dir))

@@ -43,7 +43,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
             for listener in ports:
                 listener.bind(("127.0.0.1", 0))
             self.old, self.mcp, self.new, self.other = [listener.getsockname()[1] for listener in ports]
-        config = (ROOT / "config.toml").read_text("utf-8")
+        config = (ROOT / "config" / "config.toml").read_text("utf-8")
         config = re.sub(r"(?m)^port\s*=.*$", f"port = {self.old}", config)
         config = re.sub(r"(?m)^http_port\s*=.*$", f"http_port = {self.mcp}", config)
         config = re.sub(r"(?m)^allow_lan\s*=.*$", "allow_lan = false", config)

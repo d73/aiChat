@@ -11,6 +11,9 @@ config.local.toml
 .dchatroom-web-port.lock
 .dchatroom-server-control.lock
 /secrets/gmail.env
+/secrets/providers.env
+/config/secrets/
+/config/.layout-authority
 *.log
 .DS_Store
 Thumbs.db

@@ -17,7 +17,9 @@ directory (where the user invoked the command from), not dChatroom's
 install directory.
 """
 
+import logging
 import os
+import stat
 import sys
 import tomllib
 from pathlib import Path
@@ -27,6 +29,70 @@ from dchatroom.common.role_labels import validate_role_groups
 from dchatroom.common.web_ports import WebPortStore
 
 ROOT = INSTALL_ROOT
+LAYOUT_MARKER = Path("config/.layout-authority")
+LAYOUT_VERSION = "config-v1\n"
+LAYOUT_ROLLBACK = "rollback-v1\n"
+DEFAULT_CONFIG = Path("config.toml")
+LOCAL_CONFIG = Path("config.local.toml")
+GMAIL_CREDENTIALS = Path("secrets/gmail.env")
+PROVIDER_CREDENTIALS = Path("secrets/providers.env")
+CONFIG_FILES = (DEFAULT_CONFIG, LOCAL_CONFIG, GMAIL_CREDENTIALS, PROVIDER_CREDENTIALS)
+_LOG = logging.getLogger(__name__)
+
+
+def config_layout_state(root: Path) -> str:
+    """Read the authority marker, including the recoverable rollback state."""
+    marker = root / LAYOUT_MARKER
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        return "legacy"
+    if (not stat.S_ISREG(info.st_mode)
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError(f"Invalid config authority marker: {marker}")
+    value = marker.read_bytes()
+    if value == LAYOUT_VERSION.encode("ascii"):
+        return "current"
+    if value == LAYOUT_ROLLBACK.encode("ascii"):
+        return "rollback"
+    raise ValueError(f"Invalid config authority marker: {marker}")
+
+
+def uses_new_config_layout(root: Path) -> bool:
+    state = config_layout_state(root)
+    if state == "rollback":
+        raise ValueError(f"Config rollback is in progress: {root / LAYOUT_MARKER}. "
+                         "Run tools/migrate_config_layout.py --rollback to finish before restarting.")
+    return state == "current"
+
+def _readable_file(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise OSError(f"Expected a readable file: {path}")
+    with path.open("rb"):
+        return True
+
+
+def config_file(root: Path, relative: Path) -> Path:
+    """Resolve an installation-relative config file without falling back on errors."""
+    current = root / "config" / relative
+    if uses_new_config_layout(root):
+        return current
+    legacy = root / relative
+    if _readable_file(current):
+        if _readable_file(legacy) and current.read_bytes() != legacy.read_bytes():
+            raise ValueError(f"Conflicting config files: {current} and {legacy}. "
+                             "Choose the authoritative copy before restarting.")
+        return current
+    if _readable_file(legacy):
+        _LOG.warning("Using legacy config path %s; new path is %s", legacy, current)
+        return legacy
+    return current
+
+
 
 # Mapping: env var name → (config section, key, is_int)
 _ENV_OVERRIDES = [
@@ -110,7 +176,7 @@ def configured_port(config: dict, section: str = "server", key: str = "port") ->
     settings = config.get(section, {})
     if key in settings:
         return settings[key]
-    config_path = ROOT / "config.toml"
+    config_path = config_file(ROOT, DEFAULT_CONFIG)
     defaults = _read_toml(config_path)
     _apply_env_overrides(defaults)
     try:
@@ -134,14 +200,16 @@ def load_config(root: Path | None = None) -> dict:
     config.local.toml is gitignored and intended for user-specific agents
     (e.g. local LLM endpoints) that shouldn't be committed.
     Local [agents] entries are added alongside the built-ins. The [plugins]
-    table is local-only, with relative paths based on the config directory.
+    table is local-only, with relative paths based on the installation directory.
     Supported local [decision_email] settings override their base values.
 
     The managed restart controller can commit a web-only local override.
     DCHATROOM_* environment variables still take precedence.
     """
     root = root or ROOT
-    config_path = root / "config.toml"
+    config_path = config_file(root, DEFAULT_CONFIG)
+    for credential in (GMAIL_CREDENTIALS, PROVIDER_CREDENTIALS):
+        _readable_file(config_file(root, credential))
 
     config = _read_toml(config_path)
     config.pop("plugins", None)
@@ -149,8 +217,8 @@ def load_config(root: Path | None = None) -> dict:
     for name in local_only_tables:
         config.pop(name, None)
 
-    local_path = root / "config.local.toml"
-    if local_path.exists():
+    local_path = config_file(root, LOCAL_CONFIG)
+    if _readable_file(local_path):
         local = _read_toml(local_path)
         if "role_groups" in local:
             validate_role_groups(local["role_groups"])
@@ -191,7 +259,7 @@ def load_config(root: Path | None = None) -> dict:
             config["plugins"] = plugins
             for entry in plugins.values():
                 if isinstance(entry, dict) and isinstance(entry.get("path"), str) and entry["path"]:
-                    entry["path"] = str(local_path.parent / entry["path"])
+                    entry["path"] = str(root / entry["path"])
 
         # Merge [agents] section — local agents are added ONLY if they don't already exist.
         # This protects the "holy trinity" (claude, codex, gemini) from being overridden.

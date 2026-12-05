@@ -24,13 +24,38 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 import urllib.error
 import urllib.request
+from dchatroom.common.config_loader import PROVIDER_CREDENTIALS, config_file
 from dchatroom.paths import INSTALL_ROOT
 
 from dchatroom.server.agents import take_trigger
 
 ROOT = INSTALL_ROOT
+
+
+def _provider_key(agent_config: dict, root: Path) -> str:
+    # Existing local configurations may still use the original field name.
+    name = agent_config.get("api_key_name", agent_config.get("api_key_env", ""))
+    if not name:
+        return ""
+    path = config_file(root, PROVIDER_CREDENTIALS)
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    except (OSError, UnicodeError):
+        raise ValueError(f"Could not read provider credential file {path}") from None
+    matches = []
+    for line in lines:
+        key, separator, value = line.strip().partition("=")
+        if separator and key.strip() == name:
+            matches.append(value.strip())
+    if len(matches) != 1 or not matches[0]:
+        raise ValueError(f"Expected one non-empty provider key setting in {path}. "
+                         "Copy the example in config/ if needed.")
+    return matches[0]
 
 
 def _auth_headers(token: str, *, include_json: bool = False) -> dict[str, str]:
@@ -79,7 +104,7 @@ def main():
     if not api_agents:
         print("  No API agents found in config.\n")
         print("  To add one, copy the example config:")
-        print("    cp config.local.toml.example config.local.toml")
+        print("    cp config/config.local.toml.example config/config.local.toml")
         print("  Then uncomment and edit an [agents.NAME] section (set type = \"api\").")
         print("  Finally: python wrapper_api.py <name>")
         sys.exit(1)
@@ -109,8 +134,11 @@ def main():
         print(f"  Error: [agents.{agent}] must have base_url (e.g. http://localhost:8189/v1)")
         sys.exit(1)
     model = agent_cfg.get("model", "")
-    api_key_env = agent_cfg.get("api_key_env", "")
-    api_key = os.environ.get(api_key_env, "") if api_key_env else ""
+    try:
+        api_key = _provider_key(agent_cfg, ROOT)
+    except (OSError, ValueError) as exc:
+        print(f"  Error: {exc}", file=sys.stderr)
+        sys.exit(1)
     temperature = agent_cfg.get("temperature")
     if temperature is not None:
         temperature = float(temperature)
