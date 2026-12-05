@@ -100,6 +100,27 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         path.write_bytes(content)
         return path, {"url": f"/uploads/{path.name}", "name": name}
 
+    def test_chat_answer_after_queue_blocks_claim(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        task, = self.coordinator.store.relay_tasks()
+        self.messages.add("Derek", "Wait", channel="ops", reply_to=card["id"], _verified_operator=True)
+        self.assertFalse(self.coordinator.claim(self.leader, task.task_id)["ok"])
+        self.assertTrue(self.messages.get_by_id(card["id"])["metadata"]["resolved"])
+
+    def test_chat_answer_after_claim_blocks_start_send(self):
+        self.activate()
+        card = self.decision()
+        self.coordinator.tick()
+        task, = self.coordinator.store.relay_tasks()
+        claim = self.coordinator.claim(self.leader, task.task_id)
+        self.assertTrue(claim["ok"])
+        self.assertTrue(self.coordinator.report(self.leader, claim["claim_id"], "not_found", {})["ok"])
+        self.messages.add("Derek", "Deploy", channel="ops", reply_to=card["id"], _verified_operator=True)
+        self.assertFalse(self.coordinator.start_send(self.leader, claim["claim_id"])["ok"])
+        self.assertFalse(self.coordinator.store.get(card["id"]).send_pending)
+
     def test_relay_holds_missing_named_png_and_auto_attaches_room_upload(self):
         self.attachment_leader = self.leader
         self.activate()

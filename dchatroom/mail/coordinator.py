@@ -1,6 +1,7 @@
 """Schedule decision mail and reconcile delivery before retrying."""
 
 from dataclasses import replace
+from contextlib import nullcontext
 from functools import partial
 from html import escape, unescape
 import logging
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 ANSWER_DELAY = 30 * 60
 SWEEP_INTERVAL = 24 * 60 * 60
 PENDING_LABEL = "dChatroom/Decision-Pending"
+RESOLVED_LABEL = "dChatroom/Decision-Resolved"
 
 
 def _choices(message):
@@ -56,6 +58,29 @@ def _links(jobs):
             if type(msg_id) is int:
                 links.setdefault(msg_id, []).append(job)
     return links
+
+
+def _linked_jobs(card, jobs):
+    channel = card.get("channel", "general")
+    link = {"message_id": card["id"], "message_uid": card.get("uid")}
+    return [
+        job for job in jobs if job.get("channel") == channel
+        and (card["id"] in (job.get("source_msg_id"), job.get("anchor_msg_id"))
+             or link in job.get("decision_cards", ()))
+    ]
+
+
+def record_chat_outcome(messages, jobs, card, evidence, *, resolve=True):
+    guard = jobs.decision_answer_guard(card["id"]) if jobs else nullcontext(lambda _card: None)
+    with guard as pending_owner:
+        current = messages.get_by_id(card["id"])
+        if not _choices(current) or current.get("uid") != card.get("uid") or pending_owner(current):
+            return None
+        return messages.record_decision_chat_outcome(card["id"], card["uid"], evidence, resolve=resolve)
+
+
+def chat_mail_closed(card):
+    return bool(card and card.get("decision_chat_resolution"))
 
 
 def _fallback_render(ctx):
@@ -148,6 +173,47 @@ class DecisionMailCoordinator:
             and entry.msg_id in (job.get("source_msg_id"), job.get("anchor_msg_id"))
         )
 
+    def _observe_chat_answer(self, card, jobs):
+        if not _choices(card):
+            return
+        channel = card.get("channel", "general")
+        replies = self.messages.operator_chat_after(card["id"], channel=channel)
+        for reply in replies:
+            if reply.get("reply_to") == card["id"]:
+                self._record_chat_answer(card, message_id=reply["id"])
+                return
+        for job in _linked_jobs(card, jobs):
+            for reply in self.jobs.get_messages(job["id"]) or ():
+                if (reply.get("verified_operator") is True and not reply.get("deleted")
+                        and reply.get("type", "chat") == "chat"
+                        and reply.get("timestamp", 0) > card["timestamp"]):
+                    self._record_chat_answer(card, message_id=reply["id"], job_id=job["id"])
+                    return
+        if card.get("decision_mail_suppression") or not card.get("sender"):
+            return
+        next_reply = next((reply for reply in replies if reply.get("channel", "general") == channel), None)
+        if (next_reply and next_reply.get("reply_to") is None
+                and _mentions_operator(next_reply.get("text", ""), card["sender"])):
+            record_chat_outcome(
+                self.messages, self.jobs, card,
+                {"message_id": next_reply["id"], "channel": channel}, resolve=False,
+            )
+
+    def _record_chat_answer(self, card, **reference):
+        updated = record_chat_outcome(
+            self.messages, self.jobs, card, {"outcome": "Answered in chat", **reference},
+        )
+        if updated:
+            self.notify_message(updated)
+
+    def send_scope_is_current(self, entry, now=None):
+        now = self.clock() if now is None else now
+        card = self.messages.get_by_id(entry.msg_id)
+        if card and _choices(card):
+            self._observe_chat_answer(card, self.jobs.list_all())
+        card = self.messages.get_by_id(entry.msg_id)
+        return not (card and card.get("decision_mail_suppression")) and self.scope_is_current(entry, now)
+
     def tick(self, *, should_stop=lambda: False):
         now = self.clock()
         enabled_at = self.store.ensure_enabled(now)
@@ -173,14 +239,38 @@ class DecisionMailCoordinator:
             )
             metadata = (message or {}).get("metadata") or {}
             resolved = isinstance(metadata, dict) and metadata.get("resolved")
-            if now >= entry.expires_at or not message or unavailable_job or resolved:
+            suppressed_unsent = bool(message and message.get("decision_mail_suppression")
+                                     and entry.emailed_at is None and not entry.send_pending)
+            if (now < entry.expires_at and message and message.get("uid") == entry.message_uid
+                    and chat_mail_closed(message) and entry.outcome != "chat_mail_retired"
+                    and (entry.emailed_at is not None or entry.send_pending)):
+                self._retire_chat_email(entry, now)
+                continue
+            if now >= entry.expires_at or not message or unavailable_job or resolved or suppressed_unsent:
                 self.store.remove(entry.msg_id, now=now)
                 if entry.emailed_at is not None or entry.outcome == "send_uncertain":
                     self._notify(entry.msg_id)
         if now >= self._next_sweep:
+            self.messages.prune_decision_chat_evidence(now - RETENTION_SECONDS)
             for msg_id in self.store.prune_retired(now):
                 self._notify(msg_id)
             self._next_sweep = now + SWEEP_INTERVAL
+
+    def _retire_chat_email(self, entry, now):
+        try:
+            if entry.send_pending:
+                sent = self.transport.find_sent(entry.token)
+                if sent is None:
+                    return
+                entry = replace(entry, emailed_at=now, thread_id=sent.thread_id,
+                                sent_message_ids=(sent.message_id,), send_pending=False, pending_label=False)
+                self.store.put(entry)
+            self.transport.set_labels(entry.thread_id, [RESOLVED_LABEL], [PENDING_LABEL])
+        except Exception as error:
+            log.warning("Decision %s resolved label update failed (%s)", entry.ref, type(error).__name__)
+            return
+        self.store.remove(entry.msg_id, now=now)
+        self._notify(entry.msg_id)
 
     def _notify(self, msg_id):
         try:
@@ -242,7 +332,8 @@ class DecisionMailCoordinator:
         messages = self.messages.decision_messages_since(cutoff)
         if not messages:
             return
-        links = _links(self.jobs.list_all())
+        jobs = self.jobs.list_all()
+        links = _links(jobs)
         retired = self.store.retired_ids()
         for message in messages:
             if should_stop():
@@ -250,6 +341,11 @@ class DecisionMailCoordinator:
             choices = _choices(message)
             msg_id = message["id"]
             if not choices or msg_id in retired:
+                continue
+            self._observe_chat_answer(message, jobs)
+            message = self.messages.get_by_id(msg_id)
+            choices = _choices(message)
+            if not choices or message.get("decision_mail_suppression"):
                 continue
             entry = self.store.get(msg_id)
             if entry is None:
@@ -271,7 +367,7 @@ class DecisionMailCoordinator:
                 else:
                     continue
                 entry = self._prepare(message, choices, job, now)
-            if self.scope_is_current(entry):
+            if self.send_scope_is_current(entry):
                 self._send(entry, message, choices, now)
 
     def _prepare(self, message, choices, job, now):

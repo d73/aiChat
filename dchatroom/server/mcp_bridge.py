@@ -20,9 +20,11 @@ from dchatroom.jobs.job_reopen import ReopenConflict, delegate_role
 from dchatroom.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from dchatroom.common.role_labels import is_leader_role
 from dchatroom.common.rotation import missing_record
+from dchatroom.mail.coordinator import record_chat_outcome
 from dchatroom.mail.leader_relay import (
     LeaderRelay, ReportKind, claim_instructions, valid_identifier, validate_report,
 )
+from dchatroom.server.system_event_producers import record_system_event
 
 from dchatroom.common.attachment_storage import copy_image_attachment
 from dchatroom.common.channel_names import match_channel_name
@@ -38,6 +40,7 @@ summaries = None
 jobs = None  # set by run.py — JobStore instance
 job_service: JobService | None = None
 _decision_mail_relay = None
+_notify_decision_change = lambda _message: None
 room_settings = None  # set by run.py — dict with "channels" list etc.
 registry = None       # set by run.py — RuntimeRegistry instance
 config = None         # set by run.py — full config.toml dict
@@ -1497,6 +1500,44 @@ def set_decision_mail_relay(service=None, relay: LeaderRelay | None = None):
     _decision_mail_relay = (service, relay) if service is not None else None
 
 
+def set_decision_change_notifier(callback):
+    global _notify_decision_change
+    _notify_decision_change = callback
+
+
+def decision_resolve(message_id: int, note: str, answering_message_id: int | None = None,
+                     ctx: Context | None = None) -> str:
+    """Resolve a chat decision as an authenticated active leader and retire pending mail."""
+    actor = _assignment_actor(ctx)
+    if not actor or not _active_job_leader(actor):
+        return _mail_error("An active Leader registration is required.")
+    if type(message_id) is not int or message_id < 0 or not isinstance(note, str) or not 0 < len(note.strip()) <= 2000:
+        return _mail_error("A decision message ID and a note of up to 2000 characters are required.")
+    card = store.get_by_id(message_id) if store is not None else None
+    if card is None:
+        return _mail_error("Decision message not found.")
+    evidence = {"outcome": "Resolved by leader", "note": note.strip(), "leader_identity": actor["identity_id"]}
+    if answering_message_id is not None:
+        answer = (store.get_by_id(answering_message_id)
+                  if type(answering_message_id) is int and answering_message_id > message_id else None)
+        if not answer or answer.get("type") != "chat" or answer.get("channel") != card.get("channel"):
+            return _mail_error("The answer must be a later chat message in the decision's channel.")
+        evidence["message_id"] = answering_message_id
+    try:
+        updated = record_chat_outcome(store, jobs, card, evidence)
+    except OSError:
+        log.exception("Could not persist decision resolution")
+        return _mail_error("Decision resolution could not be saved.")
+    if not updated:
+        return _mail_error("Decision is no longer open or does not support chat resolution.")
+    record_system_event(store, f"decision:{card['uid']}:leader_resolved",
+                        category="decision_mail", action="resolved", actor="agent",
+                        decision_id=message_id, channel=card.get("channel"))
+    log.info("Decision %s resolved by leader identity %s", message_id, actor["identity_id"])
+    _notify_decision_change(updated)
+    return json.dumps({"ok": True, "message_id": message_id})
+
+
 def _mail_error(reason: str) -> str:
     return json.dumps({"ok": False, "error": reason})
 
@@ -1552,7 +1593,7 @@ _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
-    job_set_decision_cards,
+    job_set_decision_cards, decision_resolve,
     decision_mail_claim, decision_mail_start_send, decision_mail_report,
 ]
 

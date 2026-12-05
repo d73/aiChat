@@ -86,6 +86,61 @@ class DecisionMailTests(unittest.TestCase):
         self.assertEqual([entry.job_id for entry in coordinator.store.entries()], [job["id"], source_job["id"]])
         self.assertEqual(len(self.transport.sent), 2)
 
+    def test_verified_reply_resolves_and_relabels_an_existing_email(self):
+        self.away = True
+        coordinator = self.coordinator()
+        card = self.decision()
+        coordinator.tick()
+        entry = coordinator.store.get(card["id"])
+        reply = self.messages.add(
+            "Derek", "Proceed", reply_to=card["id"], _verified_operator=True,
+        )
+        coordinator.tick()
+        saved = self.messages.get_by_id(card["id"])
+        self.assertTrue(saved["metadata"]["resolved"])
+        self.assertEqual(saved["decision_chat_resolution"], {"outcome": "Answered in chat", "message_id": reply["id"]})
+        self.assertEqual(self.transport.labels[entry.thread_id], {"dChatroom/Decision-Resolved"})
+        self.assertIsNone(coordinator.store.get(card["id"]))
+        self.assertEqual(len(self.transport.sent), 1)
+        self.now += RETENTION_SECONDS
+        coordinator.tick()
+        saved = self.messages.get_by_id(card["id"])
+        self.assertTrue(saved["metadata"]["resolved"])
+        self.assertNotIn("decision_chat_resolution", saved)
+
+    def test_verified_job_reply_resolves_a_linked_card(self):
+        self.away = True
+        card = self.decision()
+        job = self.jobs.create("Linked", "job", "general", "operator", anchor_msg_id=card["id"])
+        self.jobs.add_message(job["id"], "Derek", "Old post", timestamp=self.now - 1, verified_operator=True)
+        self.jobs.add_message(job["id"], "Derek", "Unverified post", timestamp=self.now + 1)
+        answer = self.jobs.add_message(
+            job["id"], "Derek", "Proceed", timestamp=self.now + 2, verified_operator=True,
+        )
+        self.now += 3
+        coordinator = self.coordinator(activate=False)
+        coordinator.store.ensure_enabled(self.now - 4)
+        coordinator.tick()
+        saved = self.messages.get_by_id(card["id"])
+        self.assertEqual(saved["decision_chat_resolution"]["job_id"], job["id"])
+        self.assertEqual(saved["decision_chat_resolution"]["message_id"], answer["id"])
+        self.assertEqual(self.transport.sent, [])
+
+    def test_verified_mention_suppresses_mail_and_preserves_actionable_choices(self):
+        coordinator = self.coordinator()
+        card = self.decision()
+        self.messages.add("Derek", "Spoofed reply", reply_to=card["id"], sender_kind="human")
+        incidental = self.messages.add("Derek", "@worker Do you have a status update?", _verified_operator=True)
+        self.now += ANSWER_DELAY
+        coordinator.tick()
+        saved = self.messages.get_by_id(card["id"])
+        self.assertEqual(saved["decision_mail_suppression"], {"message_id": incidental["id"], "channel": "general"})
+        self.assertEqual(saved["metadata"], {"choices": ["Yes", "No"], "resolved": False})
+        self.assertEqual(self.transport.sent, [])
+        self.messages.add("Derek", "Yes", reply_to=card["id"], _verified_operator=True)
+        coordinator.tick()
+        self.assertTrue(self.messages.get_by_id(card["id"])["metadata"]["resolved"])
+
     def test_sent_id_survives_restart_and_body_is_never_persisted(self):
         self.away = True
         message = self.decision("@Derek Private test question\nBody-only details")
@@ -448,7 +503,7 @@ def configure(config, session_token=""):
         room.app.state.decision_mail_store.ensure_enabled(room.time.time() - 2_500)
     room.store.add(
         "worker", "@Derek Test question", msg_type="decision", sender_kind="agent",
-        timestamp=room.time.time() - 2_000, metadata={{"choices": ["Yes", "No"], "resolved": False}},
+        timestamp=room.time.time() - {card_age!r}, metadata={{"choices": ["Yes", "No"], "resolved": False}},
     )
 
 room.configure = configure
@@ -457,7 +512,7 @@ config_loader.load_config = load_config
 
 
 class DecisionMailWebTests(LocalServerTestCase):
-    def start(self, enabled, *, send_gate=None):
+    def start(self, enabled, *, send_gate=None, card_age=2_000):
         self.clock_path = self.temp / "clock.txt"
         if not self.clock_path.exists():
             self.advance_clock(100)
@@ -465,7 +520,8 @@ class DecisionMailWebTests(LocalServerTestCase):
             web, mcp = [listener.getsockname()[1] for listener in reserve_ports(stack, 2)]
         server = self.start_server(
             "mail", web, mcp, before_run=_SERVER.format(
-                enabled=enabled, clock_path=str(self.clock_path), send_gate=str(send_gate) if send_gate else None,
+                enabled=enabled, clock_path=str(self.clock_path), card_age=card_age,
+                send_gate=str(send_gate) if send_gate else None,
             ),
         )
         self.wait_for_readiness(web, server, 200)
@@ -613,6 +669,7 @@ class DecisionMailWebTests(LocalServerTestCase):
     def test_chat_and_browser_decisions_clear_away_despite_forged_provenance(self):
         self.start(False)
         forged = {
+            "verified_operator": False, "_verified_operator": False,
             "from_decision_mail": True, "_from_decision_mail": True,
             "decision_emailed": True,
             "metadata": {"from_decision_mail": True, "decision_emailed": True}, "uid": "decision-email-reply-fake",
@@ -628,6 +685,7 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.assertEqual(response.json()["sender_kind"], "agent")
             self.assertNotIn("from_decision_mail", response.json())
             self.assertNotIn("decision_emailed", response.json())
+            self.assertNotIn("verified_operator", response.json())
 
             self.set_away(ws)
             ws.send(json.dumps({
@@ -636,6 +694,7 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
             row = self.event(ws, "message", lambda event: event["data"]["sender"] == "Derek")["data"]
             self.assertNotIn("from_decision_mail", row)
+            self.assertIs(row["verified_operator"], True)
 
             job = self.client.post(
                 self.origin + "/api/jobs", json={"title": "Away fixture"}, headers=self.headers,
@@ -648,6 +707,7 @@ class DecisionMailWebTests(LocalServerTestCase):
             )
             response.raise_for_status()
             self.assertNotIn("from_decision_mail", response.json())
+            self.assertIs(response.json()["verified_operator"], True)
             self.event(ws, "settings", lambda event: not event["data"]["away"]["on"])
 
             messages = self.client.get(self.origin + "/api/messages", headers=self.headers)
@@ -666,6 +726,32 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.assertNotIn("decision_emailed", row)
             card_response = self.client.get(f"{self.origin}/api/messages/{card['id']}", headers=self.headers)
             self.assertNotIn("decision_emailed", card_response.json())
+
+    def test_only_operator_websocket_reply_resolves_the_card(self):
+        self.start(True, card_age=120)
+        card = next(row for row in self.client.get(
+            self.origin + "/api/messages", headers=self.headers,
+        ).json() if row["type"] == "decision")
+        address = f"{self.ws_url}?token={self.token}"
+        with connect(address, additional_headers={"Authorization": "Bearer unusable-as-operator"}) as spoof:
+            spoof.send(json.dumps({
+                "type": "message", "sender": "Derek", "text": "Spoofed reply",
+                "reply_to": card["id"], "verified_operator": True,
+            }))
+            forged = self.event(spoof, "message", lambda e: e["data"].get("text") == "Spoofed reply")["data"]
+            self.assertNotIn("verified_operator", forged)
+        card_url = f"{self.origin}/api/messages/{card['id']}"
+        self.assertFalse(self.client.get(card_url, headers=self.headers).json()["metadata"]["resolved"])
+        with connect(address) as operator:
+            operator.send(json.dumps({
+                "type": "message", "sender": "Derek", "text": "Verified reply", "reply_to": card["id"],
+            }))
+            verified = self.event(operator, "message", lambda e: e["data"].get("text") == "Verified reply")["data"]
+            self.assertIs(verified["verified_operator"], True)
+            self.event(operator, "message_update", lambda e: e["message"].get("decision_chat_resolution"))
+        result = self.client.get(card_url, headers=self.headers).json()
+        self.assertEqual(result["decision_chat_resolution"]["message_id"], verified["id"])
+        self.assertNotIn("decision_emailed", result)
 
     def test_disabled_mail_can_start_with_unreadable_legacy_evidence(self):
         evidence_path = self.temp / "mail" / "decision_mail.json"

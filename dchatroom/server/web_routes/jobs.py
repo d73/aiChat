@@ -478,6 +478,7 @@ class JobWriteHandlers:
         msg_type = body.get("type", "chat")
         msg = await request.app.state.job_service.post_message(
             job_id, sender, text, attachments=attachments, msg_type=msg_type,
+            verified_operator=msg_type == "chat" and self.operator_for(request) is not None,
         )
         if msg is None:
             return self.missing_job(job_id, "job not found")

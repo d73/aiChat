@@ -166,6 +166,32 @@ class DecisionMailMcpTests(unittest.TestCase):
             self.registry.set_leader_authority(name, instance["identity_id"], True)
         return instance
 
+    def test_leader_resolution_uses_authenticated_identity_and_journals_the_change(self):
+        from dchatroom.server.store import MessageStore
+
+        messages = MessageStore(self.data / "messages.jsonl")
+        self.enterContext(patch.object(bridge, "store", messages))
+        self.enterContext(patch.object(bridge, "jobs", None))
+        card = messages.add("leader", "@Derek Choose", msg_type="decision", metadata={"choices": ["Yes"]})
+        self.assertIn("Sent", bridge.chat_send(sender="Derek", message="spoofed", reply_to=card["id"]))
+        answer = messages.get_since(card["id"])[0]
+        self.assertNotIn("verified_operator", answer)
+        for token in (None, "leader", self.worker["token"]):
+            ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(
+                headers={"authorization": f"Bearer {token}"} if token else {},
+            )))
+            self.assertFalse(json.loads(bridge.decision_resolve(card["id"], "spoofed", ctx=ctx))["ok"])
+        self.assertFalse(messages.get_by_id(card["id"])["metadata"].get("resolved"))
+        ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(
+            headers={"authorization": f"Bearer {self.leader['token']}"},
+        )))
+        self.assertTrue(json.loads(bridge.decision_resolve(card["id"], "Confirmed in chat", ctx=ctx))["ok"])
+        result = messages.get_by_id(card["id"])
+        self.assertEqual(result["decision_chat_resolution"]["leader_identity"], self.leader["identity_id"])
+        self.assertEqual(result["decision_chat_resolution"]["note"], "Confirmed in chat")
+        event, = [item["system_event"] for item in messages.get_since(card["id"]) if "system_event" in item]
+        self.assertEqual((event["actor"], event["decision_id"]), ("agent", card["id"]))
+
     def test_send_format_is_selected_for_the_authenticated_claim_owner(self):
         multipart = self.call("claim", self.leader, "task-1")
         self.assertIn("multipart/alternative", multipart["instructions"])

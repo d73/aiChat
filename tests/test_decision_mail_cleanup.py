@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from dchatroom.mail.coordinator import PENDING_LABEL, RESOLVED_LABEL
 from dchatroom.mail.leader_relay import LeaderRelay, claim_instructions, validate_report
 from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
 from dchatroom.mail.store import DecisionMailStore, RETENTION_SECONDS
@@ -52,7 +53,8 @@ class CleanupTests(unittest.TestCase):
     def make_coordinator(self):
         return DecisionMailRelayCoordinator(
             DecisionMailStore(self.root / "decision_mail.json"), self.messages,
-            SimpleNamespace(get=self.jobs.get, list_all=lambda: list(self.jobs.values())),
+            SimpleNamespace(get=self.jobs.get, list_all=lambda: list(self.jobs.values()),
+                            get_messages=lambda _job_id: []),
             select_leader=lambda: self.leader, select_cleanup_leader=lambda: self.capable,
             allows_cleanup=lambda identity: identity == self.capable,
             wake_leader=lambda *_: None,
@@ -128,6 +130,50 @@ class CleanupTests(unittest.TestCase):
         mailbox.apply(verified)
         return self.report(claim, "cleanup_result", message_id=claim["message_id"], action=claim["action"],
                            status="applied")
+
+    def test_chat_resolution_uses_only_fixed_thread_labels(self):
+        registry = RuntimeRegistry(data_dir=str(self.root))
+        registry.seed({"codex": {}})
+        leader = registry.register("codex", requested_name="leader")
+        worker = registry.register("codex", requested_name="worker")
+        registry.set_leader_authority("leader", leader["identity_id"], True)
+        relay = LeaderRelay(
+            registry, Mock(), ["leader", "worker"], cleanup_leaders=["leader", "worker"],
+            get_role=lambda name: name, is_online=lambda _: True,
+        )
+        self.capable = self.leader = leader["identity_id"]
+        card = self.card(linked=False)
+        self.tick()
+        self.send("send")
+        self.messages.record_decision_chat_outcome(
+            card["id"], card["uid"], {"outcome": "Answered in chat"}, resolve=True,
+        )
+        self.tick()
+        task = self.task("relabel_request")
+        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(self.coordinator, relay), _presence={}):
+            def mcp_claim(token):
+                headers = {"x-agent-token": token}
+                ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
+                return json.loads(mcp_bridge._mail_call(ctx, "claim", task.task_id))
+
+            self.assertFalse(mcp_claim("spoofed")["ok"])
+            self.assertFalse(mcp_claim(worker["token"])["ok"])
+            claim = mcp_claim(leader["token"])
+        self.assertTrue(claim["ok"])
+        self.assertNotIn("to", claim)
+        self.assertFalse(self.coordinator.start_send(self.leader, claim["claim_id"])["ok"])
+        self.assertFalse(self.report(claim, "sent", message_id="request", thread_id="shared")["ok"])
+        for change in ({"thread_id": "other-thread"}, {"action": "trash_request"}, {"action": "archive_request"}):
+            self.assertFalse(self.report(claim, "cleanup_evidence", **self.evidence(claim, **change))["ok"])
+        authorization = self.report(claim, "cleanup_evidence", **self.evidence(claim))
+        self.assertEqual(authorization["thread_id"], "shared")
+        self.assertEqual(authorization["labels"], {"add": [RESOLVED_LABEL], "remove": [PENDING_LABEL]})
+        self.assertTrue(self.report(
+            claim, "cleanup_result", message_id="request", action="relabel_request", status="applied",
+        )["ok"])
+        self.tick()
+        self.assertIsNone(self.coordinator.store.get(card["id"]))
+        self.assertFalse(self.coordinator.store.relay_tasks())
 
     def test_free_text_archives_only_request_after_reconciled_acknowledgement(self):
         card = self.card()
