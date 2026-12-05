@@ -76,7 +76,7 @@ def check_browser(page, directory, screenshot):
              "Orchestrator", "Project Lead", "Reviewer", "UX Lead"]
         )
         expect(reviewer).to_have_attribute("title", "Reviewer: @rev-a")
-        expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @rev-a, @orch-a, @proj-a, @ux-a")
+        expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @orch-a, @proj-a, @rev-a, @ux-a")
         page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in reversed(agents)])
         expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
