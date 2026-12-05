@@ -5,6 +5,8 @@ wrappers also call load_config(), and the core guarantee is that the
 same env vars produce the same config regardless of entry point.
 """
 
+import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -15,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.common import config_loader  # noqa: E402
+from dchatroom.common import config_loader, role_labels  # noqa: E402
 
 
 ENV_VARS = [
@@ -69,6 +71,45 @@ class ConfigOverrideTests(unittest.TestCase):
                 local.write_text(contents, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "role_groups"):
                     config_loader.load_config(root)
+
+    def test_builtin_group_parity_preserves_exact_mention_alias(self):
+        role_labels.configure_role_groups({})
+        self.addCleanup(role_labels.configure_role_groups, {})
+        for role, expected_group in (
+            ("Leader", ("leaders", "Leaders")),
+            ("Ｌｅａｄｅｒ", ("leaders", "Leaders")),
+            ("Worker", ("workers", "Workers")),
+            ("Ｗｏｒｋｅｒ", ("workers", "Workers")),
+        ):
+            with self.subTest(role=role):
+                exact = role_labels.mention_role(role)
+                memberships = role_labels.role_memberships(role)
+                self.assertEqual(memberships, tuple(dict.fromkeys((exact, expected_group))))
+                self.assertEqual(role_labels.rule_audience(role), (expected_group[0],))
+                self.assertEqual(role_labels.matches_leader_grant(role, None), expected_group[0] == "leaders")
+
+    def test_role_group_startup_log_identifies_the_effective_mapping(self):
+        self.addCleanup(role_labels.configure_role_groups, {})
+
+        def recorded_policy(settings):
+            with self.assertLogs(role_labels.role_audit_log, level="INFO") as logs:
+                role_labels.configure_role_groups(settings)
+            message, digest = logs.records[0].getMessage().removesuffix(")").split(" (sha256=")
+            policy = message.removeprefix("Effective role groups: ")
+            self.assertEqual(digest, hashlib.sha256(policy.encode("utf-8")).hexdigest())
+            return json.loads(policy), digest
+
+        original, original_digest = recorded_policy({"leaders": ["Reviewer", "Architect"], "workers": ["QA"]})
+        equivalent, equivalent_digest = recorded_policy({"workers": ["QA"], "leaders": ["architect", " Ｒｅｖｉｅｗｅｒ "]})
+        moved, moved_digest = recorded_policy({"leaders": ["Architect", "QA"], "workers": ["Reviewer"]})
+        self.assertEqual(original, {
+            "leader": "leaders", "leaders": "leaders", "worker": "workers", "workers": "workers",
+            "reviewer": "leaders", "architect": "leaders", "qa": "workers",
+        })
+        self.assertEqual(equivalent, original)
+        self.assertEqual(equivalent_digest, original_digest)
+        self.assertEqual(moved["reviewer"], "workers")
+        self.assertNotEqual(moved_digest, original_digest)
 
     def test_port_resolution_with_partial_config(self):
         self.assertEqual(config_loader.configured_port({}), 8338)

@@ -20,7 +20,7 @@ from itertools import chain, count
 from pathlib import Path
 
 from dchatroom.common.atomic_io import atomic_write_text, repair_corrupt_json
-from dchatroom.common.role_labels import matches_leader_grant
+from dchatroom.common.role_labels import matches_leader_grant, role_audit_log
 
 log = logging.getLogger(__name__)
 
@@ -734,8 +734,10 @@ class RuntimeRegistry:
             except OSError:
                 instance.leader_authority, instance.leader_role = previous
                 raise
-        log.info("Leader authority %s for registration %s (source: %s)",
-                 "granted" if enabled else "revoked", identity_id, source)
+        role_audit_log.info(
+            "Leader authority %s for registration %s (source: %s)",
+            "granted" if enabled else "revoked", identity_id, source,
+        )
 
     def reconcile_leader_authority(self, roles: dict[str, str]) -> None:
         """Remove grants incompatible with the current policy before serving."""
@@ -757,8 +759,9 @@ class RuntimeRegistry:
                 raise
             for instance in revoked:
                 instance.leader_role = None
-                log.info("Leader authority revoked for registration %s (source: server startup)",
-                         instance.identity_id)
+                role_audit_log.info(
+                    "Leader authority revoked for registration %s (source: server startup)", instance.identity_id,
+                )
 
     def has_active_leader_authority(
         self, name: str, identity_id: str, *, role: str | None = None,

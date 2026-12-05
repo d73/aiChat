@@ -1,9 +1,15 @@
 """Role labels accepted by wrapper registration."""
 
+import hashlib
+import json
+import logging
 import re
 import unicodedata
 
+role_audit_log = logging.getLogger("dchatroom.role_audit")
+
 _GROUP_LABELS = {"leaders": "Leaders", "workers": "Workers"}
+_BUILTIN_GROUPS = {"leader": "leaders", "leaders": "leaders", "worker": "workers", "workers": "workers"}
 _RESERVED_ALIASES = {"leaders", "workers", "all", "both"}
 _role_groups: dict[str, str] = {}
 
@@ -64,23 +70,27 @@ def validate_role_groups(settings: object) -> dict[str, str]:
 def configure_role_groups(settings: object) -> None:
     global _role_groups
     _role_groups = validate_role_groups(settings)
+    policy = json.dumps(_role_groups | _BUILTIN_GROUPS, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(policy.encode("utf-8")).hexdigest()
+    role_audit_log.info("Effective role groups: %s (sha256=%s)", policy, digest)
+
+
+def _group_for_label(label: str) -> str | None:
+    return _BUILTIN_GROUPS.get(label) or _role_groups.get(label)
 
 
 def role_memberships(role: str | None) -> tuple[tuple[str, str], ...]:
     if not role or not role.strip():
         return ()
     exact = mention_role(role)
-    group = _role_groups.get(normalize_role(role))
+    group = _group_for_label(normalize_role(role))
     if group and group != exact[0]:
         return exact, (group, _GROUP_LABELS[group])
     return (exact,)
 
 
 def is_leader_role(role: object) -> bool:
-    if not isinstance(role, str):
-        return False
-    label = normalize_role(role)
-    return label in {"leader", "leaders"} or _role_groups.get(label) == "leaders"
+    return isinstance(role, str) and _group_for_label(normalize_role(role)) == "leaders"
 
 
 def matches_leader_grant(role: str, granted_role: str | None) -> bool:
@@ -88,7 +98,7 @@ def matches_leader_grant(role: str, granted_role: str | None) -> bool:
         return False
     label = normalize_role(role)
     if granted_role is None:
-        return label in {"leader", "leaders"}
+        return _BUILTIN_GROUPS.get(label) == "leaders"
     return label == granted_role
 
 
@@ -96,7 +106,7 @@ def rule_audience(role: str) -> tuple[str, ...]:
     label = normalize_role(role)
     if not label:
         return ()
-    if label in {"leader", "leaders", "worker", "workers"}:
-        return (label.rstrip("s") + "s",)
-    group = _role_groups.get(label)
+    group = _group_for_label(label)
+    if group and label in _BUILTIN_GROUPS:
+        return (group,)
     return (label, group) if group else (label,)

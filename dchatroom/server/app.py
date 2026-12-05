@@ -564,10 +564,7 @@ def configure(
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
     global job_watchdog
-    role_groups = cfg.get("role_groups", {})
-    configure_role_groups(role_groups)
-    log.info("Configured role groups: %d Leaders labels, %d Workers labels",
-             len(role_groups.get("leaders", [])), len(role_groups.get("workers", [])))
+    configure_role_groups(cfg.get("role_groups", {}))
     watchdog_interval = interval_seconds(cfg)
     config = cfg
     approvals = cfg.get("job_approvals", {})
