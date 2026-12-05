@@ -65,14 +65,16 @@ def verify(page, url, marked):
     expect(mention_menu).to_be_hidden()
     assert input_box.get_attribute("aria-activedescendant") is None
     assert not [frame for frame in frames if frame["type"] == "message"]
-    input_box.fill("/summary")
-    input_box.press("Enter")
-    expect(input_box).to_have_value("/summary @")
+    input_box.fill("/summ")
+    input_box.press("Tab")
+    expect(input_box).to_have_value("/summary")
+    assert not [frame for frame in frames if frame["type"] == "message"]
+    input_box.fill("/summary @")
     expect(mention_menu).to_be_visible()
     input_box.press("Escape")
     expect(mention_menu).to_be_hidden()
     assert input_box.get_attribute("aria-activedescendant") is None
-    print("PASS: cold load with Sessions, mention autocomplete, keyboard focus, and slash hint")
+    print("PASS: cold load with Sessions, mention autocomplete, keyboard focus, and slash selection")
 
     page.locator("#message-10").get_by_role("button", name="Reply", exact=True).press("Enter")
     expect(page.locator("#reply-preview")).to_contain_text("agent message")
@@ -146,14 +148,34 @@ def verify(page, url, marked):
         input_box.fill(removed)
         expect(slash_menu).to_be_hidden()
 
-    for command in ("/ping", "/summary", "/summarise"):
-        input_box.fill(command)
-        input_box.press("Enter")
-        expect(input_box).to_have_value(command + " @")
+    for command in ("/ping", "/status", "/summary", "/summarise"):
+        for suffix in ("", " \t "):
+            before = len(sent())
+            input_box.fill(command + suffix)
+            input_box.press("Enter")
+            expect(input_box).to_have_value("")
+            assert [frame["text"] for frame in sent()[before:]] == [command], sent()
         input_box.fill(command + " @c10")
-        input_box.press("Escape")
+        input_box.press("Tab")
+        expect(input_box).to_have_value(command + " @c10 ")
         input_box.press("Enter")
         assert sent()[-1]["text"] == command + " @c10", sent()
+
+    before_menu = len(sent())
+    input_box.fill("/sta")
+    slash_menu.get_by_text("/status", exact=True).click()
+    expect(input_box).to_have_value("/status")
+    assert len(sent()) == before_menu
+    input_box.fill("/pin")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("")
+    assert [frame["text"] for frame in sent()[before_menu:]] == ["/ping"], sent()
+
+    for text in ("/ping @missing", "/summary please @all"):
+        input_box.fill(text)
+        input_box.press("Escape")
+        input_box.press("Enter")
+        assert sent()[-1]["text"] == text, sent()
     for command in ("/continue", "/clear"):
         input_box.fill(command)
         input_box.press("Enter")
@@ -162,11 +184,6 @@ def verify(page, url, marked):
     input_box.press("Enter")
     assert sent()[-1]["text"] == "@c2 /artchallenge Night sky", sent()
 
-    before_status = len(sent())
-    input_box.fill("/status")
-    input_box.press("Enter")
-    expect(input_box).to_have_value("/status @")
-    assert len(sent()) == before_status
     input_box.fill("/status @all")
     input_box.press("Tab")
     expect(input_box).to_have_value("/status @all ")
@@ -186,10 +203,20 @@ def verify(page, url, marked):
     assert card.locator(".msg-text").text_content().splitlines() == [
         "c2 · Idle for <1 min", "c10 · Working · details pending",
     ]
+    with page.expect_response(re.compile(r"/composer/index\.js\?v=8$")) as entry, \
+            page.expect_response(re.compile(r"/composer/menus\.js\?v=6$")) as menus:
+        page.reload()
+    assert entry.value.ok and menus.value.ok
+    expect(page.locator("#message-10 .msg-text")).to_have_text("agent message")
+    before_reload_send = len(sent())
+    input_box.fill("/summary")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("")
+    assert [frame["text"] for frame in sent()[before_reload_send:]] == ["/summary"], sent()
     assert not errors, errors
     print("PASS: retired slash suggestions are gone, operational commands and mention toggles still work")
     print("PASS: pasted file upload, authenticated multipart request, attachment payload, and sticky mentions")
-    print("PASS: explicit status targets, menu order, and a linked, multiline system snapshot")
+    print("PASS: bare and explicit commands, keyboard and pointer menu selection, status snapshot, and reload")
 
 
 def main():

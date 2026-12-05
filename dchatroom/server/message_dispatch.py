@@ -239,7 +239,7 @@ class MessageDispatcher:
 
         if re.match(r"^\s*/ping(?:\s|$)", text, re.IGNORECASE) and not sender_is_agent:
             if not targets:
-                store.add("system", "Ping requires an available agent target or @all.",
+                store.add("system", "No available ping targets. Use /ping for all agents or /ping @agent for one.",
                           msg_type="system", channel=channel, reply_to=msg.get("id"))
                 return
             if msg.get("id") is not None:

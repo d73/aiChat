@@ -62,18 +62,15 @@ test('empty, uploading, disconnected, and failed sends do not change the reading
     }
 });
 
-test('summary without a tag shows the mention hint and sends nothing', () => {
+test('operational commands send once without adding the selected mention', () => {
     const commands = menuSource.slice('export '.length, menuSource.indexOf('\n];') + 3);
     const parsed = vm.runInNewContext(commands + '\nSLASH_COMMANDS');
-    for (const text of ['/summary', '/summarise']) {
+    for (const text of ['/ping', '/status', '/summary', '/summarise', '/status\t ', '/ping @named']) {
         const s = setup({ text });
         s.ctx.SLASH_COMMANDS = parsed;
-        s.ctx.Event = class Event {};
-        let hint = '';
-        s.ctx.menus.showSlashHint = value => { hint = value; };
+        s.ctx.mentions.activeMentions.add('other');
         s.ctx.sendMessage();
-        assert.equal(s.sent.length, 0);
-        assert.equal(s.input.value, text + ' @');
-        assert.match(hint, /Tag an agent/);
+        assert.deepEqual(s.sent.map(message => message.text), [text.trim()]);
+        assert.equal(s.input.value, '');
     }
 });

@@ -1,26 +1,14 @@
 export const SLASH_COMMANDS = [
-    { cmd: '/ping', desc: 'Check an agent or all agents — tag a target (e.g. /ping @claude)', needsMention: true },
-    { cmd: '/status', desc: 'One-line agent status — tag a target (e.g. /status @all)', needsMention: true },
-    { cmd: '/summary', desc: 'Summarize recent messages — tag an agent (e.g. /summary @claude)', needsMention: true },
-    { cmd: '/summarise', desc: 'Summarize recent messages — tag an agent (e.g. /summarise @claude)', needsMention: true, hidden: true },
+    { cmd: '/ping', desc: 'Check all agents, or tag a target (e.g. /ping @claude)' },
+    { cmd: '/status', desc: 'One-line status from all agents, or tag a target (e.g. /status @claude)' },
+    { cmd: '/summary', desc: 'Get a work summary from each agent, or tag a target (e.g. /summary @claude)' },
+    { cmd: '/summarise', desc: 'Get a work summary from each agent, or tag a target (e.g. /summarise @claude)', hidden: true },
     { cmd: '/continue', desc: 'Resume after loop guard pauses' },
     { cmd: '/clear', desc: 'Clear messages in current channel' },
 ];
 
 export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage, rememberMention }) {
     // --- Slash command menu ---
-
-    function showSlashHint(text) {
-        const input = document.getElementById('input');
-        if (!input) return;
-        const original = input.placeholder;
-        input.placeholder = text;
-        input.classList.add('slash-hint-active');
-        setTimeout(() => {
-            input.placeholder = original;
-            input.classList.remove('slash-hint-active');
-        }, 3000);
-    }
 
     let slashMenuIndex = 0;
     let slashMenuVisible = false;
@@ -30,7 +18,7 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
 
     function updateSlashMenu(text) {
         const menu = document.getElementById('slash-menu');
-        if (!text.startsWith('/') || text.includes(' ')) {
+        if (!text.startsWith('/') || /\s/.test(text)) {
             menu.classList.add('hidden');
             slashMenuVisible = false;
             return;
@@ -261,5 +249,5 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
         return false;
     }
 
-    return { showSlashHint, updateSlashMenu, updateMentionMenu, refreshMentionOrder, getMentionCandidates, handleMenuKey };
+    return { updateSlashMenu, updateMentionMenu, refreshMentionOrder, getMentionCandidates, handleMenuKey };
 }

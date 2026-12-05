@@ -5,8 +5,8 @@ from dataclasses import dataclass
 
 from dchatroom.common.role_labels import mention_role
 
-_EXPLICIT_TARGET_COMMAND = re.compile(
-    r"^\s*/(?:summary|summarise|ping|status)(?:\s|$)", re.IGNORECASE
+_TARGET_COMMAND = re.compile(
+    r"^\s*/(?:summary|summarise|ping|status)(?![\w-])", re.IGNORECASE
 )
 
 
@@ -66,14 +66,13 @@ def _role_targets(
 
 
 def _human_targets(
-    text: str,
     mentions: list[str],
     *,
     use_default: bool,
     default_mention: str,
     agent_names: frozenset[str],
 ) -> list[str]:
-    if mentions or _EXPLICIT_TARGET_COMMAND.match(text):
+    if mentions:
         return mentions
     if not use_default or default_mention == "none":
         return []
@@ -106,7 +105,7 @@ class Router:
     def parse_mentions(self, text: str) -> list[str]:
         return self._parse_mentions(text, self._mention_roster)[0]
 
-    def _parse_mentions(self, text, roster):
+    def _parse_mentions(self, text, roster, *, targets_only=False):
         agent_names, mention_pattern = roster
         role_targets = (
             _role_targets(agent_names, self._roles_checker())
@@ -118,9 +117,17 @@ class Router:
         mentions = set()
         matched_role = False
         online = None
-        # Mentions shown as code are examples or references, not recipients.
-        text = without_code(text)
-        for match in mention_pattern.finditer(text):
+        # Code can contain example mentions, but is invalid in a command's target list.
+        text = text.strip() if targets_only else without_code(text)
+        matches = mention_pattern.finditer(text)
+        if targets_only:
+            matches = list(matches)
+            if not matches or matches[0].start() != 0 or matches[-1].end() != len(text):
+                return [], False
+            if any(not text[previous.end():current.start()].isspace()
+                   for previous, current in zip(matches, matches[1:])):
+                return [], False
+        for match in matches:
             name = match.group(1).lower()
             if name in ("both", "all") or name in role_targets:
                 if online is None:
@@ -149,14 +156,21 @@ class Router:
         """Apply the loop guard before callers resolve mentions to identities."""
         ch = self._get_ch(channel)
         roster = self._mention_roster
-        mentions, matched_role = self._parse_mentions(text, roster)
+        command = _TARGET_COMMAND.match(text)
+        if command:
+            arguments = text[command.end():]
+            if arguments and not arguments[0].isspace():
+                mentions, matched_role = [], False
+            else:
+                mentions, matched_role = self._parse_mentions(arguments.strip() or "@all", roster, targets_only=True)
+        else:
+            mentions, matched_role = self._parse_mentions(text, roster)
 
         if not sender_is_agent:
             ch.reset()
             return _human_targets(
-                text,
                 mentions,
-                use_default=allow_default and not matched_role,
+                use_default=allow_default and not (command or matched_role),
                 default_mention=self.default_mention,
                 agent_names=roster[0],
             )
