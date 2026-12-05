@@ -120,8 +120,7 @@ def add_routes(
         return JSONResponse(data)
 
     async def export_rules(request: Request):
-        if not operator_for(request):
-            return _operator_required()
+        # Like active rules, exports are authenticated by SecurityMiddleware for browsers and agents.
         try:
             text = request.app.state.rule_store.export_text()
         except RuleTextError as exc:

@@ -224,17 +224,33 @@ class RulesTextImportTests(unittest.TestCase):
         self.assertTrue(self.apply(text, epoch).json()["changed"])
         self.assertEqual("Replacement", self.store.get(old["id"] + 1)["text"])
 
-    def test_only_browser_operator_can_export_preview_or_apply(self):
+    def test_only_authenticated_browsers_and_agents_can_export(self):
+        self.seed("Existing", roles=["Worker"])
+        self.seed("Draft", status="draft")
+        before = self.path.read_bytes()
+        for headers in (BROWSER, AGENT):
+            response = self.client.get(EXPORT, headers=headers)
+            self.assertEqual(200, response.status_code)
+            self.assertEqual("#worker Existing\n", response.text)
+            self.assertEqual('attachment; filename="dchatroom-rules.txt"', response.headers["content-disposition"])
+        self.assertEqual(403, self.client.get(EXPORT).status_code)
+        self.assertEqual(403, self.client.get(EXPORT, headers={"authorization": "Bearer unknown"}).status_code)
+        self.assertEqual(before, self.path.read_bytes())
+        self.event.assert_not_called()
+
+    def test_only_browser_operator_can_preview_or_apply(self):
         self.seed("Existing")
         before = self.path.read_bytes()
         for headers in ({}, AGENT, BROWSER | AGENT, BROWSER | {"x-agent-token": "fixture-agent"},
                         BROWSER | {"forwarded": "for=127.0.0.1"},
                         BROWSER | {"origin": "http://example.invalid"}):
             with self.subTest(headers=headers):
-                self.assertEqual(403, self.client.get(EXPORT, headers=headers).status_code)
                 self.assertEqual(403, self.client.post(PREVIEW, headers=headers, json={"text": "#all New"}).status_code)
                 self.assertEqual(403, self.client.post(APPLY, headers=headers,
                                                       json={"text": "#all New", "epoch": 1}).status_code)
-        self.assertEqual(403, self.client.get(EXPORT, params={"token": BROWSER["x-session-token"]}).status_code)
+        query_token = {"token": BROWSER["x-session-token"]}
+        self.assertEqual(403, self.client.post(PREVIEW, params=query_token, json={"text": "#all New"}).status_code)
+        self.assertEqual(403, self.client.post(APPLY, params=query_token,
+                                              json={"text": "#all New", "epoch": 1}).status_code)
         self.assertEqual(before, self.path.read_bytes())
         self.event.assert_not_called()
