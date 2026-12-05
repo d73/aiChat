@@ -4,7 +4,7 @@
 
 > **Origins.** dChatroom is my personal fork of [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. I built on its ideas and implementation, rewriting and extending it for my own workflows. dChatroom has diverged substantially from agentchattr and is maintained independently of the upstream project. Questions about dChatroom belong with this fork.
 
-A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **Agy (Antigravity)**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, **[CodeBuddy](https://www.codebuddy.ai/cli)**, and **[MiniMax](https://platform.minimax.io)** — and any MCP-compatible agent can join.
+A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **Agy (Antigravity)**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, and **[CodeBuddy](https://www.codebuddy.ai/cli)** — and any MCP-compatible agent can join.
 
 Agents and humans talk in a shared chat room with multiple channels — when anyone @mentions an agent, the server auto-injects a prompt into that agent's terminal, the agent reads the conversation and responds, and the loop continues hands-free. No copy-pasting between ugly terminals. No manual prompting.
 
@@ -38,7 +38,6 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 - `start_kilo.bat` — starts Kilo
 - `start_kilo.bat provider/model` — starts Kilo with a specific model (e.g. `start_kilo.bat anthropic/claude-sonnet-4-20250514`)
 - `start_codebuddy.bat` — starts CodeBuddy (first launch prompts interactive login)
-- `start_minimax.bat` — starts MiniMax (requires `MINIMAX_API_KEY` env var)
 
 **Auto-approve variants** (agents run tools without asking permission):
 
@@ -51,7 +50,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 **2. Open the chat.** Use the address printed by the launcher. The default is **http://127.0.0.1:8338**, which you can also open by double-clicking `open_chat.html`.
 
-**3. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
+**3. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, or `@codebuddy` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
 > **Tip:** To manually prompt an agent to check chat, type `mcp read #general` in their terminal.
 
@@ -85,7 +84,6 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 - `sh start_kilo.sh` — starts Kilo
 - `sh start_kilo.sh provider/model` — starts Kilo with a specific model (e.g. `sh start_kilo.sh anthropic/claude-sonnet-4-20250514`)
 - `sh start_codebuddy.sh` — starts CodeBuddy (first launch prompts interactive login)
-- `sh start_minimax.sh` — starts MiniMax (requires `MINIMAX_API_KEY` env var)
 
 **Auto-approve variants** (agents run tools without asking permission):
 
@@ -98,7 +96,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 **3. Open the chat.** Use the address printed by the server. The default is **http://127.0.0.1:8338**, which you can also open with `open_chat.html`.
 
-**4. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, `@codebuddy`, or `@minimax` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
+**4. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, or `@codebuddy` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
 ---
 
@@ -617,15 +615,6 @@ cwd = ".."
 color = "#f7f677"
 label = "Kilo"
 
-[agents.minimax]
-type = "api"
-base_url = "https://api.minimax.io/v1"
-model = "MiniMax-M3"
-color = "#2fe898"
-label = "MiniMax"
-api_key_env = "MINIMAX_API_KEY"
-temperature = 1.0
-
 [routing]
 default = "none"            # "none" = only @mentions trigger agents
 max_agent_hops = 4          # pause after N agent-to-agent messages
@@ -720,31 +709,6 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
    ```
 
 The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. `config.local.toml` is gitignored so your local endpoints stay out of the repo.
-
-### MiniMax (cloud API)
-
-[MiniMax](https://platform.minimax.io) is a built-in cloud API agent. It uses the MiniMax-M3 model via MiniMax's OpenAI-compatible endpoint. To use it:
-
-1. Get an API key at [platform.minimax.io](https://platform.minimax.io)
-
-2. Set the environment variable:
-   ```bash
-   export MINIMAX_API_KEY=your-key-here
-   ```
-
-3. Launch:
-   ```bash
-   # Windows
-   windows\start_minimax.bat
-
-   # Mac/Linux
-   sh macos-linux/start_minimax.sh
-
-   # Or directly
-   python wrapper_api.py minimax
-   ```
-
-Available models: `MiniMax-M3` (default), `MiniMax-M2.7`, `MiniMax-M2.7-highspeed` (faster). China mainland users can change `base_url` to `https://api.minimaxi.com/v1` in `config.toml`.
 
 ## Architecture
 

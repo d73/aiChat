@@ -122,8 +122,7 @@ class StartupNameTests(unittest.TestCase):
             )
             for wrapper in ('wrapper.py', 'wrapper_api.py'):
                 (root / wrapper).write_text(fake)
-            env = dict(os.environ, PATH=f'{windows}{os.pathsep}{os.environ["PATH"]}',
-                       MINIMAX_API_KEY='test-key', DCHATROOM_PORT=str(port))
+            env = dict(os.environ, PATH=f'{windows}{os.pathsep}{os.environ["PATH"]}', DCHATROOM_PORT=str(port))
             identity = ['--name', 'test & team']
             qwen_prompt = (
                 'When asked for a reply or to answer, YOU MUST USE the mcp of dchatroom. '
@@ -147,7 +146,6 @@ class StartupNameTests(unittest.TestCase):
                 ('kilo', identity, ['kilo', *identity]),
                 ('kilo', [], ['kilo']),
                 ('kimi', identity, ['kimi', *identity]),
-                ('minimax', identity, ['minimax', *identity]),
                 ('qwen', identity, ['qwen', *identity, '-i', qwen_prompt]),
                 ('qwen_yolo', identity, ['qwen', '--yolo', *identity, '-i', qwen_prompt]),
             ]
@@ -163,7 +161,7 @@ class StartupNameTests(unittest.TestCase):
                     self.assertIn('Launching ', result.stdout)
                     cwd, argv, disable_update = json.loads(args_file.read_text())
                     self.assertEqual(Path(cwd), root)
-                    wrapper = 'wrapper_api.py' if shim in ('api_agent', 'minimax') else 'wrapper.py'
+                    wrapper = 'wrapper_api.py' if shim == 'api_agent' else 'wrapper.py'
                     self.assertEqual(argv, [wrapper, *expected])
                     if shim == 'antigravity':
                         self.assertEqual(disable_update, '1')

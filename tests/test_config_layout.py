@@ -343,10 +343,10 @@ class ConfigLayoutTests(unittest.TestCase):
         self.assertFalse(config_loader.uses_new_config_layout(self.root))
         self.assertEqual(current.read_text(encoding="utf-8"), "[malformed\n")
 
-    def test_minimax_launchers_use_file_credentials_only(self):
+    def test_api_launchers_use_file_credentials_only(self):
         self.write("config/config.toml", BASE + (
-            '[agents.minimax]\nlabel = "MiniMax"\ntype = "api"\n'
-            'base_url = "https://provider.example.test/v1"\napi_key_name = "MINIMAX_API_KEY"\n'
+            '[agents.example-provider]\nlabel = "Example provider"\ntype = "api"\n'
+            'base_url = "https://provider.example.test/v1"\napi_key_name = "PROVIDER_API_KEY"\n'
         ))
         (self.root / "config.toml").unlink()
         self.write("wrapper_api.py", (
@@ -363,8 +363,8 @@ class ConfigLayoutTests(unittest.TestCase):
         if os.name == "nt":
             self.write("windows/ensure_venv.bat", f'@set "VENV_PY={sys.executable}"\n')
             self.write("windows/start_team.py", "")
-            shutil.copyfile(project / "windows/start_minimax.bat", self.root / "windows/start_minimax.bat")
-            commands.append(["cmd.exe", "/d", "/c", "windows\\start_minimax.bat"])
+            shutil.copyfile(project / "windows/start_api_agent.bat", self.root / "windows/start_api_agent.bat")
+            commands.append(["cmd.exe", "/d", "/c", "windows\\start_api_agent.bat", "example-provider"])
             git = shutil.which("git")
             sh = Path(git).resolve().parents[1] / "bin/sh.exe" if git else None
             if sh is not None and not sh.is_file():
@@ -379,15 +379,15 @@ class ConfigLayoutTests(unittest.TestCase):
             ))
             executable.chmod(0o700)
             self.write("macos-linux/start.sh", "#!/bin/sh\nexit 0\n")
-            shutil.copyfile(project / "macos-linux/start_minimax.sh",
-                            self.root / "macos-linux/start_minimax.sh")
-            commands.append([str(sh), "macos-linux/start_minimax.sh"])
+            shutil.copyfile(project / "macos-linux/start_api_agent.sh",
+                            self.root / "macos-linux/start_api_agent.sh")
+            commands.append([str(sh), "macos-linux/start_api_agent.sh", "example-provider"])
         self.assertTrue(commands)
         env = dict(os.environ, PYTHONPATH=str(project), PYTHONDONTWRITEBYTECODE="1")
-        env.pop("MINIMAX_API_KEY", None)
+        env.pop("PROVIDER_API_KEY", None)
         for command in commands:
-            with self.subTest(launcher=command[-1]):
-                providers = self.write("config/secrets/providers.env", "MINIMAX_API_KEY=dummy\n")
+            with self.subTest(launcher=command[-2]):
+                providers = self.write("config/secrets/providers.env", "PROVIDER_API_KEY=dummy\n")
                 success = run_hidden(command, cwd=self.root, env=env, input="", capture_output=True,
                                      text=True, timeout=20)
                 self.assertIn("reached registration fixture", success.stdout + success.stderr)

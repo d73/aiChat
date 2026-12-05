@@ -142,7 +142,7 @@ def main():
     temperature = agent_cfg.get("temperature")
     if temperature is not None:
         temperature = float(temperature)
-        # Clamp: some providers (e.g. MiniMax) require temperature in (0.0, 1.0]
+        # Keep the temperature positive and within the supported API range.
         if temperature <= 0:
             temperature = 0.01
         if temperature > 2.0:
