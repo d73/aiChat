@@ -29,6 +29,9 @@ class FakeMailbox:
         labels = self.labels[authorization["message_id"]]
         if authorization["action"] == "archive_request":
             labels.difference_update({"INBOX", "UNREAD"})
+        elif authorization["action"] == "relabel_request":
+            labels.difference_update(authorization["labels"]["remove"])
+            labels.update(authorization["labels"]["add"])
         else:
             labels.add("TRASH")
 
@@ -168,6 +171,49 @@ class CleanupTests(unittest.TestCase):
         authorization = self.report(claim, "cleanup_evidence", **self.evidence(claim))
         self.assertEqual(authorization["thread_id"], "shared")
         self.assertEqual(authorization["labels"], {"add": [RESOLVED_LABEL], "remove": [PENDING_LABEL]})
+        self.assertTrue(self.report(
+            claim, "cleanup_result", message_id="request", action="relabel_request", status="applied",
+        )["ok"])
+        self.tick()
+        self.assertIsNone(self.coordinator.store.get(card["id"]))
+        self.assertFalse(self.coordinator.store.relay_tasks())
+
+    def test_trashed_decision_relabel_retries_without_changing_other_labels(self):
+        card = self.card(linked=False)
+        self.tick()
+        self.send("send")
+        self.messages.record_decision_chat_outcome(
+            card["id"], card["uid"], {"outcome": "Answered in chat"}, resolve=True,
+        )
+        self.tick()
+
+        mailbox = FakeMailbox()
+        mailbox.labels["request"] = {"SENT", "TRASH", "UNREAD", "custom", PENDING_LABEL}
+        claim = self.claim("relabel_request")
+        for attempt in range(2):
+            evidence = self.evidence(claim, label_ids=sorted(mailbox.labels["request"]))
+            authorization = self.report(claim, "cleanup_evidence", **evidence)
+            self.assertEqual(authorization["status"], "authorized")
+            self.assertEqual(authorization["action"], "relabel_request")
+            self.assertEqual(authorization["thread_id"], "shared")
+            self.assertEqual(authorization["labels"], {"add": [RESOLVED_LABEL], "remove": [PENDING_LABEL]})
+            self.assertFalse(self.coordinator.start_send(self.leader, claim["claim_id"])["ok"])
+            for action in ("archive_request", "trash_request"):
+                self.assertFalse(self.report(
+                    claim, "cleanup_result", message_id="request", action=action, status="applied",
+                )["ok"])
+            if not attempt:
+                self.assertTrue(self.report(
+                    claim, "cleanup_result", message_id="request", action="relabel_request", status="retry",
+                )["ok"])
+                self.tick(LEASE_SECONDS)
+                retry = self.claim("relabel_request")
+                self.assertNotEqual(retry["claim_id"], claim["claim_id"])
+                claim = retry
+
+        mailbox.apply(authorization)
+        self.assertEqual(mailbox.labels["request"], {"SENT", "TRASH", "UNREAD", "custom", RESOLVED_LABEL})
+        self.assertEqual(mailbox.labels["unrelated"], {"INBOX"})
         self.assertTrue(self.report(
             claim, "cleanup_result", message_id="request", action="relabel_request", status="applied",
         )["ok"])
