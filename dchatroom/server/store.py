@@ -148,7 +148,8 @@ class MessageStore:
             sender_identity: str | None = None,
             sender_base: str | None = None,
             once: bool = False,
-            _from_decision_mail: bool = False, _system_event: dict | None = None, _authority=None) -> dict:
+            _from_decision_mail: bool = False, _verified_operator: bool = False,
+            _system_event: dict | None = None, _authority=None) -> dict:
         """Add a message. With once=True, persist its stable UID before delivery."""
         if once and (not uid or _bulk):
             raise ValueError("An idempotent message requires a UID and immediate persistence")
@@ -200,6 +201,8 @@ class MessageStore:
             # outside caller-supplied metadata and with the message's lifetime.
             if _from_decision_mail:
                 msg["from_decision_mail"] = True
+            if _verified_operator:
+                msg["verified_operator"] = True
             if _system_event is not None:
                 msg["system_event"] = _system_event
             if metadata:
@@ -293,6 +296,7 @@ class MessageStore:
         with self._lock:
             position, msg = self._message_row(msg_id)
             if (msg is not None and not is_system_channel(msg.get("channel"))
+                    and not msg.get("verified_operator")
                     and not self._is_system_message_locked(reply_to)):
                 msg["reply_to"] = reply_to
                 self._save_message(position, msg)
@@ -605,6 +609,73 @@ class MessageStore:
             )
             return self._decode_history_rows(rows)
 
+    def operator_chat_after(self, msg_id: int, *, channel: str) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT payload FROM messages WHERE msg_id > ?"
+                " AND json_type(payload, '$.verified_operator') = 'true'"
+                " AND json_extract(payload, '$.type') = 'chat'"
+                " AND (channel = ? OR json_extract(payload, '$.reply_to') = ?)"
+                " ORDER BY msg_id", (msg_id, json.dumps(channel), msg_id),
+            )
+            return self._decode_history_rows(rows)
+
+    def record_decision_chat_outcome(self, msg_id, message_uid, evidence, *, resolve):
+        """Persist evidence against the exact open card without overwriting a choice."""
+        with self._lock:
+            position, card = self._message_row(msg_id)
+            if (not ordinary_decision(card) or card.get("uid") != message_uid
+                    or card["metadata"].get("resolved") or card["metadata"].get("chosen")
+                    or is_system_channel(card.get("channel"))):
+                return None
+            if resolve:
+                updated = {**card, "decision_chat_resolution": evidence, "metadata": {
+                    **card["metadata"], "resolved": True, "chosen": evidence["outcome"],
+                }}
+            else:
+                if card.get("decision_mail_suppression"):
+                    return None
+                updated = {**card, "decision_mail_suppression": evidence}
+            self._save_message(position, updated)
+            try:
+                self._rewrite()
+            except (OSError, sqlite3.Error):
+                self._save_message(position, card)
+                raise
+            return updated
+
+    def prune_decision_chat_evidence(self, cutoff):
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT position, payload FROM messages WHERE activity <= ?"
+                " AND (json_type(payload, '$.decision_chat_resolution') IS NOT NULL"
+                " OR json_type(payload, '$.decision_mail_suppression') IS NOT NULL)", (cutoff,),
+            ).fetchall()
+            if not rows:
+                return
+            try:
+                for position, payload in rows:
+                    card = json.loads(payload)
+                    card.pop("decision_chat_resolution", None)
+                    card.pop("decision_mail_suppression", None)
+                    self._save_message(position, card)
+                self._rewrite()
+            except (OSError, sqlite3.Error):
+                for position, payload in rows:
+                    self._save_message(position, json.loads(payload))
+                raise
+
+    @contextmanager
+    def decision_send_guard(self, msg_id, message_uid):
+        """Serialize the final send fence with chat resolution and browser choices."""
+        with self._lock:
+            _, card = self._message_row(msg_id)
+            yield bool(
+                ordinary_decision(card) and card.get("uid") == message_uid
+                and not card["metadata"].get("resolved") and not card["metadata"].get("chosen")
+                and not card.get("decision_mail_suppression")
+            )
+
     @contextmanager
     def locked_attachment_messages(self):
         """Stream attachment-bearing records while preventing concurrent chat writes."""
@@ -666,7 +737,11 @@ class MessageStore:
         with self._lock:
             position, msg = self._message_row(msg_id)
             if (msg is None or is_system_channel(msg.get("channel")) or is_system_channel(updates.get("channel"))
-                    or "system_event" in updates or self._is_system_message_locked(updates.get("reply_to"))):
+                    or "system_event" in updates or "verified_operator" in updates
+                    or (msg.get("verified_operator") and updates.keys() & {
+                        "id", "uid", "sender", "sender_kind", "sender_identity", "channel", "reply_to", "timestamp",
+                    })
+                    or self._is_system_message_locked(updates.get("reply_to"))):
                 return None
             msg.update(updates)
             self._save_message(position, msg)

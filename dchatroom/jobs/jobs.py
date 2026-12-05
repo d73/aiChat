@@ -1560,6 +1560,7 @@ class JobStore:
                     recipient_identity: str | None = None,
                     expected_scope: dict | None = None, *,
                     recipient: str | None = None,
+                    verified_operator: bool = False,
                     archived_resolution: str | None = None,
                     archived_metadata: dict | None = None) -> dict | None:
         """Add a message to a job's conversation. Returns the message."""
@@ -1580,6 +1581,8 @@ class JobStore:
                         msg["metadata"] = deepcopy(archived_metadata)
                     if sender_identity:
                         msg["sender_identity"] = sender_identity
+                    if verified_operator:
+                        msg["verified_operator"] = True
                     if recipient_identity:
                         msg["recipient_identity"] = recipient_identity
                         if recipient:

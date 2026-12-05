@@ -768,6 +768,7 @@ def _decision_mail_asker(card):
 def _configure_decision_mail(data_path, transport, handle_reply, matches_reply):
     from dchatroom.server import mcp_bridge
 
+    mcp_bridge.set_decision_change_notifier(_notify_decision_message)
     app.state.decision_mail_store = None
     app.state.decision_mail_runner = None
     set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
@@ -880,7 +881,9 @@ def _notify_decision_mail(state):
 
 
 def _notify_decision_message(message):
-    _publish_decision_update(message, lambda current: current.get("decision_emailed") is True)
+    _publish_decision_update(message, lambda current: (
+        current.get("decision_emailed") is True or bool(current.get("decision_chat_resolution"))
+    ))
 
 
 def _notify_closed_decision(message):
@@ -1666,9 +1669,10 @@ async def websocket_endpoint(websocket: WebSocket):
                     continue
 
                 # Store message — the on_message callback handles broadcast + triggers
+                verified_operator = is_operator()
                 store.add(sender, text, attachments=attachments, reply_to=reply_to,
-                          channel=channel, sender_kind="human")
-                if is_operator():
+                          channel=channel, sender_kind="human", _verified_operator=verified_operator)
+                if verified_operator:
                     await _record_operator_activity(_away_state.revision)
 
             elif event.get("type") == "delete":

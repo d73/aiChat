@@ -24,6 +24,7 @@ class JobRepository(Protocol):
         recipient_identity: str | None = None,
         expected_scope: dict | None = None,
         recipient: str | None = None,
+        verified_operator: bool = False,
     ) -> dict | None: ...
 
 
@@ -84,8 +85,12 @@ class JobService:
         *,
         attachments: list | None,
         msg_type: str,
+        verified_operator: bool = False,
     ) -> dict | None:
-        return self.post_message_sync(job_id, sender, text, attachments=attachments, msg_type=msg_type)
+        return self.post_message_sync(
+            job_id, sender, text, attachments=attachments, msg_type=msg_type,
+            verified_operator=verified_operator,
+        )
 
     def post_message_sync(
         self,
@@ -97,6 +102,7 @@ class JobService:
         msg_type: str,
         context: JobPostContext | None = None,
         on_saved: Callable[[], None] | None = None,
+        verified_operator: bool = False,
     ) -> dict | None:
         message = self._repository.add_message(
             job_id,
@@ -108,6 +114,7 @@ class JobService:
             recipient_identity=context.recipient_identity if context else None,
             expected_scope=context.expected_scope if context else None,
             recipient=context.recipient if context else None,
+            **({"verified_operator": True} if verified_operator else {}),
         )
         if message is not None:
             # JobStore persists and fires its callback before any mention wake is queued.

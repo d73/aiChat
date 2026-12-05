@@ -5,11 +5,12 @@ from hashlib import sha256
 import logging
 import re
 import threading
+from contextlib import nullcontext
 from uuid import uuid4
 
 from .attachments import AttachmentHold
-from .coordinator import DecisionMailCoordinator, _choices
-from .request_cleanup import CLEANUP_KINDS, MAX_CLEANUP_ATTEMPTS, DecisionRequestCleanup
+from .coordinator import DecisionMailCoordinator, _choices, chat_mail_closed
+from .request_cleanup import CLEANUP_KINDS, MAX_CLEANUP_ATTEMPTS, RELABEL_REQUEST, DecisionRequestCleanup
 from .replies import DECISION_PENDING, DECISION_RESOLVED, _new_lines, _render_confirmation, matches_reply
 from .store import RETENTION_SECONDS, RelayTask
 from .subjects import confirmation_subject, legacy_prefix, legacy_request_subject, native_subject_matches, safe_received_subject
@@ -107,6 +108,22 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if self.store.set_attachment_hold(msg_id, reason):
             self._notify(msg_id)
 
+    def _retire_chat_email(self, entry, now):
+        tasks = self.store.relay_tasks()
+        if entry.send_pending and any(
+            task.kind == "send" and task.msg_id == entry.msg_id and task.attempted_claim for task in tasks
+        ):
+            # Preserve an already authorized send's evidence so it can be relabeled after reconciliation.
+            return
+        if not entry.thread_id or not entry.sent_message_ids or not entry.expected_subject:
+            self.store.remove(entry.msg_id, now=now)
+            self._notify(entry.msg_id)
+            return
+        if not any(task.kind == RELABEL_REQUEST and task.msg_id == entry.msg_id for task in tasks):
+            self.store.put_relay_task(_new_task(
+                RELABEL_REQUEST, entry.expires_at, msg_id=entry.msg_id, cleanup_message_id=entry.sent_message_ids[0],
+            ))
+
     def _needs_attachment_snapshot(self, task):
         # A server restart cannot let a sender reuse a lease whose local
         # file snapshot was lost. A fresh dispatch mints a different claim ID.
@@ -174,6 +191,13 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             # A browser click may resolve a card between claim and report.
             return any(self.store.get(msg_id) for msg_id in task.target_ids)
         entry = self.store.get(task.msg_id)
+        if entry is not None and task.kind == "send":
+            card = self.messages.get_by_id(entry.msg_id)
+            attempted = bool(task.attempted_claim and entry.send_pending)
+            if attempted and chat_mail_closed(card) and card.get("uid") == entry.message_uid:
+                return True
+            if not attempted and card and card.get("decision_mail_suppression"):
+                return False
         return entry is not None and self.scope_is_current(entry, now)
 
     def _dispatch(self, task, now):
@@ -275,7 +299,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             thread_id = entry.thread_id if entry is not None else task.reply_thread_id
             labels = {"add": [], "remove": []}
             if task.kind == "send":
-                labels["add"] = [DECISION_PENDING]
+                if not chat_mail_closed(self.messages.get_by_id(task.msg_id)):
+                    labels["add"] = [DECISION_PENDING]
             elif task.outcome in ("resolved", "resolved_with_note"):
                 labels = {"add": [DECISION_RESOLVED], "remove": [DECISION_PENDING]}
             result.update({
@@ -311,11 +336,19 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 return _error("Decision mail renderer changed the frozen subject")
             if files:
                 result["attachments"] = [asdict(item) for item in files]
-            return {
-                **result, "to": self.recipient, "subject": subject, "text": text, "html": html,
-                "expected_subject": subject,
-                "reply_message_id": task.reply_message_id,
-            }
+            guard = nullcontext(True)
+            if task.kind == "send":
+                if not self.send_scope_is_current(entry):
+                    return _error("Decision was answered before a send claim could be issued")
+                guard = self.messages.decision_send_guard(entry.msg_id, entry.message_uid)
+            with guard as open_for_send:
+                if not open_for_send:
+                    return _error("Decision was answered before a send claim could be issued")
+                return {
+                    **result, "to": self.recipient, "subject": subject, "text": text, "html": html,
+                    "expected_subject": subject,
+                    "reply_message_id": task.reply_message_id,
+                }
 
     def _marker(self, task):
         if task.kind == "send":
@@ -374,6 +407,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if task is None or task.kind not in ("send", "confirm") or not task.searched or task.attempted_claim is not None:
                 return _error("Send is unavailable for this claim")
             entry = None
+            guard = nullcontext(True)
             if task.kind == "send":
                 card = self.messages.get_by_id(task.msg_id)
                 if self._verify_snapshot(task, card, identity_id) is None:
@@ -381,8 +415,14 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 entry = self.store.get(task.msg_id)
                 if entry.expected_subject is None:
                     return _error("Request subject has not been frozen for this claim")
+                if not self.send_scope_is_current(entry):
+                    return _error("Decision was answered before send could start")
+                guard = self.messages.decision_send_guard(entry.msg_id, entry.message_uid)
                 entry = replace(entry, send_pending=True, updated_at=self.clock())
-            self.store.put_relay_task(replace(task, attempted_claim=claim_id), entry=entry)
+            with guard as open_for_send:
+                if not open_for_send:
+                    return _error("Decision was answered before send could start")
+                self.store.put_relay_task(replace(task, attempted_claim=claim_id), entry=entry)
             self._attachment_claims.pop(claim_id, None)
             return {"ok": True}
 

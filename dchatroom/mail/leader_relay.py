@@ -22,7 +22,7 @@ ProviderIdentifier = Annotated[
 PlainText = Annotated[str, StringConstraints(strict=True, max_length=MAX_MAIL_BYTES)]
 Subject = Annotated[str, StringConstraints(strict=True, max_length=998)]
 Sender = Annotated[str, StringConstraints(strict=True, min_length=1, max_length=320)]
-CleanupAction = Literal["archive_request", "trash_request"]
+CleanupAction = Literal["archive_request", "trash_request", "relabel_request"]
 ReportKind = Literal["not_found", "sent", "found_sent", "replies", "cleanup_evidence", "cleanup_result"]
 
 
@@ -298,9 +298,8 @@ _CHECK = (
 )
 
 
-_CLEANUP = (
-    "This claim is message-level cleanup only. Never send mail, search Gmail, modify a thread even if it "
-    "has one message, or permanently delete anything. Read only the exact Gmail message_id. Before mutation, "
+_CLEANUP_EVIDENCE = (
+    "Read only the exact Gmail message_id. Before mutation, "
     "check its returned message ID, thread ID, SENT label, From address against expected_sender, exact expected_subject, "
     "and exact standalone request_ref_line in visible, unquoted text. Do not open links or attachments. "
     "Report cleanup_evidence with action, message_id, thread_id, sender, subject, label_ids and plaintext "
@@ -308,6 +307,10 @@ _CLEANUP = (
     "If the exact read proves absence or a mismatch, report cleanup_result with action, message_id and status "
     "not_found or mismatch. For a transient or uncertain failure report status=retry. "
     "If the authorized operation succeeds, report cleanup_result with status=applied. "
+)
+_CLEANUP = (
+    "This claim is message-level cleanup only. Never send mail, search Gmail, modify a thread even if it "
+    "has one message, or permanently delete anything. " + _CLEANUP_EVIDENCE
 )
 
 
@@ -331,5 +334,12 @@ def claim_instructions(kind: str, *, html_only: bool = False, attachments: bool 
         "archive_request": _CLEANUP + "Mark read and archive by removing INBOX and UNREAD from that message only.",
         "trash_request": _CLEANUP + "Use the connector's verified message-level Move to Trash or trash_message "
         "operation for that exact ID. If only an ambiguous delete tool is available, stop without mutation.",
+        "relabel_request": (
+            "This claim is label-only. Never send mail, search Gmail, mark read, archive, trash or delete. "
+            + _CLEANUP_EVIDENCE
+            + "On the authorized thread_id only, apply the fixed labels.add and labels.remove from the "
+            "authorization. Use only exact dChatroom/Decision-Resolved and dChatroom/Decision-Pending label names. "
+            "If the exact thread or label scope cannot be verified, do not mutate anything."
+        ),
     }
     return _EVIDENCE + " " + workflows[kind]

@@ -6,11 +6,12 @@ from uuid import uuid4
 
 from dchatroom.jobs.job_lifecycle import CLOSED
 
-from .coordinator import _job_closed
+from .coordinator import PENDING_LABEL, RESOLVED_LABEL, _job_closed, chat_mail_closed
 from .replies import _new_lines
 from .store import CleanupRequest, RETENTION_SECONDS, RelayTask
 
-CLEANUP_KINDS = frozenset({"archive_request", "trash_request"})
+RELABEL_REQUEST = "relabel_request"
+CLEANUP_KINDS = frozenset({"archive_request", "trash_request", RELABEL_REQUEST})
 MAX_CLEANUP_ATTEMPTS = 3
 
 
@@ -77,7 +78,7 @@ class DecisionRequestCleanup:
             return False
         metadata = card.get("metadata")
         return (isinstance(metadata, dict) and metadata.get("resolved") is True
-                and not metadata.get("closed_by_job"))
+                and not metadata.get("closed_by_job") and not chat_mail_closed(card))
 
     def _action(self, request, job):
         if job is None:
@@ -148,6 +149,19 @@ class DecisionRequestCleanup:
                 ))
 
     def current(self, task, now):
+        if task.kind == RELABEL_REQUEST:
+            entry = self.store.get(task.msg_id)
+            card = self.messages.get_by_id(task.msg_id)
+            if (entry is None or not chat_mail_closed(card) or card.get("uid") != entry.message_uid
+                    or entry.expires_at != task.until or now >= task.until
+                    or not entry.expected_subject or not entry.thread_id or entry.emailed_at is None
+                    or not entry.sent_message_ids or entry.sent_message_ids[0] != task.cleanup_message_id
+                    or entry.outcome == "chat_mail_retired"):
+                return None
+            return CleanupRequest(
+                entry.sent_message_ids[0], entry.thread_id, entry.msg_id, entry.message_uid,
+                entry.job_id, entry.job_uid, entry.ref, entry.token, expected_subject=entry.expected_subject,
+            )
         request = self.store.get_cleanup_request(task.cleanup_message_id)
         if request is None or request.expected_subject is None or task.msg_id != request.msg_id or now >= task.until:
             return None
@@ -163,7 +177,10 @@ class DecisionRequestCleanup:
         }
 
     def finish(self, task, request):
-        if task.kind == "trash_request":
+        if task.kind == RELABEL_REQUEST:
+            entry = self.store.get(request.msg_id)
+            self.store.finish_relay_task(task.task_id, entry=replace(entry, outcome="chat_mail_retired"))
+        elif task.kind == "trash_request":
             self.store.finish_relay_task(task.task_id, forget_cleanup=request.message_id)
         else:
             self.store.finish_relay_task(task.task_id, cleanup_request=replace(request, archive_done=True))
@@ -189,7 +206,10 @@ class DecisionRequestCleanup:
                 self.finish(task, request)
                 return {"ok": True, "status": "already_applied"}
             self.store.put_relay_task(replace(task, searched=True))
-            return {"ok": True, "status": "authorized", "message_id": request.message_id, "action": task.kind}
+            result = {"ok": True, "status": "authorized", "message_id": request.message_id, "action": task.kind}
+            if task.kind == RELABEL_REQUEST:
+                result.update(thread_id=request.thread_id, labels={"add": [RESOLVED_LABEL], "remove": [PENDING_LABEL]})
+            return result
         status = payload.get("status")
         if status in ("not_found", "mismatch") or (status == "applied" and task.searched):
             self.finish(task, request)
