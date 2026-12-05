@@ -286,6 +286,7 @@ function renderRulesPanel() {
     // Update header counter
     const counter = document.getElementById('rules-counter');
     if (counter) counter.textContent = `${activeCount} active`;
+    window.RulesTransfer.updateExport(activeCount);
 
     if (panelRules.length === 0) {
         const ghost = document.createElement('div');
@@ -315,7 +316,8 @@ function renderRulesPanel() {
     }
 
     for (const group of [drafts, ...activeGroups.values(), archive]) {
-        group.items.sort((a, b) => b.id - a.id);
+        // Active cards follow the same store order as their numbers and the export.
+        if (group.key !== 'active') group.items.sort((a, b) => b.id - a.id);
 
         const accordionKey = group.key === 'active' ? `active:${ruleRoles.keyFor(group.label)}` : group.key;
         const itemsId = `rules-group-items-${encodeURIComponent(accordionKey)}`;
@@ -708,6 +710,7 @@ async function dismissRuleProposal(msgId) {
 
 function _rulesPanelInit() {
     setupRuleForm();
+    window.RulesTransfer.init();
 }
 
 // ---------------------------------------------------------------------------
