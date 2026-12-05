@@ -1,6 +1,11 @@
 """Role labels accepted by wrapper registration."""
 
 import re
+import unicodedata
+
+_GROUP_LABELS = {"leaders": "Leaders", "workers": "Workers"}
+_RESERVED_ALIASES = {"leaders", "workers", "all", "both"}
+_role_groups: dict[str, str] = {}
 
 # Match the role picker's ROLE_PRESETS in static/chat.js.
 PRESET_ROLES = frozenset({
@@ -28,5 +33,51 @@ def mention_role(role: str) -> tuple[str, str]:
     return alias, label
 
 
+def normalize_role(role: str) -> str:
+    return unicodedata.normalize("NFKC", role).strip().casefold()
+
+
+def validate_role_groups(settings: object) -> dict[str, str]:
+    if not isinstance(settings, dict) or settings.keys() - _GROUP_LABELS.keys():
+        raise ValueError("[role_groups] must be a table with leaders and/or workers lists")
+    groups = {}
+    aliases = {}
+    for group, labels in settings.items():
+        if not isinstance(labels, list):
+            raise ValueError(f"role_groups.{group} must be a list of role labels")
+        for value in labels:
+            try:
+                label = validate_role_label(value)
+            except ValueError as exc:
+                raise ValueError(f"role_groups.{group}: {exc}") from exc
+            key = normalize_role(label)
+            alias = mention_role(key)[0]
+            if not key or alias in _RESERVED_ALIASES:
+                raise ValueError(f"role_groups.{group}: reserved role {label!r}")
+            if key in groups or (alias in aliases and aliases[alias] != group):
+                raise ValueError(f"role_groups.{group}: conflicting role {label!r}")
+            groups[key] = group
+            aliases[alias] = group
+    return groups
+
+
+def configure_role_groups(settings: object) -> None:
+    global _role_groups
+    _role_groups = validate_role_groups(settings)
+
+
+def role_memberships(role: str | None) -> tuple[tuple[str, str], ...]:
+    if not role or not role.strip():
+        return ()
+    exact = mention_role(role)
+    group = _role_groups.get(normalize_role(role))
+    if group and group != exact[0]:
+        return exact, (group, _GROUP_LABELS[group])
+    return (exact,)
+
+
 def is_leader_role(role: object) -> bool:
-    return isinstance(role, str) and mention_role(role)[0] == "leaders"
+    if not isinstance(role, str):
+        return False
+    label = normalize_role(role)
+    return label in {"leader", "leaders"} or _role_groups.get(label) == "leaders"

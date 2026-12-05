@@ -39,7 +39,7 @@ from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
-from dchatroom.common.role_labels import PRESET_ROLES
+from dchatroom.common.role_labels import PRESET_ROLES, configure_role_groups
 from dchatroom.sessions.session_drafts import store_session_draft
 from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
@@ -564,6 +564,7 @@ def configure(
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
     global job_watchdog
+    configure_role_groups(cfg.get("role_groups", {}))
     watchdog_interval = interval_seconds(cfg)
     config = cfg
     approvals = cfg.get("job_approvals", {})
