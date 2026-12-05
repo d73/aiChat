@@ -1357,6 +1357,14 @@ pre:hover .code-copy-btn { opacity: 1; }
 }
 
 .message:hover .bubble-role { opacity: 0.4; max-width: 120px; padding: 1px 6px; color: var(--bubble-color, var(--text-dim)); }
+.configured-role-picker-enabled .bubble-role:focus-visible {
+    opacity: 1;
+    max-width: 120px;
+    padding: 1px 6px;
+    color: var(--bubble-color, var(--text-dim));
+    outline: 2px solid var(--accent-action);
+    outline-offset: 2px;
+}
 .message:hover .bubble-role.has-role { opacity: 0.7; }
 .bubble-role:hover { opacity: 1 !important; background: color-mix(in srgb, var(--bubble-color, var(--text-dim)) 25%, transparent); }
 
@@ -1375,6 +1383,10 @@ pre:hover .code-copy-btn { opacity: 1; }
     max-width: 280px;
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
     animation: picker-in 0.1s ease-out;
+}
+
+.configured-role-picker-enabled .bubble-role-picker {
+    width: max-content;
 }
 
 .bubble-role-picker .role-preset-chip {

@@ -39,7 +39,7 @@ from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, chat_id_format_error, sanitize_chat_id
-from dchatroom.common.role_labels import PRESET_ROLES, configure_role_groups
+from dchatroom.common.role_labels import PRESET_ROLES, configure_role_groups, configured_role_titles
 from dchatroom.sessions.session_drafts import store_session_draft
 from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
@@ -544,6 +544,7 @@ def _settings_payload() -> dict:
         **_room_settings_with_away(),
         "channel_activity": _channel_activity(),
         "agent_pill_order_names": _pill_order_names(room_settings.get("agent_pill_order", [])),
+        "configured_role_titles": configured_role_titles(),
         **({"web_port": ports.payload()} if ports is not None else {}),
     }
 
@@ -634,7 +635,7 @@ def configure(
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
     global job_watchdog
-    configure_role_groups(cfg.get("role_groups", {}))
+    configure_role_groups(cfg.get("role_groups"))
     watchdog_interval = interval_seconds(cfg)
     config = cfg
     approvals = cfg.get("job_approvals", {})
@@ -2148,7 +2149,9 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
     previous = room_settings["custom_roles"]
     lower = role.lower()
     registration = (registry, identity_id)
-    if lower in PRESET_ROLES or any(saved.lower() == lower for saved in previous):
+    if (configured_role_titles() is not None
+            or lower in PRESET_ROLES
+            or any(saved.lower() == lower for saved in previous)):
         mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
         return False
 

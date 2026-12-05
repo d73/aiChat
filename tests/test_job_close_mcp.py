@@ -104,7 +104,7 @@ class JobCloseMcpTests(unittest.TestCase):
     def test_mapped_reviewer_revocation_and_gmail_allowlist_on_same_registration(self):
         self.set_role(self.leader, "Reviewer")
         configure_role_groups({"leaders": ["Reviewer", "Security Lead"], "workers": ["QA"]})
-        self.addCleanup(configure_role_groups, {})
+        self.addCleanup(configure_role_groups, None)
         first, second = self.start(), self.start()
         context = self.context(self.leader)
 
@@ -116,7 +116,8 @@ class JobCloseMcpTests(unittest.TestCase):
 
         identity = self.leader["identity_id"]
         self.assertIn("Leader role", close(first))
-        self.set_role(self.leader, "security-lead")
+        with self.assertRaisesRegex(ValueError, "not in"):
+            self.set_role(self.leader, "security-lead")
         self.assertIn("Leader role", close(first))
         self.set_role(self.leader, " Ｒｅｖｉｅｗｅｒ ")
         self.assertEqual(json.loads(close(first))["status"], CLOSED)

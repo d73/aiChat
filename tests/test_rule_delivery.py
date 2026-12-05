@@ -29,7 +29,7 @@ class RuleDeliveryTests(unittest.TestCase):
             "leaders": ["Orchestrator", "Architect", "Reviewer", "Security Lead", "UX Lead"],
             "workers": ["Builder", "QA"],
         })
-        self.addCleanup(configure_role_groups, {})
+        self.addCleanup(configure_role_groups, None)
         rules = RuleStore(str(Path(directory) / "rules.json"))
         for text, roles in (
             ("global rule", []), ("title rule", ["Reviewer"]), ("group rule", ["Leader", "Reviewer"]),

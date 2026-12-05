@@ -74,7 +74,7 @@ class ConfigOverrideTests(unittest.TestCase):
 
     def test_builtin_group_parity_preserves_exact_mention_alias(self):
         role_labels.configure_role_groups({})
-        self.addCleanup(role_labels.configure_role_groups, {})
+        self.addCleanup(role_labels.configure_role_groups, None)
         for role, expected_group in (
             ("Leader", ("leaders", "Leaders")),
             ("Ｌｅａｄｅｒ", ("leaders", "Leaders")),
@@ -90,7 +90,7 @@ class ConfigOverrideTests(unittest.TestCase):
 
     def test_saved_custom_labels_cannot_claim_reserved_group_mentions(self):
         role_labels.configure_role_groups({"leaders": ["Reviewer"], "workers": ["QA"]})
-        self.addCleanup(role_labels.configure_role_groups, {})
+        self.addCleanup(role_labels.configure_role_groups, None)
         for role, reserved_alias in (("-Leaders-", "leaders"), ("-Workers-", "workers")):
             with self.subTest(role=role):
                 self.assertEqual(role_labels.mention_role(role)[0], reserved_alias)
@@ -99,7 +99,7 @@ class ConfigOverrideTests(unittest.TestCase):
                 self.assertFalse(role_labels.is_leader_role(role))
 
     def test_role_group_startup_log_identifies_the_effective_mapping(self):
-        self.addCleanup(role_labels.configure_role_groups, {})
+        self.addCleanup(role_labels.configure_role_groups, None)
 
         def recorded_policy(settings):
             with self.assertLogs(role_labels.role_audit_log, level="INFO") as logs:

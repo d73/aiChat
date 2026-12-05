@@ -18,8 +18,8 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
             registry.seed({"codex": {}})
             registration = registry.register("codex", requested_name="reviewer")
             identity = registration["identity_id"]
-            configure_role_groups({"leaders": ["Reviewer"]})
-            self.addCleanup(configure_role_groups, {})
+            configure_role_groups({"leaders": ["Reviewer"], "workers": ["QA"]})
+            self.addCleanup(configure_role_groups, None)
             with (
                 patch.object(mcp_bridge, "_roles", {}),
                 patch.object(mcp_bridge, "_ROLES_FILE", root / "roles.json"),
@@ -46,6 +46,9 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
                 mcp_bridge.initialize_registration_storage(root, registry, Mock())
                 self.assertEqual(registry.resolve_token(registration["token"])["identity_id"], identity)
                 self.assertFalse(registry.has_active_leader_authority("reviewer", identity, role="Reviewer"))
+                self.assertEqual(mcp_bridge.get_role("reviewer"), "Reviewer")
+                mcp_bridge.set_role("reviewer", "Reviewer", registration=(registry, identity))
+                self.assertTrue(registry.has_active_leader_authority("reviewer", identity, role="Reviewer"))
 
                 registry.deregister("reviewer", identity_id=identity)
                 replacement = registry.register("codex", requested_name="reviewer")
@@ -62,7 +65,7 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         registration = registry.register("codex", requested_name="reviewer")
         identity = registration["identity_id"]
         configure_role_groups({"leaders": ["Reviewer"]})
-        self.addCleanup(configure_role_groups, {})
+        self.addCleanup(configure_role_groups, None)
         self.enterContext(patch.multiple(
             mcp_bridge, _roles={}, _ROLES_FILE=roles_file, _cursors={}, _CURSORS_FILE=None,
         ))
@@ -110,6 +113,46 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         empty = restart()
         self.assertEqual(empty.resolve_token(registration["token"])["identity_id"], identity)
         self.assertFalse(empty.has_active_leader_authority("reviewer", identity, role="Reviewer"))
+
+    async def test_configured_assignment_rejects_legacy_titles_without_changing_existing_grant(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        registry = RuntimeRegistry(root)
+        registry.seed({"codex": {}})
+        leader = registry.register("codex", requested_name="legacy")
+        worker = registry.register("codex", requested_name="worker")
+        self.enterContext(patch.multiple(
+            mcp_bridge, _roles={}, _ROLES_FILE=root / "roles.json", _cursors={}, _CURSORS_FILE=None,
+        ))
+        configure_role_groups(None)
+        self.addCleanup(configure_role_groups, None)
+        mcp_bridge.set_role("legacy", "Leader", registration=(registry, leader["identity_id"]))
+        mcp_bridge.set_role("worker", "Worker", registration=(registry, worker["identity_id"]))
+        before = (root / "registry.json").read_bytes(), (root / "roles.json").read_bytes()
+        for table in ({"leaders": ["Reviewer"], "workers": ["QA"]}, {}):
+            configure_role_groups(table)
+            registry = RuntimeRegistry(root)
+            registry.seed({"codex": {}})
+            mcp_bridge.initialize_registration_storage(root, registry, Mock())
+            self.assertEqual(registry.resolve_token(leader["token"])["identity_id"], leader["identity_id"])
+            self.assertEqual(registry.resolve_token(worker["token"])["identity_id"], worker["identity_id"])
+            self.assertTrue(registry.has_active_leader_authority("legacy", leader["identity_id"], role="Leader"))
+            self.assertFalse(registry.has_active_leader_authority("worker", worker["identity_id"], role="Worker"))
+            with self.assertRaisesRegex(ValueError, "not in"):
+                mcp_bridge.set_role("legacy", "Leader", registration=(registry, leader["identity_id"]))
+            with patch.object(app, "registry", registry):
+                request = Mock(json=AsyncMock(return_value={"role": "Wry"}))
+                response = await app.set_agent_role("worker", request)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("not in [role_groups]", json.loads(response.body)["error"])
+                request = Mock(json=AsyncMock(return_value={"base": "codex", "name": "refused", "role": "Worker"}))
+                response = await app.register_agent(request)
+                self.assertEqual(response.status_code, 400)
+                self.assertIsNone(registry.get_instance("refused"))
+            self.assertEqual(
+                ((root / "registry.json").read_bytes(), (root / "roles.json").read_bytes()), before,
+            )
+        mcp_bridge.set_role("legacy", "", registration=(registry, leader["identity_id"]))
+        self.assertFalse(registry.has_active_leader_authority("legacy", leader["identity_id"]))
 
     async def test_in_flight_operator_role_write_cannot_grant_a_replacement_authority(self):
         with tempfile.TemporaryDirectory() as directory:

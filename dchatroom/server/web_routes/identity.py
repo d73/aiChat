@@ -10,7 +10,7 @@ from re import Pattern
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from dchatroom.common.role_labels import validate_role_label
+from dchatroom.common.role_labels import check_role_assignment, configured_title_for_role, validate_role_label
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
 from dchatroom.server.store import MessageStore
@@ -54,6 +54,11 @@ class IdentityHandlers:
         from dchatroom.server import mcp_bridge
         return mcp_bridge.get_all_roles()
 
+    async def get_configured_title(self, agent_name: str):
+        """Resolve the saved label with the same normalization as role assignment."""
+        from dchatroom.server import mcp_bridge
+        return JSONResponse({"title": configured_title_for_role(mcp_bridge.get_role(agent_name))})
+
     async def set_agent_role(self, agent_name: str, request: Request):
         """Set or clear an agent's role."""
         from dchatroom.server import mcp_bridge
@@ -69,6 +74,7 @@ class IdentityHandlers:
         raw_role = body.get("role", "")
         try:
             role = "" if isinstance(raw_role, str) and not raw_role.strip() else validate_role_label(raw_role)
+            check_role_assignment(role)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         try:
@@ -98,6 +104,7 @@ class IdentityHandlers:
         if "role" in body:
             try:
                 role = validate_role_label(body["role"])
+                check_role_assignment(role)
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
         color = body.get("color")
@@ -303,6 +310,7 @@ def build_router(
     router.add_api_route("/api/hat/{agent_name}", handlers.delete_hat, methods=["DELETE"])
     router.add_api_route("/api/trigger-agent", trigger_agent_silent, methods=["POST"])
     router.add_api_route("/api/roles", handlers.get_roles, methods=["GET"])
+    router.add_api_route("/api/roles/{agent_name}", handlers.get_configured_title, methods=["GET"])
     router.add_api_route("/api/roles/{agent_name}", handlers.set_agent_role, methods=["POST"])
     router.add_api_route("/api/register", handlers.register_agent, methods=["POST"])
     router.add_api_route("/api/deregister/{name}", handlers.deregister_agent, methods=["POST"])
