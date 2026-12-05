@@ -169,6 +169,11 @@ def main():
         datefmt="%H:%M:%S",
     )
 
+    from dchatroom.common.role_labels import role_audit_log
+
+    # Role audit records use the existing startup log even at the default console level.
+    role_audit_log.setLevel(logging.INFO)
+
     # Surface editable-pattern syntax errors at service startup. Wrappers load
     # and reload their own last-known-good sets independently.
     from dchatroom.wrappers.pattern_loader import KNOWN_AGENTS, ROOT as PATTERN_ROOT, STATES, validate_files

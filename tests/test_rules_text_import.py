@@ -120,8 +120,10 @@ class RulesTextImportTests(unittest.TestCase):
             asyncio.run(app.broadcast_rule(*self.event.call_args.args))
         self.assertEqual({"type": "rules", "data": restored.list_all()},
                          json.loads(broadcast.await_args.args[0]))
-        active = self.client.get("/api/rules/active", headers=AGENT)
+        active = self.client.get("/api/rules/active", headers=BROWSER)
         self.assertEqual(["Moved", "First", "Added"], active.json()["rules"])
+        agent_active = self.client.get("/api/rules/active", headers=AGENT)
+        self.assertEqual(["Added"], agent_active.json()["rules"])
 
     def test_insert_and_archive_do_not_report_moves_among_survivors(self):
         for text in ("One", "Retire", "Two"):

@@ -6,7 +6,6 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from dchatroom.common.role_labels import is_leader_role
 from dchatroom.server.registry import sanitize_chat_id
 
 log = logging.getLogger(__name__)
@@ -150,8 +149,9 @@ class LeaderRelay:
         name = instance["name"]
         return (
             name in self.leader_names
-            and is_leader_role(self.get_role(name))
-            and self.registry.has_active_leader_authority(name, instance["identity_id"])
+            and self.registry.has_active_leader_authority(
+                name, instance["identity_id"], role=self.get_role(name),
+            )
         )
 
     def allows(self, identity_id: str) -> bool:

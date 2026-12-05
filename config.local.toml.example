@@ -15,6 +15,11 @@
 # [rotation]
 # job_zip_retention_days = 30
 
+# Optional group for each custom role. Restart the server to apply.
+# [role_groups]
+# leaders = ["Orchestrator", "Architect", "Reviewer", "Security Lead", "UX Lead"]
+# workers = ["Builder", "QA"]
+
 # Minutes per automatic Active Job watchdog stage.
 # [job_watchdog]
 # interval_minutes = 15
