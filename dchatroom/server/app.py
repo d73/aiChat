@@ -38,7 +38,7 @@ from dchatroom.mail.templates import DECISION_TEMPLATE_FILENAME, check_decision_
 from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
-from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
+from dchatroom.server.registry import RuntimeRegistry, chat_id_format_error, sanitize_chat_id
 from dchatroom.common.role_labels import PRESET_ROLES, configure_role_groups
 from dchatroom.sessions.session_drafts import store_session_draft
 from dchatroom.sessions.session_store import SessionStore
@@ -60,6 +60,7 @@ from dchatroom.common.channel_names import (
 from dchatroom.common.config_loader import configured_port, web_ui_url
 from dchatroom.server.server_runtime import start_background_runners
 from dchatroom.server.system_event_producers import BootEvents, record_system_event
+from dchatroom.server.system_events import build_system_event
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
 from dchatroom.server.web_socket import WebSocketTransport
@@ -106,6 +107,7 @@ THEME_MODES = (DEFAULT_THEME_MODE, "light", "auto")
 THEME_PALETTES = (DEFAULT_THEME_PALETTE, "green", "blue", "amber")
 _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
+_loaded_pill_order_names: dict[str, str] = {}
 DEFAULT_TOOLBAR_ORDER = (
     "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
     "pins-toggle", "away-toggle", "help-btn",
@@ -151,6 +153,47 @@ def _clean_agent_pill_order(raw: object) -> list[str] | None:
     if any(not isinstance(identity, str) or not _AGENT_IDENTITY_RE.fullmatch(identity) for identity in raw):
         return None
     return list(dict.fromkeys(raw))
+
+
+def _clean_pill_order_names(order: list[str], raw: object) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        return {}
+    return {identity: raw[identity] for identity in order
+            if identity in raw and chat_id_format_error(raw[identity]) is None}
+
+
+def _known_pill_order_names() -> dict[str, str]:
+    if registry is None:
+        return {}
+    result = {}
+    for name in registry.get_known_names():
+        instance = registry.get_instance(name, include_reclaimable=True)
+        if instance is not None and chat_id_format_error(name) is None:
+            result[instance["identity_id"]] = name
+    return result
+
+
+def _recover_pill_order_names(order: list[str], saved: dict[str, str]) -> dict[str, str]:
+    known = _known_pill_order_names()
+    newest_by_name: dict[str, tuple[tuple[bool, int, bool], str]] = {}
+    for identity in order:
+        hint = saved.get(identity)
+        record = {}
+        if store is not None:
+            uid, _, _ = build_system_event(f"agent:{identity}:registered", category="agents", action="registered")
+            record = store.get_by_uid(uid) or {}
+        name = known.get(identity) or hint or record.get("system_event", {}).get("agent")
+        if chat_id_format_error(name) is not None:
+            continue
+        sequence = record.get("id", -1)
+        # An older build can keep the hints while saving new IDs, so compare
+        # both generations. If the hinted registration has no journal record,
+        # keep its position unless the browser has an exact saved current ID.
+        rank = (hint is not None and sequence < 0, sequence, hint is not None)
+        previous = newest_by_name.get(name)
+        if previous is None or rank >= previous[0]:
+            newest_by_name[name] = (rank, identity)
+    return {identity: name for name, (_, identity) in newest_by_name.items()}
 
 
 def _clean_ui_prefs(raw: dict) -> dict:
@@ -371,8 +414,9 @@ def _normalize_hidden_controls(value: object) -> list[str] | None:
 
 
 def _load_settings():
-    global room_settings
+    global room_settings, _loaded_pill_order_names
     room_settings.pop("toolbar_order", None)
+    room_settings.pop("agent_pill_order_names", None)
     room_settings["away"] = away.off()
     room_settings["idle_away_minutes"] = 0
     room_settings["hidden_controls"] = []
@@ -421,7 +465,12 @@ def _load_settings():
         # Retired virtual pills used namespaced keys. Preserve the registered agent order.
         saved_pill_order = [identity for identity in saved_pill_order
                             if not (isinstance(identity, str) and ":" in identity)]
-    room_settings["agent_pill_order"] = _clean_agent_pill_order(saved_pill_order) or []
+    pill_order = _clean_agent_pill_order(saved_pill_order) or []
+    room_settings["agent_pill_order"] = pill_order
+    names = _clean_pill_order_names(pill_order, room_settings.pop("agent_pill_order_names", None))
+    if names:
+        room_settings["agent_pill_order_names"] = names
+    _loaded_pill_order_names = _recover_pill_order_names(pill_order, names)
     room_settings["toolbar_order"] = (
         _normalize_toolbar_order(room_settings.get("toolbar_order")) or list(DEFAULT_TOOLBAR_ORDER)
     )
@@ -494,8 +543,29 @@ def _settings_payload() -> dict:
     return {
         **_room_settings_with_away(),
         "channel_activity": _channel_activity(),
+        "agent_pill_order_names": _pill_order_names(room_settings.get("agent_pill_order", [])),
         **({"web_port": ports.payload()} if ports is not None else {}),
     }
+
+
+def _pill_order_names(order: list[str], current: dict[str, str] | None = None) -> dict[str, str]:
+    # On an explicit reorder, save the current ID and name where available.
+    names = {}
+    used_names = set()
+    for source in (current, _loaded_pill_order_names):
+        for identity, name in reversed(_clean_pill_order_names(order, source).items()):
+            if identity not in names and name not in used_names:
+                names[identity] = name
+                used_names.add(name)
+    return names
+
+
+def _set_pill_order(order: list[str]) -> None:
+    global _loaded_pill_order_names
+    names = _pill_order_names(order, _known_pill_order_names())
+    room_settings["agent_pill_order"] = order
+    room_settings["agent_pill_order_names"] = names
+    _loaded_pill_order_names = names
 
 
 def _channel_activity() -> dict[str, float]:
@@ -1879,7 +1949,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     room_settings["theme_palette"] = new["theme_palette"]
                 pill_order = _clean_agent_pill_order(new.get("agent_pill_order"))
                 if pill_order is not None:
-                    room_settings["agent_pill_order"] = pill_order
+                    _set_pill_order(pill_order)
                 if "max_agent_hops" in new:
                     try:
                         hops = int(new["max_agent_hops"])

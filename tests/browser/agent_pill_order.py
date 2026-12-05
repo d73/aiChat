@@ -29,16 +29,17 @@ def free_ports():
 
 
 @contextmanager
-def server(directory, ports):
+def server(directory, ports, *, root=None):
+    root = ROOT if root is None else root
     web, http = ports
     url = f"http://127.0.0.1:{web}"
     log_path = directory / "server.log"
     with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen([
-            sys.executable, str(ROOT / "run.py"), "--port", str(web),
+            sys.executable, str(root / "run.py"), "--port", str(web),
             "--mcp-http-port", str(http),
             "--data-dir", str(directory / "data"), "--upload-dir", str(directory / "uploads"),
-        ], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+        ], cwd=root, stdout=log, stderr=subprocess.STDOUT,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
             deadline = time.monotonic() + 15
@@ -325,19 +326,207 @@ def check_browser(page, directory, screenshot):
     assert not errors, errors
 
 
+
+def check_fresh_registrations(page, directory, screenshot):
+    ports = free_ports()
+    saved_order = ["charlie", "alpha", "delta", "bravo"]
+    late = "alpha"
+    settings_path = directory / "data" / "settings.json"
+    registry_path = settings_path.with_name("registry.json")
+    journal_path = settings_path.with_name("dchatroom_log.jsonl")
+
+    with server(directory, ports) as url:
+        old = {name: register(url, name, name.capitalize())["identity_id"] for name in saved_order}
+    # Reproduce an older settings file after those registration records have been retired.
+    registry_path.unlink()
+    legacy_order = [old[name] for name in saved_order]
+    settings_path.write_text(json.dumps({"agent_pill_order": legacy_order}), "utf-8")
+
+    with server(directory, ports) as url:
+        fresh = {name: register(url, name, name.capitalize())["identity_id"]
+                 for name in reversed(saved_order) if name != late}
+        assert set(old.values()).isdisjoint(fresh.values())
+        page.goto(url)
+        check_order(page, [name for name in saved_order if name != late])
+        focused = page.locator("#mention-toggles [data-agent='charlie']")
+        focused.focus()
+        fresh[late] = register(url, late, late.capitalize())["identity_id"]
+        assert set(old.values()).isdisjoint(fresh.values())
+        check_order(page, saved_order)
+        expect(focused).to_be_focused()
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        assert json.loads(settings_path.read_text("utf-8"))["agent_pill_order"] == legacy_order
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-legacy-restored"))
+
+        focused.press("Alt+Shift+ArrowRight")
+        new_order = ["alpha", "charlie", "delta", "bravo"]
+        check_order(page, new_order)
+        page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
+        saved = json.loads(settings_path.read_text("utf-8"))
+        assert saved["agent_pill_order"] == [fresh[name] for name in new_order]
+        assert saved["agent_pill_order_names"] == {identity: name for name, identity in fresh.items()}
+        page.goto("about:blank")
+
+    # A later restart can rely on the saved hints even without the journal.
+    registry_path.unlink()
+    journal_path.unlink()
+    with server(directory, ports) as url:
+        replacement = {name: register(url, name, name.capitalize())["identity_id"]
+                       for name in reversed(new_order) if name != "delta"}
+        page.goto(url)
+        check_order(page, [name for name in new_order if name != "delta"])
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-late-pane-absent"))
+        replacement["delta"] = register(url, "delta", "Delta")["identity_id"]
+        assert set(fresh.values()).isdisjoint(replacement.values())
+        check_order(page, new_order)
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-late-pane-restored"))
+        drag_before(page, "bravo", "charlie")
+        check_order(page, ["alpha", "bravo", "charlie", "delta"])
+
+
+def check_mixed_generations(page, directory, screenshot):
+    ports = free_ports()
+    old_order = ["alpha", "bravo", "charlie"]
+    saved_order = ["charlie", "alpha", "bravo"]
+    late = "alpha"
+    settings_path = directory / "data" / "settings.json"
+    registry_path = settings_path.with_name("registry.json")
+
+    with server(directory, ports) as url:
+        old = {name: register(url, name, name.capitalize()) for name in old_order}
+    registry_path.unlink()
+
+    with server(directory, ports) as url:
+        current = {name: register(url, name, name.capitalize()) for name in old_order}
+    assert all(old[name]["identity_id"] != current[name]["identity_id"] for name in old_order)
+    saved_ids = [old[name]["identity_id"] for name in old_order]
+    saved_ids.extend(current[name]["identity_id"] for name in saved_order)
+    settings_path.write_text(json.dumps({"agent_pill_order": saved_ids}), "utf-8")
+
+    with server(directory, ports) as url:
+        for name in reversed(saved_order):
+            if name != late:
+                heartbeat(url, current[name])
+        page.goto(url)
+        check_order(page, [name for name in saved_order if name != late])
+        heartbeat(url, current[late])
+        check_order(page, saved_order)
+        # A valid hint saved when the newer registration was absent can
+        # coexist with the exact ID that has now returned.
+        page.evaluate("data => applySettings(data)", {
+            "agent_pill_order": saved_ids,
+            "agent_pill_order_names": {old[name]["identity_id"]: name for name in old_order},
+        })
+        check_order(page, saved_order)
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-mixed-current"))
+        page.goto("about:blank")
+
+    # Both saved generations are gone. The newer journal event must still select
+    # the position the user saved most recently for each returning pane.
+    registry_path.unlink()
+    with server(directory, ports) as url:
+        newest = {name: register(url, name, name.capitalize())
+                  for name in reversed(saved_order) if name != late}
+        page.goto(url)
+        check_order(page, [name for name in saved_order if name != late])
+        newest[late] = register(url, late, late.capitalize())
+        assert all(newest[name]["identity_id"] not in saved_ids for name in old_order)
+        check_order(page, saved_order)
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        assert json.loads(settings_path.read_text("utf-8"))["agent_pill_order"] == saved_ids
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-mixed-replaced"))
+
+
+def check_previous_release_save(page, directory, previous_release, screenshot):
+    ports = free_ports()
+    names = ["alpha", "bravo", "charlie"]
+    latest_order = ["alpha", "charlie", "bravo"]
+    settings_path = directory / "data" / "settings.json"
+
+    with server(directory, ports) as url:
+        first = {name: register(url, name, name.capitalize())["identity_id"] for name in names}
+        page.goto(url)
+        check_order(page, names)
+        page.locator("#status-bravo").press("Alt+Shift+ArrowLeft")
+        check_order(page, ["bravo", "alpha", "charlie"])
+        page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
+        first_hints = json.loads(settings_path.read_text("utf-8"))["agent_pill_order_names"]
+        assert first_hints == {identity: name for name, identity in first.items()}
+        page.goto("about:blank")
+
+    with server(directory, ports, root=previous_release) as url:
+        second = {name: register(url, name, name.capitalize())["identity_id"] for name in names}
+        assert set(first.values()).isdisjoint(second.values())
+        page.goto(url)
+        check_order(page, names)
+        page.locator("#status-charlie").press("Alt+Shift+ArrowLeft")
+        check_order(page, latest_order)
+        page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
+        saved = json.loads(settings_path.read_text("utf-8"))
+        assert saved["agent_pill_order_names"] == first_hints
+        assert saved["agent_pill_order"] == [
+            first["bravo"], first["alpha"], first["charlie"], *(second[name] for name in latest_order),
+        ]
+        before_restart = settings_path.read_bytes()
+        page.goto("about:blank")
+
+    with server(directory, ports) as url:
+        third = {name: register(url, name, name.capitalize())["identity_id"]
+                 for name in reversed(latest_order) if name != "alpha"}
+        page.goto(url)
+        check_order(page, ["charlie", "bravo"])
+        third["alpha"] = register(url, "alpha", "Alpha")["identity_id"]
+        assert set(third.values()).isdisjoint(set(saved["agent_pill_order"]))
+        check_order(page, latest_order)
+        expect(page.locator("#agent-pill-order-status")).to_be_empty()
+        assert settings_path.read_bytes() == before_restart
+        if screenshot:
+            page.screenshot(path=screenshot.with_stem(screenshot.stem + "-previous-release"))
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--previous-release", type=Path,
+                        help="Source tree of the release without saved pane-name hints")
     args = parser.parse_args()
+    if args.previous_release:
+        args.previous_release = args.previous_release.resolve()
+        if not (args.previous_release / "run.py").is_file():
+            parser.error("--previous-release must contain run.py")
     with TemporaryDirectory(prefix="agent-pill-order-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
         )
         page = browser.new_page(viewport={"width": 1400, "height": 900})
         check_browser(page, Path(temporary), args.screenshot)
+        page.close()
+        for scenario, check in (("fresh", check_fresh_registrations), ("mixed", check_mixed_generations)):
+            directory = Path(temporary) / scenario
+            directory.mkdir()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+                body="window.marked = {setOptions() {}, parse: text => text};",
+            ))
+            check(page, directory, args.screenshot)
+            page.close()
+        if args.previous_release:
+            directory = Path(temporary) / "previous-release"
+            directory.mkdir()
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+                body="window.marked = {setOptions() {}, parse: text => text};",
+            ))
+            check_previous_release_save(page, directory, args.previous_release, args.screenshot)
+            print("PASS: the previous release's newer save survives fresh registrations after upgrading")
         browser.close()
-    print("PASS: shared pill order, drag and keyboard controls, reconnect, reload, and server restart")
+    print("PASS: shared pill order, drag and keyboard controls, token reconnect, legacy recovery, fresh restart, and mixed generations")
 
 
 if __name__ == "__main__":
