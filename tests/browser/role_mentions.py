@@ -41,7 +41,7 @@ def check_browser(page, directory, screenshot):
         agents = {
             name: post(url, "/api/register", {"base": "codex", "name": name, "role": role})
             for name, role in (
-                ("arch-a", "Architect"), ("rev-a", "Reviewer"), ("orch-a", "Orchestrator"),
+                ("fischer", "Architect"), ("rev-a", "Reviewer"), ("orch-a", "Orchestrator"),
                 ("sec-a", "Security Lead"), ("ux-a", "UX Lead"), ("builder-a", "Builder"),
                 ("watch-a", "Observer"),
             )
@@ -75,17 +75,17 @@ def check_browser(page, directory, screenshot):
         all_agents = row.get_by_role("button", name="@all", exact=True)
         leaders = row.get_by_role("button", name="Leaders", exact=True)
         workers = row.get_by_role("button", name="Workers", exact=True)
-        reviewer = row.get_by_role("button", name="Reviewer", exact=True)
-        architect = row.get_by_role("button", name="Architect", exact=True)
-        observer = row.get_by_role("button", name="Observer", exact=True)
-        qa = row.get_by_role("button", name="QA", exact=True)
-        expect(row.locator(":scope > button").nth(0)).to_have_text("@all")
-        expect(row.locator(".mention-role-toggle")).to_have_text(
-            ["Leaders", "Workers", "Architect", "Builder", "Observer",
-             "Orchestrator", "Reviewer", "Security Lead", "UX Lead"]
-        )
-        expect(reviewer).to_have_attribute("title", "Reviewer: @rev-a")
-        expect(leaders).to_have_attribute("title", "Leaders: @arch-a, @orch-a, @rev-a, @sec-a, @ux-a")
+        reviewer = row.locator('[data-agent="rev-a"]')
+        architect = row.locator('[data-agent="fischer"]')
+        observer = row.locator('[data-agent="watch-a"]')
+        buttons = row.locator(":scope > button")
+        expect(buttons.nth(0)).to_have_text("@all")
+        expect(buttons.nth(1)).to_have_text("Workers")
+        expect(buttons.nth(2)).to_have_text("Leaders")
+        expect(buttons).to_have_count(3 + len(agents))
+        expect(row.locator(".mention-toggle")).to_have_count(len(agents))
+        expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
+        expect(leaders).to_have_attribute("title", "Leaders: @fischer, @orch-a, @rev-a, @sec-a, @ux-a")
         expect(workers).to_have_attribute("title", "Workers: @builder-a")
         ordered_names = [name for name in reversed(agents) if name not in saved_roles]
         page.evaluate("order => applySettings({agent_pill_order: order})",
@@ -93,24 +93,27 @@ def check_browser(page, directory, screenshot):
         expect(row.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
 
         observer.click()
-        reviewer.focus()
-        reviewer.press("Space")
-        expect(reviewer).to_have_attribute("aria-pressed", "true")
+        reviewer.click()
+        leaders.focus()
+        leaders.press("Space")
+        expect(leaders).to_have_attribute("aria-pressed", "true")
+        leaders.press("Space")
+        reviewer.click()
         expect(leaders).to_have_attribute("aria-pressed", "false")
         if screenshot:
             row.screenshot(path=str(screenshot.with_stem(screenshot.stem + "-partial")))
         leaders.click()
         expect(leaders).to_have_attribute("aria-pressed", "true")
-        expect(reviewer).to_have_attribute("aria-pressed", "true")
-        expect(architect).to_have_attribute("aria-pressed", "true")
+        expect(reviewer).to_have_class("mention-toggle active")
+        expect(architect).to_have_class("mention-toggle active")
         expect(workers).to_have_attribute("aria-pressed", "false")
         if screenshot:
             row.screenshot(path=str(screenshot))
         reviewer.click()
         expect(leaders).to_have_attribute("aria-pressed", "false")
-        expect(reviewer).to_have_attribute("aria-pressed", "false")
-        expect(architect).to_have_attribute("aria-pressed", "true")
-        expect(observer).to_have_attribute("aria-pressed", "true")
+        expect(reviewer).to_have_class("mention-toggle")
+        expect(architect).to_have_class("mention-toggle active")
+        expect(observer).to_have_class("mention-toggle active")
         all_agents.click()
         all_agents.click()
 
@@ -131,7 +134,8 @@ def check_browser(page, directory, screenshot):
             assert {name for name in agents if wakes(name, text)} == targets
             assert all(len(wakes(name, text)) == 1 for name in targets)
 
-        leaders_before = {"arch-a", "rev-a", "orch-a", "sec-a", "ux-a"}
+        leaders_before = {"fischer", "rev-a", "orch-a", "sec-a", "ux-a"}
+        send_and_check("@Architect exact title without a pill", {"fischer"})
         send_and_check("@reviewer reviewer only", {"rev-a"})
         send_and_check("@Reviewer @LeAdErS overlapping test", leaders_before)
         send_and_check("@workers saved alias collision", {"builder-a"})
@@ -143,22 +147,24 @@ def check_browser(page, directory, screenshot):
                                          headers=headers)
             assert response.ok
 
-        reviewer.focus()
+        leaders.focus()
         set_role("rev-a", "QA")
-        expect(reviewer).to_have_count(0)
-        expect(qa).to_be_visible()
-        expect(all_agents).to_be_focused()
+        expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
+        expect(leaders).to_be_focused()
         expect(workers).to_have_attribute("title", "Workers: @builder-a, @rev-a")
         send_and_check("@leaders after reassignment", leaders_before - {"rev-a"})
         send_and_check("@QA @workers after reassignment", {"builder-a", "rev-a"})
         if screenshot:
             row.screenshot(path=str(screenshot.with_stem(screenshot.stem + "-reassigned")))
 
-        leaders.focus()
         set_role("rev-a", "")
-        expect(qa).to_have_count(0)
         expect(workers).to_have_attribute("title", "Workers: @builder-a")
-        expect(leaders).to_be_focused()
+        workers.focus()
+        set_role("builder-a", "")
+        expect(workers).to_have_count(0)
+        expect(all_agents).to_be_focused()
+        set_role("builder-a", "Builder")
+        expect(workers).to_have_attribute("title", "Workers: @builder-a")
         status = read_status()
         assert status["rev-a"]["role"] == ""
         assert status["rev-a"]["mention_role"] == ["", ""]
@@ -173,7 +179,8 @@ def check_browser(page, directory, screenshot):
             ordinary_label = label[:-1]
             for name, role in ((ordinary, ordinary_label), (fullwidth, wide_label)):
                 agents[name] = post(url, "/api/register", {"base": "codex", "name": name, "role": role})
-            expect(row.get_by_role("button", name=wide_label, exact=True)).to_be_visible()
+            expect(row.locator(f'[data-agent="{fullwidth}"]')).to_be_visible()
+            expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
             status = read_status()
             assert status[ordinary]["role"] == ordinary_label
             assert status[fullwidth]["role"] == wide_label
