@@ -351,7 +351,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
         server_port = configured_port({})
 
     first_mention = True
-    last_rules_epoch = 0  # 0 = unknown/cold start — will inject on first trigger
+    last_rules_revision = None
     trigger_count = 0
     recovery_identity = None
     attempts = {}
@@ -424,21 +424,20 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 # Smart rules injection: first trigger, epoch change, or periodic refresh
                 _token = get_token_fn() if get_token_fn else ""
                 rules_data = _fetch_active_rules(server_port, _token)
-                rules_epoch = None
+                rules_revision = None
                 trigger_count += 1
                 if rules_data:
                     # Use server-side refresh_interval (live from settings UI)
                     ri = rules_data.get("refresh_interval", refresh_interval)
-                    need_inject = (
-                        last_rules_epoch == 0
-                        or rules_data["epoch"] != last_rules_epoch
-                        or (ri > 0 and trigger_count % ri == 0)
-                    )
+                    revision = rules_data["epoch"], tuple(rules_data.get("audience", ()))
+                    need_inject = revision != last_rules_revision or (ri > 0 and trigger_count % ri == 0)
                     if need_inject:
                         if rules_data["rules"]:
                             rules_text = "; ".join(rules_data["rules"])
                             prompt += f"\n\nRULES:\n{rules_text}"
-                        rules_epoch = rules_data["epoch"]
+                        elif last_rules_revision is not None:
+                            prompt += "\n\nRULES:\nNo active rules apply."
+                        rules_revision = revision
 
                 if first_mention and is_multi_instance:
                     prompt += _IDENTITY_HINT
@@ -456,9 +455,9 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 else:
                     accepted = delivered is not False
                     # tmux reports unconfirmed delivery with False instead of raising.
-                    if accepted and rules_epoch is not None:
-                        last_rules_epoch = rules_epoch
-                        _report_rule_sync(server_port, current_name, rules_epoch, _token)
+                    if accepted and rules_revision is not None:
+                        last_rules_revision = rules_revision
+                        _report_rule_sync(server_port, current_name, rules_revision[0], _token)
                 if input_ready is not None:
                     last_injection = time.monotonic()
                     message_id = entry.get("message_id" if is_followup else "mention_id")

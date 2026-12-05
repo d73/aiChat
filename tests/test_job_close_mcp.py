@@ -7,6 +7,8 @@ from threading import Barrier
 from unittest.mock import Mock, patch
 
 import dchatroom.server.mcp_bridge as bridge
+from dchatroom.common.role_labels import configure_role_groups
+from dchatroom.mail.leader_relay import LeaderRelay
 from dchatroom.jobs.job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.server.registry import RuntimeRegistry
@@ -98,6 +100,32 @@ class JobCloseMcpTests(unittest.TestCase):
         self.set_role(self.leader, "LEADERS")
         self.assertEqual(json.loads(self.waiting(job, self.leader, "Derek"))["waiting_on"], "Derek")
         self.assertEqual(json.loads(self.close(job))["status"], CLOSED)
+
+    def test_mapped_reviewer_revocation_and_gmail_allowlist_on_same_registration(self):
+        self.set_role(self.leader, "Reviewer")
+        configure_role_groups({"leaders": ["Reviewer", "Security Lead"], "workers": ["QA"]})
+        self.addCleanup(configure_role_groups, {})
+        first, second = self.start(), self.start()
+        context = self.context(self.leader)
+
+        def close(job):
+            return bridge.job_close(job["id"], job["lifecycle"]["version"], ctx=context)
+
+        def relay(names):
+            return LeaderRelay(self.registry, None, names, get_role=bridge.get_role, is_online=lambda _: True)
+
+        identity = self.leader["identity_id"]
+        self.assertIn("Leader role", close(first))
+        self.set_role(self.leader, "security-lead")
+        self.assertIn("Leader role", close(first))
+        self.set_role(self.leader, " Ｒｅｖｉｅｗｅｒ ")
+        self.assertEqual(json.loads(close(first))["status"], CLOSED)
+        self.assertFalse(relay(["other"]).allows(identity))
+        self.assertTrue(relay(["leader"]).allows(identity))
+
+        self.set_role(self.leader, "QA")
+        self.assertIn("Leader role", close(second))
+        self.assertFalse(relay(["leader"]).allows(identity))
 
     def test_typed_wait_requires_assignment_identity_and_projects_for_mcp_reader(self):
         job = self.start()

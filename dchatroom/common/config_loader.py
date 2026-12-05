@@ -23,6 +23,7 @@ import tomllib
 from pathlib import Path
 
 from dchatroom.paths import INSTALL_ROOT
+from dchatroom.common.role_labels import validate_role_groups
 from dchatroom.common.web_ports import WebPortStore
 
 ROOT = INSTALL_ROOT
@@ -144,13 +145,15 @@ def load_config(root: Path | None = None) -> dict:
 
     config = _read_toml(config_path)
     config.pop("plugins", None)
-    local_only_tables = ("operator", "job_approvals")
+    local_only_tables = ("operator", "job_approvals", "role_groups")
     for name in local_only_tables:
         config.pop(name, None)
 
     local_path = root / "config.local.toml"
     if local_path.exists():
         local = _read_toml(local_path)
+        if "role_groups" in local:
+            validate_role_groups(local["role_groups"])
 
         for local_only in local_only_tables:
             values = local.get(local_only)

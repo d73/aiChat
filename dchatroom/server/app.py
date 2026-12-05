@@ -39,7 +39,7 @@ from dchatroom.server.schedules import ScheduleStore
 from dchatroom.server.router import Router
 from dchatroom.server.agents import AgentTrigger
 from dchatroom.server.registry import RuntimeRegistry, sanitize_chat_id
-from dchatroom.common.role_labels import PRESET_ROLES
+from dchatroom.common.role_labels import PRESET_ROLES, configure_role_groups
 from dchatroom.sessions.session_drafts import store_session_draft
 from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
@@ -564,6 +564,7 @@ def configure(
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
     global job_watchdog
+    configure_role_groups(cfg.get("role_groups", {}))
     watchdog_interval = interval_seconds(cfg)
     config = cfg
     approvals = cfg.get("job_approvals", {})
@@ -596,6 +597,7 @@ def configure(
     rules = RuleStore(str(rules_path))
     rules.on_change(_on_rule_change)
     app.state.rule_store = rules
+    app.state.resolve_rule_agent = _resolve_authenticated_agent
     app.state.rule_message_store = store
 
     summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
@@ -2077,7 +2079,7 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
     lower = role.lower()
     registration = (registry, identity_id)
     if lower in PRESET_ROLES or any(saved.lower() == lower for saved in previous):
-        mcp_bridge.set_role(name, role, registration=registration)
+        mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
         return False
 
     room_settings["custom_roles"] = [*previous, role][-20:]
@@ -2087,7 +2089,7 @@ def _assign_startup_role(name: str, role: str, identity_id: str) -> bool:
         room_settings["custom_roles"] = previous
         raise
     try:
-        mcp_bridge.set_role(name, role, registration=registration)
+        mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
     except (OSError, ValueError):
         room_settings["custom_roles"] = previous
         try:

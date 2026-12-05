@@ -20,6 +20,7 @@ from itertools import chain, count
 from pathlib import Path
 
 from dchatroom.common.atomic_io import atomic_write_text, repair_corrupt_json
+from dchatroom.common.role_labels import matches_leader_grant, role_audit_log
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ class Instance:
     last_seen: float = field(default_factory=time.monotonic)
     startup_color: str | None = None
     leader_authority: bool = False
+    leader_role: str | None = None
 
     @property
     def display_color(self) -> str:
@@ -713,27 +715,64 @@ class RuntimeRegistry:
             instance = self._active_instance_for_identity_locked(identity_id)
             return _inst_dict(instance) if instance is not None else None
 
-    def set_leader_authority(self, name: str, identity_id: str, enabled: bool) -> None:
+    def set_leader_authority(
+        self, name: str, identity_id: str, enabled: bool, *, role: str | None = None,
+        source: str = "trusted assignment",
+    ) -> None:
         """Persist authority only for the registration the operator selected."""
         with self._persistence_lock, self._lock:
-            instance = self._instances.get(name) or self._reclaimable.get(name)
+            instance = self._instance_for_name_locked(name, include_reclaimable=True)
             if instance is None or instance.identity_id != identity_id:
                 raise ValueError("Registration changed. Select the agent again.")
-            previous = instance.leader_authority
-            if previous == enabled:
+            previous = instance.leader_authority, instance.leader_role
+            updated = enabled, role if enabled else None
+            if previous == updated:
                 return
-            instance.leader_authority = enabled
+            instance.leader_authority, instance.leader_role = updated
             try:
                 self._write_instances(self._serialize_instances_locked())
             except OSError:
-                instance.leader_authority = previous
+                instance.leader_authority, instance.leader_role = previous
                 raise
+        role_audit_log.info(
+            "Leader authority %s for registration %s (source: %s)",
+            "granted" if enabled else "revoked", identity_id, source,
+        )
 
-    def has_active_leader_authority(self, name: str, identity_id: str) -> bool:
+    def reconcile_leader_authority(self, roles: dict[str, str]) -> None:
+        """Remove grants incompatible with the current policy before serving."""
+        with self._persistence_lock, self._lock:
+            revoked = [
+                instance for instance in self._known_instances_locked()
+                if instance.leader_authority
+                and not matches_leader_grant(roles.get(instance.name, ""), instance.leader_role)
+            ]
+            if not revoked:
+                return
+            for instance in revoked:
+                instance.leader_authority = False
+            try:
+                self._write_instances(self._serialize_instances_locked())
+            except OSError:
+                for instance in revoked:
+                    instance.leader_authority = True
+                raise
+            for instance in revoked:
+                instance.leader_role = None
+                role_audit_log.info(
+                    "Leader authority revoked for registration %s (source: server startup)", instance.identity_id,
+                )
+
+    def has_active_leader_authority(
+        self, name: str, identity_id: str, *, role: str | None = None,
+    ) -> bool:
         with self._lock:
             instance = self._instances.get(name)
-            return bool(instance and instance.state == "active" and instance.identity_id == identity_id
-                        and instance.leader_authority)
+            return bool(
+                instance and instance.state == "active" and instance.identity_id == identity_id
+                and instance.leader_authority
+                and (role is None or matches_leader_grant(role, instance.leader_role))
+            )
 
     def is_pending(self, name: str) -> bool:
         with self._lock:
@@ -844,6 +883,8 @@ def _inst_full(inst: Instance) -> dict:
         data["startup_color"] = inst.startup_color
     if inst.leader_authority:
         data["leader_authority"] = True
+        if inst.leader_role is not None:
+            data["leader_role"] = inst.leader_role
     return data
 
 
@@ -855,6 +896,7 @@ def _inst_from_dict(d: dict) -> Instance:
         registered_at=float(d.get("registered_at", time.time())),
         startup_color=d.get("startup_color"),
         leader_authority=d.get("leader_authority") is True,
+        leader_role=d.get("leader_role"),
     )
 
 
