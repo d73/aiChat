@@ -216,10 +216,12 @@ def build_router(
     missing_message: Callable[[int], JSONResponse],
     broadcast: Callable[[str], Awaitable[None]],
     refresh_interval: Callable[[], int],
+    operator_for: Callable[[Request], str | None] = lambda request: None,
 ) -> APIRouter:
     router = APIRouter()
     rules.add_routes(
         router, missing_message=missing_message, broadcast=broadcast, refresh_interval=refresh_interval,
+        operator_for=operator_for,
     )
     router.add_api_route("/api/sessions/templates", handlers.get_session_templates, methods=["GET"])
     router.add_api_route("/api/sessions/active", handlers.get_active_session, methods=["GET"])

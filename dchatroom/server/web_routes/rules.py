@@ -1,13 +1,36 @@
 """Rule HTTP handlers and the shared reminder event."""
 
 import json
+import logging
 from collections.abc import Awaitable, Callable
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.rules import RuleStore
+from dchatroom.server.rules_text import RuleTextError, StaleRulePreview
+
+
+log = logging.getLogger(__name__)
+
+
+def _operator_required() -> JSONResponse:
+    return JSONResponse({"error": "Local operator session required"}, status_code=403)
+
+
+def _text_errors(errors: list[dict]) -> JSONResponse:
+    return JSONResponse({"errors": errors}, status_code=422)
+
+
+async def _import_body(request: Request) -> dict:
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+        raise RuleTextError([{"line": 1, "message": "Provide rule text as a JSON string."}])
+    return body
 
 
 async def remind_rules(rules: RuleStore, broadcast: Callable[[str], Awaitable[None]]) -> None:
@@ -21,6 +44,7 @@ def add_routes(
     missing_message: Callable[[int], JSONResponse],
     broadcast: Callable[[str], Awaitable[None]],
     refresh_interval: Callable[[], int],
+    operator_for: Callable[[Request], str | None],
 ) -> None:
     async def resolve_rule_proposal(msg_id: int, request: Request):
         """Activate or dismiss a rule proposal."""
@@ -95,6 +119,43 @@ def add_routes(
         data["refresh_interval"] = refresh_interval()
         return JSONResponse(data)
 
+    async def export_rules(request: Request):
+        # Like active rules, exports are authenticated by SecurityMiddleware for browsers and agents.
+        try:
+            text = request.app.state.rule_store.export_text()
+        except RuleTextError as exc:
+            return _text_errors(exc.errors)
+        return PlainTextResponse(
+            text, headers={"Content-Disposition": 'attachment; filename="dchatroom-rules.txt"'},
+        )
+
+    async def preview_import(request: Request):
+        if not operator_for(request):
+            return _operator_required()
+        try:
+            body = await _import_body(request)
+            return request.app.state.rule_store.preview_text(body["text"])
+        except RuleTextError as exc:
+            return _text_errors(exc.errors)
+
+    async def apply_import(request: Request):
+        operator = operator_for(request)
+        if not operator:
+            return _operator_required()
+        try:
+            body = await _import_body(request)
+            epoch = body.get("epoch")
+            if type(epoch) is not int or epoch < 0:
+                raise RuleTextError([{"line": 1, "message": "Provide the epoch from the import preview."}])
+            return request.app.state.rule_store.apply_text(body["text"], epoch, operator)
+        except StaleRulePreview as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except RuleTextError as exc:
+            return _text_errors(exc.errors)
+        except OSError:
+            log.exception("Could not save the rules text import")
+            return JSONResponse({"error": "Could not save the rules import."}, status_code=500)
+
     async def remind_agents(request: Request):
         """Set remind flag — agents get rules on next trigger."""
         await remind_rules(request.app.state.rule_store, broadcast)
@@ -121,6 +182,9 @@ def add_routes(
     router.add_api_route("/api/messages/{msg_id}/demote_rule_proposal", demote_rule_proposal, methods=["POST"])
     router.add_api_route("/api/rules", get_rules, methods=["GET"])
     router.add_api_route("/api/rules/active", get_active_rules, methods=["GET"])
+    router.add_api_route("/api/rules/export", export_rules, methods=["GET"])
+    router.add_api_route("/api/rules/import/preview", preview_import, methods=["POST"])
+    router.add_api_route("/api/rules/import/apply", apply_import, methods=["POST"])
     router.add_api_route("/api/rules/remind", remind_agents, methods=["POST"])
     router.add_api_route("/api/rules/agent_sync/{agent_name}", report_rule_sync, methods=["POST"])
     router.add_api_route("/api/rules/freshness", get_rules_freshness, methods=["GET"])

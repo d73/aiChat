@@ -68,6 +68,7 @@ DISTRIBUTION = (
     "dchatroom/server/registry.py",
     "dchatroom/server/router.py",
     "dchatroom/server/rules.py",
+    "dchatroom/server/rules_text.py",
     "dchatroom/server/run.py",
     "dchatroom/server/schedules.py",
     "dchatroom/server/server_runtime.py",
