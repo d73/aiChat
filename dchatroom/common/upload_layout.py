@@ -23,9 +23,9 @@ class UploadAuthority:
     state: str
 
 
-def instance_data_root(config: dict, root: Path) -> Path:
+def instance_data_root(config: dict, root: Path, caller_dir: Path) -> Path:
     configured = config.get("server", {}).get("data_dir")
-    return Path(configured).resolve() if configured is not None else root / "data"
+    return (caller_dir / configured).resolve() if configured is not None else root / "data"
 
 
 def readable_upload_directory(path: Path) -> bool:
@@ -73,14 +73,17 @@ def read_authority(root: Path) -> UploadAuthority | None:
     return UploadAuthority(owner, record["state"])
 
 
-def resolve_upload_root(config: dict, *, root: Path | None = None) -> Path:
+def resolve_upload_root(
+    config: dict, *, root: Path | None = None, caller_dir: Path | None = None,
+) -> Path:
     """Respect explicit upload paths before selecting an installation default."""
+    caller_dir = (caller_dir if caller_dir is not None else Path.cwd()).resolve()
     images = config.get("images", {})
     if "upload_dir" in images:
-        return Path(images["upload_dir"]).resolve()
+        return (caller_dir / images["upload_dir"]).resolve()
 
     root = (root if root is not None else INSTALL_ROOT).resolve()
-    data_root = instance_data_root(config, root)
+    data_root = instance_data_root(config, root, caller_dir)
     legacy = root / "uploads"
     current = data_root / "uploads"
     authority = read_authority(root)
@@ -93,7 +96,7 @@ def resolve_upload_root(config: dict, *, root: Path | None = None) -> Path:
         return selected
 
     # Older launches interpreted the shipped ./uploads path from their caller directory.
-    caller_legacy = Path.cwd() / "uploads"
+    caller_legacy = caller_dir / "uploads"
     legacy_candidates = dict.fromkeys((legacy, caller_legacy))
     existing = [candidate for candidate in legacy_candidates if readable_upload_directory(candidate)]
     if len(existing) > 1:

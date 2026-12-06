@@ -4,11 +4,11 @@ The upload URL stays `/uploads/<file>`. A new installation uses its instance's `
 
 ## Before cutover
 
-Create a JSON inventory of every instance using the installation. Record its effective absolute data directory and explicit upload directory. Use `null` for an instance that uses the default. The tool refuses to split a shared legacy directory or migrate an explicit upload override.
+Create a JSON inventory of every instance using the installation. Record its effective absolute data directory and explicit upload directory. Use `null` for an instance that uses the default and record its absolute `launch_dir` (the working directory when the instance starts). The tool checks the legacy path from that directory independently of the operator's current directory. The tool refuses to split a shared legacy directory or migrate an explicit upload override.
 
 ```json
 [
-  {"data_dir": "C:/example/dChatroom/data", "upload_dir": null},
+  {"data_dir": "C:/example/dChatroom/data", "upload_dir": null, "launch_dir": "C:/example/dChatroom"},
   {"data_dir": "C:/example/other-data", "upload_dir": "C:/example/other-uploads"}
 ]
 ```

@@ -43,29 +43,34 @@ def _owner(root, instances):
     legacy = root / "uploads"
     seen = {}
     for row in instances:
-        if not isinstance(row, dict) or row.keys() != {"data_dir", "upload_dir"}:
+        required = {"data_dir", "upload_dir"}
+        if not isinstance(row, dict) or not required <= row.keys() <= required | {"launch_dir"}:
             raise UploadLayoutError("Each instance needs a data_dir and an upload_dir (null for the default).")
         data = _absolute(row["data_dir"])
         explicit = None if row["upload_dir"] is None else _absolute(row["upload_dir"])
+        launch_dir = _absolute(row["launch_dir"]) if "launch_dir" in row else None
+        if explicit is None and (launch_dir is None or not readable_upload_directory(launch_dir)):
+            raise UploadLayoutError(f"Default instance needs a readable absolute launch_dir: {data}")
         if data in seen or not readable_upload_directory(data):
             raise UploadLayoutError(f"Unclear instance ownership: {data}")
-        seen[data] = explicit
+        seen[data] = (explicit, launch_dir)
 
-    owners = [data for data, explicit in seen.items() if explicit is None or explicit == legacy]
+    owners = [data for data, (explicit, _) in seen.items() if explicit is None or explicit == legacy]
     if len(owners) > 1:
         raise UploadLayoutError(f"Multiple instances share {legacy}. Keep the shared upload root.")
-    if len(owners) != 1 or seen[owners[0]] is not None:
+    if len(owners) != 1 or seen[owners[0]][0] is not None:
         raise UploadLayoutError("No sole default instance owns the legacy upload root.")
 
-    target = owners[0] / "uploads"
+    owner = owners[0]
+    target = owner / "uploads"
     backup = root / BACKUP_PATH
-    if owners[0] == root or _overlaps(target, legacy) or _overlaps(target, backup):
+    if owner == root or _overlaps(target, legacy) or _overlaps(target, backup):
         raise UploadLayoutError("Legacy, destination and rollback directories must be separate.")
-    for explicit in seen.values():
+    for explicit, _ in seen.values():
         if explicit is not None and any(_overlaps(explicit, item) for item in
                                         (legacy, target, backup, root / AUTHORITY_PATH)):
             raise UploadLayoutError(f"Explicit upload root overlaps migration paths: {explicit}")
-    return owners[0]
+    return owner, seen[owner][1]
 
 
 def _require_no_journals(data_root):
@@ -145,7 +150,7 @@ def _write_authority(root, authority):
     _sync_directory(path.parent)
 
 
-def _check_apply(root, owner):
+def _check_apply(root, owner, launch_dir):
     authority = read_authority(root)
     if authority is not None:
         raise UploadLayoutError("An upload authority record already exists. Reconcile it before another cutover.")
@@ -155,14 +160,15 @@ def _check_apply(root, owner):
     for path in (target, backup):
         if os.path.lexists(path):
             raise UploadLayoutError(f"Cutover destination already exists: {path}")
-    if resolve_upload_root({"server": {"data_dir": str(owner)}}, root=root) != legacy:
+    config = {"server": {"data_dir": str(owner)}}
+    if resolve_upload_root(config, root=root, caller_dir=launch_dir) != legacy:
         raise UploadLayoutError("Only the installation's legacy upload root can be migrated by this tool.")
     _require_no_journals(owner)
     return _entries(legacy)
 
 
-def _apply(root, owner):
-    files = _check_apply(root, owner)
+def _apply(root, owner, launch_dir):
+    files = _check_apply(root, owner, launch_dir)
     legacy = root / "uploads"
     target = owner / "uploads"
     backup = root / BACKUP_PATH
@@ -244,9 +250,9 @@ def _rollback(root, owner):
 
 def migrate(root, instances, *, apply=False, rollback=False, writers_stopped=False):
     root = root.resolve(strict=True)
-    owner = _owner(root, instances)
+    owner, launch_dir = _owner(root, instances)
     if not apply and not rollback:
-        files = _check_apply(root, owner)
+        files = _check_apply(root, owner, launch_dir)
         return f"Would copy {len(files)} uploads to {owner / 'uploads'}. No files were written."
     if not writers_stopped:
         raise UploadLayoutError("Stop every writer before applying or rolling back the upload layout.")
@@ -256,7 +262,7 @@ def migrate(root, instances, *, apply=False, rollback=False, writers_stopped=Fal
         if rollback:
             _rollback(root, owner)
             return f"Restored legacy authority at {root / 'uploads'}."
-        _apply(root, owner)
+        _apply(root, owner, launch_dir)
         return f"Published uploads at {owner / 'uploads'}. Rollback inventory: {root / BACKUP_PATH / INVENTORY}"
 
 

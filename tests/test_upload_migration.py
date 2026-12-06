@@ -27,7 +27,7 @@ class UploadMigrationTests(unittest.TestCase):
         self.data.mkdir()
         self.new = self.data / "uploads"
         self.config = {"server": {"data_dir": str(self.data)}}
-        self.instances = [{"data_dir": str(self.data), "upload_dir": None}]
+        self.instances = [{"data_dir": str(self.data), "upload_dir": None, "launch_dir": str(self.root)}]
         self.original = self.legacy / "original.png"
         self.original.write_bytes(b"original")
         if os.name != "nt":
@@ -71,7 +71,7 @@ class UploadMigrationTests(unittest.TestCase):
         other.mkdir()
         for override in (None, str(self.legacy)):
             with self.subTest(override=override):
-                instances = [*self.instances, {"data_dir": str(other), "upload_dir": override}]
+                instances = [*self.instances, {"data_dir": str(other), "upload_dir": override, "launch_dir": str(self.root)}]
                 with self.assertRaisesRegex(UploadLayoutError, "Multiple instances share"):
                     tool.migrate(self.root, instances, apply=True, writers_stopped=True)
                 self.assertEqual(resolve_upload_root(self.config, root=self.root), self.legacy)
@@ -97,7 +97,7 @@ class UploadMigrationTests(unittest.TestCase):
         with installation_control_lock(self.root):
             for root in (self.data, other):
                 with self.assertRaises(OSError):
-                    tool.migrate(self.root, [{"data_dir": str(root), "upload_dir": None}],
+                    tool.migrate(self.root, [{"data_dir": str(root), "upload_dir": None, "launch_dir": str(self.root)}],
                                  apply=True, writers_stopped=True)
 
     def test_cutover_collision_never_replaces_a_destination(self):

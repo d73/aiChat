@@ -1,6 +1,8 @@
 """Phase-two attachment continuity fixture using only a disposable install."""
 
 import json
+import os
+import shutil
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -33,7 +35,7 @@ class UploadContinuityTests(unittest.TestCase):
         self.messages.upload_dir = self.old
         self.jobs = JobStore(str(self.data / "jobs.json"), message_store=self.messages)
         self.config = {"server": {"port": 8300, "data_dir": str(self.data)}}
-        self.instances = [{"data_dir": str(self.data), "upload_dir": None}]
+        self.instances = [{"data_dir": str(self.data), "upload_dir": None, "launch_dir": str(self.root)}]
         api = FastAPI()
         api.include_router(app.messaging_router)
         stack.enter_context(patch("dchatroom.common.upload_layout.INSTALL_ROOT", self.root))
@@ -183,3 +185,51 @@ class UploadContinuityTests(unittest.TestCase):
         filename = attachment["url"].rsplit("/", 1)[-1]
         self.assertEqual({path.name for path in self.old.iterdir()}, {later["url"].rsplit("/", 1)[-1]})
         self.assertEqual((self.root / BACKUP_PATH / "originals" / filename).read_bytes(), payload)
+
+    def test_cross_directory_ambiguity_prevents_cutover_from_install_folder(self):
+        from dchatroom.common.config_loader import load_config
+
+        pane = self.root / "pane"
+        pane.mkdir()
+        pane_data = pane / "data"
+        pane_data.mkdir()
+        pane_uploads = pane / "uploads"
+        pane_uploads.mkdir()
+        attachment = {"url": "/uploads/fixture.png"}
+        pane_bytes = PNG_SIGNATURE + b"pane upload"
+        install_bytes = PNG_SIGNATURE + b"installation upload"
+        (pane_uploads / "fixture.png").write_bytes(pane_bytes)
+        (self.old / "fixture.png").write_bytes(install_bytes)
+        config_dir = self.root / "config"
+        config_dir.mkdir()
+        shipped = Path(__file__).resolve().parents[1] / "config" / "config.toml"
+        shutil.copyfile(shipped, config_dir / "config.toml")
+        instances = [{"data_dir": str(pane_data), "upload_dir": None, "launch_dir": str(pane)}]
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(pane)
+        with patch.dict(os.environ, clear=True):
+            stock = load_config(self.root)
+        with patch.dict(self.config, stock, clear=True):
+            with self.assertRaisesRegex(UploadLayoutError, "Multiple legacy upload roots"):
+                self.client.get(attachment["url"], headers=self.headers)
+
+        os.chdir(self.root)
+        for apply in (False, True):
+            with self.subTest(apply=apply):
+                undocumented = [{"data_dir": str(pane_data), "upload_dir": None}]
+                with self.assertRaisesRegex(UploadLayoutError, "launch_dir"):
+                    migrate(self.root, undocumented, apply=apply, writers_stopped=apply)
+                with self.assertRaisesRegex(UploadLayoutError, "Multiple legacy upload roots"):
+                    migrate(self.root, instances, apply=apply, writers_stopped=apply)
+                self.assertFalse((self.root / AUTHORITY_PATH).exists())
+                self.assertFalse((self.root / BACKUP_PATH).exists())
+                self.assertFalse((pane_data / "uploads").exists())
+
+        self.assertEqual((self.old / "fixture.png").read_bytes(), install_bytes)
+        self.assertEqual((pane_uploads / "fixture.png").read_bytes(), pane_bytes)
+        os.chdir(pane)
+        # An explicit override lets the original URL resolve despite the ambiguous default.
+        with patch.dict(self.config, {**stock, "images": {"upload_dir": "./uploads"}}, clear=True):
+            self.read_http(attachment, pane_bytes)
+            resolved = mcp_bridge._resolve_attachments([attachment])[0]
+            self.assertEqual(Path(resolved["file_path"]), pane_uploads / "fixture.png")
