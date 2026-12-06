@@ -18,12 +18,12 @@ from dchatroom.common.rotation import (
     SERVER_LOGS, archive_entries, check_archive_unchanged, open_regular_file, regular_file, rotation_pending,
 )
 from dchatroom.common.upload_layout import (
-    AUTHORITY_PATH, UploadAuthority, UploadLayoutError, read_authority, readable_upload_directory,
+    AUTHORITY_PATH, BACKUP_PATH, UploadAuthority, UploadLayoutError, read_authority, readable_upload_directory,
+    resolve_upload_root,
 )
 from dchatroom.common.web_ports import WebPortError, WebPortStore
 from dchatroom.paths import INSTALL_ROOT
 
-BACKUP_PATH = Path("data") / ".uploads-layout-rollback"
 INVENTORY = "inventory.json"
 
 
@@ -155,6 +155,8 @@ def _check_apply(root, owner):
     for path in (target, backup):
         if os.path.lexists(path):
             raise UploadLayoutError(f"Cutover destination already exists: {path}")
+    if resolve_upload_root({"server": {"data_dir": str(owner)}}, root=root) != legacy:
+        raise UploadLayoutError("Only the installation's legacy upload root can be migrated by this tool.")
     _require_no_journals(owner)
     return _entries(legacy)
 
@@ -210,24 +212,32 @@ def _rollback(root, owner):
     original_files = _read_inventory(root, owner)
     current_files = _entries(current)
     old_files = _entries(legacy) if readable_upload_directory(legacy) else {}
-    verified = dict(old_files)
-    for source, files in ((originals, original_files), (current, current_files)):
-        for name, digest in files.items():
-            if name in verified and verified[name] != digest:
-                raise UploadLayoutError(f"Rollback destination collision: {legacy / name}")
-            if name in old_files:
-                verify_access(source / name, legacy / name)
-            elif source == current and name in original_files:
-                verify_access(source / name, originals / name)
-            verified[name] = digest
+    removed = old_files.keys() - current_files.keys()
+    for name, digest in old_files.items():
+        if name in current_files:
+            source, expected = current, current_files[name]
+        else:
+            source, expected = originals, original_files.get(name)
+        if digest != expected:
+            raise UploadLayoutError(f"Rollback destination collision: {legacy / name}")
+        verify_access(source / name, legacy / name)
 
     legacy.mkdir(mode=0o700, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".uploads-stage-", dir=root) as staging:
-        _copy_missing(originals, legacy, original_files, Path(staging))
         _copy_missing(current, legacy, current_files, Path(staging))
-    if _entries(legacy) != verified or _entries(current) != current_files:
+    # Keep deletions and expiries from the authoritative root. Remove only
+    # verified legacy duplicates; the preserved originals remain offline.
+    for name in sorted(removed):
+        path = legacy / name
+        original = originals / name
+        if _file_digest(path) != original_files[name] or _file_digest(original) != original_files[name]:
+            raise UploadLayoutError(f"Retained upload changed during rollback: {path}")
+        verify_access(original, path)
+        path.unlink()
+    if _entries(legacy) != current_files or _entries(current) != current_files:
         raise UploadLayoutError("Upload directory changed during rollback.")
     copy_access(current, legacy)
+    _sync_directory(legacy)
     _sync_directory(root)
     _write_authority(root, UploadAuthority(owner, "legacy"))
 

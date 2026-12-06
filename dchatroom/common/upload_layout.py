@@ -10,6 +10,7 @@ from dchatroom.common.rotation import open_regular_file, regular_file
 from dchatroom.paths import INSTALL_ROOT
 
 AUTHORITY_PATH = Path("data") / ".uploads-authority.json"
+BACKUP_PATH = Path("data") / ".uploads-layout-rollback"
 
 
 class UploadLayoutError(ValueError):
@@ -50,7 +51,12 @@ def read_authority(root: Path) -> UploadAuthority | None:
     try:
         info = regular_file(path)
     except FileNotFoundError:
-        return None
+        backup = root / BACKUP_PATH
+        try:
+            backup.lstat()
+        except FileNotFoundError:
+            return None
+        raise UploadLayoutError(f"Uploads authority record is missing with rollback data present: {path}") from None
     try:
         with open_regular_file(path, info) as stream:
             record = json.load(stream)
@@ -86,8 +92,16 @@ def resolve_upload_root(config: dict, *, root: Path | None = None) -> Path:
             raise UploadLayoutError(f"Authoritative upload directory is missing: {selected}")
         return selected
 
-    old_exists = readable_upload_directory(legacy)
-    current_exists = readable_upload_directory(current)
-    if legacy != current and old_exists and current_exists:
-        raise UploadLayoutError(f"Both upload roots exist: {legacy} and {current}.")
-    return legacy if old_exists else current
+    # Older launches interpreted the shipped ./uploads path from their caller directory.
+    caller_legacy = Path.cwd() / "uploads"
+    legacy_candidates = dict.fromkeys((legacy, caller_legacy))
+    existing = [candidate for candidate in legacy_candidates if readable_upload_directory(candidate)]
+    if len(existing) > 1:
+        raise UploadLayoutError(f"Multiple legacy upload roots exist: {legacy} and {caller_legacy}.")
+    if not existing:
+        readable_upload_directory(current)
+        return current
+    previous = existing[0]
+    if previous != current and readable_upload_directory(current):
+        raise UploadLayoutError(f"Both upload roots exist: {previous} and {current}.")
+    return previous

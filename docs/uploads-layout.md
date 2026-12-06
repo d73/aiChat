@@ -1,6 +1,6 @@
 # Upload layout cutover and rollback
 
-The upload URL stays `/uploads/<file>`. A new installation uses its instance's `data/uploads/`. An installation with only a legacy `uploads/` directory continues to use that directory until the operator runs the cutover. Explicit `upload_dir`, `--upload-dir`, and `DCHATROOM_UPLOAD_DIR` settings retain their existing path resolution.
+The upload URL stays `/uploads/<file>`. A new installation uses its instance's `data/uploads/`. Before cutover, an installation with only a legacy `uploads/` directory continues to use it. If the launcher previously used an upload directory in its caller folder, that directory remains in use when it is the only legacy root. If both legacy folders exist, choose an explicit override or reconcile the two before starting. Explicit `upload_dir`, `--upload-dir`, and `DCHATROOM_UPLOAD_DIR` settings retain their existing path resolution.
 
 ## Before cutover
 
@@ -22,11 +22,11 @@ python -B tools/migrate_upload_layout.py --root "C:\example\dChatroom" --instanc
 
 The tool verifies file bytes and access restrictions, retains originals and an inventory in `data/.uploads-layout-rollback/`, and publishes authority in `data/.uploads-authority.json` only after verification. Both are outside served upload roots. Derek owns the authority record. The cutover and rollback commands update it, and Derek removes it after legacy fallback is retired. Derek also owns the backup and removes it after the next verified release.
 
-If the copy stops before publication, the legacy root stays selected or default access stops if the layout requires recovery. Preserve the backup and interrupted destination for inspection. The tool refuses to overwrite an existing destination. After publication, keep the authority record in place. A missing destination, an invalid authority record or a different default owner stops default access.
+If the copy stops before publication, the legacy root stays selected or default access stops if the layout requires recovery. Preserve the backup and interrupted destination for inspection. The tool refuses to overwrite an existing destination. After publication, keep the authority record in place. A missing destination, an invalid authority record, a missing authority record with rollback data still present, or a different default owner stops default access.
 
 ## Rollback
 
-Use the same inventory and stop every writer again. The tool verifies original files and copies back uploads made after cutover. A filename collision stops rollback before it changes authority.
+Use the same inventory and stop every writer again. The tool restores the current set of uploads, including new files, deletions and expiries. It removes a legacy copy of a deleted upload only after checking it against the preserved backup. A filename collision or unknown legacy file stops rollback before it changes authority.
 
 ```powershell
 python -B tools/migrate_upload_layout.py --root "C:\example\dChatroom" --instances "C:\example\upload-instances.json" --rollback --writers-stopped

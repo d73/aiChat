@@ -1,6 +1,7 @@
 """Shared upload resolution for standalone callers and managed installs."""
 
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -96,3 +97,21 @@ class UploadLayoutTests(unittest.TestCase):
         with patch("dchatroom.common.upload_layout.os.scandir", side_effect=restricted):
             with self.assertRaisesRegex(PermissionError, "fixture denies legacy listing"):
                 resolve_upload_root({}, root=self.install)
+
+    def test_stock_config_upgrade_preserves_caller_directory_uploads(self):
+        config_dir = self.install / "config"
+        config_dir.mkdir()
+        shipped = Path(__file__).resolve().parents[1] / "config" / "config.toml"
+        shutil.copyfile(shipped, config_dir / "config.toml")
+        caller_uploads = Path.cwd() / "uploads"
+        caller_uploads.mkdir()
+        (caller_uploads / "fixture.png").write_bytes(b"old pane upload")
+        with patch.dict(os.environ, clear=True):
+            config = load_config(self.install)
+        self.assertEqual(resolve_upload_root(config, root=self.install), caller_uploads)
+
+    def test_conflicting_install_and_caller_legacy_roots_are_refused(self):
+        self.legacy.mkdir()
+        (Path.cwd() / "uploads").mkdir()
+        with self.assertRaisesRegex(UploadLayoutError, "Multiple legacy upload roots"):
+            resolve_upload_root({}, root=self.install)

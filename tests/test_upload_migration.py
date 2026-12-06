@@ -189,3 +189,26 @@ class UploadMigrationTests(unittest.TestCase):
         self.assertIn("Would copy 1 uploads", result.stdout)
         self.assertFalse(self.new.exists())
         self.assertFalse((self.root / AUTHORITY_PATH).exists())
+
+    def test_rollback_stops_if_a_deleted_legacy_copy_changed(self):
+        self.apply()
+        (self.new / self.original.name).unlink()
+        self.original.write_bytes(b"unexpected change")
+        with self.assertRaisesRegex(UploadLayoutError, "Rollback destination collision"):
+            self.rollback()
+        self.assertEqual(resolve_upload_root(self.config, root=self.root), self.new)
+        self.assertEqual(self.original.read_bytes(), b"unexpected change")
+
+    def test_interrupted_rollback_does_not_republish_deleted_file_on_retry(self):
+        self.apply()
+        (self.new / self.original.name).unlink()
+        later = self.new / "later.png"
+        later.write_bytes(b"created after cutover")
+        with patch.object(tool, "_write_authority", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.rollback()
+        self.assertEqual(resolve_upload_root(self.config, root=self.root), self.new)
+        self.assertFalse(self.original.exists())
+        self.rollback()
+        self.assertEqual(resolve_upload_root(self.config, root=self.root), self.legacy)
+        self.assertEqual({path.name for path in self.legacy.iterdir()}, {later.name})
