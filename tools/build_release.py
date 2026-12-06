@@ -32,6 +32,7 @@ DISTRIBUTION = (
     "dchatroom/common/role_labels.py",
     "dchatroom/common/rotation.py",
     "dchatroom/common/subprocess_helpers.py",
+    "dchatroom/common/upload_layout.py",
     "dchatroom/jobs/__init__.py",
     "dchatroom/jobs/job_lifecycle.py",
     "dchatroom/jobs/job_reopen.py",
