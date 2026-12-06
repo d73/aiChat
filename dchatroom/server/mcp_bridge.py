@@ -29,6 +29,7 @@ from dchatroom.mail.leader_relay import (
 from dchatroom.server.system_event_producers import record_system_event
 
 from dchatroom.common.attachment_storage import copy_image_attachment
+from dchatroom.common.upload_layout import resolve_upload_root
 from dchatroom.common.channel_names import match_channel_name
 
 from dchatroom.common.atomic_io import atomic_write_text
@@ -474,10 +475,7 @@ def _resolve_attachments(attachments: list[dict]) -> list[dict]:
     """Add absolute file_path so local agents can read attached images or files."""
     if not attachments:
         return attachments
-    raw_dir = "./uploads"
-    if config and "images" in config:
-        raw_dir = config["images"].get("upload_dir", raw_dir)
-    upload_dir = Path(raw_dir).resolve()
+    upload_dir = resolve_upload_root(config or {})
     resolved = []
     for att in attachments:
         a = dict(att)

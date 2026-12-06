@@ -6,6 +6,7 @@ from email.errors import HeaderParseError
 from email.headerregistry import Address
 import json
 import re as _re
+from dchatroom.common.upload_layout import resolve_upload_root
 from dchatroom.common.atomic_io import atomic_write_text
 import threading
 import uuid
@@ -635,6 +636,7 @@ def configure(
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
     global job_watchdog
+    upload_root = resolve_upload_root(cfg)
     configure_role_groups(cfg.get("role_groups"))
     watchdog_interval = interval_seconds(cfg)
     config = cfg
@@ -656,9 +658,7 @@ def configure(
 
     system_boot = BootEvents(data_dir, _SERVER_BOOT_ID, record_event)
     app.state.system_boot = system_boot
-    # Initialize store upload dir from config
-    raw_upload_dir = cfg.get("images", {}).get("upload_dir", "./uploads")
-    store.upload_dir = Path(raw_upload_dir)
+    store.upload_dir = upload_root
     
     # Rules store — migrates from legacy decisions.json automatically
     rules_path = Path(data_dir) / "rules.json"

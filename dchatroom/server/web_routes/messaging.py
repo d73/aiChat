@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from dchatroom.common.attachment_storage import IMAGE_UPLOAD_EXTS, image_upload_limit
 from dchatroom.common.channel_names import SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, match_channel_name
+from dchatroom.common.upload_layout import resolve_upload_root
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.store import MessageStore
@@ -36,7 +37,7 @@ def build_router(
     """Bind routes to lookups that read the current configured services."""
     async def upload_image(file: UploadFile = File(...), display_name: str | None = Form(None)):
         config = get_config()
-        upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
+        upload_dir = resolve_upload_root(config)
         upload_dir.mkdir(parents=True, exist_ok=True)
 
         # Uploaded names are display labels only; never use them as disk paths.
@@ -188,7 +189,7 @@ def build_router(
 
 
     async def serve_upload(filename: str):
-        upload_dir = Path(get_config().get("images", {}).get("upload_dir", "./uploads"))
+        upload_dir = resolve_upload_root(get_config())
         filepath = (upload_dir / filename).resolve()
         if not filepath.is_relative_to(upload_dir.resolve()):
             return JSONResponse({"error": "invalid path"}, status_code=400)
