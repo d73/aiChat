@@ -11,10 +11,12 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dchatroom.common.rotation import DAY, RotationLimits, archived_attachment_messages
+from dchatroom.common.upload_layout import UploadLayoutError
 from dchatroom.jobs.jobs import JobStore
 from dchatroom.mail.attachments import PNG_SIGNATURE, read_verified_pngs, verify_card_pngs
 from dchatroom.server import app, mcp_bridge
 from dchatroom.server.store import MessageStore
+from tools.migrate_upload_layout import migrate
 
 
 class UploadContinuityTests(unittest.TestCase):
@@ -31,6 +33,7 @@ class UploadContinuityTests(unittest.TestCase):
         self.messages.upload_dir = self.old
         self.jobs = JobStore(str(self.data / "jobs.json"), message_store=self.messages)
         self.config = {"server": {"port": 8300, "data_dir": str(self.data)}}
+        self.instances = [{"data_dir": str(self.data), "upload_dir": None}]
         api = FastAPI()
         api.include_router(app.messaging_router)
         stack.enter_context(patch("dchatroom.common.upload_layout.INSTALL_ROOT", self.root))
@@ -87,10 +90,26 @@ class UploadContinuityTests(unittest.TestCase):
         self.assertIsNotNone(self.jobs.rotate(RotationLimits(), now))
 
         self.check_refs(live, archived, payload_a, payload_b, self.old)
-        self.old.rename(self.current)
+        migrate(self.root, self.instances, apply=True, writers_stopped=True)
         self.check_refs(live, archived, payload_a, payload_b, self.current)
         later = self.add_upload("later.png", payload_c)
         self.read_http(later, payload_c)
-        self.current.rename(self.old)
+        migrate(self.root, self.instances, rollback=True, writers_stopped=True)
         self.check_refs(live, archived, payload_a, payload_b, self.old)
         self.read_http(later, payload_c)
+
+    def test_unavailable_authoritative_root_and_other_instance_refuse_http_and_mcp(self):
+        upload = self.add_upload("attachment.png", PNG_SIGNATURE + b"fixture")
+        migrate(self.root, self.instances, apply=True, writers_stopped=True)
+        second = self.root / "other-data"
+        second.mkdir()
+        with patch.dict(self.config["server"], {"data_dir": str(second)}):
+            with self.assertRaisesRegex(UploadLayoutError, "different instance"):
+                self.client.get(upload["url"], headers=self.headers)
+            with self.assertRaisesRegex(UploadLayoutError, "different instance"):
+                mcp_bridge._resolve_attachments([upload])
+        self.current.rename(self.root / "unavailable-destination")
+        with self.assertRaisesRegex(UploadLayoutError, "is missing"):
+            self.client.get(upload["url"], headers=self.headers)
+        with self.assertRaisesRegex(UploadLayoutError, "is missing"):
+            mcp_bridge._resolve_attachments([upload])
