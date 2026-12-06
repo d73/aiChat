@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from dchatroom.common.upload_layout import resolve_upload_root
+
 IMAGE_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"}
 DEFAULT_IMAGE_LIMIT_MB = 10
 COPY_CHUNK_BYTES = 64 * 1024
@@ -76,7 +78,7 @@ def _write_image(image: _PreparedImage, destination: Path) -> None:
 def copy_image_attachment(image_path: str, config: dict) -> tuple[dict, Path]:
     """Validate a local image, store a bounded copy, and return its reference."""
     image = _prepare_image(image_path, config)
-    upload_dir = Path(config.get("images", {}).get("upload_dir", "./uploads"))
+    upload_dir = resolve_upload_root(config)
     upload_dir.mkdir(parents=True, exist_ok=True)
     destination = upload_dir / f"{uuid4().hex}{image.source.suffix}"
     _write_image(image, destination)

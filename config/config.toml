@@ -142,11 +142,11 @@ max_agent_hops = 4
 http_port = 8238
 
 [images]
-upload_dir = "./uploads"
+# Omit upload_dir to use the installation's default upload layout.
 max_size_mb = 10
 
 [attachments]
-# Non-image files share images.upload_dir; agents must be able to read that folder.
+# Non-image files share the resolved upload directory; agents must be able to read it.
 max_size_mb = 25
 # Accept any file type, including files without an extension. To restrict types,
 # replace ["*"] with a list such as [".pdf", ".txt", ".py", ".wav"].
