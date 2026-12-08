@@ -7,11 +7,18 @@ import re
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from agent_pill_order import free_ports, server
+from side_panel_restore import mock_markdown
 from side_panels import QuietHandler, mock_chat_routes
+
+
+TOOLTIP = "Highlight messages that directly mention you. Synced across browsers."
+STORAGE_KEY = "dchatroom-mention-alerts"
 
 
 def message(id_, text, sender="Claude"):
@@ -23,6 +30,7 @@ def message(id_, text, sender="Claude"):
 
 def check_highlights(page, url, screenshots):
     sockets = []
+    preferences = {}
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     job = {"id": 42, "title": "Release review", "status": "open", "messages": []}
@@ -33,7 +41,18 @@ def check_highlights(page, url, screenshots):
 
     def connect(socket):
         sockets.append(socket)
-        socket.send(json.dumps({"type": "settings", "data": {"username": "Derek"}}))
+        def update(raw):
+            frame = json.loads(raw)
+            mode = frame.get("data", {}).get("ui_prefs", {}).get("mention_alerts")
+            if mode is not None:
+                preferences["mention_alerts"] = mode
+                socket.send(json.dumps({
+                    "type": "settings", "data": {"ui_prefs": preferences},
+                    "typography_request_id": frame["typography_request_id"],
+                }))
+
+        socket.on_message(update)
+        socket.send(json.dumps({"type": "settings", "data": {"username": "Derek", "ui_prefs": preferences}}))
         socket.send(json.dumps({"type": "jobs", "data": [job]}))
         socket.send(json.dumps({"type": "history", "messages": [
             message(1, "@Derek please review the release notes."),
@@ -109,9 +128,10 @@ def check_highlights(page, url, screenshots):
     expect(mention).to_have_value("highlight")
     expect(mention).to_be_enabled()
     assert mention.locator("option").all_text_contents() == ["Off", "Highlight"]
-    expect(mention).to_have_attribute("title", "Highlight messages that directly mention you. This setting is saved in this browser.")
+    expect(mention).to_have_attribute("title", TOOLTIP)
+    expect(mention.locator("..")).to_have_attribute("title", TOOLTIP)
     expect(page.get_by_text("Highlight messages that directly mention you.", exact=False)).to_have_count(0)
-    assert storage() == "browser"
+    page.wait_for_function("localStorage.getItem('dchatroom-mention-alerts') === 'highlight'")
     expect_direct_mention(chat)
     for id_ in (2, 3, 4):
         expect_direct_mention(page.locator(f"#message-{id_} .chat-bubble"), direct=False)
@@ -205,6 +225,92 @@ def check_highlights(page, url, screenshots):
     assert not errors, errors
 
 
+def check_room_preference(browser, directory):
+    path = directory / "data" / "settings.json"
+    path.parent.mkdir()
+    initial_prefs = {"channel_attention": "highlight"}
+    path.write_text(json.dumps({"ui_prefs": initial_prefs}), encoding="utf-8")
+    first = browser.new_page()
+    second = browser.new_page()
+    first.add_init_script(
+        f"if (location.protocol === 'http:') localStorage.setItem({json.dumps(STORAGE_KEY)}, 'highlight')"
+    )
+    errors = []
+    for page in (first, second):
+        mock_markdown(page)
+        page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def expect_mode(page, mode):
+        expect(page.get_by_role("combobox", name="Mention alerts", include_hidden=True)).to_have_value(mode)
+        expect(page.locator("html")).to_have_attribute("data-mention-alerts", mode)
+        page.wait_for_function(
+            "([key, value]) => localStorage.getItem(key) === value", arg=[STORAGE_KEY, mode]
+        )
+
+    with server(directory, free_ports()) as url:
+        second.goto(url)
+        second.wait_for_function("_serverUiPrefs.channel_attention === 'highlight'")
+        expect(second.locator("html")).to_have_attribute("data-mention-alerts", "off")
+        assert second.evaluate("key => localStorage.getItem(key)", STORAGE_KEY) is None
+
+        first.goto(url)
+        first.wait_for_function("_serverUiPrefs.mention_alerts === 'highlight'")
+        expect_mode(first, "highlight")
+        assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == {
+            **initial_prefs, "mention_alerts": "highlight",
+        }
+        expect_mode(second, "highlight")
+        second.reload()
+        expect_mode(second, "highlight")
+
+        # A second browser can change the room to Off and the first updates in place.
+        second.locator("#settings-toggle").click()
+        second.locator('[data-section="alerts"] summary').click()
+        second.get_by_role("combobox", name="Mention alerts").select_option("off")
+        expect_mode(first, "off")
+
+        # An old client writes another preference with no Mention alerts key.
+        # A late legacy migration also cannot replace the saved Off choice.
+        late_seed = second.evaluate("""() => new Promise(resolve => {
+            const requestId = 'late-seed-test';
+            function receive(event) {
+                const frame = JSON.parse(event.data);
+                if (frame.typography_request_id !== requestId) return;
+                ws.removeEventListener('message', receive);
+                resolve(frame.data.ui_prefs.mention_alerts);
+            }
+            ws.addEventListener('message', receive);
+            ws.send(JSON.stringify({
+                type: 'update_settings', data: {ui_prefs: {channel_attention: 'flash'}},
+            }));
+            ws.send(JSON.stringify({
+                type: 'update_settings', data: {ui_prefs: {mention_alerts: 'highlight'}},
+                typography_request_id: requestId, seed_mention_alerts: true,
+            }));
+        })""")
+        assert late_seed == "off"
+        first.wait_for_function("_serverUiPrefs.channel_attention === 'flash'")
+        second.wait_for_function("_serverUiPrefs.channel_attention === 'flash'")
+        expect_mode(first, "off")
+        expect_mode(second, "off")
+        assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == {
+            "channel_attention": "flash", "mention_alerts": "off",
+        }
+        first.goto("about:blank")
+        second.goto("about:blank")
+
+    # Restart the same disposable room on a different port. One profile starts
+    # with a conflicting cached choice while the other has no cache for this origin.
+    with server(directory, free_ports()) as url:
+        for page in (first, second):
+            page.goto(url)
+            expect_mode(page, "off")
+            page.wait_for_function("_serverUiPrefs.mention_alerts === 'off'")
+    first.close()
+    second.close()
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
@@ -212,20 +318,23 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     root = Path(__file__).resolve().parents[2]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
-    Thread(target=server.serve_forever, daemon=True).start()
+    static_server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
+    Thread(target=static_server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 1280, "height": 840})
-            check_highlights(page, f"http://127.0.0.1:{server.server_port}/static/index.html", args.screenshots)
+            check_highlights(page, f"http://127.0.0.1:{static_server.server_port}/static/index.html", args.screenshots)
+            page.close()
+            with TemporaryDirectory(prefix="job206-", dir=root) as folder:
+                check_room_preference(browser, Path(folder))
             browser.close()
-        print("PASS: Mention highlight migration, loaded and live bubbles, toggles, and independent sound")
+        print("PASS: Mention highlights, sound, legacy migration, cross-profile sync, old-client writes, and restart on a new port")
     finally:
-        server.shutdown()
-        server.server_close()
+        static_server.shutdown()
+        static_server.server_close()
 
 
 if __name__ == "__main__":

@@ -217,6 +217,52 @@ function applyUiPrefs(p) {
 }
 const alertControls = window.createAlertControls(UI_PREF_STORAGE, saveUiPrefs);
 
+// Save this preference on its own so migration and edits leave other room prefs intact.
+let pendingMentionAlerts;
+let checkedMentionAlerts = false;
+let mentionAlertsRequestId = 0;
+const mentionAlertsClientId = Math.random().toString(36).slice(2);
+
+function sendPendingMentionAlerts() {
+    const pending = pendingMentionAlerts;
+    if (!pending || ws?.readyState !== WebSocket.OPEN || pending.socket === ws) return;
+    pending.socket = ws;
+    ws.send(JSON.stringify({
+        type: 'update_settings',
+        data: { ui_prefs: { mention_alerts: pending.mode } },
+        typography_request_id: pending.requestId,
+        seed_mention_alerts: pending.seed,
+    }));
+}
+
+function saveMentionAlerts(mode, seed = false) {
+    pendingMentionAlerts = {
+        mode, seed, requestId: `mention-alerts-${mentionAlertsClientId}-${++mentionAlertsRequestId}`,
+    };
+    sendPendingMentionAlerts();
+}
+
+function applyMentionAlerts(settings, requestId) {
+    if (pendingMentionAlerts && pendingMentionAlerts.requestId === requestId) {
+        pendingMentionAlerts = undefined;
+    }
+    if (pendingMentionAlerts) {
+        sendPendingMentionAlerts();
+        return;
+    }
+    const mode = settings.ui_prefs?.mention_alerts;
+    if (mode === 'off' || mode === 'highlight') {
+        checkedMentionAlerts = true;
+        window.MentionAlerts.apply(mode);
+    } else if (!checkedMentionAlerts) {
+        checkedMentionAlerts = true;
+        const cached = window.MentionAlerts.cachedMode;
+        if (cached !== undefined) saveMentionAlerts(cached, true);
+    }
+}
+
+window.MentionAlerts?.onChange(saveMentionAlerts);
+
 // --- User color (synced via ui_prefs) ---
 function applyUserColor() {
     let c = '';
@@ -2129,6 +2175,7 @@ function applySettings(data, appearanceRequestId) {
         _seededUiPrefs = true;
         saveUiPrefs();
     }
+    if (window.MentionAlerts) applyMentionAlerts(data, appearanceRequestId);
     applyAgentColorSettings(data.agent_colors, data.agent_colors_revision);
     if (data.max_agent_hops !== undefined) {
         const hopsInput = document.getElementById('setting-hops');

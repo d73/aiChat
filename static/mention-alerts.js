@@ -1,14 +1,28 @@
-/* Browser-local visual indicator for direct mentions. */
+/* Visual indicator for direct mentions, with a browser cache of the room preference. */
 (function () {
     'use strict';
     const key = 'dchatroom-mention-alerts';
     const candidates = new WeakMap();
     const candidateSelector = '.chat-bubble, .job-msg';
-    let mode = 'off';
+    let cachedMode;
+    let onChange;
     try {
         const saved = localStorage.getItem(key);
-        if (['browser', 'sound', 'highlight'].includes(saved)) mode = 'highlight';
+        if (saved === 'off') cachedMode = 'off';
+        else if (['browser', 'sound', 'highlight'].includes(saved)) cachedMode = 'highlight';
     } catch (_) { /* private storage */ }
+
+    function render(mode) {
+        document.documentElement.dataset.mentionAlerts = mode;
+        const select = document.getElementById('setting-mention-alerts');
+        if (select) select.value = mode;
+    }
+
+    function apply(mode) {
+        cachedMode = mode;
+        render(mode);
+        try { localStorage.setItem(key, mode); } catch (_) { /* private storage */ }
+    }
 
     function classify(bubble, message) {
         const name = String(window.username || '').toLowerCase();
@@ -32,16 +46,18 @@
         });
     }
 
-    window.MentionAlerts = { decorate, usernameChanged };
+    window.MentionAlerts = {
+        decorate, usernameChanged, apply,
+        get cachedMode() { return cachedMode; },
+        onChange(callback) { onChange = callback; },
+    };
     document.addEventListener('DOMContentLoaded', () => {
-        document.documentElement.dataset.mentionAlerts = mode;
+        render(cachedMode ?? 'off');
         const select = document.getElementById('setting-mention-alerts');
         if (!select) return;
-        select.value = mode;
         select.addEventListener('change', () => {
-            mode = select.value;
-            document.documentElement.dataset.mentionAlerts = mode;
-            try { localStorage.setItem(key, mode); } catch (_) { /* private storage */ }
+            apply(select.value);
+            onChange?.(select.value);
         });
     });
 })();
