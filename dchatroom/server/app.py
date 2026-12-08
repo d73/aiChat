@@ -217,6 +217,8 @@ def _clean_ui_prefs(raw: dict) -> dict:
         out["sidebar_mode"] = raw["sidebar_mode"]
     if raw.get("channel_attention") in ("off", "highlight", "flash"):
         out["channel_attention"] = raw["channel_attention"]
+    if raw.get("mention_alerts") in ("off", "highlight"):
+        out["mention_alerts"] = raw["mention_alerts"]
     if type(raw.get(_AWAY_MUTE_PREF)) is bool:
         out[_AWAY_MUTE_PREF] = raw[_AWAY_MUTE_PREF]
     return out
@@ -1934,6 +1936,29 @@ async def websocket_endpoint(websocket: WebSocket):
                             continue
                     await websocket.send_text(_settings_event(request_id))
                     continue
+                if (new.keys() == {"ui_prefs"} and isinstance(preferences, dict)
+                        and preferences.keys() == {"mention_alerts"}):
+                    request_id = event.get("typography_request_id")
+                    mode = preferences["mention_alerts"]
+                    previous = room_settings.get("ui_prefs")
+                    current = (previous or {}).get("mention_alerts")
+                    # A legacy browser may seed the preference only while it is unset.
+                    if (is_operator() and mode in ("off", "highlight") and mode != current
+                            and (event.get("seed_mention_alerts") is not True or current is None)):
+                        room_settings["ui_prefs"] = {**(previous or {}), "mention_alerts": mode}
+                        try:
+                            _save_settings()
+                        except OSError:
+                            if previous is None:
+                                room_settings.pop("ui_prefs", None)
+                            else:
+                                room_settings["ui_prefs"] = previous
+                            log.exception("Could not save Mention alerts preference")
+                        else:
+                            await broadcast_settings(request_id)
+                            continue
+                    await websocket.send_text(_settings_event(request_id))
+                    continue
                 if "title" in new and isinstance(new["title"], str):
                     room_settings["title"] = new["title"].strip() or "dChatroom"
                 apply_room_subtitle(new)
@@ -1969,9 +1994,14 @@ async def websocket_endpoint(websocket: WebSocket):
                     room_settings["hidden_controls"] = hidden_controls
                 if isinstance(preferences, dict):
                     # Older clients replace their preferences from a browser cache.
-                    # Keep the separately acknowledged operator setting across those writes.
-                    saved_mute = room_settings.get("ui_prefs", {}).get(_AWAY_MUTE_PREF)
+                    # Keep separately saved settings when older clients omit them.
+                    previous = room_settings.get("ui_prefs", {})
+                    saved_mute = previous.get(_AWAY_MUTE_PREF)
                     room_settings["ui_prefs"] = _clean_ui_prefs(preferences)
+                    if "mention_alerts" in preferences and not is_operator():
+                        room_settings["ui_prefs"].pop("mention_alerts", None)
+                    if "mention_alerts" in previous:
+                        room_settings["ui_prefs"].setdefault("mention_alerts", previous["mention_alerts"])
                     room_settings["ui_prefs"].pop(_AWAY_MUTE_PREF, None)
                     if type(saved_mute) is bool:
                         room_settings["ui_prefs"][_AWAY_MUTE_PREF] = saved_mute
