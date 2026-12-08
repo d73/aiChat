@@ -20,8 +20,11 @@
 
     function apply(mode) {
         cachedMode = mode;
-        render(mode);
-        try { localStorage.setItem(key, mode); } catch (_) { /* private storage */ }
+        render(mode ?? 'off');
+        try {
+            if (mode === undefined) localStorage.removeItem(key);
+            else localStorage.setItem(key, mode);
+        } catch (_) { /* private storage */ }
     }
 
     function classify(bubble, message) {

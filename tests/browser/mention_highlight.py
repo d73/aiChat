@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
+from websockets.sync.client import connect
 
 from agent_pill_order import free_ports, server
 from side_panel_restore import mock_markdown
@@ -225,6 +226,27 @@ def check_highlights(page, url, screenshots):
     assert not errors, errors
 
 
+def check_non_operator_writes(page, attempts, expected):
+    with connect(page.evaluate("ws.url"), additional_headers={"X-Agent-Token": "fixture"}) as socket:
+        for index, (preferences, seed) in enumerate(attempts):
+            request_id = f"non-operator-mention-alerts-{index}"
+            socket.send(json.dumps({
+                "type": "update_settings",
+                "data": {"ui_prefs": preferences},
+                "typography_request_id": request_id,
+                "seed_mention_alerts": seed,
+            }))
+            for _ in range(30):
+                reply = json.loads(socket.recv(timeout=5))
+                if reply.get("typography_request_id") == request_id:
+                    assert reply["type"] == "settings"
+                    actual = reply["data"]["ui_prefs"].get("mention_alerts")
+                    assert actual == expected, (preferences, seed, expected, actual)
+                    break
+            else:
+                raise AssertionError(f"No settings acknowledgement for {request_id}")
+
+
 def check_room_preference(browser, directory):
     path = directory / "data" / "settings.json"
     path.parent.mkdir()
@@ -252,6 +274,11 @@ def check_room_preference(browser, directory):
         second.wait_for_function("_serverUiPrefs.channel_attention === 'highlight'")
         expect(second.locator("html")).to_have_attribute("data-mention-alerts", "off")
         assert second.evaluate("key => localStorage.getItem(key)", STORAGE_KEY) is None
+        check_non_operator_writes(second, [
+            ({"mention_alerts": "off"}, True),
+            ({**initial_prefs, "mention_alerts": "off"}, False),
+        ], expected=None)
+        assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == initial_prefs
 
         first.goto(url)
         first.wait_for_function("_serverUiPrefs.mention_alerts === 'highlight'")
@@ -262,6 +289,13 @@ def check_room_preference(browser, directory):
         expect_mode(second, "highlight")
         second.reload()
         expect_mode(second, "highlight")
+        check_non_operator_writes(second, [
+            ({"mention_alerts": "off"}, False),
+            ({**initial_prefs, "mention_alerts": "off"}, False),
+        ], expected="highlight")
+        assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == {
+            **initial_prefs, "mention_alerts": "highlight",
+        }
 
         # A second browser can change the room to Off and the first updates in place.
         second.locator("#settings-toggle").click()
@@ -311,6 +345,49 @@ def check_room_preference(browser, directory):
     assert not errors, errors
 
 
+def check_first_save_failure(browser, directory):
+    path = directory / "data" / "settings.json"
+    path.parent.mkdir()
+    initial_prefs = {"channel_attention": "highlight"}
+    path.write_text(json.dumps({"ui_prefs": initial_prefs}), encoding="utf-8")
+    first = browser.new_page()
+    second = browser.new_page()
+    for page in (first, second):
+        mock_markdown(page)
+
+    with server(directory, free_ports()) as url:
+        for page in (first, second):
+            page.goto(url)
+            page.wait_for_function("_serverUiPrefs.channel_attention === 'highlight'")
+        first.locator("#settings-toggle").click()
+        first.locator('[data-section="alerts"] summary').click()
+        select = first.get_by_role("combobox", name="Mention alerts")
+        backup = path.with_suffix(".backup")
+        path.rename(backup)
+        path.mkdir()
+        try:
+            select.select_option("highlight")
+            first.wait_for_function("pendingMentionAlerts === undefined")
+            expect(select).to_have_value("off")
+            expect(first.locator("html")).to_have_attribute("data-mention-alerts", "off")
+            expect(second.locator("html")).to_have_attribute("data-mention-alerts", "off")
+            assert first.evaluate("key => localStorage.getItem(key)", STORAGE_KEY) is None
+        finally:
+            path.rmdir()
+            backup.rename(path)
+
+        select.select_option("highlight")
+        expect(second.locator("html")).to_have_attribute("data-mention-alerts", "highlight")
+        expect(select).to_have_value("highlight")
+        assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == {
+            **initial_prefs, "mention_alerts": "highlight",
+        }
+        first.goto("about:blank")
+        second.goto("about:blank")
+    first.close()
+    second.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
@@ -325,13 +402,17 @@ def main():
             browser = playwright.chromium.launch(
                 headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
-            page = browser.new_page(viewport={"width": 1280, "height": 840})
+            page = browser.new_page(
+                viewport={"width": 1280, "height": 840}, reduced_motion="reduce",
+            )
             check_highlights(page, f"http://127.0.0.1:{static_server.server_port}/static/index.html", args.screenshots)
             page.close()
             with TemporaryDirectory(prefix="job206-", dir=root) as folder:
                 check_room_preference(browser, Path(folder))
+            with TemporaryDirectory(prefix="job206-", dir=root) as folder:
+                check_first_save_failure(browser, Path(folder))
             browser.close()
-        print("PASS: Mention highlights, sound, legacy migration, cross-profile sync, old-client writes, and restart on a new port")
+        print("PASS: Mention highlights, sound, legacy migration, cross-profile sync, old-client writes, operator permissions, first-save rollback, retry, and restart on a new port")
     finally:
         static_server.shutdown()
         static_server.server_close()

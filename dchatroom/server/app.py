@@ -1943,7 +1943,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     previous = room_settings.get("ui_prefs")
                     current = (previous or {}).get("mention_alerts")
                     # A legacy browser may seed the preference only while it is unset.
-                    if (mode in ("off", "highlight") and mode != current
+                    if (is_operator() and mode in ("off", "highlight") and mode != current
                             and (event.get("seed_mention_alerts") is not True or current is None)):
                         room_settings["ui_prefs"] = {**(previous or {}), "mention_alerts": mode}
                         try:
@@ -1998,6 +1998,8 @@ async def websocket_endpoint(websocket: WebSocket):
                     previous = room_settings.get("ui_prefs", {})
                     saved_mute = previous.get(_AWAY_MUTE_PREF)
                     room_settings["ui_prefs"] = _clean_ui_prefs(preferences)
+                    if "mention_alerts" in preferences and not is_operator():
+                        room_settings["ui_prefs"].pop("mention_alerts", None)
                     if "mention_alerts" in previous:
                         room_settings["ui_prefs"].setdefault("mention_alerts", previous["mention_alerts"])
                     room_settings["ui_prefs"].pop(_AWAY_MUTE_PREF, None)

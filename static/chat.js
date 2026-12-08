@@ -243,9 +243,8 @@ function saveMentionAlerts(mode, seed = false) {
 }
 
 function applyMentionAlerts(settings, requestId) {
-    if (pendingMentionAlerts && pendingMentionAlerts.requestId === requestId) {
-        pendingMentionAlerts = undefined;
-    }
+    const completed = pendingMentionAlerts?.requestId === requestId ? pendingMentionAlerts : undefined;
+    if (completed) pendingMentionAlerts = undefined;
     if (pendingMentionAlerts) {
         sendPendingMentionAlerts();
         return;
@@ -254,6 +253,10 @@ function applyMentionAlerts(settings, requestId) {
     if (mode === 'off' || mode === 'highlight') {
         checkedMentionAlerts = true;
         window.MentionAlerts.apply(mode);
+    } else if (completed && !completed.seed) {
+        // An unsuccessful first edit leaves the room unset, so restore its default.
+        checkedMentionAlerts = true;
+        window.MentionAlerts.apply(undefined);
     } else if (!checkedMentionAlerts) {
         checkedMentionAlerts = true;
         const cached = window.MentionAlerts.cachedMode;
