@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from dchatroom.common.role_labels import configure_role_groups
-from dchatroom.server import app
-from dchatroom.server import mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
+from aichat.common.role_labels import configure_role_groups
+from aichat.server import app
+from aichat.server import mcp_bridge
+from aichat.server.registry import RuntimeRegistry
 
 
 class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -196,8 +196,8 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
                 patch.object(app, "broadcast_status", broadcast_status),
             ):
                 with (
-                    patch("dchatroom.common.atomic_io.os.replace", side_effect=OSError("write failed")),
-                    self.assertLogs("dchatroom.server.app", level="ERROR"),
+                    patch("aichat.common.atomic_io.os.replace", side_effect=OSError("write failed")),
+                    self.assertLogs("aichat.server.app", level="ERROR"),
                 ):
                     response = await app.set_agent_role("worker", request)
                 self.assertEqual(response.status_code, 500)

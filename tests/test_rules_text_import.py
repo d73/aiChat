@@ -9,11 +9,11 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dchatroom.server import app, rules
-from dchatroom.server.rules import RuleStore
-from dchatroom.server.rules_text import StaleRulePreview
-from dchatroom.server.security import SecurityMiddleware
-from dchatroom.server.web_routes import sessions
+from aichat.server import app, rules
+from aichat.server.rules import RuleStore
+from aichat.server.rules_text import StaleRulePreview
+from aichat.server.security import SecurityMiddleware
+from aichat.server.web_routes import sessions
 
 
 BROWSER = {"x-session-token": "fixture-browser"}
@@ -215,8 +215,8 @@ class RulesTextImportTests(unittest.TestCase):
         before = self.path.read_bytes()
         epoch = self.store.epoch
         text = "#leader Replacement"
-        with (patch("dchatroom.common.atomic_io.os.replace", side_effect=OSError("fixture write failure")),
-              self.assertLogs("dchatroom.server.web_routes.rules", level="ERROR")):
+        with (patch("aichat.common.atomic_io.os.replace", side_effect=OSError("fixture write failure")),
+              self.assertLogs("aichat.server.web_routes.rules", level="ERROR")):
             self.assertEqual(500, self.apply(text, epoch).status_code)
         self.assertEqual(before, self.path.read_bytes())
         self.assertEqual([old], self.store.list_all())

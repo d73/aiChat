@@ -4,7 +4,7 @@ import tracemalloc
 import unittest
 from pathlib import Path
 
-from dchatroom.server.store import MessageStore
+from aichat.server.store import MessageStore
 
 
 class HistoryMemoryTests(unittest.TestCase):

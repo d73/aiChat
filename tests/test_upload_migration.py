@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.common.config_file_access import installation_control_lock, verify_access
-from dchatroom.common.rotation import job_expiry_journal
-from dchatroom.common.upload_layout import AUTHORITY_PATH, UploadLayoutError, resolve_upload_root
+from aichat.common.config_file_access import installation_control_lock, verify_access
+from aichat.common.rotation import job_expiry_journal
+from aichat.common.upload_layout import AUTHORITY_PATH, UploadLayoutError, resolve_upload_root
 from tools import migrate_upload_layout as tool
 
 

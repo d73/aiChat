@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest import mock
 
-from dchatroom.wrappers import wrapper_unix
+from aichat.wrappers import wrapper_unix
 
 
 @unittest.skipIf(sys.platform == 'win32', 'Unix executable fixture')

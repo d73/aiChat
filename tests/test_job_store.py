@@ -10,8 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.jobs.jobs import AssignmentConflict, JobStore
-from dchatroom.server.store import MessageStore
+from aichat.jobs.jobs import AssignmentConflict, JobStore
+from aichat.server.store import MessageStore
 
 
 class JobStoreTests(unittest.TestCase):

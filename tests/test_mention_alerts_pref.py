@@ -2,7 +2,7 @@
 
 import unittest
 
-from dchatroom.server.app import _clean_ui_prefs
+from aichat.server.app import _clean_ui_prefs
 
 
 class MentionAlertsPrefTests(unittest.TestCase):

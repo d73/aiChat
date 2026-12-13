@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.sessions.session_store import SessionStore, validate_session_template
+from aichat.sessions.session_store import SessionStore, validate_session_template
 
 
 class SessionTemplateTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class SessionTemplateTests(unittest.TestCase):
     def test_invalid_json_is_ignored_and_next_save_recovers(self):
         (self.builtins / "bad.json").write_text("{", encoding="utf-8")
         self.custom.write_text("[", encoding="utf-8")
-        with self.assertLogs("dchatroom.sessions.session_store", level="WARNING") as logs:
+        with self.assertLogs("aichat.sessions.session_store", level="WARNING") as logs:
             store = self.store()
         self.assertIn("Failed to load template bad.json", logs.output[0])
         self.assertIn("Failed to load custom templates", logs.output[1])
@@ -58,7 +58,7 @@ class SessionTemplateTests(unittest.TestCase):
         store = self.store()
         saved = store.save_custom_template({"id": "one", "name": "Original"})
         prior_bytes = self.custom.read_bytes()
-        with patch("dchatroom.sessions.session_store.atomic_write_text", side_effect=OSError("write failed")):
+        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=OSError("write failed")):
             with self.assertRaisesRegex(OSError, "write failed"):
                 store.save_custom_template({"id": "one", "name": "Replacement"})
             with self.assertRaisesRegex(OSError, "write failed"):

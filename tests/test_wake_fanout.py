@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, Mock, call, patch
 
-from dchatroom.server import app
+from aichat.server import app
 
 
 class WakeFanoutTests(unittest.IsolatedAsyncioTestCase):
@@ -19,8 +19,8 @@ class WakeFanoutTests(unittest.IsolatedAsyncioTestCase):
             patch.object(app, "broadcast", AsyncMock()),
             patch.object(app, "_unarchive_for_activity", return_value=False),
             patch.object(app, "store") as store,
-            patch("dchatroom.server.mcp_bridge.is_online", return_value=True),
-            self.assertLogs("dchatroom.server.app", level="ERROR"),
+            patch("aichat.server.mcp_bridge.is_online", return_value=True),
+            self.assertLogs("aichat.server.app", level="ERROR"),
         ):
             await app._handle_new_message({
                 "id": 7, "sender": "human", "sender_kind": "human",

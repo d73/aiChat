@@ -1,4 +1,4 @@
-# dChatroom local settings (gitignored)
+# aiChat local settings (gitignored)
 #
 # Copy this file to config.local.toml and uncomment/edit the sections below.
 # These agents connect to OpenAI-compatible endpoints (Ollama, llama-server,

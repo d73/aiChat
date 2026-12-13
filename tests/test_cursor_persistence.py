@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.server import mcp_bridge
+from aichat.server import mcp_bridge
 
 
 class CursorPersistenceTests(unittest.TestCase):

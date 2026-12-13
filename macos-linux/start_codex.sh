@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# dChatroom - starts server (if not running) + Codex wrapper
+# aiChat - starts server (if not running) + Codex wrapper
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""

@@ -61,12 +61,12 @@ class LaunchFixture:
         self.activations = self.root / "activations.txt"
         self.helper = self.root / "record-activations.ps1"
         self.helper.write_text(CONTROLLER, encoding="ascii")
-        for name in ("dchatroom", "windows", "static", "config", "patterns", "session_templates"):
+        for name in ("aichat", "windows", "static", "config", "patterns", "session_templates"):
             shutil.copytree(PROJECT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("run.py", "VERSION", "requirements.txt"):
             shutil.copy2(PROJECT / name, self.root)
         if fail:
-            startup = self.root / "dchatroom" / "server" / "run.py"
+            startup = self.root / "aichat" / "server" / "run.py"
             source = startup.read_text("utf-8")
             source = source.replace(
                 "        startup.bind()\n    try:",
@@ -78,11 +78,11 @@ class LaunchFixture:
         self.web, self.mcp = free_ports()
         self.origin = f"http://127.0.0.1:{self.web}"
         self.env = {
-            key: value for key, value in os.environ.items() if not key.startswith("DCHATROOM_") and key != "PYTHONPATH"
+            key: value for key, value in os.environ.items() if not key.startswith("AICHAT_") and key != "PYTHONPATH"
         }
         self.env.update(
-            DCHATROOM_PORT=str(self.web), DCHATROOM_MCP_HTTP_PORT=str(self.mcp),
-            DCHATROOM_DATA_DIR=str(self.root / "data"), DCHATROOM_UPLOAD_DIR=str(self.root / "uploads"),
+            AICHAT_PORT=str(self.web), AICHAT_MCP_HTTP_PORT=str(self.mcp),
+            AICHAT_DATA_DIR=str(self.root / "data"), AICHAT_UPLOAD_DIR=str(self.root / "uploads"),
             PYTHONDONTWRITEBYTECODE="1",
         )
 
@@ -182,7 +182,7 @@ def test_failure(browser, scratch):
     try:
         wait_for(fixture.activation_urls, "no failure browser activation")
         page.goto(fixture.activation_urls()[0], wait_until="domcontentloaded")
-        expect(page.get_by_role("heading", name="Starting dChatroom…")).to_be_visible()
+        expect(page.get_by_role("heading", name="Starting aiChat…")).to_be_visible()
         page.screenshot(path=scratch / "job251-loading.png")
         for route in ("/", "/api/ready", "/api/settings", "/static/index.html", "/mcp"):
             try:
@@ -197,7 +197,7 @@ def test_failure(browser, scratch):
         except HTTPError as error:
             assert error.code == 403, error.code
         assert fixture.port_is_closed(fixture.mcp), "MCP listened during the forced early initialization failure"
-        expect(page.get_by_role("alert")).to_contain_text("Couldn't start dChatroom")
+        expect(page.get_by_role("alert")).to_contain_text("Couldn't start aiChat")
         expect(page.get_by_role("alert")).not_to_contain_text("FIXTURE sensitive diagnostic")
         page.screenshot(path=scratch / "job251-failure.png")
         requests = []
@@ -243,7 +243,7 @@ def test_regex_repair(browser, scratch, wheels, *, quiet, success=True):
     fixture.env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(wheels), PIP_NO_INPUT="1")
     if not quiet:
         ready_to_check = fixture.root / "allow-dependency-check"
-        runner = fixture.root / "dchatroom" / "server" / "run.py"
+        runner = fixture.root / "aichat" / "server" / "run.py"
         source = runner.read_text("utf-8")
         before_check = "            check_interactive_dependencies(data_dir)"
         assert source.count(before_check) == 1, "Interactive dependency check is missing"
@@ -277,7 +277,7 @@ def test_regex_repair(browser, scratch, wheels, *, quiet, success=True):
             page = browser.new_page()
             try:
                 page.goto(fixture.activation_urls()[0])
-                expect(page.get_by_role("heading", name="Starting dChatroom")).to_be_visible()
+                expect(page.get_by_role("heading", name="Starting aiChat")).to_be_visible()
                 assert import_regex().returncode != 0
                 assert fixture.request_status().get("state") == "starting"
                 ready_to_check.touch()
@@ -316,7 +316,7 @@ def test_regex_repair(browser, scratch, wheels, *, quiet, success=True):
 if __name__ == "__main__":
     scratch = Path(sys.argv[1]).resolve()
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         try:
             test_launch(browser, scratch)
             test_failure(browser, scratch)

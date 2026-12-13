@@ -1,4 +1,4 @@
-# Local Windows controls for this checkout's dChatroom process.
+# Local Windows controls for this checkout's aiChat process.
 param(
     [Parameter(Mandatory, Position=0)][ValidateSet('stop', 'start', 'restart')][string]$Action,
     [string]$RulesFile,
@@ -22,7 +22,8 @@ $py = if (Test-Path -LiteralPath $venvPy) { $venvPy } else { 'python' }
 $runPath = Join-Path $root 'run.py'
 
 function Get-LaunchConfig {
-    $fallbackDir = if ($env:DCHATROOM_DATA_DIR) { $env:DCHATROOM_DATA_DIR } else { Join-Path $root 'data' }
+    $dataOverride = if (Test-Path Env:AICHAT_DATA_DIR) { $env:AICHAT_DATA_DIR } else { $env:DCHATROOM_DATA_DIR }
+    $fallbackDir = if ($dataOverride) { $dataOverride } else { Join-Path $root 'data' }
     $fallbackLog = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
         (Join-Path $fallbackDir 'server-startup.stderr.log'))
     $cursor = Get-StartupLogCursor $fallbackLog
@@ -205,7 +206,7 @@ function Stop-ProcessSnapshot($Server) {
     $serverPid = [int]$Server.ProcessId
     $current = Get-CimInstance Win32_Process -Filter "ProcessId=$serverPid" -ErrorAction Stop
     if (-not $current -or $current.CreationDate -ne $Server.CreationDate) { return }
-    Write-Host "Stopping dChatroom (PID $serverPid)..."
+    Write-Host "Stopping aiChat (PID $serverPid)..."
     & taskkill /PID $serverPid /T /F | Out-Null
     $deadline = (Get-Date).AddSeconds(30)
     while ((Get-Date) -lt $deadline) {
@@ -317,7 +318,7 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
                             if ($confirmed -and $confirmed.ProcessId -eq $listener.ProcessId -and
                                 $confirmed.CreationDate -eq $listener.CreationDate) {
                                 Wait-StartupTab $port $listener $startupStatus
-                                Write-Host "dChatroom ready on port $port."
+                                Write-Host "aiChat ready on port $port."
                                 return $listener
                             }
                         }
@@ -330,7 +331,7 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
                     if ($confirmed.ProcessId -eq $listener.ProcessId -and $confirmed.CreationDate -eq $listener.CreationDate -and
                         (-not $managed -or (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId))) {
                         $state = if ($managed) { 'ready' } else { 'listening' }
-                        Write-Host "dChatroom $state (PID $($listener.ProcessId)) on port $port."
+                        Write-Host "aiChat $state (PID $($listener.ProcessId)) on port $port."
                         return $listener
                     }
                 }
@@ -338,7 +339,7 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
             if ($ShowStartup) { Start-Sleep -Milliseconds 60 }
             else { Start-Sleep -Milliseconds 250 }
         }
-        throw "dChatroom did not become ready on port $port in 30 seconds. See $stderrPath."
+        throw "aiChat did not become ready on port $port in 30 seconds. See $stderrPath."
     } catch {
         Stop-LaunchedProcess $process $port $listener
         throw
@@ -347,7 +348,7 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
 
 function Invoke-PortState([string[]]$Arguments) {
     $ErrorActionPreference = 'Continue'
-    $result = & $venvPy -m dchatroom.common.web_ports @Arguments 2>&1
+    $result = & $venvPy -m aichat.common.web_ports @Arguments 2>&1
     if ($LASTEXITCODE -ne 0) { throw "Could not save the restart state: $result" }
     $result
 }
@@ -395,7 +396,7 @@ function Restore-Attempt($Launch, $Attempt, [string]$Result) {
         $null = Start-Server $Launch -Predecessor $Attempt
     }
     $null = Invoke-PortState @('finish', "$($Attempt.new_port)", $Result)
-    Write-Host "The port change was cleared. dChatroom is ready on the previous port $($Attempt.old_port)."
+    Write-Host "The port change was cleared. aiChat is ready on the previous port $($Attempt.old_port)."
 }
 
 function Restart-Server($Launch) {
@@ -447,7 +448,7 @@ function Start-InteractiveServer($Launch) {
     $status = Get-StartupStatus $Launch.port
     if (-not $status -or $status.pid -ne $listener.ProcessId -or $status.state -ne 'ready' -or
         -not (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId) -or -not (Confirm-Ready $Launch.port)) {
-        throw 'The existing dChatroom listener is not ready for interactive startup.'
+        throw 'The existing aiChat listener is not ready for interactive startup.'
     }
     if ($status.reconnecting) {
         # A reload and a close both disconnect the socket. Resolve the short
@@ -458,16 +459,16 @@ function Start-InteractiveServer($Launch) {
             Start-Sleep -Milliseconds 100
             $status = Get-StartupStatus $Launch.port
             if (-not $status -or $status.pid -ne $listener.ProcessId -or $status.generation -cne $generation) {
-                throw 'The dChatroom listener changed during browser reconnect.'
+                throw 'The aiChat listener changed during browser reconnect.'
             }
         }
         if ($status.reconnecting) { throw 'The browser tab did not finish reconnecting.' }
     }
     if (-not (Open-VerifiedStartupTab $Launch.port $listener $status)) {
-        throw 'The dChatroom listener changed before launch.'
+        throw 'The aiChat listener changed before launch.'
     }
     Wait-StartupTab $Launch.port $listener $status
-    Write-Host "Reusing dChatroom on port $($Launch.port)."
+    Write-Host "Reusing aiChat on port $($Launch.port)."
 }
 
 # Hold a checkout-wide lock across the whole process and config transaction.
@@ -476,7 +477,7 @@ try {
         [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 } catch {
     if ($openTab) {
-        Write-Host 'A dChatroom start or control operation is already in progress.'
+        Write-Host 'A aiChat start or control operation is already in progress.'
         exit 0
     }
     Write-Error 'Could not acquire the server-control lock. Another operation may be running.'
@@ -503,7 +504,7 @@ try {
     $diagnostic = if ($_.Exception.Data['PortResult'] -eq 'port_in_use') {
         'Another service is using the configured port.'
     } else {
-        'The local dChatroom server could not be started.'
+        'The local aiChat server could not be started.'
     }
     [Console]::Error.WriteLine($diagnostic)
     exit 1

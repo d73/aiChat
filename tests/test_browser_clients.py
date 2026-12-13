@@ -1,6 +1,6 @@
 import unittest
 
-from dchatroom.server import app
+from aichat.server import app
 
 
 class BrowserClientsTests(unittest.IsolatedAsyncioTestCase):

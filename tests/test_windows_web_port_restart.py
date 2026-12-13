@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 from websockets.sync.client import connect
 
-from dchatroom.common.web_ports import WebPortStore, launch_scope, read_runtime
+from aichat.common.web_ports import WebPortStore, launch_scope, read_runtime
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,17 +25,17 @@ HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @unittest.skipUnless(
-    sys.platform == "win32" and os.environ.get("DCHATROOM_WEB_PORT_TEST_TEMP")
+    sys.platform == "win32" and os.environ.get("AICHAT_WEB_PORT_TEST_TEMP")
     and sys.prefix != sys.base_prefix,
-    "set DCHATROOM_WEB_PORT_TEST_TEMP and run in the Windows project venv with CIM access",
+    "set AICHAT_WEB_PORT_TEST_TEMP and run in the Windows project venv with CIM access",
 )
 class WindowsWebPortRestartTests(unittest.TestCase):
     def setUp(self):
-        parent = os.environ["DCHATROOM_WEB_PORT_TEST_TEMP"]
+        parent = os.environ["AICHAT_WEB_PORT_TEST_TEMP"]
         self.root = Path(self.enterContext(TemporaryDirectory(prefix="port-restart-", dir=parent))).resolve()
         for name in ("run.py", "VERSION"):
             shutil.copy2(ROOT / name, self.root / name)
-        for name in ("dchatroom", "windows", "static", "patterns", "session_templates"):
+        for name in ("aichat", "windows", "static", "patterns", "session_templates"):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(sys.prefix, self.root / ".venv", ignore=shutil.ignore_patterns("__pycache__"))
         with ExitStack() as stack:
@@ -51,7 +51,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         (self.root / "config.toml").write_text(config, "utf-8")
         self.local = self.root / "config.local.toml"
         self.local.write_text('[operator]\nidentity = "Fixture"\n', "utf-8")
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("DCHATROOM_")}
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("AICHAT_")}
         self.store = WebPortStore(self.root)
         self.data_dir = self.root / "data"
         self.addCleanup(self.control, "stop", None)
@@ -107,7 +107,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
             self.assertEqual(read_runtime(self.data_dir)["mcp_port"], self.mcp)
 
     def check_restart_events(self):
-        if not (self.root / "dchatroom" / "server" / "system_event_producers.py").is_file():
+        if not (self.root / "aichat" / "server" / "system_event_producers.py").is_file():
             return
         journal = self.data_dir / "dchatroom_log.jsonl"
         actions = [json.loads(line).get("system_event", {}).get("action")
@@ -275,7 +275,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
             source = launcher.read_text("utf-8")
             launcher.write_text(
                 "import time as _test_time\n"
-                "from dchatroom.common.web_ports import WebPortStore as _TestWebPortStore\n"
+                "from aichat.common.web_ports import WebPortStore as _TestWebPortStore\n"
                 "_test_claim = _TestWebPortStore.claim_candidate\n"
                 "def _test_claim_then_pause(self, *args):\n"
                 "    _test_claim(self, *args)\n"

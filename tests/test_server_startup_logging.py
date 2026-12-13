@@ -17,7 +17,7 @@ class ServerStartupLoggingTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="startup-log-")))
         (self.root / "windows").mkdir()
-        shutil.copytree(ROOT / "dchatroom", self.root / "dchatroom", ignore=shutil.ignore_patterns("__pycache__"))
+        shutil.copytree(ROOT / "aichat", self.root / "aichat", ignore=shutil.ignore_patterns("__pycache__"))
         for name in ("run.py",
                      "windows/server_ctl.ps1", "windows/server_ctl_lib.ps1"):
             shutil.copy2(ROOT / name, self.root / name)
@@ -28,9 +28,9 @@ class ServerStartupLoggingTests(unittest.TestCase):
         self.env = {
             **os.environ,
             "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
-            "DCHATROOM_DATA_DIR": str(self.data),
+            "AICHAT_DATA_DIR": str(self.data),
         }
-        self.env.pop("DCHATROOM_PORT", None)
+        self.env.pop("AICHAT_PORT", None)
 
     def run_hidden(self, args):
         return subprocess.run(
@@ -52,7 +52,7 @@ class ServerStartupLoggingTests(unittest.TestCase):
 
     def test_broken_config_during_launcher_probe_reaches_log_and_details(self):
         (self.root / "config.toml").write_text("[server\n", encoding="utf-8")
-        self.env["DCHATROOM_DATA_DIR"] = self.data.name
+        self.env["AICHAT_DATA_DIR"] = self.data.name
         result = self.launch()
         self.assertIn("Could not read the server configuration", result.stdout)
         self.assert_logged_config_failure(result)

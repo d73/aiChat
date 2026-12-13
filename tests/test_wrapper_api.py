@@ -6,7 +6,7 @@ import unittest
 import urllib.error
 from unittest.mock import patch
 
-from dchatroom.wrappers import wrapper_api
+from aichat.wrappers import wrapper_api
 
 
 class TranscriptTests(unittest.TestCase):
@@ -69,14 +69,14 @@ class TransportTests(unittest.TestCase):
             return io.BytesIO(json.dumps(response).encode())
 
         with (
-            patch("dchatroom.wrappers.wrapper_api.ROOT", root),
-            patch("dchatroom.wrappers.wrapper_api.sys.argv", ["wrapper_api.py", "fixture", "--label", "Run Label"]),
-            patch("dchatroom.common.config_loader.load_config", return_value=config),
-            patch("dchatroom.wrappers.wrapper._register_instance", return_value=registration) as register,
-            patch("dchatroom.wrappers.wrapper_api.threading.Thread"),
-            patch("dchatroom.wrappers.wrapper_api.take_trigger", return_value={"channel": "ops"}) as take_trigger,
-            patch("dchatroom.wrappers.wrapper_api.urllib.request.urlopen", side_effect=urlopen),
-            patch("dchatroom.wrappers.wrapper_api.time.sleep", side_effect=KeyboardInterrupt),
+            patch("aichat.wrappers.wrapper_api.ROOT", root),
+            patch("aichat.wrappers.wrapper_api.sys.argv", ["wrapper_api.py", "fixture", "--label", "Run Label"]),
+            patch("aichat.common.config_loader.load_config", return_value=config),
+            patch("aichat.wrappers.wrapper._register_instance", return_value=registration) as register,
+            patch("aichat.wrappers.wrapper_api.threading.Thread"),
+            patch("aichat.wrappers.wrapper_api.take_trigger", return_value={"channel": "ops"}) as take_trigger,
+            patch("aichat.wrappers.wrapper_api.urllib.request.urlopen", side_effect=urlopen),
+            patch("aichat.wrappers.wrapper_api.time.sleep", side_effect=KeyboardInterrupt),
             patch("builtins.print"),
         ):
             wrapper_api.main()

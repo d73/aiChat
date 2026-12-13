@@ -1,4 +1,4 @@
-/* dChatroom — WebSocket client */
+/* aiChat — WebSocket client */
 
 // Session token injected by the server into the HTML page.
 // Sent with every API call and WebSocket connection to authenticate.
@@ -949,8 +949,8 @@ function setReconnecting(value) {
     if (reconnecting === value) return;
     reconnecting = value;
     document.getElementById('connection-status').textContent = value
-        ? 'Reconnecting to dChatroom…'
-        : 'Reconnected to dChatroom.';
+        ? 'Reconnecting to aiChat…'
+        : 'Reconnected to aiChat.';
 }
 
 function connectWebSocket() {
@@ -3971,7 +3971,7 @@ function _helpCardDefs() {
                     '</svg> Replied via email' +
                 '</span>' +
             '</div>' +
-            '<p class="hg-module-tip">In Gmail, press <strong>Reply</strong> and type the choice number. Away ends when you use dChatroom or click the moon.</p>'
+            '<p class="hg-module-tip">In Gmail, press <strong>Reply</strong> and type the choice number. Away ends when you use aiChat or click the moon.</p>'
         },
         {
             id: 'hg-channels',

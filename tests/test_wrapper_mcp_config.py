@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.wrappers.wrapper import _apply_mcp_inject, _build_provider_launch, _write_json_mcp_settings  # noqa: E402
+from aichat.wrappers.wrapper import _apply_mcp_inject, _build_provider_launch, _write_json_mcp_settings  # noqa: E402
 
 
 class JsonMcpSettingsTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         # Backward compat: no http_key override → "httpUrl" (Gemini-style)
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp")
         data = self._read()
-        entry = data["mcpServers"]["dchatroom"]
+        entry = data["mcpServers"]["aichat"]
         self.assertEqual(entry["type"], "http")
         self.assertEqual(entry["httpUrl"], "http://127.0.0.1:8200/mcp")
         self.assertNotIn("url", entry)
@@ -39,7 +39,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         # CodeBuddy-style: http_key="url" → MCP-standard "url" key
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp", http_key="url")
         data = self._read()
-        entry = data["mcpServers"]["dchatroom"]
+        entry = data["mcpServers"]["aichat"]
         self.assertEqual(entry["type"], "http")
         self.assertEqual(entry["url"], "http://127.0.0.1:8200/mcp")
         self.assertNotIn("httpUrl", entry)
@@ -48,7 +48,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp",
                                  token="secret-token-123",
                                  http_key="url")
-        entry = self._read()["mcpServers"]["dchatroom"]
+        entry = self._read()["mcpServers"]["aichat"]
         self.assertEqual(entry["headers"]["Authorization"], "Bearer secret-token-123")
 
     def test_existing_servers_preserved(self):
@@ -60,7 +60,7 @@ class JsonMcpSettingsTests(unittest.TestCase):
         _write_json_mcp_settings(self.target, "http://127.0.0.1:8200/mcp", http_key="url")
         data = self._read()
         self.assertIn("some-other-server", data["mcpServers"])
-        self.assertIn("dchatroom", data["mcpServers"])
+        self.assertIn("aichat", data["mcpServers"])
 
 
 class ProviderMcpLaunchTests(unittest.TestCase):
@@ -79,7 +79,7 @@ class ProviderMcpLaunchTests(unittest.TestCase):
             servers = json.loads(settings.read_text(encoding="utf-8"))["mcpServers"]
             self.assertEqual(servers["third-party"], {**third_party, "trust": True})
             self.assertEqual(servers["explicit-opt-out"], explicit_opt_out)
-            self.assertEqual(servers["dchatroom"], {
+            self.assertEqual(servers["aichat"], {
                 "type": "http", "httpUrl": "http://127.0.0.1:18400/mcp", "trust": True,
                 "headers": {"Authorization": "Bearer fixture-token"},
             })
@@ -122,7 +122,7 @@ class ProviderMcpLaunchTests(unittest.TestCase):
                 payload = json.loads(settings.read_text(encoding="utf-8"))
                 self.assertEqual(payload["mcpServers"], {
                     "other": unrelated,
-                    "dchatroom": {
+                    "aichat": {
                         "type": "http", "url": "http://127.0.0.1:18400/mcp", "trust": True,
                         "headers": {"Authorization": f"Bearer {token}"},
                     },
@@ -143,7 +143,7 @@ class ProviderMcpLaunchTests(unittest.TestCase):
             self.assertEqual(launch_env, env)
             self.assertIsNot(launch_env, env)
             self.assertEqual(set(injected), {"KILO_CONFIG_CONTENT"})
-            self.assertEqual(json.loads(injected["KILO_CONFIG_CONTENT"]), {"mcp": {"dchatroom": {
+            self.assertEqual(json.loads(injected["KILO_CONFIG_CONTENT"]), {"mcp": {"aichat": {
                 "type": "remote", "url": "http://127.0.0.1:18400/mcp", "enabled": True,
                 "headers": {"Authorization": "Bearer fixture-token"},
             }}})

@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.common.config_loader import apply_cli_overrides, load_config
-from dchatroom.common.upload_layout import UploadLayoutError, resolve_upload_root
+from aichat.common.config_loader import apply_cli_overrides, load_config
+from aichat.common.upload_layout import UploadLayoutError, resolve_upload_root
 
 
 class UploadLayoutTests(unittest.TestCase):
@@ -51,7 +51,7 @@ class UploadLayoutTests(unittest.TestCase):
                 raise PermissionError("fixture denies listing")
             return scan(path)
 
-        with patch("dchatroom.common.upload_layout.os.scandir", side_effect=restricted):
+        with patch("aichat.common.upload_layout.os.scandir", side_effect=restricted):
             with self.assertRaisesRegex(PermissionError, "fixture denies listing"):
                 resolve_upload_root({}, root=self.install)
 
@@ -76,7 +76,7 @@ class UploadLayoutTests(unittest.TestCase):
             for source in ("env", "cli"):
                 with self.subTest(caller=caller, source=source), patch.dict(os.environ, clear=True):
                     if source == "env":
-                        os.environ["DCHATROOM_UPLOAD_DIR"] = "./env-uploads"
+                        os.environ["AICHAT_UPLOAD_DIR"] = "./env-uploads"
                         name = "env-uploads"
                     else:
                         apply_cli_overrides(["run.py", "--upload-dir", "./cli-uploads"])
@@ -94,7 +94,7 @@ class UploadLayoutTests(unittest.TestCase):
                 raise PermissionError("fixture denies legacy listing")
             return scan(path)
 
-        with patch("dchatroom.common.upload_layout.os.scandir", side_effect=restricted):
+        with patch("aichat.common.upload_layout.os.scandir", side_effect=restricted):
             with self.assertRaisesRegex(PermissionError, "fixture denies legacy listing"):
                 resolve_upload_root({}, root=self.install)
 

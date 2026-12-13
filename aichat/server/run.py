@@ -1,0 +1,411 @@
+"""Start the web UI and Streamable HTTP MCP on their configured ports."""
+
+import argparse
+import logging
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+import time
+
+from aichat.paths import INSTALL_ROOT
+
+
+ROOT = INSTALL_ROOT
+
+
+def _log_early_failure(exc_type, error, traceback):
+    """Capture uncaught exceptions before imports and config can initialize logging."""
+    try:
+        index = sys.argv.index("--startup-error-log")
+        path = sys.argv[index + 1]
+        import os
+
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        original_stderr = sys.stderr
+        with open(path, "a", encoding="utf-8", errors="backslashreplace") as stream:
+            try:
+                sys.stderr = stream
+                sys.__excepthook__(exc_type, error, traceback)
+            finally:
+                sys.stderr = original_stderr
+        return
+    except (IndexError, OSError, ValueError):
+        sys.__excepthook__(exc_type, error, traceback)
+
+
+def _parse_args():
+    parser = argparse.ArgumentParser(
+        description="Start aiChat (web UI + MCP server).",
+        epilog="Flags override config.toml for this invocation. The same flags "
+               "are also accepted by wrapper.py and wrapper_api.py so a launcher "
+               "can isolate per-project instances by passing matching values to "
+               "each process.",
+    )
+    parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
+    parser.add_argument(
+        "--rules-file", type=Path,
+        help="Replace saved rules from an absolute UTF-8 file before the server becomes ready.",
+    )
+    parser.add_argument("--port",          default=None, help="Override server.port (int)")
+    parser.add_argument("--mcp-http-port", default=None, help="Override mcp.http_port (int)")
+    parser.add_argument("--upload-dir",    default=None, help="Override images.upload_dir (path)")
+    parser.add_argument("--allow-network", action="store_true",
+                        help="Allow binding to non-localhost hosts (with confirmation).")
+    parser.add_argument("--capture-server-output", choices=("split", "team"),
+                        help=argparse.SUPPRESS)
+    parser.add_argument("--startup-error-log", help=argparse.SUPPRESS)
+    parser.add_argument("--print-launch-config", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--restart-from-pid", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--restart-from-port", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--managed-windows-port", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--interactive-start", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--web-port-candidate", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--web-port-attempt", help=argparse.SUPPRESS)
+    parser.add_argument("--preview-job-zip-expiry", action="store_true",
+                        help="Count closed Job ZIPs eligible for expiry without starting the server.")
+    return parser.parse_args()
+
+
+_TOKEN_QS_RE = re.compile(r"([?&]token=)[^&\s\"']+", re.IGNORECASE)
+
+
+def _redact_tokens(text: str) -> str:
+    return _TOKEN_QS_RE.sub(r"\1[redacted]", text)
+
+
+class _RedactTokenFilter(logging.Filter):
+    """Mask ?token=... in uvicorn access-log lines so the session token never reaches a log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_redact_tokens(a) if isinstance(a, str) else a for a in record.args)
+        if isinstance(record.msg, str):
+            record.msg = _redact_tokens(record.msg)
+        return True
+
+
+def _log_level() -> int:
+    """Console log level. Quiet (WARNING) by default; set AICHAT_LOG_LEVEL=info|debug to see more."""
+    from aichat.common.config_loader import app_env
+
+    name = (app_env("AICHAT_LOG_LEVEL") or "warning").strip().upper()
+    levels = {"DEBUG": logging.DEBUG, "INFO": logging.INFO, "WARNING": logging.WARNING,
+              "ERROR": logging.ERROR, "CRITICAL": logging.CRITICAL}
+    return levels.get(name, logging.WARNING)
+
+
+def main():
+    from aichat.common.config_loader import (
+        app_env, apply_cli_overrides, configured_port, load_config, web_ui_url,
+    )
+    from aichat.common.web_ports import WebPortStore, launch_scope, read_runtime
+
+    args = _parse_args()
+    env_port = bool(app_env("AICHAT_PORT"))
+    apply_cli_overrides()
+    locked_by = "flag" if args.port is not None else "env" if env_port else None
+    config = load_config(ROOT)
+    server_config = config.get("server", {})
+    configured_data_dir = Path(server_config.get("data_dir", "./data"))
+    if args.preview_job_zip_expiry:
+        from aichat.common.rotation import JOB_ARCHIVE_RETENTION_DAYS, RotationLimits, eligible_job_archives, rotation_pending
+
+        limits = RotationLimits.from_config(config)
+        directory = configured_data_dir.absolute() / "archive"
+        if rotation_pending(directory.parent / "jobs.json"):
+            raise RuntimeError("Job ZIP preview is unavailable while a rotation transaction is pending.")
+        now = time.time()
+        count = sum(1 for _ in eligible_job_archives(directory, now))
+        setting = "30 days" if limits.job_zip_retention_days else "Off"
+        print(f"Closed Job ZIP retention is {setting}.")
+        print(f"Eligible at {JOB_ARCHIVE_RETENTION_DAYS} days: {count} ({directory})")
+        return
+    data_dir = configured_data_dir.resolve()
+    host = server_config.get("host", "127.0.0.1")
+    # The app still limits access to this PC when bound to all IPv4 interfaces.
+    if server_config.get("allow_lan", False):
+        host = "0.0.0.0"
+    port = configured_port(config)
+    mcp_port = configured_port(config, "mcp", "http_port")
+    scope = launch_scope(data_dir, host)
+    port_store = WebPortStore(ROOT)
+    port_state = port_store.read()
+    managed = (
+        sys.platform == "win32" and args.managed_windows_port and locked_by is None
+        and host in ("127.0.0.1", "localhost", "0.0.0.0")
+    )
+    if args.web_port_candidate is not None:
+        attempt = port_state.get("attempt", {})
+        if (not managed or attempt.get("new_port") != args.web_port_candidate
+                or attempt.get("old_port") != port or attempt.get("mcp_port") != mcp_port
+                or attempt.get("scope") != scope):
+            raise ValueError("No matching managed web port attempt.")
+        port_store.claim_candidate(args.web_port_attempt, args.web_port_candidate, os.getpid())
+        port = args.web_port_candidate
+        server_config["port"] = port
+    browser_url = web_ui_url(host, port)
+    if args.print_launch_config:
+        import json
+
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("server.port must be an integer between 1 and 65535")
+        print(json.dumps({
+            "port": port, "data_dir": str(data_dir), "web_ui_url": browser_url,
+            "host": host, "mcp_port": mcp_port, "locked_by": locked_by, "scope": scope,
+            "port_state": port_state, "runtime": read_runtime(data_dir),
+        }))
+        return
+
+    from aichat.server.startup_page import StartupPage
+
+    local_access = host in ("127.0.0.1", "localhost", "0.0.0.0")
+    if args.interactive_start and not local_access:
+        raise ValueError("Interactive startup requires an IPv4 loopback bind.")
+    startup = StartupPage(port, ROOT / "static" / "startup.html") if local_access else None
+    if args.interactive_start:
+        startup.bind()
+    try:
+        if args.interactive_start:
+            check_interactive_dependencies(data_dir)
+        serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup)
+    except Exception:
+        if args.interactive_start:
+            startup.fail()
+        raise
+    finally:
+        if startup is not None:
+            startup.close()
+
+
+def check_interactive_dependencies(data_dir):
+    from aichat.common.subprocess_helpers import run_hidden
+
+    deadline = time.monotonic() + 20
+    probe = [sys.executable, "-c", "import fastapi, uvicorn, mcp, regex"]
+
+    def run(command, *, capture=False):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Dependency verification timed out.")
+        return run_hidden(
+            command, cwd=ROOT, timeout=remaining, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.STDOUT,
+        )
+
+    if run(probe).returncode == 0:
+        return
+    from aichat.common.rotation import SERVER_OUTPUT, ServerLogStream
+
+    log = ServerLogStream(data_dir / SERVER_OUTPUT[1])
+    repair = [sys.executable, "-m", "pip", "install", "--no-input", "--quiet", "-r", str(ROOT / "requirements.txt")]
+    try:
+        result = run(repair, capture=True)
+    except subprocess.TimeoutExpired:
+        log.write("Dependency repair timed out.\n")
+        raise
+    # Package locations can include private index credentials. Keep diagnostics local
+    # and strip URLs before writing pip output to the existing startup log.
+    output = result.stdout.decode("utf-8", errors="replace")
+    output = _redact_tokens(re.sub(r"https?://[^\s'\"]+", "[package URL redacted]", output, flags=re.IGNORECASE))
+    log.write(f"Dependency repair exited with code {result.returncode}.\n{output[-8192:]}")
+    if result.returncode != 0 or run(probe).returncode != 0:
+        raise RuntimeError("Could not repair the aiChat Python dependencies.")
+
+
+def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup):
+    from aichat.common.rotation import SERVER_OUTPUT, TEAM_OUTPUT, ServerLogStream
+    from aichat.common.web_ports import record_runtime
+
+    if args.capture_server_output == "team":
+        sys.stdout = sys.stderr = ServerLogStream(data_dir / TEAM_OUTPUT)
+    elif args.capture_server_output == "split":
+        sys.stdout = ServerLogStream(data_dir / SERVER_OUTPUT[0])
+        sys.stderr = ServerLogStream(data_dir / SERVER_OUTPUT[1])
+    if sys.excepthook is _log_early_failure:
+        sys.excepthook = sys.__excepthook__
+
+    logging.basicConfig(
+        level=_log_level(),
+        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+        datefmt="%H:%M:%S",
+    )
+
+    from aichat.common.role_labels import role_audit_log
+
+    # Role audit records use the existing startup log even at the default console level.
+    role_audit_log.setLevel(logging.INFO)
+
+    # Surface editable-pattern syntax errors at service startup. Wrappers load
+    # and reload their own last-known-good sets independently.
+    from aichat.wrappers.pattern_loader import KNOWN_AGENTS, ROOT as PATTERN_ROOT, STATES, validate_files
+    for error in validate_files():
+        logging.getLogger(__name__).warning('Screen pattern: %s', error)
+    for agent in ('_shared', *sorted(KNOWN_AGENTS)):
+        for state in STATES:
+            file = PATTERN_ROOT / agent / f'{state}.txt'
+            if not file.is_file():
+                logging.getLogger(__name__).warning('Screen pattern file missing: %s', file)
+
+    # --- Security: generate a random session token (in-memory only) ---
+    session_token = secrets.token_hex(32)
+
+    # Configure the FastAPI app (creates shared store)
+    from aichat.server.app import app, configure, set_event_loop, set_shutdown_hook
+    from aichat.server.port_settings import WebPortSettings
+    if args.rules_file is None:
+        configure(config, session_token=session_token)
+    else:
+        configure(config, session_token=session_token, startup_rules_file=args.rules_file)
+    boot_events = app.state.system_boot
+    predecessor_port = port if args.restart_from_port is None else args.restart_from_port
+    boot_events.restart_requested(port=predecessor_port, previous_pid=args.restart_from_pid)
+    app.state.web_ports = WebPortSettings(
+        ROOT, port=port, mcp_port=mcp_port, host=host, managed=managed, locked_by=locked_by,
+    )
+
+    # Share stores with the MCP bridge
+    from aichat.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine
+    from aichat.server import mcp_bridge
+    mcp_bridge.store = store
+    mcp_bridge.rules = rules
+    mcp_bridge.summaries = summaries
+    mcp_bridge.jobs = jobs
+    mcp_bridge.job_service = app.state.job_service
+    mcp_bridge.room_settings = room_settings
+    mcp_bridge.registry = registry
+    mcp_bridge.config = config
+    mcp_bridge.router = app_router
+    mcp_bridge.agents = app_agents
+
+    # Enable cursor and role persistence across restarts
+    mcp_bridge.initialize_registration_storage(data_dir, registry, app_agents)
+
+    plugins = None
+    if config.get("plugins"):
+        from copy import deepcopy
+        from aichat.server.plugin_host import PluginHost, Services
+
+        plugins = PluginHost(data_dir)
+        services = Services(
+            list_jobs=lambda **filters: deepcopy(jobs.list_all(**filters)),
+            get_job=lambda job_id: deepcopy(jobs.get(job_id)),
+            update_job_status=lambda *args, **kwargs: deepcopy(jobs.update_status(*args, **kwargs)),
+            registered_agents=lambda: deepcopy(registry.get_all()),
+            agent_status=lambda: deepcopy(app_agents.get_status()),
+            online_agents=mcp_bridge._get_online,
+            get_message=lambda message_id: deepcopy(store.get_by_id(message_id)),
+        )
+        plugins.load(config["plugins"], services, core_routes=app.router.routes,
+                     core_tools=(tool.__name__ for tool in mcp_bridge._ALL_TOOLS))
+        plugins.install_http(app)
+        app.state.plugins = plugins
+
+    from aichat.server.server_runtime import install_web_startup, run_web_server, start_mcp_listener
+
+    if startup is not None:
+        startup.ready = lambda: bool(getattr(app.state, "job_waits_ready", None) and app.state.job_waits_ready.is_set())
+    if args.interactive_start:
+        http_port = start_mcp_listener(app, config, plugins, admission=startup.ready)
+    else:
+        http_port = start_mcp_listener(app, config, plugins)
+    logging.getLogger(__name__).info("MCP Streamable HTTP on port %d", http_port)
+
+    # Mount static files
+    from fastapi.staticfiles import StaticFiles
+    from fastapi.responses import HTMLResponse
+    from fastapi import Request
+    from aichat.server.security import is_local_client
+
+    static_dir = ROOT / "static"
+
+    @app.get("/")
+    async def index(request: Request):
+        # Read index.html fresh each request so changes take effect without restart.
+        # Inject the session token into the HTML so the browser client can use it.
+        # The security middleware has already validated the request Host.
+        html = (static_dir / "index.html").read_text("utf-8")
+        if startup is not None:
+            from aichat.server.startup_page import ROOM_CLIENT_SCRIPT
+
+            html = html.replace("</head>", ROOM_CLIENT_SCRIPT + "</head>")
+        # Only this PC gets the token; other devices on the LAN see a page that cannot connect.
+        client_ip = request.client.host if request.client else ""
+        if not is_local_client(client_ip):
+            return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+        if plugins is not None:
+            html = plugins.render_assets(html)
+        injected = html.replace(
+            "</head>",
+            f'<script>window.__SESSION_TOKEN__="{session_token}";</script>\n</head>',
+        )
+        return HTMLResponse(injected, headers={"Cache-Control": "no-store"})
+
+    app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
+
+    # Run web server
+    import uvicorn
+    # --- Security: warn if binding to a non-localhost address ---
+    if host not in ("127.0.0.1", "localhost", "::1", "0.0.0.0") or (host == "0.0.0.0" and not config.get("server", {}).get("allow_lan", False)):
+        print(f"\n  !! SECURITY WARNING — binding to {host} !!")
+        print("  This exposes aiChat to your local network.")
+        print()
+        print("  Risks:")
+        print("  - No TLS: traffic (including session token) is plaintext")
+        print("  - Anyone on your network can sniff the token and gain full access")
+        print("  - With the token, anyone can @mention agents and trigger tool execution")
+        print("  - If agents run with auto-approve, this means remote code execution")
+        print()
+        print("  Only use this on a trusted home network. Never on public/shared WiFi.")
+        if "--allow-network" not in sys.argv:
+            print("  Pass --allow-network to start anyway, or set host to 127.0.0.1.\n")
+            sys.exit(1)
+        else:
+            print()
+            try:
+                confirm = input("  Type YES to accept these risks and start: ").strip()
+            except (EOFError, KeyboardInterrupt):
+                confirm = ""
+            if confirm != "YES":
+                print("  Aborted.\n")
+                sys.exit(1)
+
+    print(f"\n  aiChat")
+    print(f"  Web UI:  {browser_url}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" and not args.interactive_start else ""))
+    print(f"  MCP HTTP: http://127.0.0.1:{http_port}/mcp  (Claude, Codex)")
+    print(f"  Data:    {data_dir}")
+    print(f"  Agents auto-trigger on @mention")
+    if config.get("server", {}).get("auto_shutdown", True):
+        print(f"  Auto-shutdown when the browser is closed and no agents are connected")
+    print()  # the session token is deliberately never printed or logged
+
+    logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
+    if managed:
+        record_runtime(data_dir, port=port, mcp_port=http_port, host=host)
+    web_app = startup.wrap(app, hold=args.interactive_start) if startup is not None else app
+    server = uvicorn.Server(uvicorn.Config(
+        web_app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(),
+        access_log=_log_level() <= logging.INFO, proxy_headers=not args.interactive_start,
+    ))
+    from aichat.common.subprocess_helpers import git_probe
+
+    try:
+        revision = git_probe("rev-parse", "HEAD")
+    except (OSError, subprocess.SubprocessError):
+        revision = ""
+    revision = revision if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) else None
+    install_web_startup(app, set_event_loop, session_engine, web_started=lambda: server.started,
+                        resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
+                        on_ready=lambda: boot_events.ready(port=port, revision=revision))
+
+    if args.interactive_start:
+        run_web_server(server, set_shutdown_hook, plugins, sockets=[startup.detach()])
+    else:
+        run_web_server(server, set_shutdown_hook, plugins)
+
+
+def cli():
+    sys.excepthook = _log_early_failure
+    raise SystemExit(main())

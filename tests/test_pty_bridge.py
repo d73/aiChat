@@ -9,8 +9,8 @@ import time
 import unittest
 from unittest.mock import patch, Mock
 
-from dchatroom.common.pty_bridge import MAX_FRAME, BridgeClient, receive_frame, send_frame
-from dchatroom.wrappers import wrapper_pty
+from aichat.common.pty_bridge import MAX_FRAME, BridgeClient, receive_frame, send_frame
+from aichat.wrappers import wrapper_pty
 
 
 class FramingTests(unittest.TestCase):
@@ -92,9 +92,9 @@ class FramingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             receive_frame(right)
 
-    @patch('dchatroom.wrappers.wrapper_pty.subprocess.Popen')
-    @patch('dchatroom.wrappers.wrapper_pty.BridgeClient')
-    @patch('dchatroom.wrappers.wrapper_pty.threading.Thread')
+    @patch('aichat.wrappers.wrapper_pty.subprocess.Popen')
+    @patch('aichat.wrappers.wrapper_pty.BridgeClient')
+    @patch('aichat.wrappers.wrapper_pty.threading.Thread')
     def test_bridge_secret_is_not_passed_to_agent(self, thread, client_type, popen):
         process = Mock()
         process.poll.return_value = 0
@@ -181,11 +181,11 @@ class FramingTests(unittest.TestCase):
         with patch.object(BridgeClient, '_connect'):
             client = BridgeClient(1234, 'secret')
         client.socket = Mock()
-        with patch('dchatroom.common.pty_bridge.send_frame'), patch('dchatroom.common.pty_bridge.receive_frame', return_value={
+        with patch('aichat.common.pty_bridge.send_frame'), patch('aichat.common.pty_bridge.receive_frame', return_value={
             'type': 'screen', 'valid': True, 'rows': ['x' * 501],
         }):
             self.assertIsNone(client.screen())
-        with patch('dchatroom.common.pty_bridge.send_frame'), patch('dchatroom.common.pty_bridge.receive_frame', return_value={
+        with patch('aichat.common.pty_bridge.send_frame'), patch('aichat.common.pty_bridge.receive_frame', return_value={
             'type': 'screen', 'valid': True, 'rows': ['ready'],
         }):
             self.assertEqual(client.screen(), ['ready'])
@@ -193,7 +193,7 @@ class FramingTests(unittest.TestCase):
     def test_authentication_failure_is_rejected(self):
         left, right = socket.socketpair()
         self.addCleanup(right.close)
-        with patch('dchatroom.common.pty_bridge.socket.create_connection', return_value=left), patch('dchatroom.common.pty_bridge.receive_frame', return_value={'type': 'denied'}):
+        with patch('aichat.common.pty_bridge.socket.create_connection', return_value=left), patch('aichat.common.pty_bridge.receive_frame', return_value={'type': 'denied'}):
             with self.assertRaises(ConnectionError):
                 BridgeClient(1234, 'secret')
 
@@ -208,8 +208,8 @@ class FramingTests(unittest.TestCase):
 
         connection.recv.side_effect = read_part
         with (
-            patch('dchatroom.common.pty_bridge.socket.create_connection', return_value=connection),
-            patch('dchatroom.common.pty_bridge.time.monotonic', side_effect=lambda: now[0]),
+            patch('aichat.common.pty_bridge.socket.create_connection', return_value=connection),
+            patch('aichat.common.pty_bridge.time.monotonic', side_effect=lambda: now[0]),
             self.assertRaisesRegex(TimeoutError, 'bridge handshake timed out'),
         ):
             client.reconnect_control(timeout=0.25)
@@ -222,8 +222,8 @@ class FramingTests(unittest.TestCase):
             client = BridgeClient(1234, 'secret', retry_timeout=2)
         now = [0.0]
         with patch.object(client, '_connect', side_effect=OSError('offline')), \
-             patch('dchatroom.common.pty_bridge.time.monotonic', side_effect=lambda: now[0]), \
-             patch('dchatroom.common.pty_bridge.time.sleep', side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)):
+             patch('aichat.common.pty_bridge.time.monotonic', side_effect=lambda: now[0]), \
+             patch('aichat.common.pty_bridge.time.sleep', side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)):
             with self.assertRaises(TimeoutError):
                 client.inject('test')
         self.assertLessEqual(now[0], 2)

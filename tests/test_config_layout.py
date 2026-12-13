@@ -9,11 +9,11 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.common import config_loader, role_labels
-from dchatroom.common.config_file_access import installation_control_lock, verify_access
-from dchatroom.common.subprocess_helpers import run_hidden
-from dchatroom.mail import gmail
-from dchatroom.wrappers.wrapper_api import _provider_key
+from aichat.common import config_loader, role_labels
+from aichat.common.config_file_access import installation_control_lock, verify_access
+from aichat.common.subprocess_helpers import run_hidden
+from aichat.mail import gmail
+from aichat.wrappers.wrapper_api import _provider_key
 from tools import build_release, gmail_auth, migrate_config_layout as migration
 
 BASE = '[server]\nport = 8338\ndata_dir = "./data"\n[agents.base]\nlabel = "Base"\n'
@@ -94,7 +94,7 @@ class ConfigLayoutTests(unittest.TestCase):
         self.write(".dchatroom-web-port.json", '{"active_port": 9338}')
         fixture = {"api_key_name": "EXAMPLE_KEY"}
         for cwd in (self.root, self.pane):
-            with chdir(cwd), patch.dict(os.environ, {"DCHATROOM_DATA_DIR": "./instance"}):
+            with chdir(cwd), patch.dict(os.environ, {"AICHAT_DATA_DIR": "./instance"}):
                 config = config_loader.load_config(self.root)
                 self.assertEqual(config["server"]["data_dir"], str(cwd / "instance"))
                 self.assertEqual(config["server"]["port"], 9338)
@@ -105,7 +105,7 @@ class ConfigLayoutTests(unittest.TestCase):
                 role_labels.configure_role_groups(config["role_groups"])
                 self.assertTrue(role_labels.is_leader_role("Architect"))
                 self.assertFalse(role_labels.is_leader_role("Builder"))
-                with patch.dict(os.environ, {"DCHATROOM_PORT": "9339"}):
+                with patch.dict(os.environ, {"AICHAT_PORT": "9339"}):
                     self.assertEqual(config_loader.load_config(self.root)["server"]["port"], 9339)
                     config_loader.apply_cli_overrides(["--port=9340"])
                     self.assertEqual(config_loader.load_config(self.root)["server"]["port"], 9340)
@@ -374,7 +374,7 @@ class ConfigLayoutTests(unittest.TestCase):
         self.write("wrapper_api.py", (
             "from pathlib import Path\n"
             "from unittest.mock import patch\n"
-            "from dchatroom.wrappers import wrapper, wrapper_api\n"
+            "from aichat.wrappers import wrapper, wrapper_api\n"
             "wrapper_api.ROOT = Path(__file__).resolve().parent\n"
             "with patch.object(wrapper, '_register_instance', "
             "side_effect=RuntimeError('reached registration fixture')):\n"
@@ -450,8 +450,8 @@ class ConfigLayoutTests(unittest.TestCase):
 
                 # Exercise separate processes from a pane, as a real start would.
                 for module, expression in (
-                    ("dchatroom.common.config_loader", "load_config"),
-                    ("dchatroom.mail.gmail", "credential_path"),
+                    ("aichat.common.config_loader", "load_config"),
+                    ("aichat.mail.gmail", "credential_path"),
                 ):
                     probe = run_hidden(
                         [sys.executable, "-B", "-c",

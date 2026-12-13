@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# dChatroom - starts the server only
+# aiChat - starts the server only
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""
@@ -62,7 +62,7 @@ def probe(timeout):
     if ready:
         degraded = payload.get("degraded")
         if isinstance(degraded, list) and "data_maintenance" in degraded:
-            print("dChatroom maintenance error: Log and history cleanup is failing. "
+            print("aiChat maintenance error: Log and history cleanup is failing. "
                   "Check the server log for details.", file=sys.stderr)
     return 0 if ready else 1
 
@@ -83,7 +83,7 @@ ensure_agent_server() {
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
-from dchatroom.common.config_loader import configured_port, load_config
+from aichat.common.config_loader import configured_port, load_config
 with redirect_stdout(sys.stderr):
     config = load_config()
 port = configured_port(config)
@@ -120,7 +120,7 @@ EOF
     if server_probe "$port" --wait; then
         return 0
     fi
-    echo "dChatroom did not become ready on port $port. Check the server output." >&2
+    echo "aiChat did not become ready on port $port. Check the server output." >&2
     return 1
 }
 

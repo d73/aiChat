@@ -9,12 +9,12 @@ from unittest import mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dchatroom.server import app
-from dchatroom.server.agents import _spool_trigger, take_trigger
-from dchatroom.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport, sync_quota_registry
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.security import SecurityMiddleware
-from dchatroom.server.web_routes.quota_pause import build_router
+from aichat.server import app
+from aichat.server.agents import _spool_trigger, take_trigger
+from aichat.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport, sync_quota_registry
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.security import SecurityMiddleware
+from aichat.server.web_routes.quota_pause import build_router
 
 
 class TestQuotaReport(unittest.TestCase):
@@ -182,7 +182,7 @@ class TestQuotaProducers(unittest.TestCase):
 
     def test_fence_write_failure_leaves_retirement_uncommitted(self):
         _, token = self.provision()
-        from dchatroom.server import quota_reports
+        from aichat.server import quota_reports
 
         write = quota_reports.atomic_write_text
 
@@ -267,14 +267,14 @@ class TestQuotaProducers(unittest.TestCase):
         spool = queue_file.with_suffix(".d")
         _spool_trigger(spool, {"kind": "mention", "text": "still current"})
 
-        with mock.patch("dchatroom.server.registry.atomic_write_text", side_effect=OSError("registry commit failed")):
+        with mock.patch("aichat.server.registry.atomic_write_text", side_effect=OSError("registry commit failed")):
             with self.assertRaisesRegex(OSError, "registry commit failed"):
                 registry.retire_authenticated(worker["token"])
         self.assertEqual(registry.get_instance(worker["name"])["identity_id"], worker["identity_id"])
         self.assertEqual(take_trigger(queue_file, worker["identity_id"])["text"], "still current")
 
         _spool_trigger(spool, {"kind": "mention", "text": "after restart"})
-        from dchatroom.server import quota_reports
+        from aichat.server import quota_reports
         write_fence = quota_reports._write_quota_retirements
         first_write = True
 
@@ -286,7 +286,7 @@ class TestQuotaProducers(unittest.TestCase):
             write_fence(directory, records)
 
         with (
-            mock.patch("dchatroom.server.registry.atomic_write_text", side_effect=OSError("registry commit failed")),
+            mock.patch("aichat.server.registry.atomic_write_text", side_effect=OSError("registry commit failed")),
             mock.patch.object(quota_reports, "_write_quota_retirements", side_effect=interrupt_rollback),
         ):
             with self.assertRaisesRegex(OSError, "registry commit failed"):
@@ -308,7 +308,7 @@ class TestQuotaProducers(unittest.TestCase):
         service = self.new_service_from_registry(registry)
         path = service.provision(worker["name"], worker["identity_id"], worker["epoch"], "producer-session")
         token = path.read_text(encoding="utf-8").strip().split("=", 1)[1]
-        with mock.patch("dchatroom.server.quota_reports._write_quota_retirements", side_effect=OSError("fence write")):
+        with mock.patch("aichat.server.quota_reports._write_quota_retirements", side_effect=OSError("fence write")):
             with self.assertRaisesRegex(OSError, "fence write"):
                 registry.retire_authenticated(worker["token"])
         self.assertEqual(registry.get_instance(worker["name"])["identity_id"], worker["identity_id"])
@@ -521,8 +521,8 @@ class TestQuotaWorkerGrant(unittest.TestCase):
         self.enterContext(mock.patch.object(app, "registry", self.registry))
         self.enterContext(mock.patch.object(app, "session_token", "fixture"))
         self.enterContext(mock.patch.object(app, "broadcast_status", new=mock.AsyncMock()))
-        self.enterContext(mock.patch("dchatroom.server.mcp_bridge._roles", {}))
-        self.enterContext(mock.patch("dchatroom.server.mcp_bridge._ROLES_FILE", None))
+        self.enterContext(mock.patch("aichat.server.mcp_bridge._roles", {}))
+        self.enterContext(mock.patch("aichat.server.mcp_bridge._ROLES_FILE", None))
         app._install_security_middleware("fixture", {})
         self.client = self.enterContext(TestClient(
             api, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50100),

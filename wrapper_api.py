@@ -1,6 +1,6 @@
-"""Connect an API agent to dChatroom."""
+"""Connect an API agent to aiChat."""
 
-from dchatroom.wrappers.wrapper_api import main
+from aichat.wrappers.wrapper_api import main
 
 
 if __name__ == "__main__":

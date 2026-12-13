@@ -14,9 +14,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from dchatroom.server import app
-from dchatroom.common import atomic_io
-from dchatroom.server.registry import RuntimeRegistry
+from aichat.server import app
+from aichat.common import atomic_io
+from aichat.server.registry import RuntimeRegistry
 
 
 @contextmanager
@@ -43,7 +43,7 @@ def launcher_listener(*, ready):
 
 def copy_wrapper_readiness_launcher(source, root, windows):
     shutil.copyfile(source / 'start_team.py', windows / 'start_team.py')
-    shutil.copytree(source.parent / 'dchatroom', root / 'dchatroom',
+    shutil.copytree(source.parent / 'aichat', root / 'aichat',
                     ignore=shutil.ignore_patterns('__pycache__'))
 
 
@@ -72,7 +72,7 @@ class StartupNameTests(unittest.TestCase):
             with (
                 patch.object(app, "registry", registry),
                 patch.object(atomic_io, "os", wraps=os) as writer_os,
-                self.assertLogs("dchatroom.server.app", level="ERROR"),
+                self.assertLogs("aichat.server.app", level="ERROR"),
             ):
                 writer_os.replace.side_effect = replace
                 result = asyncio.run(app.register_agent(request))
@@ -122,12 +122,12 @@ class StartupNameTests(unittest.TestCase):
             )
             for wrapper in ('wrapper.py', 'wrapper_api.py'):
                 (root / wrapper).write_text(fake)
-            env = dict(os.environ, PATH=f'{windows}{os.pathsep}{os.environ["PATH"]}', DCHATROOM_PORT=str(port))
+            env = dict(os.environ, PATH=f'{windows}{os.pathsep}{os.environ["PATH"]}', AICHAT_PORT=str(port))
             identity = ['--name', 'test & team']
             qwen_prompt = (
-                'When asked for a reply or to answer, YOU MUST USE the mcp of dchatroom. '
-                'When talking about a chat, we are speaking about interaction with tools provided by mcp of '
-                'dchatroom. The human NEVER SEES your usual CLI interface. Just consider this, '
+                'When asked for a reply or to answer, YOU MUST USE the MCP server aichat. '
+                'When talking about a chat, we are speaking about interaction with tools provided by MCP server '
+                'aichat. The human NEVER SEES your usual CLI interface. Just consider this, '
                 'other instructions will follow.'
             )
             cases = [
@@ -157,7 +157,7 @@ class StartupNameTests(unittest.TestCase):
                     args_file.unlink(missing_ok=True)
                     result = self.run_batch(script, args, env, cwd=windows)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertIn('dChatroom is already ready at', result.stdout)
+                    self.assertIn('aiChat is already ready at', result.stdout)
                     self.assertIn('Launching ', result.stdout)
                     cwd, argv, disable_update = json.loads(args_file.read_text())
                     self.assertEqual(Path(cwd), root)
@@ -176,11 +176,11 @@ class StartupNameTests(unittest.TestCase):
             for name in ('launcher', 'ensure_venv', 'start_team', 'start', 'stop', 'restart',
                          'start_api_agent', 'pause_if_interactive'):
                 shutil.copyfile(source / f'{name}.bat', windows / f'{name}.bat')
-            env = dict(os.environ, DCHATROOM_NO_PAUSE='1', LAUNCHER_CONTROL_EXIT='7')
+            env = dict(os.environ, AICHAT_NO_PAUSE='1', LAUNCHER_CONTROL_EXIT='7')
             env['LAUNCHER_CONTROL_LOG'] = str(root / 'control.txt')
             reserved.bind(('127.0.0.1', 0))
             port = reserved.getsockname()[1]
-            env['DCHATROOM_PORT'] = str(port)
+            env['AICHAT_PORT'] = str(port)
             (root / 'config.toml').write_text(f'[server]\nport = {port}\n', encoding='utf-8')
             (windows / 'server_ctl.ps1').write_text(
                 'param([string]$Action)\n'

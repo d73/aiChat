@@ -4,8 +4,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-import dchatroom.server.mcp_bridge as bridge
-from dchatroom.server.store import MessageStore
+import aichat.server.mcp_bridge as bridge
+from aichat.server.store import MessageStore
 
 
 class UnreadCursorTests(unittest.TestCase):

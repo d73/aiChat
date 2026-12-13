@@ -4,7 +4,7 @@ from starlette.datastructures import Headers
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from dchatroom.server import app, web_socket
+from aichat.server import app, web_socket
 
 
 class Socket:

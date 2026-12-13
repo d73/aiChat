@@ -4,11 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-import dchatroom.server.mcp_bridge as bridge
-from dchatroom.server.agents import AgentTrigger, take_trigger
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.store import MessageStore
+import aichat.server.mcp_bridge as bridge
+from aichat.server.agents import AgentTrigger, take_trigger
+from aichat.jobs.jobs import JobStore
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.store import MessageStore
 
 
 class JobAssignmentMcpTests(unittest.TestCase):
@@ -188,7 +188,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.jobs.on_change(on_change)
         leader_ctx = self.context(self.leader)
         with (patch.object(self.jobs, "_save", side_effect=OSError("disk unavailable")),
-              self.assertLogs("dchatroom.server.mcp_bridge", "ERROR")):
+              self.assertLogs("aichat.server.mcp_bridge", "ERROR")):
             result = bridge.job_assign("worker", "Summary", title="Failed", ctx=leader_ctx, spec="Full spec")
         self.assertIn("could not be saved", result)
         self.assertEqual(self.jobs.list_all(), [])
@@ -201,7 +201,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
         on_change.reset_mock()
         original = self.path.read_bytes()
         with (patch.object(self.jobs, "_save", side_effect=OSError("disk unavailable")),
-              self.assertLogs("dchatroom.server.mcp_bridge", "ERROR")):
+              self.assertLogs("aichat.server.mcp_bridge", "ERROR")):
             result = bridge.job_assign("worker", "Summary", job_id=assigned["job_id"], ctx=leader_ctx, spec="Revised")
         self.assertIn("could not be saved", result)
         self.assertEqual(self.path.read_bytes(), original)
@@ -212,7 +212,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
     def test_pending_invitation_survives_publish_failure_restart_and_reconnect(self):
         bridge._touch_presence("worker")
         with (patch.object(self.agents, "trigger_sync", side_effect=OSError("test write failure")),
-              self.assertLogs("dchatroom.server.agents", "ERROR")):
+              self.assertLogs("aichat.server.agents", "ERROR")):
             invited = self.assign(title="Deferred")
         self.assertIsNone(self.take_wake(self.worker))
         self.registry.deregister("worker", reclaimable=True)

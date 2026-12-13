@@ -16,7 +16,7 @@ from side_panels import QuietHandler, mock_chat_routes
 
 def check_branding_and_preferences(page, url, screenshots):
     settings = {
-        "title": "dChatroom",
+        "title": "aiChat",
         "subtitle": "Review server",
         "username": "Reviewer",
         "channels": ["general", "work"],
@@ -42,9 +42,9 @@ def check_branding_and_preferences(page, url, screenshots):
     page.route("**/api/sessions/active?*", lambda route: route.fulfill(body="null", content_type="application/json"))
     page.route("**/api/export", lambda route: route.fulfill(body=b"archive", content_type="application/zip"))
     page.goto(url)
-    expect(page).to_have_title("dChatroom - Review server")
-    expect(page.get_by_role("heading", name="dChatroom", exact=True)).to_be_visible()
-    expect(page.get_by_role("img", name="dChatroom", exact=True)).to_be_visible()
+    expect(page).to_have_title("aiChat - Review server")
+    expect(page.get_by_role("heading", name="aiChat", exact=True)).to_be_visible()
+    expect(page.get_by_role("img", name="aiChat", exact=True)).to_be_visible()
     subtitle = page.locator("#room-subtitle")
     upstream_controls = page.locator("#update-pill, .discord-pill, .channel-support")
     expect(subtitle).to_have_text("Reviewer @ Review server - # general")
@@ -74,7 +74,7 @@ def check_branding_and_preferences(page, url, screenshots):
     page.evaluate("localStorage.removeItem('dchatroom-channel-sidebar-mode')")
     page.reload()
     expect(page.locator("#channel-sidebar-list .active")).to_have_attribute("data-channel", "work")
-    expect(page).to_have_title("dChatroom - Review server")
+    expect(page).to_have_title("aiChat - Review server")
     expect(subtitle).to_have_text("Reviewer @ Review server - # work")
     expect(subtitle).to_be_visible()
     expect(upstream_controls).to_have_count(0)
@@ -258,10 +258,10 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
             url = f"http://127.0.0.1:{assets.server_port}/static/index.html"
-            screenshot_path = os.environ.get("DCHATROOM_CHANNEL_TEST_SCREENSHOTS")
+            screenshot_path = os.environ.get("AICHAT_CHANNEL_TEST_SCREENSHOTS")
             screenshots = Path(screenshot_path) if screenshot_path else None
             page = browser.new_page(viewport={"width": 1100, "height": 740})
             check_branding_and_preferences(page, url, screenshots)
@@ -272,7 +272,7 @@ def main():
                     check_channels(page, url, mode, screenshots)
                     page.close()
             browser.close()
-        print("PASS: dChatroom branding, preference persistence, and channel actions in tabs and sidebar")
+        print("PASS: aiChat branding, preference persistence, and channel actions in tabs and sidebar")
     finally:
         assets.shutdown()
         assets.server_close()

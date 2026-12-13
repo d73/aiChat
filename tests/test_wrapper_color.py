@@ -2,7 +2,7 @@ import io
 import unittest
 from contextlib import redirect_stderr
 
-from dchatroom.wrappers import wrapper
+from aichat.wrappers import wrapper
 
 
 class WrapperColorArgsTests(unittest.TestCase):

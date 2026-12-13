@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from dchatroom.server.mcp_bridge import _serialize_messages
+from aichat.server.mcp_bridge import _serialize_messages
 
 
 class SummaryCommandTests(unittest.TestCase):

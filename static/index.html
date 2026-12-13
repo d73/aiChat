@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>dChatroom</title>
+    <title>aiChat</title>
     <script>
         // Apply the last server-confirmed theme before the stylesheet paints.
         try {
@@ -35,8 +35,8 @@
     <div id="app">
         <header>
             <div class="header-left">
-                <img src="/static/favicon.svg?v=2" alt="dChatroom" class="header-logo">
-                <h1 id="room-title">dChatroom</h1>
+                <img src="/static/favicon.svg?v=2" alt="aiChat" class="header-logo">
+                <h1 id="room-title">aiChat</h1>
                 <span class="subtitle" id="room-subtitle"></span>
             </div>
             <div id="away-banner" role="status" hidden>
@@ -540,7 +540,7 @@
                                 </select>
                             </div>
                             <h3 class="settings-subgroup-heading">Sounds</h3>
-                            <div class="settings-field away-mute-setting" title="Mute all dChatroom sounds (including previews) while Away is on. Visual alerts and decision email continue. Synced across browsers.">
+                            <div class="settings-field away-mute-setting" title="Mute all aiChat sounds (including previews) while Away is on. Visual alerts and decision email continue. Synced across browsers.">
                                 <div class="away-mute-row">
                                     <label for="mute-sounds-while-away">Mute sounds while Away</label>
                                     <div class="away-mute-controls">
@@ -571,7 +571,7 @@
                                 <span id="idle-away-status" role="status"></span>
                             </div>
                             <p id="idle-away-error" role="alert" hidden></p>
-                            <p id="idle-away-help">Enter whole minutes (0 = disabled). Automatically turns on Away after idle time. Away ends when you use dChatroom or click the moon.</p>
+                            <p id="idle-away-help">Enter whole minutes (0 = disabled). Automatically turns on Away after idle time. Away ends when you use aiChat or click the moon.</p>
                             <section id="decision-template-check" aria-labelledby="decision-template-label" hidden>
                                 <div class="template-check-heading">
                                     <span id="decision-template-label">Decision email template</span>
@@ -614,7 +614,7 @@
                             <h3 class="settings-subgroup-heading">Room &amp; Server</h3>
                             <div class="settings-field" title="A short label shown next to the title, to tell this server apart from others.">
                                 <label for="setting-subtitle">Server name</label>
-                                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to dChatroom, to tell this server apart from others">
+                                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to aiChat, to tell this server apart from others">
                             </div>
                             <div id="web-port-settings">
                                 <div class="settings-field">
@@ -832,7 +832,7 @@
         </footer>
         <div id="system-readonly-note" hidden>
             <span class="system-lock"></span>
-            <span>#system is read-only. dChatroom writes these entries automatically.</span>
+            <span>#system is read-only. aiChat writes these entries automatically.</span>
         </div>
     </div>
 

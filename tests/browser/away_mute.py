@@ -35,7 +35,7 @@ def check_away_mute_layout(page, *, muted):
     expect(page.locator("#away-mute-help, [aria-describedby~='away-mute-help']")).to_have_count(0)
     expect(field).to_have_attribute(
         "title",
-        "Mute all dChatroom sounds (including previews) while Away is on. "
+        "Mute all aiChat sounds (including previews) while Away is on. "
         "Visual alerts and decision email continue. Synced across browsers.",
     )
     chip = field.locator("#away-mute-status")
@@ -213,7 +213,7 @@ def main():
     parser.add_argument("--work-dir", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="away-mute-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         check_away_mute(browser, Path(temporary))
         browser.close()
     print("PASS: desktop and narrow Away mute layout, sync, audio, settings rollback, reload, restart, and auto-Away")

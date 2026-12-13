@@ -6,14 +6,14 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.server import app
+from aichat.server import app
 
 
 class RoomSubtitleTests(unittest.TestCase):
-    """A second name shown beside 'dChatroom' in the header.
+    """A second name shown beside 'aiChat' in the header.
 
     Several servers run at once (one per repo) and every one of them says
-    'dChatroom', so the tab and header are indistinguishable. This adds a
+    'aiChat', so the tab and header are indistinguishable. This adds a
     name alongside the product name rather than replacing it -- the existing
     `title` setting already covers a full rename.
     """
@@ -92,7 +92,7 @@ class RoomSubtitleTests(unittest.TestCase):
 
     def test_the_product_name_is_not_replaced_by_the_new_setting(self):
         """Control: `title` still means a full rename and is untouched."""
-        self.assertEqual(app.room_settings.get("title"), "dChatroom")
+        self.assertEqual(app.room_settings.get("title"), "aiChat")
 
 
 if __name__ == "__main__":

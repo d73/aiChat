@@ -10,15 +10,15 @@ from pathlib import Path
 
 import httpx
 
-from dchatroom.common.email_client import MailAttachment
-from dchatroom.mail.gmail import (
+from aichat.common.email_client import MailAttachment
+from aichat.mail.gmail import (
     DECISION_PENDING, DECISION_RESOLVED, GMAIL_SCOPE,
     GmailCredentials, GmailError, GmailTransport,
 )
 from tools.gmail_auth import _exchange
 
 
-HAS_CONTRACT = find_spec("dchatroom.mail.transport") is not None
+HAS_CONTRACT = find_spec("aichat.mail.transport") is not None
 ACCOUNT = "owner@example.test"
 TOKEN = "D21-ZXCVBN"
 
@@ -29,9 +29,9 @@ def encoded_message(sender=ACCOUNT, *, marker=None, reference=None):
     msg["Subject"] = "Re: Decision Needed D21"
     msg["Message-ID"] = "<parent@example.test>"
     if marker:
-        msg["X-dChatroom-Decision-Mail"] = marker
+        msg["X-aiChat-Decision-Mail"] = marker
     if reference:
-        msg["X-dChatroom-Decision-Ref"] = reference
+        msg["X-aiChat-Decision-Ref"] = reference
     msg.set_content("1")
     msg.add_alternative("<p>1</p>", subtype="html")
     return base64.urlsafe_b64encode(msg.as_bytes()).decode()
@@ -81,7 +81,7 @@ class GmailTransportTests(unittest.TestCase):
         self.assertEqual(self.requests[-1].content, b"")
 
     def test_send_reconciles_exact_tagged_reference_and_threads_confirmation(self):
-        from dchatroom.mail.transport import SentRef
+        from aichat.mail.transport import SentRef
 
         self.responses.extend([
             {"id": "sent", "threadId": "tracked"},
@@ -98,7 +98,7 @@ class GmailTransportTests(unittest.TestCase):
         self.transport.send(ACCOUNT, "Re: Decision Needed D21", "Applied", None, "tracked", "<parent@example.test>")
         payload = json.loads(self.requests[2].content)
         mime = BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(payload["raw"]))
-        self.assertEqual(mime["X-dChatroom-Decision-Ref"], TOKEN)
+        self.assertEqual(mime["X-aiChat-Decision-Ref"], TOKEN)
         self.assertEqual(mime.get_body(preferencelist=("html",)).get_content().strip(), "<p>Choose</p>")
         self.assertNotIn(TOKEN, str(self.requests[3].url))
         payload = json.loads(self.requests[-1].content)
@@ -159,7 +159,7 @@ class GmailTransportTests(unittest.TestCase):
         })
 
     def test_definitive_rejection_and_uncertain_response_are_distinct(self):
-        from dchatroom.mail.transport import SendNotAttempted
+        from aichat.mail.transport import SendNotAttempted
 
         self.responses.extend([400, httpx.ReadTimeout("provider response was lost")])
         with self.assertRaises(SendNotAttempted):
@@ -168,7 +168,7 @@ class GmailTransportTests(unittest.TestCase):
             self.transport.send(ACCOUNT, "Decision Needed D21", "Choose", None)
 
     def test_account_mismatch_stops_before_sending(self):
-        from dchatroom.mail.transport import SendNotAttempted
+        from aichat.mail.transport import SendNotAttempted
 
         self.responses[1]["emailAddress"] = "other@example.test"
         with self.assertRaises(SendNotAttempted):
@@ -180,7 +180,7 @@ class GmailConfigurationTests(unittest.TestCase):
     def test_missing_credentials_disable_feature_and_log_only_path(self):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "gmail.env"
-            with self.assertLogs("dchatroom.mail.gmail", "WARNING") as logs:
+            with self.assertLogs("aichat.mail.gmail", "WARNING") as logs:
                 self.assertIsNone(GmailTransport.from_file(path))
             self.assertIn("Decision email disabled", logs.output[0])
             self.assertIn(str(path), logs.output[0])

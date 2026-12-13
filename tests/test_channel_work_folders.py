@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from dchatroom.common.subprocess_helpers import run_hidden
-from dchatroom.server import app, channel_work_folders as folders, mcp_bridge
+from aichat.common.subprocess_helpers import run_hidden
+from aichat.server import app, channel_work_folders as folders, mcp_bridge
 
 
 class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):

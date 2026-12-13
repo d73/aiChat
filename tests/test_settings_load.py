@@ -14,8 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.server import app
-from dchatroom.server.store import MessageStore
+from aichat.server import app
+from aichat.server.store import MessageStore
 
 
 class SettingsLoadTests(unittest.TestCase):

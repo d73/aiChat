@@ -9,8 +9,8 @@ from fastapi import FastAPI, WebSocket
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from dchatroom.server import security
-from dchatroom.server.web_socket import WebSocketTransport
+from aichat.server import security
+from aichat.server.web_socket import WebSocketTransport
 from test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
@@ -92,7 +92,7 @@ class WebSecurityHttpTests(LocalServerTestCase):
             web_port, mcp_port = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
         server = self.start_server(
             "web-security", web_port, mcp_port,
-            before_run=f"from dchatroom.server import security\nsecurity._local_ips = lambda: {LOCAL_IPS!r}",
+            before_run=f"from aichat.server import security\nsecurity._local_ips = lambda: {LOCAL_IPS!r}",
         )
         self.wait_for_readiness(web_port, server, 200)
         origin = base_url(web_port)

@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dchatroom.server import app, mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.store import MessageStore
+from aichat.server import app, mcp_bridge
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.store import MessageStore
 
 
 class WebSocketAuthorityTests(unittest.TestCase):

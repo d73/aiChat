@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM dChatroom - interactive startup opens the verified local room.
+REM aiChat - interactive startup opens the verified local room.
 REM Use --no-pause for a quiet launch. Use stop.bat / restart.bat for server control.
 cd /d "%~dp0.."
 if not exist ".venv\Scripts\python.exe" (
@@ -8,8 +8,9 @@ if not exist ".venv\Scripts\python.exe" (
     if errorlevel 1 exit /b 1
 )
 if /i "%~1"=="--no-pause" goto quiet
-if "%DCHATROOM_NO_PAUSE%"=="1" goto quiet
-".venv\Scripts\python.exe" -m dchatroom.server.windows_start
+if "%AICHAT_NO_PAUSE%"=="1" goto quiet
+if not defined AICHAT_NO_PAUSE if "%DCHATROOM_NO_PAUSE%"=="1" goto quiet
+".venv\Scripts\python.exe" -m aichat.server.windows_start
 set "RESULT=%ERRORLEVEL%"
 goto report
 

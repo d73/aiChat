@@ -9,10 +9,10 @@ from unittest.mock import Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import dchatroom.server.app as chat
-from dchatroom.common.config_loader import load_config
-from dchatroom.server import mcp_bridge
-from dchatroom.server.plugin_host import PluginHost, Services
+import aichat.server.app as chat
+from aichat.common.config_loader import load_config
+from aichat.server import mcp_bridge
+from aichat.server.plugin_host import PluginHost, Services
 
 
 FIXTURE = '''

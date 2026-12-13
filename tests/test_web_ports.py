@@ -9,10 +9,10 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from starlette.testclient import TestClient
 
-from dchatroom.common.config_loader import load_config
-from dchatroom.common.web_ports import WebPortError, WebPortStore, launch_scope
-from dchatroom.server.port_settings import WebPortSettings
-from dchatroom.server.web_routes.runtime import build_router, RuntimeHandlers
+from aichat.common.config_loader import load_config
+from aichat.common.web_ports import WebPortError, WebPortStore, launch_scope
+from aichat.server.port_settings import WebPortSettings
+from aichat.server.web_routes.runtime import build_router, RuntimeHandlers
 
 
 class WebPortTests(unittest.TestCase):
@@ -24,8 +24,8 @@ class WebPortTests(unittest.TestCase):
         self.local = root / "config.local.toml"
         self.local.write_text('[operator]\nidentity="tester"\n', "utf-8")
         self.ports = WebPortSettings(root, port=8338, mcp_port=8238, host="127.0.0.1", managed=True, locked_by=None)
-        self.enterContext(patch.dict("os.environ", {"DCHATROOM_PORT": "", "DCHATROOM_MCP_HTTP_PORT": ""}))
-        self.enterContext(patch("dchatroom.common.web_ports._check_available"))
+        self.enterContext(patch.dict("os.environ", {"AICHAT_PORT": "", "AICHAT_MCP_HTTP_PORT": ""}))
+        self.enterContext(patch("aichat.common.web_ports._check_available"))
 
     def test_prepare_and_rollback_preserve_last_good_config(self):
         self.ports.stage(9000)
@@ -61,7 +61,7 @@ class WebPortTests(unittest.TestCase):
         config = load_config(self.ports.root)
         self.assertEqual((config["server"]["port"], config["mcp"]["http_port"]), (9000, 8238))
         self.assertEqual(self.local.read_bytes(), local)
-        with patch.dict("os.environ", {"DCHATROOM_PORT": "9001"}):
+        with patch.dict("os.environ", {"AICHAT_PORT": "9001"}):
             self.assertEqual(load_config(self.ports.root)["server"]["port"], 9001)
 
     def test_invalid_or_unsafe_edits_and_atomic_write_failure(self):
@@ -70,7 +70,7 @@ class WebPortTests(unittest.TestCase):
         for value in (80, 65536, True, 9000.0, "9000", 8238):
             with self.subTest(value=value), self.assertRaises(WebPortError):
                 self.ports.stage(value)
-        with patch("dchatroom.common.web_ports.atomic_write_text", side_effect=OSError):
+        with patch("aichat.common.web_ports.atomic_write_text", side_effect=OSError):
             with self.assertRaisesRegex(WebPortError, "could not be read or saved"):
                 self.ports.stage(None)
         self.assertEqual(self.store.path.read_bytes(), saved)

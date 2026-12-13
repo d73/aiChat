@@ -3,10 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.server.schedules import ScheduleStore
+from aichat.server.schedules import ScheduleStore
 
-from dchatroom.server import idle_shutdown
-from dchatroom.server.idle_shutdown import IdleShutdown
+from aichat.server import idle_shutdown
+from aichat.server.idle_shutdown import IdleShutdown
 
 
 class IdleShutdownTests(unittest.TestCase):
@@ -34,13 +34,13 @@ class IdleShutdownTests(unittest.TestCase):
         idle = IdleShutdown(30)
         with tempfile.TemporaryDirectory() as folder:
             schedules = ScheduleStore(str(Path(folder) / "schedules.json"))
-            with patch("dchatroom.server.schedules.time.time", return_value=100):
+            with patch("aichat.server.schedules.time.time", return_value=100):
                 item = schedules.create("ping", ["codex"], one_shot=True, send_at=200)
 
             idle.check(browsers=1, agents=0, now=100)
             self.assertFalse(idle.check(0, 0, 110, scheduled_work=schedules.has_active()))
             self.assertFalse(idle.check(0, 0, 141, scheduled_work=schedules.has_active()))
-            with patch("dchatroom.server.schedules.time.time", return_value=200):
+            with patch("aichat.server.schedules.time.time", return_value=200):
                 self.assertEqual(schedules.run_due()[0]["id"], item["id"])
                 schedules.delete(item["id"])
 

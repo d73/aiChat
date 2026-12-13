@@ -6,19 +6,19 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ROUTES = sorted((ROOT / "dchatroom/server/web_routes").glob("*.py"))
+ROUTES = sorted((ROOT / "aichat/server/web_routes").glob("*.py"))
 SERVICES = {
-    "dchatroom.jobs.job_service", "dchatroom.jobs.job_watchdog", "dchatroom.server.router",
-    "dchatroom.sessions.session_engine",
+    "aichat.jobs.job_service", "aichat.jobs.job_watchdog", "aichat.server.router",
+    "aichat.sessions.session_engine",
 }
 STORAGE = {
-    "dchatroom.common.attachment_storage", "dchatroom.jobs.jobs", "dchatroom.server.rules",
-    "dchatroom.server.schedules", "dchatroom.sessions.session_store", "dchatroom.server.store",
-    "dchatroom.server.summaries",
+    "aichat.common.attachment_storage", "aichat.jobs.jobs", "aichat.server.rules",
+    "aichat.server.schedules", "aichat.sessions.session_store", "aichat.server.store",
+    "aichat.server.summaries",
 }
 TRANSPORT = {
-    "dchatroom.server.app", "dchatroom.server.mcp_bridge", "dchatroom.wrappers.mcp_proxy",
-    "dchatroom.server.readiness", "dchatroom.server.run", "dchatroom.server.web_routes",
+    "aichat.server.app", "aichat.server.mcp_bridge", "aichat.wrappers.mcp_proxy",
+    "aichat.server.readiness", "aichat.server.run", "aichat.server.web_routes",
     "fastapi", "mcp", "starlette",
 }
 
@@ -26,7 +26,7 @@ TRANSPORT = {
 class ImportDirectionTests(unittest.TestCase):
     def test_imports_point_down_from_transport_to_services_to_storage(self):
         self.assertTrue(ROUTES)
-        checks = [(path, {"dchatroom.server.app", "dchatroom.server.run"}) for path in ROUTES]
+        checks = [(path, {"aichat.server.app", "aichat.server.run"}) for path in ROUTES]
         checks.extend(
             (ROOT / f"{module.replace('.', '/')}.py", TRANSPORT | STORAGE)
             for module in SERVICES
@@ -45,7 +45,7 @@ class ImportDirectionTests(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     # JobStore still consumes these pure persistence helpers from
                     # the legacy watchdog module until the Jobs storage slice.
-                    if path.stem == "jobs" and node.module == "dchatroom.jobs.job_watchdog" and {
+                    if path.stem == "jobs" and node.module == "aichat.jobs.job_watchdog" and {
                         alias.name for alias in node.names
                     } <= {"WatchdogConflict", "eligible", "public_state", "reset_state"}:
                         continue

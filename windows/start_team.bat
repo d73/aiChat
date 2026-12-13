@@ -7,7 +7,7 @@ if /i "%~1"=="--check" goto check
 
 call "%~dp0launcher.bat" create-venv
 if errorlevel 1 goto failed
-echo Checking dChatroom dependencies...
+echo Checking aiChat dependencies...
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto failed
 goto run
@@ -20,9 +20,9 @@ if not exist ".venv\Scripts\python.exe" (
 
 :run
 if /i "%~1"=="--check" (
-    echo Checking the dChatroom team setup...
+    echo Checking the aiChat team setup...
 ) else (
-    echo Starting the dChatroom team...
+    echo Starting the aiChat team...
 )
 ".venv\Scripts\python.exe" "windows\start_team.py" %*
 if errorlevel 1 goto failed

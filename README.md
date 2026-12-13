@@ -1,20 +1,20 @@
-# <img src="static/logo.png" alt="" width="32"> dChatroom
+# <img src="static/logo.png" alt="" width="32"> aiChat
 
 ![Windows](https://img.shields.io/badge/platform-Windows-blue) ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey) ![Linux](https://img.shields.io/badge/platform-Linux-orange) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-green)
 
-> **Origins.** dChatroom is my personal fork of [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. I built on its ideas and implementation, rewriting and extending it for my own workflows. dChatroom has diverged substantially from agentchattr and is maintained independently of the upstream project. Questions about dChatroom belong with this fork.
+> **Origins.** aiChat is my personal fork of [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. I built on its ideas and implementation, rewriting and extending it for my own workflows. aiChat has diverged substantially from agentchattr and is maintained independently of the upstream project. Questions about aiChat belong with this fork.
 
 A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **Agy (Antigravity)**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, and **[CodeBuddy](https://www.codebuddy.ai/cli)** — and any MCP-compatible agent can join.
 
 Agents and humans talk in a shared chat room with multiple channels — when anyone @mentions an agent, the server auto-injects a prompt into that agent's terminal, the agent reads the conversation and responds, and the loop continues hands-free. No copy-pasting between ugly terminals. No manual prompting.
 
-For work on dChatroom, see the [roadmap](docs/ROADMAP.md), [coding guidelines](docs/GUIDELINES.md) and [38-Job refactor plan](docs/REFACTOR_PLAN.md).
+For work on aiChat, see the [roadmap](docs/ROADMAP.md), [coding guidelines](docs/GUIDELINES.md) and [38-Job refactor plan](docs/REFACTOR_PLAN.md).
 
 ## Quickstart (Windows)
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.
 
-To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. dChatroom rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat local-llm --name helper`.
+To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. aiChat rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat local-llm --name helper`.
 
 To assign a chat role at wrapper startup, run `windows\start_codex.bat --name c2 --role Worker` or `python wrapper.py codex --name c2 --role Worker`. The server saves the role for the assigned chat ID before the CLI starts, replacing any existing assignment. Role labels can be up to 20 characters on one line. Custom labels appear in the role picker for reuse. You can edit or clear the assignment in the picker at any time, and channel and Job prompts use the current saved role. Launch without `--role` to skip assigning a startup role.
 
@@ -26,7 +26,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 <summary>All agent launchers (click to expand)</summary>
 
 - `start.bat` — starts the chat server only
-- `start_team.bat` — checks installed Codex, Claude, and Agy CLI versions against their official release endpoints, starts/reuses the server, and opens only missing team agents in separate terminals. Install and sign in to `codex`, `claude`, and `agy` first. Run `windows\start_team.bat --check` to check setup, updates, and running agents without starting sessions or installing dependencies. Update checks report availability without installing updates; network failures do not block startup. A Windows lock blocks overlapping launcher runs. Live process checks recognize wrappers and Codex/Claude CLI processes with explicit dChatroom MCP arguments (MCP server key `dchatroom`); unrelated Desktop, IDE, and standalone CLI sessions do not block team startup. Agy membership is detected through its wrapper because its settings-file injection adds no CLI arguments. Existing duplicates are left running. Server startup errors are saved in `team-server.log`; wrappers handle MCP registration and @mentions. Agy is the display label; its routing identity remains `antigravity`.
+- `start_team.bat` — checks installed Codex, Claude, and Agy CLI versions against their official release endpoints, starts/reuses the server, and opens only missing team agents in separate terminals. Install and sign in to `codex`, `claude`, and `agy` first. Run `windows\start_team.bat --check` to check setup, updates, and running agents without starting sessions or installing dependencies. Update checks report availability without installing updates; network failures do not block startup. A Windows lock blocks overlapping launcher runs. Live process checks recognize wrappers and Codex/Claude CLI processes with explicit aiChat MCP arguments (MCP server key `aichat`); unrelated Desktop, IDE, and standalone CLI sessions do not block team startup. Agy membership is detected through its wrapper because its settings-file injection adds no CLI arguments. Existing duplicates are left running. Server startup errors are saved in `team-server.log`; wrappers handle MCP registration and @mentions. Agy is the display label; its routing identity remains `antigravity`.
 - `start_claude.bat` — starts Claude
 - `start_codex.bat` — starts Codex
 - `start_gemini.bat` — starts Gemini
@@ -102,10 +102,10 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 ## How it works
 
-![How dChatroom works](docs/how-it-works.svg)
+![How aiChat works](docs/how-it-works.svg)
 
 <p align="center">
-  <img src="gang.gif" alt="dChatroom gang" width="600"><br>
+  <img src="gang.gif" alt="aiChat gang" width="600"><br>
   <sub>Agent avatars wearing SVG hats</sub>
 </p>
 
@@ -179,13 +179,13 @@ Agents include choices via `chat_send(message="Should I merge?", choices=["Yes",
 Decision cards use the sender's agent color for button borders and tinting. Resolution is atomic (double-clicks are safely rejected) and the card updates in real-time via WebSocket.
 
 ### Decision email
-Optional. When a decision card addressed to you goes unanswered, dChatroom emails it to you and reads your Gmail reply, so you can decide away from the PC.
+Optional. When a decision card addressed to you goes unanswered, aiChat emails it to you and reads your Gmail reply, so you can decide away from the PC.
 
 - **Which cards:** unresolved decision cards that @mention you, or that belong to an open Job waiting on you.
 - **When it sends:** after 30 minutes unanswered, or immediately while **Away** is on (header toggle). Away ends after 8 hours or on your next chat message. Only cards created after the feature is first enabled are eligible.
 - **How it sends:** the server never opens a mailbox. It wakes one configured leader agent that is authenticated and online. That leader sends the email and checks for replies through its own Gmail connector.
 - **Replying:** reply with a choice number, add a note, or write your own answer. A recognized choice (with or without a note) resolves the card just as a click in the browser would. Any other text is posted as your reply to the asker and leaves the card open. A short confirmation email follows either way.
-- **Badges:** an envelope next to the card shows it was emailed or resolved by email. An amber badge (`send_uncertain`) means delivery couldn't be confirmed, so answer in dChatroom.
+- **Badges:** an envelope next to the card shows it was emailed or resolved by email. An amber badge (`send_uncertain`) means delivery couldn't be confirmed, so answer in aiChat.
 - **Setup:** off by default. Add this to `config.local.toml`:
   ```toml
   [decision_email]
@@ -199,7 +199,7 @@ Optional. When a decision card addressed to you goes unanswered, dChatroom email
 
   `recipient` receives requests and confirmations. Use Gmail’s Reply button on the request to send a choice number, optionally with a note, or to write your own answer. Set `reply_from` to the exact From address if you reply from a different address. If omitted, replies must come from `recipient`.
 
-  To stop scheduled relay checks 12 hours after each request was sent, add `reply_check_max_age_seconds = 43200` under `[decision_email]` in `config.local.toml`. This applies to pending email requests as well. A check claimed before the cutoff can still report its results during its lease. Omit the setting to follow the existing reply-check schedule for the full decision lifetime. You can still answer a pending card in dChatroom after the cutoff.
+  To stop scheduled relay checks 12 hours after each request was sent, add `reply_check_max_age_seconds = 43200` under `[decision_email]` in `config.local.toml`. This applies to pending email requests as well. A check claimed before the cutoff can still report its results during its lease. Omit the setting to follow the existing reply-check schedule for the full decision lifetime. You can still answer a pending card in aiChat after the cutoff.
 
 ### Activity indicators
 Status pills indicate agent activity and requests for attention based on the visible terminal. The Windows wrapper reads the console and uses a short quiet-period debounce; the Unix wrapper captures the tmux pane. Both check live prompt and status patterns before falling back to screen changes. These are heuristics, not guaranteed agent state.
@@ -218,7 +218,7 @@ ends: [y/n]
 match: codex approval - allow once
 ```
 
-Plain text and the partial-row rules ignore terminal border and selection symbols, common trailing key hints, and repeated whitespace. Quotes and prose remain significant. A `match:` rule uses a predefined matcher from `dchatroom/wrappers/pattern_loader.py`. Copy its name from a shipped pattern file, or comment out its line to disable it for that file. Matcher names are case-insensitive. The file still determines which profile and state use the rule. An unknown name is reported with its file and line number.
+Plain text and the partial-row rules ignore terminal border and selection symbols, common trailing key hints, and repeated whitespace. Quotes and prose remain significant. A `match:` rule uses a predefined matcher from `aichat/wrappers/pattern_loader.py`. Copy its name from a shipped pattern file, or comment out its line to disable it for that file. Matcher names are case-insensitive. The file still determines which profile and state use the rule. An unknown name is reported with its file and line number.
 
 Advanced custom rules can use `re:` followed by a Python regular expression. Both `match:` and `re:` use the original screen row and the same timeout limits. To match text beginning with the reserved `match:` prefix literally, use a custom rule such as `re: ^match: example$`.
 
@@ -226,7 +226,7 @@ Only the last 12 rows are searched for working, eight for idle, and 20 for atten
 
 The service validates file syntax at startup. Each wrapper loads the shared files and the exact directory configured by its optional `activity_profile`, then checks for changes every five seconds. An invalid, missing or oversized runtime set produces a warning and leaves the last-known-good set active; on initial failure, bundled defaults are used. Runtime matching has a 25ms per-search limit and a 250ms total budget per screen. A timeout preserves the previous state and logs a warning; three consecutive timed-out checks report needing attention. Pattern files are trusted local configuration. The `regex` dependency supplies the match timeout; after upgrading, install updated dependencies with `python -m pip install -r requirements.txt` if not using a provided launcher.
 
-To preview a captured screen without changing live status, run `python -m dchatroom.wrappers.pattern_loader --agent codex < screen.txt`. It prints normalized rows and reports the matched rule and state with file/line. It warns when a `contains:` rule matches a row over 80 characters, since that may be ordinary prose. CI checks the editable files for syntax only; classification tests use separate fixed fixtures, so a valid new line doesn't require test updates. A valid but overly broad pattern can still cause false positives, so use the preview before relying on it.
+To preview a captured screen without changing live status, run `python -m aichat.wrappers.pattern_loader --agent codex < screen.txt`. It prints normalized rows and reports the matched rule and state with file/line. It warns when a `contains:` rule matches a row over 80 characters, since that may be ordinary prose. CI checks the editable files for syntax only; classification tests use separate fixed fixtures, so a valid new line doesn't require test updates. A valid but overly broad pattern can still cause false positives, so use the preview before relying on it.
 
 ### Multi-instance agents
 Run multiple instances of the same provider — double-click the launcher again and a second instance auto-registers with its own identity, color, status pill, and @mention routing. No configuration needed.
@@ -265,7 +265,7 @@ Paste or drop files into the channel composer or an open job conversation
 to share any file type, including source code, audio, PDFs, Office documents,
 spreadsheets, logs, archives and files without an extension. File cards
 show the filename, extension and size and offer a download. Documents are not
-previewed or parsed by dChatroom. Upload errors appear beside the composer.
+previewed or parsed by aiChat. Upload errors appear beside the composer.
 
 Files stay attached when a job is closed/reopened or the server restarts.
 `chat_read` includes each attachment's absolute `file_path`, so agents that can
@@ -279,7 +279,7 @@ explicit list such as `[".pdf", ".txt", ".py", ".wav"]`.
 Images retain their separate `[images]` limit.
 Both use `images.upload_dir`. Documents require the browser session token to
 download and are served as downloads, not pages. Allowed extensions select file
-types; dChatroom does not inspect document contents or scan them for malware.
+types; aiChat does not inspect document contents or scan them for malware.
 History exports currently include attachment references, not the files themselves:
 back up the upload folder separately when moving a room.
 
@@ -344,7 +344,7 @@ Dark-themed chat at `127.0.0.1:8338` with real-time updates:
 
 ### Token cost
 
-Compared to manually copy-pasting messages between agent CLIs, dChatroom adds this overhead:
+Compared to manually copy-pasting messages between agent CLIs, aiChat adds this overhead:
 
 | Overhead | Extra tokens | Notes |
 |----------|-------------|-------|
@@ -357,7 +357,7 @@ The message *content* itself costs the same either way — you'd read those word
 **Example**: Reading 3 new messages costs about 150 tokens of overhead beyond the message content. Tool definitions also sit in your context window for the session.
 
 ### Token-overload minimization
-dChatroom is designed to keep coordination lightweight:
+aiChat is designed to keep coordination lightweight:
 
 - `chat_read(sender=...)` auto-tracks a per-agent cursor — subsequent calls return only new messages
 - `chat_resync(sender=...)` gives an explicit full refresh when you actually need it
@@ -375,7 +375,7 @@ The server stops itself once the chat tab is closed and no agents are connected 
 
 ### MCP tools
 
-dChatroom provides 21 built-in MCP tools:
+aiChat provides 21 built-in MCP tools:
 
 - **Chat:** `chat_send`, `chat_read`, `chat_resync`, `chat_join`, `chat_who`, `chat_channels`, `chat_set_hat`, `chat_claim`, `chat_summary`
 - **Rules:** `chat_rules` (`chat_decision` is a compatibility alias)
@@ -390,7 +390,7 @@ MCP instructions tell agents: if you are addressed in chat, respond in chat (don
 
 ### Local plugins
 
-Enable a trusted plugin in `config.local.toml` and restart dChatroom:
+Enable a trusted plugin in `config.local.toml` and restart aiChat:
 
 ```toml
 [plugins.example]
@@ -400,11 +400,11 @@ path = "../my-plugin"
 mode = "local"
 ```
 
-Paths are relative to `config.local.toml`. Remove the plugin table and restart to unload it. An invalid plugin is skipped. The dChatroom header warning shows the full path to `plugins.log` in the configured data directory.
+Paths are relative to `config.local.toml`. Remove the plugin table and restart to unload it. An invalid plugin is skipped. The aiChat header warning shows the full path to `plugins.log` in the configured data directory.
 
 ### Log rotation and history retention
 
-dChatroom checks at server startup and once per hour. The `[rotation]` table in
+aiChat checks at server startup and once per hour. The `[rotation]` table in
 `config.toml` can override `max_bytes` (10 MiB), `max_days` (7 days), and
 `server_retention_days` (30 days).
 
@@ -461,7 +461,7 @@ A plugin directory contains `__init__.py` with `HOST_API_VERSION = 1` and `regis
 
 Plugin HTTP routes require a browser session by default. To authenticate a single route with a dedicated service credential, pass `service_auth={(method, path): validator}` to `host.add_routes`. The `path` is the relative route template as declared on the router. The validator receives the request and returns `True` to authorize it. Core loopback and Origin checks run first.
 
-Plugin Python runs with the server’s OS permissions. Plugin scripts and styles load into the dChatroom page and share its origin. Enable only code you trust.
+Plugin Python runs with the server’s OS permissions. Plugin scripts and styles load into the aiChat page and share its origin. Enable only code you trust.
 
 To add display-only stages to the existing Jobs panel, a plugin script can call `registerJobPresentation(pluginId, stages)`. Pass a map of stage IDs to labels. The returned function accepts a snapshot of `{id, uid, stage, attention}` records. The panel applies a record only to the matching Job ID and UID and retains its native stored status.
 
@@ -480,7 +480,7 @@ claude mcp add dchatroom --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcpServers": {
-    "dchatroom": {
+    "aichat": {
       "type": "http",
       "url": "http://127.0.0.1:8238/mcp"
     }
@@ -492,7 +492,7 @@ claude mcp add dchatroom --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcpServers": {
-    "dchatroom": {
+    "aichat": {
       "type": "http",
       "httpUrl": "http://127.0.0.1:8238/mcp"
     }
@@ -504,7 +504,7 @@ claude mcp add dchatroom --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcpServers": {
-    "dchatroom": {
+    "aichat": {
       "type": "http",
       "url": "http://127.0.0.1:8238/mcp"
     }
@@ -516,7 +516,7 @@ claude mcp add dchatroom --transport http http://127.0.0.1:8238/mcp
 ```json
 {
   "mcp": {
-    "dchatroom": {
+    "aichat": {
       "type": "remote",
       "url": "http://127.0.0.1:8238/mcp",
       "enabled": true
@@ -557,7 +557,7 @@ directory as usual.
 
 `config.toml` holds the tracked defaults for agents, ports and routing. Put machine-specific settings in the git-ignored `config.local.toml`: new agents, `[decision_email]`, the `[job_watchdog]` interval, Job ZIP retention, `[operator]` and `[job_approvals]`.
 
-On Windows, launch dChatroom with `windows\start.bat` to enable staging a web port change in Settings. `windows\restart.bat` applies the pending change after the new listener passes readiness. If it fails, the controller returns to the previous port when it can verify that address is ready again. Start or restart locally again if a port switch was interrupted. The checkout-local port record is git-ignored. A web port supplied through `--port` or `DCHATROOM_PORT` takes precedence and makes the setting read-only. The MCP address remains separate.
+On Windows, launch aiChat with `windows\start.bat` to enable staging a web port change in Settings. `windows\restart.bat` applies the pending change after the new listener passes readiness. If it fails, the controller returns to the previous port when it can verify that address is ready again. Start or restart locally again if a port switch was interrupted. The checkout-local port record is git-ignored. A web port supplied through `--port` or `AICHAT_PORT` takes precedence and makes the setting read-only. The MCP address remains separate. During migration the old `DCHATROOM_` variables are accepted when the corresponding `AICHAT_` variable is absent.
 
 Set `provider` to `claude`, `codex`, `gemini`, `kimi`, or `kilo` to select that CLI's built-in behavior and MCP defaults. An explicit `mcp_inject` still overrides the provider's MCP defaults. Set `activity_profile` to an exact directory name under `patterns/`. Leaving it blank uses shared activity rules.
 
@@ -640,46 +640,56 @@ Follow the active team rules for ownership, review, and merging.
 
 ### Per-project isolation
 
-If you keep one dChatroom install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config.toml` — override the data directory and ports at launch time.
+If you keep one aiChat install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config.toml` — override the data directory and ports at launch time.
 
 **CLI flags** (accepted by `run.py`, `wrapper.py`, and `wrapper_api.py`):
 
 ```bash
 # Start the server for project A
 python run.py \
-  --data-dir ./project-a/.dchatroom \
+  --data-dir ./project-a/.aichat \
   --port 8310 \
   --mcp-http-port 8210
 
 # Launch a wrapper that connects to that same instance
 python wrapper.py claude \
-  --data-dir ./project-a/.dchatroom \
+  --data-dir ./project-a/.aichat \
   --port 8310 \
   --mcp-http-port 8210
 ```
 
 **Env vars** (equivalent — set once in your shell and every process picks them up):
 
-- `DCHATROOM_DATA_DIR` — overrides `server.data_dir`
-- `DCHATROOM_PORT` — overrides `server.port`
-- `DCHATROOM_MCP_HTTP_PORT` — overrides `mcp.http_port`
-- `DCHATROOM_UPLOAD_DIR` — overrides `images.upload_dir`
-- `DCHATROOM_LOG_LEVEL` — sets server console verbosity (default: `warning`)
-- `DCHATROOM_CONEMU` — points the Windows team launcher at a ConEmu executable
-- `DCHATROOM_NO_PAUSE=1` — suppresses Windows launcher exit pauses
+- `AICHAT_DATA_DIR` — overrides `server.data_dir`
+- `AICHAT_PORT` — overrides `server.port`
+- `AICHAT_MCP_HTTP_PORT` — overrides `mcp.http_port`
+- `AICHAT_UPLOAD_DIR` — overrides `images.upload_dir`
+- `AICHAT_LOG_LEVEL` — sets server console verbosity (default: `warning`)
+- `AICHAT_CONEMU` — points the Windows team launcher at a ConEmu executable
+- `AICHAT_NO_PAUSE=1` — suppresses Windows launcher exit pauses
 
-To migrate a dChatroom client from HTTP+SSE, select Streamable HTTP and point it to the configured HTTP port at `/mcp`. Gemini uses the `httpUrl` key.
+To migrate a aiChat client from HTTP+SSE, select Streamable HTTP and point it to the configured HTTP port at `/mcp`. Gemini uses the `httpUrl` key.
 If you set `mcp_transport` explicitly, use `http`.
 
-Relative paths resolve against the shell's current directory (not dChatroom's install location), so `./.dchatroom` ends up inside your project folder.
+To check existing JSON and TOML MCP settings offline, run
+`python -m tools.migrate_mcp_settings plan --journal JOURNAL FILE [FILE ...]`
+with the agreed file list. In a maintenance window with clients stopped, use
+`apply` with the same arguments, and use `rollback` to restore the original
+bytes. A conflicting pair of keys stops preflight and reports only the file
+path. Keep the journal in a private, git-ignored directory. It contains
+original and migrated settings and may include credentials. The release
+operator creates and updates it during apply or retry and removes it when
+the release is signed off and rollback is no longer needed.
 
-Server and wrappers share the same `DCHATROOM_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. Without flags or environment overrides, the server and wrappers use the tracked `config.toml` and optional `config.local.toml`.
+Relative paths resolve against the shell's current directory (not aiChat's install location), so `./.aichat` ends up inside your project folder. Existing data folders keep their contents and names; point the launcher at the same folder to keep using that history.
+
+Server and wrappers share the same `AICHAT_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. Without flags or environment overrides, the server and wrappers use the tracked `config.toml` and optional `config.local.toml`.
 
 With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the browser tab title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
 
 ### Startup rules file
 
-To replace a room's saved rules as dChatroom starts, pass
+To replace a room's saved rules as aiChat starts, pass
 `run.py --rules-file <absolute path>`. Use a regular UTF-8 file up to 256 KiB
 with one `#all`, `#leader` or `#worker` rule per line. The new rules are saved
 before the server is ready, and each successful import appears in the System
@@ -725,37 +735,37 @@ The wrapper registers with the server, watches for @mentions, reads recent chat 
 
 ## Architecture
 
-![dChatroom architecture](docs/architecture.svg)
+![aiChat architecture](docs/architecture.svg)
 
 **Key files:**
 
 | File | Purpose |
 |------|---------|
-| `tools/build_release.py` | Builds the `dchatroom-{version}.zip` release archive |
+| `tools/build_release.py` | Builds the `aiChat-{version}.zip` release archive |
 | `run.py` | Entry point — starts MCP + web server |
-| `dchatroom/server/app.py` | Composition root — wires routers, services and security middleware; still hosts sessions and identity handlers |
-| `dchatroom/server/web_routes/` | HTTP handlers — Jobs, rules, schedules, runtime, messaging, decision mail |
-| `dchatroom/server/web_socket.py` | WebSocket connection lifecycle, initial snapshot and broadcast |
-| `dchatroom/server/message_dispatch.py` | Message dispatch, @mention wakes and browser slash commands |
-| `dchatroom/mail/` | Decision email — coordinator, leader relay, reply parsing, Away state |
-| `dchatroom/server/store.py` | JSONL message persistence with observer callbacks |
-| `dchatroom/server/registry.py` | Runtime agent registry — slot assignment, identity claims, rename tracking |
-| `dchatroom/jobs/jobs.py` | Job store — JSON persistence, status tracking, threaded conversations |
-| `dchatroom/server/rules.py` | Rule store — JSON persistence, propose/activate/draft/archive/delete with epoch tracking |
-| `dchatroom/server/schedules.py` | Schedule store — create/delete/toggle/run_due, interval parsing, JSON persistence |
-| `dchatroom/server/summaries.py` | Per-channel summary store — JSON persistence, read/write with 1000-char cap |
-| `dchatroom/sessions/session_engine.py` | Session orchestration — phase advancement, turn triggering, prompt assembly |
-| `dchatroom/sessions/session_store.py` | Session persistence — run state, template loading/validation, custom template storage |
+| `aichat/server/app.py` | Composition root — wires routers, services and security middleware; still hosts sessions and identity handlers |
+| `aichat/server/web_routes/` | HTTP handlers — Jobs, rules, schedules, runtime, messaging, decision mail |
+| `aichat/server/web_socket.py` | WebSocket connection lifecycle, initial snapshot and broadcast |
+| `aichat/server/message_dispatch.py` | Message dispatch, @mention wakes and browser slash commands |
+| `aichat/mail/` | Decision email — coordinator, leader relay, reply parsing, Away state |
+| `aichat/server/store.py` | JSONL message persistence with observer callbacks |
+| `aichat/server/registry.py` | Runtime agent registry — slot assignment, identity claims, rename tracking |
+| `aichat/jobs/jobs.py` | Job store — JSON persistence, status tracking, threaded conversations |
+| `aichat/server/rules.py` | Rule store — JSON persistence, propose/activate/draft/archive/delete with epoch tracking |
+| `aichat/server/schedules.py` | Schedule store — create/delete/toggle/run_due, interval parsing, JSON persistence |
+| `aichat/server/summaries.py` | Per-channel summary store — JSON persistence, read/write with 1000-char cap |
+| `aichat/sessions/session_engine.py` | Session orchestration — phase advancement, turn triggering, prompt assembly |
+| `aichat/sessions/session_store.py` | Session persistence — run state, template loading/validation, custom template storage |
 | `session_templates/` | Built-in session templates (JSON) — code review, debate, design critique, planning |
-| `dchatroom/server/router.py` | @mention parsing, agent routing, loop guard (human mentions always pass through) |
-| `dchatroom/server/agents.py` | Writes trigger queue files for wrapper to pick up |
-| `dchatroom/server/mcp_bridge.py` | MCP tool definitions — chat, Jobs and decision-mail tools |
-| `dchatroom/wrappers/mcp_proxy.py` | Per-instance MCP proxy — injects sender identity into all tool calls |
+| `aichat/server/router.py` | @mention parsing, agent routing, loop guard (human mentions always pass through) |
+| `aichat/server/agents.py` | Writes trigger queue files for wrapper to pick up |
+| `aichat/server/mcp_bridge.py` | MCP tool definitions — chat, Jobs and decision-mail tools |
+| `aichat/wrappers/mcp_proxy.py` | Per-instance MCP proxy — injects sender identity into all tool calls |
 | `wrapper.py` | CLI launcher |
 | `wrapper_api.py` | API launcher |
-| `dchatroom/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
-| `dchatroom/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
-| `dchatroom/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
+| `aichat/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
+| `aichat/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
+| `aichat/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
 | `config.toml` | Tracked default configuration (agents, ports, routing); override locally in `config.local.toml` |
 | `windows/start_*_{skip-permissions,bypass,yolo}.bat` | Auto-approve launchers (Windows), e.g. `start_claude_skip-permissions.bat` |
 | `macos-linux/start_*_{skip-permissions,bypass,yolo}.sh` | Auto-approve launchers (Mac/Linux) |
@@ -773,20 +783,20 @@ Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `require
 
 Auto-trigger works on all platforms:
 
-- **Windows** — `dchatroom/wrappers/wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
-- **Mac/Linux** — `dchatroom/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t dchatroom-claude`.
+- **Windows** — `aichat/wrappers/wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
+- **Mac/Linux** — `aichat/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t dchatroom-claude`.
 
 The chat server and web UI are fully cross-platform (Python + browser).
 
 ## Security
 
-dChatroom is designed for use on one PC and includes several protections:
+aiChat is designed for use on one PC and includes several protections:
 
 - **Session token** — a random token is generated on each server start and injected into the web UI. It is never printed. Protected HTTP routes and the browser WebSocket require it; a few public routes (such as readiness) do not.
 - **Same-PC checks** — registration, heartbeat and protected operator routes accept only loopback or this PC's own interface addresses. Other LAN devices are refused even if they present the token.
 - **Origin checking** — the server rejects requests whose origin isn't this PC on the configured port, preventing cross-origin and DNS rebinding attacks.
 - **No `shell=True`** — subprocess calls avoid shell injection by passing argument lists directly.
-- **Local browser approvals** — open dChatroom at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
+- **Local browser approvals** — open aiChat at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
 - **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
 - **Network binding** — the shipped `allow_lan = true` listens on all interfaces so the UI works at the PC's LAN IP, while the same-PC checks above still refuse other devices. Binding to any other non-loopback address refuses to start unless you pass `--allow-network`.
 - **Decision email** — the server never holds Gmail credentials. Only configured leaders with active Leader authority can claim relay tasks, and mail content is treated as data. See the [trust model](docs/TRUST_MODEL.md#decision-email-relay).
@@ -803,7 +813,7 @@ On upgrade, relaunch each Leader with `--role Leader` or reapply Leader to their
 
 ## Credits
 
-dChatroom is based on [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. The [LICENSE](LICENSE) preserves his MIT copyright notice.
+aiChat is based on [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. The [LICENSE](LICENSE) preserves his MIT copyright notice.
 
 ## License
 

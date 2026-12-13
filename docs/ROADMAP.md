@@ -1,4 +1,4 @@
-# dChatroom roadmap
+# aiChat roadmap
 
 The [refactor plan](REFACTOR_PLAN.md) defines the 38 refactor slices, and the [coding guidelines](GUIDELINES.md) apply across the work. Derek authorized the team in #2235 to continue through the roadmap after foundation. Individual slices follow their dependencies and the applicable design and release gates.
 
@@ -14,14 +14,14 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 4. **Performance, logic and UX review.** Repeat the baseline workloads, rank measured bottlenecks, and evaluate algorithms against the stage 2 data decisions. Review keyboard-only flows, focus, live announcements, contrast and reduced motion. Check reconnect, failed-send and stalled-worker states, and how clearly users can distinguish the two apps when both tabs are open. Leads bring proposed behavior changes and visual mockups to Derek for approval.
 5. **Full security audit and release gate.** Verify the integrated identity boundaries, cross-platform wrappers, diagnostics, dependencies and licenses. Rehearse upgrade, restore and rollback. Document the extension points for plugins and wrappers. Finish with the [pre-cutover code check](CODE_CHECK_PLAN.md#rules-for-the-gate) on the exact release candidate before Stage 7.
 6. **Configuration format.** Derek declined JSONC for now in #2308. Keep TOML with `tomllib`. A future JSONC proposal requires a new decision.
-7. **Live cutover.** After the Stage 5 release gate passes, prepare the [cutover plan](#stage-7-live-cutover) for moving live operation from the original deployment to dChatroom. Derek approved adding this stage in #2550.
+7. **Live cutover.** After the Stage 5 release gate passes, prepare the [cutover plan](#stage-7-live-cutover) for moving live operation from the original deployment to aiChat. Derek approved adding this stage in #2550.
 
 ## Decisions so far
 
 - **Framework:** keep FastAPI with uvicorn on the backend and plain JavaScript ES modules and CSS with no build step on the frontend. Reopen the frontend choice only if feature migration shows a problem the shared state and lifecycle modules cannot handle.
 - **MCP SDK:** [requirements.txt](../requirements.txt) pins the `mcp` package below v2. A small adapter would isolate SDK-specific code and contain future upgrade work.
-- **Ports for side-by-side use:** dChatroom uses web `8338` and MCP Streamable HTTP `8238`. The historical baseline used `8300`, `8200` and `8201`.
-- **Repository:** commit and push this refactor only to the dChatroom repository.
+- **Ports for side-by-side use:** aiChat uses web `8338` and MCP Streamable HTTP `8238`. The historical baseline used `8300`, `8200` and `8201`.
+- **Repository:** commit and push this refactor only to the aiChat repository.
 - **Reporting:** workers send questions to the leaders. Only leaders mention Derek.
 - **Agent revocation:** Derek declined an operator revoke UI in #2308. Existing credential retirement and protected action checks still apply.
 - **Data behavior:** retain existing retention, deletion and write acknowledgment behavior through parity. Evaluate proposed changes after the refactor passes parity.
@@ -30,7 +30,7 @@ Claude, daVinci and Prime agreed on the sequence. Make identity and data decisio
 
 The [foundation](REFACTOR_PLAN.md#foundation-4) is complete. Stage 1 closed with an isolated performance baseline and a side-by-side startup, backup, restore and rollback rehearsal on synthetic data. The HTTP, WebSocket, MCP and tooling inventories are complete and feed Stage 2 and the later audits.
 
-Stage 3 is complete at local dChatroom main `42de21f`. The [38-item checklist and wave](REFACTOR_PLAN.md#stage-3-progress) retain the December 1, 2026 snapshot at `5898ddf`. [Later evidence](REFACTOR_PLAN.md#progress-after-the-snapshot) records the disposition of all 14 items left open in that snapshot.
+Stage 3 is complete at local aiChat main `42de21f`. The [38-item checklist and wave](REFACTOR_PLAN.md#stage-3-progress) retain the December 1, 2026 snapshot at `5898ddf`. [Later evidence](REFACTOR_PLAN.md#progress-after-the-snapshot) records the disposition of all 14 items left open in that snapshot.
 
 The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) verified 781 of 787 Python cases with six documented skips, all 11 opt-in transport cases, the Windows launcher and extracted package, headless browser parity, and a synthetic side-by-side restart and rollback. Git POSIX shell checks ran on Windows. Native macOS and Linux launcher execution was not tested, per #2540. Stage 4 uses the baseline for comparison. The Stage 5 pre-cutover gate and separate Stage 7 approval still apply.
 
@@ -40,13 +40,13 @@ The [Stage 3 exit checks](REFACTOR_PLAN.md#stage-3-exit-checks) verified 781 of 
 
 | Area | Module | Merge |
 |---|---|---|
-| Jobs read and write HTTP | `dchatroom/server/web_routes/jobs.py` | `e1c2dc0`, `597507e` |
-| Rules | `dchatroom/server/web_routes/rules.py` | `1537911` |
-| Schedules | `dchatroom/server/web_routes/schedules.py` | `eb3a7ac` |
-| Runtime | `dchatroom/server/web_routes/runtime.py` | `2df88b7` |
-| Messaging HTTP | `dchatroom/server/web_routes/messaging.py` | `37cabc5` |
-| WebSocket connection, snapshot and broadcast | `dchatroom/server/web_socket.py` | `8c343f8` |
-| Message dispatch and browser slash commands | `dchatroom/server/message_dispatch.py` | `7152767` |
+| Jobs read and write HTTP | `aichat/server/web_routes/jobs.py` | `e1c2dc0`, `597507e` |
+| Rules | `aichat/server/web_routes/rules.py` | `1537911` |
+| Schedules | `aichat/server/web_routes/schedules.py` | `eb3a7ac` |
+| Runtime | `aichat/server/web_routes/runtime.py` | `2df88b7` |
+| Messaging HTTP | `aichat/server/web_routes/messaging.py` | `37cabc5` |
+| WebSocket connection, snapshot and broadcast | `aichat/server/web_socket.py` | `8c343f8` |
+| Message dispatch and browser slash commands | `aichat/server/message_dispatch.py` | `7152767` |
 
 Still pending:
 
@@ -56,7 +56,7 @@ Still pending:
 
 ### Decision email
 
-When Derek doesn't answer a decision card, dChatroom emails it to him and reads his Gmail reply. Derek approved the leader-relay design in Job #38.
+When Derek doesn't answer a decision card, aiChat emails it to him and reads his Gmail reply. Derek approved the leader-relay design in Job #38.
 
 - **Eligibility:** an unresolved decision card that @mentions the operator, or belongs to an open linked Job waiting on the operator. Only cards created after the feature is first enabled are eligible.
 - **Trigger:** an eligible card is emailed immediately while Away is on, or after 30 minutes unanswered.
@@ -116,7 +116,7 @@ Parts of the proposal in #2478 and #2486 have landed (`9aceab8`, `3391fe8`, `1a2
 - scope-specific human and Job lifecycle resets
 - durable admission for guarded wakes
 
-The code is in `dchatroom/common/loop_guard_state.py` and `dchatroom/server/wake_delivery.py`. Not every wake path uses the scoped guard yet. Confirm coverage before calling the proposal complete.
+The code is in `aichat/common/loop_guard_state.py` and `aichat/server/wake_delivery.py`. Not every wake path uses the scoped guard yet. Confirm coverage before calling the proposal complete.
 
 ## Release checklist additions
 
@@ -126,7 +126,7 @@ Cross-platform wrapper checks, logging and diagnostics, dependency and license r
 
 - **Back up and rehearse.** Identify candidate data from the original deployment, including messages, Jobs, archives, uploads, settings and registration state. Take a restorable source backup and verify recovery on an isolated copy. Rehearse the migration and compare data and behavior side by side with the baseline instance using separate copies of the same snapshot.
   - **Handle sensitive copies.** Store rehearsal copies under the Temp workdir and the source backup at the named backup path in the approved plan. Keep copied content out of logs, docs and chat. Claude, as cutover lead, owns these copies, creates or refreshes them as the plan specifies, and removes each rehearsal copy when the rehearsal ends. Claude retains the source backup until sign-off, then removes or archives it according to the plan.
-- **Plan the switch.** Document which formats carry over, which wrappers can reconnect with their existing credentials, and which clients or wrappers require manual changes. Define the write freeze, fresh verified backup, switch order and quiet window for moving launchers, wrappers and MCP clients to dChatroom.
+- **Plan the switch.** Document which formats carry over, which wrappers can reconnect with their existing credentials, and which clients or wrappers require manual changes. Define the write freeze, fresh verified backup, switch order and quiet window for moving launchers, wrappers and MCP clients to aiChat.
 - **Verify live operation.** Check the migrated records and attachment access. Confirm registrations, role behavior, wrapper reconnects and normal HTTP, WebSocket and MCP work on the new service before ending the observation period.
 - **Rehearse rollback and retain the original deployment.** Set rollback criteria for data mismatches, failed registration or reconnect checks, and readiness or delivery failures. Rehearse restoring source service and client settings, and decide how to retain writes made after the switch. Keep the original source data read-only during the switch. Preserve the original deployment and its source data until sign-off, then archive the old app.
 

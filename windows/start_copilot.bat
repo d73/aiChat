@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM dChatroom - starts server (if not running) + GitHub Copilot CLI wrapper
+REM aiChat - starts server (if not running) + GitHub Copilot CLI wrapper
 REM Optional chat identity: --name NAME (for example: start_codex.bat --name c2)
 REM Usage: start_copilot.bat
 REM Requires the copilot CLI on PATH. First launch prompts GitHub login.

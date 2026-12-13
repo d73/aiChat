@@ -1,8 +1,8 @@
-# dChatroom refactor plan
+# aiChat refactor plan
 
-The original backlog has 38 slices across eight code areas. A slice may use several Jobs as needed. Use the [dChatroom refactor guidelines](GUIDELINES.md) for coding and review. The original upstream-derived checkout is the behavior baseline. Preserve its public contracts and persisted formats except for explicitly approved changes.
+The original backlog has 38 slices across eight code areas. A slice may use several Jobs as needed. Use the [aiChat refactor guidelines](GUIDELINES.md) for coding and review. The original upstream-derived checkout is the behavior baseline. Preserve its public contracts and persisted formats except for explicitly approved changes.
 
-The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews and approval boundaries.
+The [aiChat roadmap](ROADMAP.md) records the agreed stages, planned reviews and approval boundaries.
 
 ## Queue and dependencies
 
@@ -11,11 +11,11 @@ The [dChatroom roadmap](ROADMAP.md) records the agreed stages, planned reviews a
 - Start with the foundation. The HTTP/WebSocket and MCP/wake fixture Jobs can overlap when they own distinct files. Extract per-area routers and hand them to feature owners after the wiring merges. Use Jobs list, detail, and posting a thread message to prove the transport, service, and storage boundaries before parallelizing the remaining Jobs write paths.
 - Assign a slice only after its dependencies merge and its files are free. Extract and merge separate entry points in shared files such as `app.py`, `mcp_bridge.py`, `static/chat.js`, `static/jobs.js`, and shared styles before working on them in parallel. Give the Jobs board and detail views distinct entry points.
 - Establish the shared frontend contracts before splitting frontend work. Verify keyboard, focus, ARIA, tooltips, theme, and responsive behavior where applicable in each UI Job and in the final cross-feature pass. Run browser checks headless and child processes hidden.
-- Use separate data directories and registrations for side-by-side checks. dChatroom uses port `8338` for the app, `8238` for MCP Streamable HTTP. Finish with full-suite parity and side-by-side startup, restart, and rollback checks on isolated data.
+- Use separate data directories and registrations for side-by-side checks. aiChat uses port `8338` for the app, `8238` for MCP Streamable HTTP. Finish with full-suite parity and side-by-side startup, restart, and rollback checks on isolated data.
 
 ## Stage 3 progress
 
-Stage 3 is complete at local dChatroom main `42de21f`. The original checklist and wave below are a December 1, 2026 snapshot at `5898ddf`, checked against first-parent history and Job closures. The checkbox state reflects that revision. [Progress after the snapshot](#progress-after-the-snapshot) resolves the items that were open, and the [Stage 3 exit checks](#stage-3-exit-checks) record the final verification.
+Stage 3 is complete at local aiChat main `42de21f`. The original checklist and wave below are a December 1, 2026 snapshot at `5898ddf`, checked against first-parent history and Job closures. The checkbox state reflects that revision. [Progress after the snapshot](#progress-after-the-snapshot) resolves the items that were open, and the [Stage 3 exit checks](#stage-3-exit-checks) record the final verification.
 
 The foundation Jobs (#101–#105), Stage 1 baseline and inventories (#107–#111), and initial trust-model write-up (#112) are complete. Derek authorized continued work in #2235.
 
@@ -120,7 +120,7 @@ The Stage 3 exit gate passed at `42de21f`. Since `d30afd1`, changes were limited
 
 - **Python and transports (#183, #188).** Default-order Python discovery passed 781 of 787 cases with no failures. Six documented skips covered three Unix-only tmux transport cases, one Unix executable fixture and two Windows symlink cases requiring unavailable privileges. All 11 opt-in HTTP, WebSocket, SSE and streamable HTTP MCP parity cases passed, with no skips. #188 corrected the Windows test fixture isolation leak before the integrated rerun.
 - **Windows and package (#184).** Verified all 207 release manifest entries byte for byte and checked ZIP CRC, extracted startup, asset load order and Sessions initialization. Windows launcher and readiness checks passed, including normal Gemini launch, overrides, unrelated listeners and failed startup. Git POSIX shell parsed all 16 shell scripts on Windows. Native macOS and Linux launcher execution was not tested, and no native run is planned for this effort.
-- **Side-by-side, restart and rollback (#184).** The isolated baseline checkout at `9678daf` and the extracted dChatroom candidate ran with separate data, uploads and registrations. The rehearsal upgraded a hashed synthetic copy, verified old and new records across restart, then restored the backup and confirmed that the baseline checkout recovered the original IDs, credential access, Jobs and attachments.
+- **Side-by-side, restart and rollback (#184).** The isolated baseline checkout at `9678daf` and the extracted aiChat candidate ran with separate data, uploads and registrations. The rehearsal upgraded a hashed synthetic copy, verified old and new records across restart, then restored the backup and confirmed that the baseline checkout recovered the original IDs, credential access, Jobs and attachments.
 - **Browser parity (#185).** Both extracted packages passed 22 headless scenario groups, including Side Panels, and completed 24 real cold loads per revision. The candidate passed all 72 Node tests and the reply identity smoke check. The late-image Job scroll anchor jump reproduced on both compared revisions and was accepted as a Stage 4 UX follow-up.
 
 Derek approved adding [Stage 7 live cutover](ROADMAP.md#stage-7-live-cutover) in #2550. It follows the Stage 5 release gate and requires a separately approved plan before any live migration or switch.

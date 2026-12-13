@@ -197,7 +197,7 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as folder, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         check(browser, Path(folder), args.screenshots)
         browser.close()
     print("PASS: Operator visibility persists, syncs, preserves controls, and is recoverable on narrow and wide screens")

@@ -8,10 +8,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.sessions.session_engine import SessionEngine
-from dchatroom.sessions.session_store import SessionStore
-from dchatroom.server.store import MessageStore
+from aichat.server.registry import RuntimeRegistry
+from aichat.sessions.session_engine import SessionEngine
+from aichat.sessions.session_store import SessionStore
+from aichat.server.store import MessageStore
 
 
 class SessionTransitionTests(TestCase):
@@ -31,7 +31,7 @@ class SessionTransitionTests(TestCase):
             ("wake", name, kwargs["identity_id"])
         )
         self.engine = SessionEngine(self.sessions, self.messages, trigger, registry)
-        self.enterContext(patch("dchatroom.sessions.session_engine.threading.Timer", self.defer))
+        self.enterContext(patch("aichat.sessions.session_engine.threading.Timer", self.defer))
 
     def defer(self, delay: float, callback: Callable, args: tuple[dict, int]) -> Mock:
         return Mock(start=lambda: self.timers.append(lambda: callback(*args)))
@@ -102,7 +102,7 @@ class SessionTransitionTests(TestCase):
 
 class SessionTransitionBoundaryTests(TestCase):
     def test_transition_policy_depends_only_on_the_standard_library(self) -> None:
-        path = Path(__file__).resolve().parents[1] / "dchatroom/sessions/session_transitions.py"
+        path = Path(__file__).resolve().parents[1] / "aichat/sessions/session_transitions.py"
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         imports = set()
         for node in ast.walk(tree):

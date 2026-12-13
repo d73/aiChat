@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="880" height="352" viewBox="0 0 880 352" role="img" aria-labelledby="how-title how-desc" font-family="Segoe UI, system-ui, -apple-system, sans-serif">
-  <title id="how-title">How dChatroom Works</title>
+  <title id="how-title">How aiChat Works</title>
   <desc id="how-desc">Step-by-step flow: You @mention an agent in chat; the message dispatcher coordinates the flow while the Router resolves targets and the agent trigger queues a wake; the wrapper injects a read prompt into the agent terminal; the agent reads context via MCP and replies; mentioning another agent wakes them too; the loop guard pauses after N hops for your review. Steps 4 to 6 show a channel example, and Job threads follow the same flow.</desc>
   <defs>
     <marker id="flow-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
@@ -24,7 +24,7 @@
 
   <!-- Header -->
   <text x="28" y="34" class="eyebrow">HANDS-FREE COORDINATION LOOP</text>
-  <text x="28" y="56" class="title">How dChatroom Works</text>
+  <text x="28" y="56" class="title">How aiChat Works</text>
   <text x="852" y="55" class="sub" text-anchor="end">No copy-pasting between terminals. No manual prompting.</text>
 
   <!-- ROW 1: Steps 1, 2, 3 -->

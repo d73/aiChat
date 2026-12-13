@@ -2,7 +2,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from dchatroom.common.subprocess_helpers import run_hidden
+from aichat.common.subprocess_helpers import run_hidden
 
 
 class HiddenSubprocessTests(unittest.TestCase):

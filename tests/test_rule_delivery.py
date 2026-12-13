@@ -7,15 +7,15 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
-from dchatroom.common.role_labels import configure_role_groups
-from dchatroom.server import mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.rules import RuleStore
-from dchatroom.server.web_routes.rules import add_routes
+from aichat.common.role_labels import configure_role_groups
+from aichat.server import mcp_bridge
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.rules import RuleStore
+from aichat.server.web_routes.rules import add_routes
 
-from dchatroom.server.agents import AgentTrigger
-from dchatroom.common.config_loader import load_config
-from dchatroom.wrappers import wrapper
+from aichat.server.agents import AgentTrigger
+from aichat.common.config_loader import load_config
+from aichat.wrappers import wrapper
 
 
 class StopWatcher(BaseException):
@@ -136,7 +136,7 @@ class RuleDeliveryTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows console injector")
     def test_windows_injector_surfaces_an_incomplete_enter_write(self):
-        from dchatroom.wrappers import wrapper_windows
+        from aichat.wrappers import wrapper_windows
 
         def write_input(handle, records, count, written):
             if count > 1:

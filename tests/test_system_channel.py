@@ -5,11 +5,11 @@ import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from dchatroom.common.channel_names import ordered_room_channels
-from dchatroom.common.rotation import DAY, RotationLimits
-from dchatroom.server import archive, mcp_bridge
-from dchatroom.server.message_dispatch import MessageDispatcher
-from dchatroom.server.store import MessageStore
+from aichat.common.channel_names import ordered_room_channels
+from aichat.common.rotation import DAY, RotationLimits
+from aichat.server import archive, mcp_bridge
+from aichat.server.message_dispatch import MessageDispatcher
+from aichat.server.store import MessageStore
 from tests.test_archive_feature import make_stores
 
 
@@ -105,7 +105,7 @@ class SystemChannelStoreTests(unittest.TestCase):
         first = self.append("first")
         for index in range(12):
             self.append(f"event:{index}")
-        with patch("dchatroom.server.store.SYSTEM_HISTORY_MAX_BYTES", 900):
+        with patch("aichat.server.store.SYSTEM_HISTORY_MAX_BYTES", 900):
             self.assertIsNotNone(self.store.rotate(RotationLimits(max_bytes=800), time.time()))
         self.assertEqual(self.store.get_recent(channel="general"), [chat])
         self.assertIsNone(self.store.get_by_id(first["id"]))
@@ -120,7 +120,7 @@ class SystemChannelStoreTests(unittest.TestCase):
 
     def test_room_age_policy_still_archives_system_and_chat(self):
         now = time.time()
-        with patch("dchatroom.server.store.time.time", return_value=now - 2 * DAY):
+        with patch("aichat.server.store.time.time", return_value=now - 2 * DAY):
             self.append("old")
             self.store.add("user", "Old")
         fresh = self.append("fresh")

@@ -4,21 +4,21 @@ import unittest
 from contextlib import redirect_stdout
 from unittest.mock import Mock, call, patch
 
-from dchatroom.wrappers.restart_policy import RestartPolicy
+from aichat.wrappers.restart_policy import RestartPolicy
 
 
 class RestartPolicyTests(unittest.TestCase):
     def test_long_run_resets_rapid_exit_backoff(self):
         policy = RestartPolicy()
         wait = Mock()
-        with patch("dchatroom.wrappers.restart_policy.time.monotonic", side_effect=[1, 2, 15, 1]), redirect_stdout(io.StringIO()):
+        with patch("aichat.wrappers.restart_policy.time.monotonic", side_effect=[1, 2, 15, 1]), redirect_stdout(io.StringIO()):
             for _ in range(4):
                 policy.wait_before_restart(0, "Worker exited.", wait)
         self.assertEqual(wait.call_args_list, [call(3), call(6), call(3), call(3)])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows console wrapper")
     def test_repeated_rapid_exits_stop_the_console_wrapper_with_a_reason(self):
-        from dchatroom.wrappers import wrapper_windows
+        from aichat.wrappers import wrapper_windows
 
         process = Mock(pid=1, returncode=2)
         output = io.StringIO()

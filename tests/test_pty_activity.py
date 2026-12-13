@@ -1,9 +1,9 @@
 import unittest
 from unittest.mock import Mock, call, patch
 
-from dchatroom.wrappers import wrapper_pty
+from aichat.wrappers import wrapper_pty
 
-from dchatroom.wrappers.pty_activity import get_activity_checker
+from aichat.wrappers.pty_activity import get_activity_checker
 
 
 class ActivityTests(unittest.TestCase):
@@ -108,7 +108,7 @@ class ActivityTests(unittest.TestCase):
             patch.object(wrapper_pty, 'BridgeClient', side_effect=[injection, screen, control]) as bridge,
             patch.object(wrapper_pty.threading, 'Thread'),
             patch.object(wrapper_pty.subprocess, 'Popen', return_value=process),
-            patch('dchatroom.wrappers.pty_activity.PatternStore', return_value=patterns) as pattern_store,
+            patch('aichat.wrappers.pty_activity.PatternStore', return_value=patterns) as pattern_store,
         ):
             wrapper_pty.run_agent(
                 'fixture-agent', [], '.', {}, None, 'fixture', True, observe_checker,

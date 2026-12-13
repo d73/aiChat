@@ -16,7 +16,7 @@ from agent_pill_order import free_ports, post, server
 from role_mentions import fixture_install
 
 sys.path.insert(0, str(agent_pill_order.ROOT))
-from dchatroom.wrappers.wrapper import _register_instance
+from aichat.wrappers.wrapper import _register_instance
 
 
 TITLES = ["Architect", "Builder", "Designer", "Orchestrator", "QA", "Reviewer", "Support", "Warden"]
@@ -182,7 +182,7 @@ def main():
     )
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+            headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
         )
         for setting in (configured, "[role_groups]\n", None):
             with TemporaryDirectory(prefix="role-picker-", dir=args.work_dir) as work_dir:

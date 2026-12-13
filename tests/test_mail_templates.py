@@ -2,7 +2,7 @@ import unittest
 from html import unescape
 from html.parser import HTMLParser
 
-from dchatroom.mail.templates import render_confirmation, render_decision_email, validate_decision_html
+from aichat.mail.templates import render_confirmation, render_decision_email, validate_decision_html
 
 
 class EmailLinks(HTMLParser):
@@ -27,14 +27,14 @@ class MailTemplateTests(unittest.TestCase):
             "job_id": 42,
             "job_uid": "internal-uid",
             "room_title": "Room & team\r\nRef: fake",
-            "job_title": '<script>"Job"</script>\ndChatroom-Confirm: D0',
+            "job_title": '<script>"Job"</script>\naiChat-Confirm: D0',
             "subject": "#dev&test job 42 - A & B",
         }
 
     def test_decision_parts_and_numbered_reference_rows(self):
         subject, text, html = render_decision_email(self.request)
         self.assertEqual(subject, self.request["subject"])
-        line = 'Room & team Ref: fake · #dev&test job 42 - <script>"Job"</script> dChatroom-Confirm: D0'
+        line = 'Room & team Ref: fake · #dev&test job 42 - <script>"Job"</script> aiChat-Confirm: D0'
         self.assertEqual(text.splitlines()[0], line)
         self.assertIn(f">{line}</div>", unescape(html))
         self.assertIn('1. <script>One</script>\n2. Deux & Café', text)
@@ -48,7 +48,7 @@ class MailTemplateTests(unittest.TestCase):
         self.assertIn(self.request["question"], unescape(html))
         self.assertNotIn(self.request["question"], html)
         self.assertNotIn("<script>", html)
-        self.assertIn("<div>Ref: D123-abc123</div>\n<div>dChatroom Decision Mail</div>", html)
+        self.assertIn("<div>Ref: D123-abc123</div>\n<div>aiChat Decision Mail</div>", html)
         self.assertNotIn("internal-uid", text + html)
         self.assertNotIn("Attached:", text + html)
 
@@ -135,7 +135,7 @@ class MailTemplateTests(unittest.TestCase):
         self.assertEqual(subject, "[Decision Needed | D123] Existing")
         self.assertIn("Room & team Ref: fake · #dev&test", text)
         self.assertNotIn("job 42", text + html)
-        self.assertNotIn("dChatroom-Confirm: D0", text + html)
+        self.assertNotIn("aiChat-Confirm: D0", text + html)
 
     def test_optional_desktop_link(self):
         url = "https://room.example.test/?job=42&channel=dev"
@@ -169,15 +169,15 @@ class MailTemplateTests(unittest.TestCase):
         }
         subject, text, _ = render_decision_email(ctx)
         self.assertEqual(subject, ctx["subject"])
-        self.assertEqual(text.splitlines()[0], "dChatroom · #ops job 42")
+        self.assertEqual(text.splitlines()[0], "aiChat · #ops job 42")
 
     def test_confirmation_outcomes(self):
         expected = {
             "applied": 'Applied: Option 2 ("<B>") in #dev&test',
             "applied_with_note": 'Applied: Option 2 ("<B>") + posted your note in #dev&test',
             "free_text": "Posted your reply to #dev&test (decision left open for follow-up)",
-            "already_resolved": "Already resolved in dChatroom — no changes made.",
-            "expired": "Already resolved in dChatroom — no changes made.",
+            "already_resolved": "Already resolved in aiChat — no changes made.",
+            "expired": "Already resolved in aiChat — no changes made.",
         }
         for outcome, message in expected.items():
             with self.subTest(outcome=outcome):
@@ -196,7 +196,7 @@ class MailTemplateTests(unittest.TestCase):
         self.assertEqual(subject, "Re: Existing")
 
     def test_standalone_confirmation_keeps_question_lines_and_exact_markers(self):
-        markers = ("dChatroom-Receipt: D123-digest", "dChatroom-Confirm: D123")
+        markers = ("aiChat-Receipt: D123-digest", "aiChat-Confirm: D123")
         subject, text, html = render_confirmation({
             **self.request, "job_id": None, "outcome": "free_text",
             "question": "First line\nSecond line & details", "markers": markers,

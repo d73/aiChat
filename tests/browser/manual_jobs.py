@@ -303,7 +303,7 @@ def main():
     thread.start()
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
             page = browser.new_page(viewport={"width": 1280, "height": 900})
             page.set_default_timeout(8000)
             url = f"http://127.0.0.1:{server.server_port}/static/index.html"

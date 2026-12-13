@@ -4,13 +4,13 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from dchatroom.server.agents import AgentTrigger, take_trigger
-from dchatroom.server import app
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.router import Router
-from dchatroom.sessions.session_engine import SessionEngine
-from dchatroom.sessions.session_store import SessionStore
-from dchatroom.server.store import MessageStore
+from aichat.server.agents import AgentTrigger, take_trigger
+from aichat.server import app
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.router import Router
+from aichat.sessions.session_engine import SessionEngine
+from aichat.sessions.session_store import SessionStore
+from aichat.server.store import MessageStore
 
 
 class SessionParticipantIdentityTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class SessionParticipantIdentityTests(unittest.TestCase):
         self.timers = []
         def timer(delay, callback, args):
             return Mock(start=lambda: self.timers.append(lambda: callback(*args)))
-        self.enterContext(patch("dchatroom.sessions.session_engine.threading.Timer", timer))
+        self.enterContext(patch("aichat.sessions.session_engine.threading.Timer", timer))
 
     def take(self, name, identity):
         return take_trigger(self.root / f"{name}_queue.jsonl", identity)
@@ -51,7 +51,7 @@ class SessionParticipantIdentityTests(unittest.TestCase):
 
     def test_pending_wake_retries_only_on_original_registration_after_rename(self):
         with patch.object(self.agent_trigger, "trigger_sync", side_effect=OSError("write failed")), \
-             self.assertLogs("dchatroom.sessions.session_engine", level="ERROR"):
+             self.assertLogs("aichat.sessions.session_engine", level="ERROR"):
             self.engine.start_session("test", "general", {"worker": "worker"}, "human")
         self.registry.rename("worker", "renamed")
         replacement = self.registry.register("codex", requested_name="worker")

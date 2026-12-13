@@ -16,19 +16,19 @@ from uuid import uuid4
 
 from starlette.responses import JSONResponse
 
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.mail import away
-from dchatroom.mail.attachments import MAX_BYTES, PNG_SIGNATURE
-from dchatroom.mail.leader_relay import LeaderRelay
-from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
-from dchatroom.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
-from dchatroom.mail.store import CleanupRequest, DecisionMailStore, RETENTION_SECONDS
-from dchatroom.mail.transport import InboundMessage
-from dchatroom.server import app as chat_app, mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.router import Router
-from dchatroom.server.store import MessageStore
-from dchatroom.server.web_routes.jobs import JobWriteHandlers
+from aichat.jobs.jobs import JobStore
+from aichat.mail import away
+from aichat.mail.attachments import MAX_BYTES, PNG_SIGNATURE
+from aichat.mail.leader_relay import LeaderRelay
+from aichat.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
+from aichat.mail.replies import ReplyHandler, _message_lines, bind_decision_resolver
+from aichat.mail.store import CleanupRequest, DecisionMailStore, RETENTION_SECONDS
+from aichat.mail.transport import InboundMessage
+from aichat.server import app as chat_app, mcp_bridge
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.router import Router
+from aichat.server.store import MessageStore
+from aichat.server.web_routes.jobs import JobWriteHandlers
 
 OWNER = "owner@example.test"
 CHOICES = ["Wait", "Deploy"]
@@ -726,7 +726,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(confirmation["reply_message_id"], "html-parent")
         self.reconcile_html_only_send(
             confirmation, "confirm", "html-confirm", "thread-html",
-            confirmation["sent_marker"], f"dChatroom-Confirm: D{card['id']}",
+            confirmation["sent_marker"], f"aiChat-Confirm: D{card['id']}",
         )
         self.assertIn("Decision: @Derek Choose a deployment option", confirmation["text"])
         self.assertNotIn("#ops job ", confirmation["text"] + confirmation["html"])
@@ -1181,7 +1181,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         records = [
             self.reply("request-a", "thread-a", "2"),
             self.reply("unrecorded-self", "thread-a", first_task["text"], subject=first_task["subject"]),
-            self.reply("lost-confirm-id", "thread-a", f"Applied\n\ndChatroom-Confirm: D{first['id']}"),
+            self.reply("lost-confirm-id", "thread-a", f"Applied\n\naiChat-Confirm: D{first['id']}"),
             self.reply("wrong-sender", "thread-a", "2", sender="other@example.test"),
             self.reply("native", "thread-a", "1\n> quoted choice 2"),
             clicked, clicked,
@@ -1219,7 +1219,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         detached = next(task for task in confirmations if task["reply_message_id"] == "clicked")
         self.assertEqual((detached["thread_id"], detached["label_thread_id"]), ("detached", "thread-b"))
         self.assertIn(detached["sent_marker"], detached["text"].splitlines())
-        self.assertEqual(detached["text"].splitlines()[-1], f"dChatroom-Confirm: D{second['id']}")
+        self.assertEqual(detached["text"].splitlines()[-1], f"aiChat-Confirm: D{second['id']}")
         self.sent(detached, "confirmation-id", "detached")
         self.coordinator = self.make_coordinator()
         self.assertTrue(self.coordinator.store.seen_mail("confirmation-id"))

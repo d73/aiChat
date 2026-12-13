@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from dchatroom.server import app
-from dchatroom.server import mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
+from aichat.server import app
+from aichat.server import mcp_bridge
+from aichat.server.registry import RuntimeRegistry
 
 
 class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
@@ -71,7 +71,7 @@ class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_role_write_failure_releases_name_and_restores_custom_roles(self):
         mcp_bridge.set_role("c1", "Existing")
-        with patch.object(mcp_bridge, "_write_roles", side_effect=OSError("locked")), self.assertLogs("dchatroom.server.app"):
+        with patch.object(mcp_bridge, "_write_roles", side_effect=OSError("locked")), self.assertLogs("aichat.server.app"):
             status, _ = await self.register(name="c1", role="Team Lead")
         self.assertEqual(status, 503)
         self.assertEqual(self.registry.get_all_names(), [])

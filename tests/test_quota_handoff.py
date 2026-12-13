@@ -5,11 +5,11 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from dchatroom.jobs.job_service import select_quota_handoff_worker
-from dchatroom.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError
-from dchatroom.server.agents import _spool_trigger, take_trigger
-from dchatroom.server.mcp_bridge import StatusPresence
-from dchatroom.server.quota_reports import QuotaProducers
+from aichat.jobs.job_service import select_quota_handoff_worker
+from aichat.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError
+from aichat.server.agents import _spool_trigger, take_trigger
+from aichat.server.mcp_bridge import StatusPresence
+from aichat.server.quota_reports import QuotaProducers
 
 
 class TestQuotaHandoffRanking(unittest.TestCase):

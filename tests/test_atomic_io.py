@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dchatroom.common import atomic_io
-from dchatroom.common.atomic_io import atomic_write_text
+from aichat.common import atomic_io
+from aichat.common.atomic_io import atomic_write_text
 
 
 class AtomicWriteTests(unittest.TestCase):

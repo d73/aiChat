@@ -6,8 +6,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from dchatroom.jobs.job_lifecycle import new_lifecycle
-from dchatroom.jobs.jobs import JobStore
+from aichat.jobs.job_lifecycle import new_lifecycle
+from aichat.jobs.jobs import JobStore
 
 
 class JobPersistenceTests(TestCase):
@@ -53,7 +53,7 @@ class JobPersistenceTests(TestCase):
         events = []
         store.on_change(lambda action, data: events.append((action, data["title"], self.path.read_bytes())))
         with (
-            patch("dchatroom.jobs.jobs.atomic_write_text", side_effect=PermissionError(13, "denied")),
+            patch("aichat.jobs.jobs.atomic_write_text", side_effect=PermissionError(13, "denied")),
             self.assertRaises(OSError) as error,
         ):
             store.update_title(6, "Étude")
@@ -62,7 +62,7 @@ class JobPersistenceTests(TestCase):
         self.assertEqual(store.get(6)["title"], "Café")
         self.assertEqual(events, [])
 
-        with patch("dchatroom.jobs.jobs.time.time", return_value=200):
+        with patch("aichat.jobs.jobs.time.time", return_value=200):
             store.update_title(6, "Étude")
         expected = self.encode_record(dict(self.record, title="Étude", updated_at=200))
         self.assertEqual(events, [("update", "Étude", expected)])

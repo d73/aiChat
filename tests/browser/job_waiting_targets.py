@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from side_panels import mock_chat_routes
 
-ORIGIN = "http://dchatroom.test"
+ORIGIN = "http://aichat.test"
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -199,7 +199,7 @@ def main():
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         for theme in ("light", "dark"):
             for width, panel_width in ((430, 260), (1280, 420)):
                 page = browser.new_page(viewport={"width": width, "height": 850}, reduced_motion="reduce")
