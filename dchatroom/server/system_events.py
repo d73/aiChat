@@ -31,6 +31,7 @@ _EVENT_TEXT = {
         "cleared_activity": "Away cleared by activity.",
         "cleared_manual": "Away cleared manually.",
     },
+    "rules": {"startup_imported": "Startup rules import accepted."},
     "schedules": {"dispatched": "Scheduled send dispatched.", "failed": "Scheduled send failed."},
     "channels": {"archived": "Channel archived.", "restored": "Channel restored."},
     "decision_mail": {
@@ -42,7 +43,7 @@ SYSTEM_EVENT_UID_PREFIX = "system-event:"
 
 
 def build_system_event(event_key, *, category, action, actor="server", job_id=None, decision_id=None,
-                       channel=None, count=None, revision=None, agent=None):
+                       channel=None, count=None, revision=None, agent=None, rules_import=None):
     if not isinstance(event_key, str) or not 0 < len(event_key) <= 512 or not event_key.strip():
         raise ValueError("A stable system event key is required.")
     if not all(isinstance(value, str) for value in (category, action, actor)):
@@ -51,6 +52,16 @@ def build_system_event(event_key, *, category, action, actor="server", job_id=No
     if text is None or actor not in _ACTORS:
         raise ValueError("Invalid system event category, action or actor.")
     record = {"category": category, "action": action, "actor": actor}
+    if (category, action) == ("rules", "startup_imported"):
+        if (not isinstance(rules_import, dict)
+                or rules_import.keys() != {"epoch", "added", "removed", "changed"}
+                or any(type(value) is not int or not 0 <= value < 2**53 for value in rules_import.values())):
+            raise ValueError("Invalid startup rules import counts.")
+        record["rules_import"] = dict(rules_import)
+        text = ("Startup rules import accepted at epoch {epoch}. "
+                "Added {added}, removed {removed}, changed {changed}.").format(**rules_import)
+    elif rules_import is not None:
+        raise ValueError("Unexpected startup rules import counts.")
     if agent is not None:
         if (category, action) != ("agents", "registered") or chat_id_format_error(agent):
             raise ValueError("Invalid system event agent.")

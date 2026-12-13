@@ -45,6 +45,11 @@ def _parse_args():
                "each process.",
     )
     parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
+    parser.add_argument(
+        "--import-rules-stdin", action="store_true",
+        help="Replace rules in the running room selected by an absolute --data-dir. "
+             "Uses the room binding in config/secrets/startup-rules/<room>/.env.",
+    )
     parser.add_argument("--port",          default=None, help="Override server.port (int)")
     parser.add_argument("--mcp-http-port", default=None, help="Override mcp.http_port (int)")
     parser.add_argument("--upload-dir",    default=None, help="Override images.upload_dir (path)")
@@ -97,9 +102,13 @@ def main():
     )
     from dchatroom.common.web_ports import WebPortStore, launch_scope, read_runtime, record_runtime
 
+    args = _parse_args()
+    if args.import_rules_stdin:
+        from dchatroom.server.startup_rules_import import import_cli
+
+        return import_cli(ROOT, args.data_dir, sys.stdin.buffer)
     env_port = bool(os.environ.get("DCHATROOM_PORT"))
     apply_cli_overrides()
-    args = _parse_args()
     locked_by = "flag" if args.port is not None else "env" if env_port else None
     config = load_config(ROOT)
     server_config = config.get("server", {})
@@ -320,9 +329,27 @@ def main():
                         resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
+    from dchatroom.server.startup_rules_import import apply_import, start_listener
+
+    import_listener = None
+
+    @app.on_event("startup")
+    async def start_rules_import():
+        nonlocal import_listener
+        import_listener = await start_listener(
+            ROOT, data_dir, lambda text: apply_import(rules, store, text),
+            ready=lambda: server.started and not server.should_exit,
+        )
+
+    @app.on_event("shutdown")
+    async def stop_rules_import():
+        if import_listener is not None:
+            import_listener.close()
+            await import_listener.wait_closed()
+
     run_web_server(server, set_shutdown_hook, plugins)
 
 
 def cli():
     sys.excepthook = _log_early_failure
-    main()
+    raise SystemExit(main())
