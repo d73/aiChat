@@ -1,6 +1,5 @@
 """The verified Windows launcher's loopback-only startup surface."""
 
-import asyncio
 import json
 import os
 import secrets
@@ -168,6 +167,7 @@ class StartupPage:
             self._http.server_close()
 
     def wrap(self, app, *, hold):
+        import asyncio
         from starlette.requests import Request
         from starlette.responses import Response
         from starlette.websockets import WebSocket
