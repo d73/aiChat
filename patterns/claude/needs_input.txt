@@ -7,3 +7,5 @@ match: claude approval - choose plan permissions
 3. No keep planning
 # Question form footer with the navigation hint: "Enter to select · ↑/↓ to navigate · Esc to cancel".
 match: claude prompt - select or submit with navigation
+# Quota status line, optionally followed by a reset time.
+starts: Usage limit reached

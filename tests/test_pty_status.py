@@ -3,11 +3,11 @@ import json
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from aichat.server import app
 from aichat.server import mcp_bridge
-from aichat.wrappers import wrapper
+from aichat.wrappers import pty_activity, wrapper
 from aichat.server.agents import AgentTrigger
 from aichat.server.registry import RuntimeRegistry
 
@@ -22,6 +22,42 @@ class ActivityStatusTests(unittest.TestCase):
         self.addCleanup(mcp_bridge._activity_known.clear)
         self.addCleanup(mcp_bridge._presence.clear)
         self.addCleanup(mcp_bridge._needs_input_ts.clear)
+
+    def test_claude_usage_limit_reaches_the_attention_status(self):
+        client = Mock()
+        working_screen = [
+            'The phrase "Usage limit reached" may appear here.',
+            '✢ Pondering… (esc to interrupt)',
+        ]
+        client.screen.side_effect = [
+            working_screen,
+            ['│ Usage limit reached · resets 5pm (America/Los_Angeles) │', '❯'],
+            working_screen,
+        ]
+        checker = pty_activity.get_activity_checker(client, agent_name="claude")
+        agent = {'identity_id': 'claude-fixture', 'label': 'Claude', 'color': '#888'}
+        registry = SimpleNamespace(get_all=lambda: {'claude': agent})
+        trigger = AgentTrigger(registry)
+        alerts = []
+
+        async def body():
+            return {'active': checker(), 'activity_known': True, 'needs_input': checker.needs_input()}
+
+        async def broadcast_status():
+            status = trigger.get_status()['claude']
+            alerts.append((status['available'], status['busy'], status['needs_input']))
+
+        request = SimpleNamespace(headers={}, json=body)
+        with (
+            patch.object(app, 'registry', None),
+            patch.object(app, '_resolve_authenticated_agent', return_value=None),
+            patch.object(app, '_extract_agent_token', return_value=None),
+            patch.object(app, 'broadcast_status', new=broadcast_status),
+        ):
+            for _ in range(3):
+                asyncio.run(app.heartbeat('claude', request))
+
+        self.assertEqual(alerts, [(True, True, False), (True, False, True), (True, True, False)])
 
     def test_unknown_heartbeat_is_not_coerced_to_idle(self):
         async def body():
