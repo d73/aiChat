@@ -102,6 +102,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
             report = archive.import_archive(
                 archive.build_export(self.messages, self.jobs, None, None),
                 dest_messages, dest_jobs, None, None, ["general", "tools", "notes"],
+                can_restore_jobs=lambda: True,
             )
             self.assertTrue(report["ok"])
             imported = {message["uid"]: message for message in dest_messages.get_recent()}

@@ -76,7 +76,10 @@ class JobAttachmentCleanupTests(unittest.TestCase):
                                 attachments=[{"url": f"/uploads/{job_shared.name}"}])
         exported = archive.build_export(source_chat, source_jobs, None, None)
 
-        self.assertTrue(archive.import_archive(exported, self.chat, self.jobs, None, None, ["general"])["ok"])
+        report = archive.import_archive(
+            exported, self.chat, self.jobs, None, None, ["general"], can_restore_jobs=lambda: True,
+        )
+        self.assertTrue(report["ok"])
         self.jobs.delete_message(local_job, local_message["id"])
 
         self.assertTrue(chat_shared.exists())

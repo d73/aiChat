@@ -2332,6 +2332,19 @@ def _compute_build_version() -> str:
 BUILD_VERSION = _compute_build_version()
 
 
+def _archive_job_authorizer(token: str):
+    room_registry = registry
+    identity = room_registry.resolve_archive_leader(token) if room_registry else None
+    if identity is None:
+        return None
+
+    def still_authorized() -> bool:
+        return (registry is room_registry
+                and room_registry.resolve_archive_leader(token, expected_identity=identity) == identity)
+
+    return still_authorized
+
+
 async def _on_archive_imported(channels_changed: bool) -> None:
     if channels_changed:
         _save_settings()
@@ -2390,6 +2403,7 @@ messaging_router = messaging.build_router(
     get_archive_stores=lambda: (store, jobs, rules, summaries),
     get_room_settings=lambda: room_settings,
     resolve_agent_token=lambda token: registry.resolve_token(token) if registry else None,
+    archive_job_authorizer=_archive_job_authorizer,
     missing_message=_missing_message,
     archive_imported=_on_archive_imported,
     operator_for=_away_operator,

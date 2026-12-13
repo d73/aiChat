@@ -168,5 +168,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
         supplied_token = request.headers.get("x-session-token") or request.query_params.get("token")
         if not token_matches(supplied_token, self.session_token):
+            if request.method == "POST" and path == "/api/import" and auth_header.lower().startswith("bearer "):
+                # The import route checks the credential and restricts Bearer-only
+                # requests to archives that actually contain Jobs.
+                request.state.archive_bearer_only = True
+                return await call_next(request)
             return JSONResponse({"error": "forbidden: invalid or missing session token"}, status_code=403)
         return await call_next(request)

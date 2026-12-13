@@ -7,6 +7,7 @@ Thread-safe: a single threading.Lock guards all mutations.
 """
 
 import colorsys
+import hmac
 import json
 import logging
 import re
@@ -838,12 +839,30 @@ class RuntimeRegistry:
         self, name: str, identity_id: str, *, role: str | None = None,
     ) -> bool:
         with self._lock:
-            instance = self._instances.get(name)
-            return bool(
-                instance and instance.state == "active" and instance.identity_id == identity_id
-                and instance.leader_authority
-                and (role is None or matches_leader_grant(role, instance.leader_role))
-            )
+            return self._has_active_leader_authority_locked(self._instances.get(name), identity_id, role)
+
+    @staticmethod
+    def _has_active_leader_authority_locked(
+        instance: Instance | None, identity_id: str, role: str | None = None,
+    ) -> bool:
+        return bool(
+            instance and instance.state == "active" and instance.identity_id == identity_id
+            and instance.leader_authority
+            and (role is None or matches_leader_grant(role, instance.leader_role))
+        )
+
+    def resolve_archive_leader(self, token: str, *, expected_identity: str | None = None) -> str | None:
+        """Check an import credential without extending or recovering its registration."""
+        if not token:
+            return None
+        supplied = token.encode("utf-8")
+        with self._lock:
+            for instance in self._instances.values():
+                identity_id = instance.identity_id if expected_identity is None else expected_identity
+                if (self._has_active_leader_authority_locked(instance, identity_id)
+                        and hmac.compare_digest(supplied, instance.token.encode("utf-8"))):
+                    return identity_id
+        return None
 
     def is_pending(self, name: str) -> bool:
         with self._lock:
