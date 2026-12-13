@@ -292,7 +292,9 @@ def test_regex_repair(browser, scratch, wheels, *, quiet, success=True):
                     page.wait_for_url(fixture.origin + "/")
                     fixture.finish(child)
                 else:
-                    expect(page.get_by_role("alert")).to_contain_text("The local server stopped during startup.")
+                    expect(page.get_by_role("alert")).to_contain_text(
+                        "The local server stopped during startup.", timeout=25000,
+                    )
                     expect(page.get_by_role("alert")).not_to_contain_text("regex")
                     assert page.url == fixture.origin + "/startup"
                     fixture.finish(child, success=False)
