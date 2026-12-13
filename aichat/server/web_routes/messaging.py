@@ -29,6 +29,7 @@ def build_router(
     ],
     get_room_settings: Callable[[], dict],
     resolve_agent_token: Callable[[str], dict | None],
+    archive_job_authorizer: Callable[[str], Callable[[], bool] | None],
     missing_message: Callable[[int], JSONResponse],
     archive_imported: Callable[[bool], Awaitable[None]],
     operator_for: Callable[[Request], bool],
@@ -99,7 +100,7 @@ def build_router(
         )
 
 
-    async def import_history(file: UploadFile = File(...)):
+    async def import_history(request: Request, file: UploadFile = File(...)):
         """Upload a zip archive and merge it into current stores."""
         import aichat.server.archive as _archive
         if not file.filename or not file.filename.lower().endswith(".zip"):
@@ -113,10 +114,20 @@ def build_router(
         room_settings = get_room_settings()
         channel_list = list(room_settings.get("channels", ["general"]))
         max_ch = room_settings.get("max_channels", 8)
-        report = _archive.import_archive(
-            content, *get_archive_stores(),
-            channel_list, max_channels=max_ch,
-        )
+        authorize_jobs = getattr(request.state, "archive_job_authorizer", None)
+        browser_authorized = authorize_jobs is None
+        if browser_authorized:
+            auth = request.headers.get("authorization", "")
+            if auth.lower().startswith("bearer "):
+                authorize_jobs = archive_job_authorizer(auth[7:].strip())
+        try:
+            report = _archive.import_archive(
+                content, *get_archive_stores(), channel_list, max_channels=max_ch,
+                can_restore_jobs=authorize_jobs,
+                browser_authorized=browser_authorized,
+            )
+        except _archive.ArchiveImportDenied as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
         if not report.get("ok"):
             error = report.get("error", "import failed")
             status = 409 if "already running" in error else 400

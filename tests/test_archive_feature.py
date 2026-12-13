@@ -1,4 +1,6 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import io
 import json
 import sys
@@ -10,6 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -18,7 +21,9 @@ if str(ROOT) not in sys.path:
 from aichat.server import app
 from aichat.server import archive
 from aichat.jobs.jobs import JobStore
+from aichat.server.registry import RuntimeRegistry
 from aichat.server.rules import RuleStore
+from aichat.server.security import SecurityMiddleware
 from aichat.server.store import MessageStore
 from aichat.server.summaries import SummaryStore
 
@@ -127,7 +132,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
         channels = ['general']
         report = archive.import_archive(
             blob, self.target_store, self.target_jobs, self.target_rules, self.target_summaries,
-            channels, max_channels=10,
+            channels, max_channels=10, can_restore_jobs=lambda: True,
         )
 
         self.assertTrue(report['ok'])
@@ -177,6 +182,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
             self.target_summaries,
             channel_list,
             max_channels=8,
+            can_restore_jobs=lambda: True,
         )
 
         self.assertTrue(report["ok"])
@@ -225,6 +231,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
             self.target_summaries,
             channel_list,
             max_channels=8,
+            can_restore_jobs=lambda: True,
         )
         self.assertTrue(second_report["ok"])
         self.assertEqual(second_report["sections"]["messages"]["duplicates"], 2)
@@ -246,7 +253,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
         blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules,
                                     self.source_summaries, app_version="test")
         report = archive.import_archive(blob, self.target_store, self.target_jobs,
-                                        self.target_rules, self.target_summaries, ["general"])
+                                        self.target_rules, self.target_summaries, ["general"], can_restore_jobs=lambda: True)
 
         self.assertTrue(report["ok"])
         self.assertEqual(report["sections"]["jobs"]["duplicates"], 1)
@@ -264,7 +271,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
         blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules,
                                     self.source_summaries, app_version="test")
         archive.import_archive(blob, self.target_store, self.target_jobs,
-                               self.target_rules, self.target_summaries, ["general"])
+                               self.target_rules, self.target_summaries, ["general"], can_restore_jobs=lambda: True)
 
         reloaded = MessageStore(str(self.root / "target" / "messages.jsonl"))
         self.assertEqual(reloaded.get_recent()[0]["metadata"], {"source": "archive"})
@@ -281,7 +288,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
                                     self.source_summaries, app_version="test")
         for _ in range(2):
             archive.import_archive(blob, self.target_store, self.target_jobs,
-                                   self.target_rules, self.target_summaries, ["general"])
+                                   self.target_rules, self.target_summaries, ["general"], can_restore_jobs=lambda: True)
 
         jobs = JobStore(str(self.root / "target" / "jobs.json")).list_all(status="open")
         self.assertEqual([job["title"] for job in sorted(jobs, key=lambda job: -job["sort_order"])],
@@ -301,7 +308,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
         blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules,
                                     self.source_summaries, app_version="test")
         archive.import_archive(blob, self.target_store, self.target_jobs,
-                               self.target_rules, self.target_summaries, ["general"])
+                               self.target_rules, self.target_summaries, ["general"], can_restore_jobs=lambda: True)
 
         restored = JobStore(str(self.root / "target" / "jobs.json")).list_all()[0]["messages"]
         self.assertEqual([message.get("resolved") for message in restored], [*resolved, None])
@@ -378,11 +385,81 @@ class ImportExportApiTests(unittest.TestCase):
         self.addCleanup(restore)
         api = FastAPI()
         api.include_router(app.messaging_router)
-        self.client = self.enterContext(TestClient(api))
+        self.lifecycle = Mock()
+        self.registry = RuntimeRegistry(str(self.root / "registry"), record_lifecycle=self.lifecycle)
+        self.registry.seed({"codex": {}})
+        self.enterContext(patch.object(app, "registry", self.registry))
+        self.reload = self.enterContext(patch.object(app, "_broadcast", new_callable=AsyncMock))
+        self.enterContext(patch.object(app, "broadcast_settings", new_callable=AsyncMock))
+        self.settings_save = self.enterContext(patch.object(app, "_save_settings"))
+        self.store_events = Mock()
+        self.store.on_message(self.store_events)
+        self.jobs.on_change(self.store_events)
+        self.rules.on_change(self.store_events)
+        api.add_middleware(
+            SecurityMiddleware, port=80, session_token="fixture-browser",
+            resolve_agent=self.registry.resolve_token, ready_path="/ready", plugin_asset_prefix="/plugins/",
+            archive_job_authorizer=app._archive_job_authorizer,
+        )
+        self.client = self.enterContext(TestClient(
+            api, base_url="http://localhost", client=("127.0.0.1", 50000),
+        ))
+        self.browser = {"X-Session-Token": "fixture-browser"}
+
+    def register_leader(self, name="fixture-leader"):
+        registration = self.registry.register("codex", requested_name=name)
+        self.set_authority(registration, True)
+        return registration
+
+    def set_authority(self, registration, enabled):
+        self.registry.set_leader_authority(
+            registration["name"], registration["identity_id"], enabled, role="Leader",
+        )
+
+    @staticmethod
+    def bearer(registration):
+        return {"Authorization": f"Bearer {registration['token']}"}
+
+    def archive_file(self, *, include_jobs=True):
+        source = make_stores(self.root / "source")
+        seed_history(*source)
+        store, jobs, rules, summaries = source
+        blob = archive.build_export(store, jobs if include_jobs else None, rules, summaries, app_version="test")
+        return {"file": ("history.zip", blob)}
+
+    def snapshot(self):
+        return {
+            path.relative_to(self.root): path.read_bytes()
+            for folder in ("appdata", "registry")
+            for path in (self.root / folder).rglob("*") if path.is_file()
+        }
+
+    def assert_denied_without_effects(self, files, headers):
+        before = self.snapshot()
+        jobs_before = self.jobs.list_all()
+        with self.registry._lock:
+            last_seen = {name: instance.last_seen for name, instance in self.registry._instances.items()}
+        channels = list(app.room_settings["channels"])
+        self.lifecycle.reset_mock()
+        response = self.client.post("/api/import", files=files, headers=headers)
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(self.snapshot(), before)
+        with self.registry._lock:
+            self.assertEqual({name: instance.last_seen for name, instance in self.registry._instances.items()},
+                             last_seen)
+        self.assertEqual(self.store.get_recent(), [])
+        self.assertEqual(self.jobs.list_all(), jobs_before)
+        self.assertEqual(self.rules.list_all(), [])
+        self.assertEqual(self.summaries.get_all(), {})
+        self.assertEqual(app.room_settings["channels"], channels)
+        self.lifecycle.assert_not_called()
+        self.store_events.assert_not_called()
+        self.settings_save.assert_not_called()
+        self.reload.assert_not_awaited()
 
     def test_export_endpoint_returns_zip_with_manifest(self):
         seed_history(self.store, self.jobs, self.rules, self.summaries)
-        response = self.client.get("/api/export")
+        response = self.client.get("/api/export", headers=self.browser)
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "application/zip")
@@ -395,28 +472,138 @@ class ImportExportApiTests(unittest.TestCase):
         self.assertEqual(manifest["counts"]["messages"], 2)
         self.assertEqual(manifest["counts"]["jobs"], 1)
 
-    def test_import_endpoint_merges_archive_and_updates_channels(self):
-        source_store, source_jobs, source_rules, source_summaries = make_stores(self.root / "source")
-        seed_history(source_store, source_jobs, source_rules, source_summaries)
-        blob = archive.build_export(
-            source_store,
-            source_jobs,
-            source_rules,
-            source_summaries,
-            app_version="test",
-        )
+    def test_leader_import_merges_archive_and_retries_by_uid(self):
+        files = self.archive_file()
+        headers = self.bearer(self.register_leader())
+        response = self.client.post("/api/import", files=files, headers=headers)
 
-        response = self.client.post("/api/import", files={"file": ("history.zip", blob)})
-
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 200, response.text)
         payload = response.json()
-        self.assertTrue(payload["ok"])
         self.assertIn("planning", app.room_settings["channels"])
         self.assertEqual(payload["sections"]["messages"]["created"], 2)
         self.assertEqual(payload["sections"]["jobs"]["created"], 1)
 
+        retry = self.client.post("/api/import", files=files, headers=headers)
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertEqual(retry.json()["sections"]["jobs"]["duplicates"], 1)
+        self.assertEqual(len(self.jobs.list_all()), 1)
+
+    def test_job_archive_denies_insufficient_credentials_without_effects(self):
+        files = self.archive_file()
+        worker = self.registry.register("codex", requested_name="fixture-worker")
+        pending = self.register_leader("fixture-pending")
+        with self.registry._lock:
+            self.registry._instances[pending["name"]].state = "pending"
+        revoked = self.register_leader("fixture-revoked")
+        self.set_authority(revoked, False)
+        retired = self.register_leader("fixture-retired")
+        self.registry.retire_authenticated(retired["token"])
+        reclaimable = self.register_leader("fixture-reclaimable")
+        self.registry.deregister(reclaimable["name"], reclaimable=True)
+
+        for label, headers in [
+            ("browser", self.browser),
+            ("worker with browser", {**self.browser, **self.bearer(worker)}),
+            ("pending", self.bearer(pending)),
+            ("revoked", self.bearer(revoked)),
+            ("retired", self.bearer(retired)),
+            ("reclaimable", self.bearer(reclaimable)),
+            ("invalid token", {"Authorization": "Bearer fixture-invalid"}),
+        ]:
+            with self.subTest(label=label):
+                self.assert_denied_without_effects(files, headers)
+        self.assertFalse(self.registry.is_active_identity(reclaimable["identity_id"]))
+
+        # Existing agent routes still resolve reclaimable tokens in the usual way.
+        response = self.client.get("/api/messages", headers=self.bearer(reclaimable))
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(self.registry.is_active_identity(reclaimable["identity_id"]))
+        self.assertEqual(self.client.get("/api/export", headers=self.bearer(reclaimable)).status_code, 403)
+
+    def test_invalid_bearer_is_denied_before_request_form_parsing(self):
+        with patch.object(Request, "form", side_effect=AssertionError("unexpected form parsing")) as parse_form:
+            self.assert_denied_without_effects(
+                self.archive_file(), {"Authorization": "Bearer fixture-invalid"},
+            )
+        parse_form.assert_not_called()
+
+    def test_known_job_uid_still_requires_leader(self):
+        self.jobs.create("Already here", "job", "general", "user", uid="job-1")
+        self.store_events.reset_mock()
+        self.assert_denied_without_effects(self.archive_file(), self.browser)
+
+    def test_job_free_archive_keeps_browser_authentication(self):
+        files = self.archive_file(include_jobs=False)
+        headers = self.bearer(self.register_leader())
+        self.assert_denied_without_effects(files, headers)
+        response = self.client.post("/api/import", files=files, headers=self.browser)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["sections"]["messages"]["created"], 2)
+        self.assertEqual(self.jobs.list_all(), [])
+
+    def test_import_admission_is_ordered_against_revocation(self):
+        files = self.archive_file()
+        for revoke_first, expected_status in ((True, 403), (False, 200)):
+            with self.subTest(revoke_first=revoke_first):
+                leader = self.register_leader(f"fixture-race-{expected_status}")
+                headers = self.bearer(leader)
+                boundary = Barrier(2, timeout=5)
+                resume = Barrier(2, timeout=5)
+                lookup = self.registry.resolve_archive_leader
+
+                def pause_at_admission(token, *, expected_identity=None):
+                    if expected_identity is None:
+                        return lookup(token)
+                    if revoke_first:
+                        boundary.wait()
+                        resume.wait()
+                        return lookup(token, expected_identity=expected_identity)
+                    admitted = lookup(token, expected_identity=expected_identity)
+                    boundary.wait()
+                    resume.wait()
+                    return admitted
+
+                with (
+                    patch.object(self.registry, "resolve_archive_leader", side_effect=pause_at_admission),
+                    ThreadPoolExecutor(max_workers=1) as pool,
+                ):
+                    before = self.snapshot()
+                    request = pool.submit(self.client.post, "/api/import", files=files, headers=headers)
+                    boundary.wait()
+                    self.set_authority(leader, False)
+                    resume.wait()
+                    response = request.result(timeout=5)
+
+                self.assertEqual(response.status_code, expected_status, response.text)
+                if revoke_first:
+                    # The deliberate revocation is the only expected disk change.
+                    self.assertEqual(
+                        {path: content for path, content in self.snapshot().items() if path.parts[0] == "appdata"},
+                        {path: content for path, content in before.items() if path.parts[0] == "appdata"},
+                    )
+                    self.assertEqual(app.room_settings["channels"], ["general"])
+                    self.assertEqual(self.store.get_recent(), [])
+                    self.assertEqual(self.jobs.list_all(), [])
+                    self.assertEqual(self.rules.list_all(), [])
+                    self.assertEqual(self.summaries.get_all(), {})
+                    self.store_events.assert_not_called()
+                    self.settings_save.assert_not_called()
+                    self.reload.assert_not_awaited()
+                else:
+                    self.assertEqual(response.json()["sections"]["jobs"]["created"], 1)
+
+    def test_archive_service_denies_job_restore_by_default(self):
+        files = self.archive_file()
+        before = self.snapshot()
+        channels = ["general"]
+        with self.assertRaises(archive.ArchiveImportDenied):
+            archive.import_archive(files["file"][1], self.store, self.jobs, self.rules, self.summaries, channels)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(channels, ["general"])
+        self.store_events.assert_not_called()
+
     def test_import_endpoint_rejects_wrong_extension(self):
-        response = self.client.post("/api/import", files={"file": ("history.txt", b"nope")})
+        response = self.client.post("/api/import", files={"file": ("history.txt", b"nope")}, headers=self.browser)
 
         self.assertEqual(response.status_code, 400)
         payload = response.json()

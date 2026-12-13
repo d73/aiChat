@@ -154,7 +154,10 @@ class JobLifecycleTests(unittest.TestCase):
         target_messages = MessageStore(self.root / "target.jsonl")
         target_messages.add("person", "Already here")
         target_jobs = JobStore(self.root / "target-jobs.json")
-        report = archive.import_archive(legacy_zip.getvalue(), target_messages, target_jobs, None, None, ["general"])
+        report = archive.import_archive(
+            legacy_zip.getvalue(), target_messages, target_jobs, None, None, ["general"],
+            can_restore_jobs=lambda: True,
+        )
         imported = target_jobs.list_all()[0]
         self.assertEqual(report["sections"]["jobs"]["created"], 1)
         self.assertEqual(imported["uid"], job["uid"])

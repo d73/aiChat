@@ -7,14 +7,19 @@ import re
 import time
 import uuid
 import zipfile
+from collections.abc import Callable
+
 from aichat.common.channel_names import is_system_channel, normalize_channel_name
-from aichat.server.system_events import SYSTEM_EVENT_UID_PREFIX
 from aichat.common.rotation import history_maintenance_lock as _import_lock
+from aichat.server.system_events import SYSTEM_EVENT_UID_PREFIX
 
 SCHEMA_VERSION = 1
 MAX_IMPORT_SIZE = 50 * 1024 * 1024  # 50MB uncompressed
-
 _CLOCK_TIME = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]")
+
+
+class ArchiveImportDenied(PermissionError):
+    """The request lacks authority to apply this archive."""
 
 
 def _archive_time(record: dict) -> str | None:
@@ -166,7 +171,9 @@ def build_export(store, jobs_store, rules_store, summary_store,
 
 def import_archive(zip_bytes: bytes, store, jobs_store, rules_store,
                    summary_store, channel_list: list[str],
-                   max_channels: int = 8) -> dict:
+                   max_channels: int = 8, *,
+                   can_restore_jobs: Callable[[], bool] | None = None,
+                   browser_authorized: bool = True) -> dict:
     """Import a zip archive, merging into current stores.
 
     Returns a report dict with counts and warnings.
@@ -177,13 +184,14 @@ def import_archive(zip_bytes: bytes, store, jobs_store, rules_store,
 
     try:
         return _do_import(zip_bytes, store, jobs_store, rules_store,
-                          summary_store, channel_list, max_channels)
+                          summary_store, channel_list, max_channels,
+                          can_restore_jobs, browser_authorized)
     finally:
         _import_lock.release()
 
 
 def _do_import(zip_bytes, store, jobs_store, rules_store,
-               summary_store, channel_list, max_channels):
+               summary_store, channel_list, max_channels, can_restore_jobs, browser_authorized):
     warnings = []
 
     # Validate zip
@@ -208,6 +216,25 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
 
     if manifest.get("schema_version", 0) > SCHEMA_VERSION:
         return {"ok": False, "error": f"unsupported archive schema_version: {manifest.get('schema_version')}. Update aiChat to import this archive."}
+
+    imported_jobs = []
+    if "jobs.json" in zf.namelist():
+        try:
+            imported_jobs = json.loads(zf.read("jobs.json"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            warnings.append("jobs.json was malformed; skipped")
+        if not isinstance(imported_jobs, list):
+            return {"ok": False, "error": "jobs.json must contain an array of Job records"}
+
+    # Admit the entire archive before any mutation, including channel creation
+    # and UID deduplication. A successful check admits this serialized import.
+    if imported_jobs:
+        if can_restore_jobs is None or not can_restore_jobs():
+            raise ArchiveImportDenied("Active registered Leader required to restore Jobs.")
+        if any(not isinstance(job, dict) for job in imported_jobs):
+            return {"ok": False, "error": "jobs.json must contain an array of Job records"}
+    elif not browser_authorized:
+        raise ArchiveImportDenied("Browser session required to import an archive without Jobs")
 
     archive_info = {
         "archive_id": manifest.get("archive_id", ""),
@@ -257,13 +284,9 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
         report["channels"]["remapped"].append({"from": ch, "to": "general", "reason": "invalid_or_full"})
         return None
 
-    imported_jobs = []
-    if "jobs.json" in zf.namelist() and jobs_store:
-        try:
-            imported_jobs = json.loads(zf.read("jobs.json"))
-        except json.JSONDecodeError:
-            warnings.append("jobs.json was malformed; skipped")
-    source_job_ids = {job["id"] for job in imported_jobs if type(job.get("id")) is int}
+    source_job_ids = {
+        job["id"] for job in imported_jobs if jobs_store and type(job.get("id")) is int
+    }
 
     # --- Import messages (preserve archive uid, timestamp, time, reply links) ---
     msg_report = {"created": 0, "duplicates": 0, "conflicts": 0, "skipped": 0}
