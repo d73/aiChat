@@ -2,8 +2,121 @@ import { comparePersonOptions } from '../composer/menus.js';
 import { createVoiceInput } from '../composer/voice.js?v=3';
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js?v=1';
-import { jobWaitingOnChip } from './presentation.js?v=1';
-import { createWaitingPicker } from './waiting.js';
+import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=2';
+
+const jobStates = [
+    { value: 'open', label: 'To Do' },
+    { value: 'done', label: 'Active' },
+    { value: 'archived', label: 'Closed' },
+];
+
+function createHeaderListbox(trigger, getOptions, selectOption, onOpen) {
+    const listbox = document.getElementById(trigger.getAttribute('aria-controls'));
+
+    function close(restoreFocus = false) {
+        if (listbox.hidden) return false;
+        listbox.hidden = true;
+        trigger.setAttribute('aria-expanded', 'false');
+        if (restoreFocus) trigger.focus({ preventScroll: true });
+        return true;
+    }
+
+    function open(last = false) {
+        if (trigger.disabled) return;
+        onOpen();
+        listbox.replaceChildren();
+        let currentGroup;
+        let container = listbox;
+        const { options, selected } = getOptions();
+        for (const { value, label, group, description, disabled } of options) {
+            if (group !== currentGroup) {
+                currentGroup = group;
+                container = document.createElement('div');
+                container.className = 'job-detail-option-group';
+                container.setAttribute('role', 'group');
+                container.setAttribute('aria-label', group);
+                const heading = document.createElement('div');
+                heading.className = 'job-detail-option-label';
+                heading.setAttribute('aria-hidden', 'true');
+                heading.textContent = group;
+                container.append(heading);
+                listbox.append(container);
+            }
+
+            const option = document.createElement('div');
+            option.setAttribute('role', 'option');
+            option.setAttribute('aria-selected', String(value === selected));
+            option.tabIndex = -1;
+            option.dataset.value = value;
+            option.textContent = label;
+            if (description) {
+                option.title = description;
+                option.setAttribute('aria-description', description);
+            }
+            if (disabled) option.setAttribute('aria-disabled', 'true');
+            container.append(option);
+        }
+        const offset = Math.min(trigger.offsetLeft, Math.max(0, trigger.parentElement.clientWidth - 160));
+        listbox.style.setProperty('--job-dropdown-offset', `${offset}px`);
+        trigger.setAttribute('aria-expanded', 'true');
+        listbox.hidden = false;
+        const available = enabledOptions();
+        (available.find(option => option.dataset.value === selected) || available.at(last ? -1 : 0))?.focus();
+    }
+
+    function enabledOptions() {
+        return [...listbox.querySelectorAll('[role="option"]:not([aria-disabled])')];
+    }
+
+    async function choose(option) {
+        if (!option || option.hasAttribute('aria-disabled') || listbox.getAttribute('aria-busy') === 'true') return;
+        const value = option.dataset.value;
+        const choice = getOptions().options.find(item => item.value === value && !item.disabled);
+        if (!choice) return;
+        listbox.setAttribute('aria-busy', 'true');
+        try {
+            if (await selectOption(choice) && listbox.contains(option) && !listbox.hidden) close(true);
+        } finally {
+            listbox.removeAttribute('aria-busy');
+        }
+    }
+
+    trigger.onclick = () => { if (!close(true)) open(); };
+    trigger.onkeydown = event => {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        event.preventDefault();
+        if (listbox.hidden) open(event.key === 'ArrowUp');
+    };
+    listbox.onclick = event => choose(event.target.closest('[role="option"]'));
+    listbox.onkeydown = event => {
+        if (event.key === 'Escape') {
+            event.preventDefault();
+            event.stopPropagation();
+            close(true);
+            return;
+        }
+        const options = enabledOptions();
+        const index = options.indexOf(document.activeElement);
+        switch (event.key) {
+            case 'ArrowDown': options[Math.min(index + 1, options.length - 1)]?.focus(); break;
+            case 'ArrowUp': options[Math.max(index - 1, 0)]?.focus(); break;
+            case 'Home': options[0]?.focus(); break;
+            case 'End': options.at(-1)?.focus(); break;
+            case ' ':
+            case 'Enter': choose(document.activeElement); break;
+            default: return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    listbox.addEventListener('focusout', event => {
+        if (!listbox.contains(event.relatedTarget) && event.relatedTarget !== trigger) close();
+    });
+    document.addEventListener('pointerdown', event => {
+        if (event.target !== trigger && !listbox.contains(event.target)) close();
+    });
+    return { close };
+}
 
 // The shell owns the Job records and list. This controller owns the selected
 // Job, conversation, draft state and the transition back to the board.
@@ -11,7 +124,7 @@ export function createJobDetail({
     getJob, onActiveJobChange, markJobRead, renderJobsList, restoreBoardFocus,
     getJobRecipientOptions, normalizeRecipient: _normalizeJobRecipient,
     uploadAttachment, createAttachmentPreview, attachmentMarkup,
-    updateJobWatchdogHeader, postJobAction, getJobs, applyWaitUpdate,
+    updateJobWatchdogHeader, postJobAction, getJobs, applyJobUpdate,
 }) {
     let activeJobId = null; // currently viewing job in conversation view
     const jobReplyTargets = {}; // { job_id: default agent recipient }
@@ -24,7 +137,8 @@ export function createJobDetail({
     let jobMentionIndex = 0;
     let jobMentionStart = -1;
     let jobRecipientOffset = null;
-    let waitingPicker;
+    const headerPickers = [];
+    const pendingHeaderUpdates = new Set();
     const voice = createVoiceInput({ inputId: 'jobs-conv-input-text', buttonId: 'job-mic' });
     const stopVoice = () => voice.stopVoice(false);
     const scroll = createJobScroll();
@@ -208,10 +322,10 @@ export function createJobDetail({
         saveJobDraft();
         scroll.save(activeJobId);
         closeJobMentionMenu();
-        waitingPicker?.close();
+        closeHeaderPicker();
+        showHeaderError();
         activeJobId = jobId;
         onActiveJobChange(jobId);
-        waitingPicker?.render();
         markJobRead(jobId);
 
         const listView = document.getElementById('jobs-list-view');
@@ -236,8 +350,8 @@ export function createJobDetail({
         // Set header — click to edit title inline
         const titleEl = document.getElementById('jobs-conv-title');
         titleEl.textContent = job.title;
-        titleEl.onclick = () => startEditJobTitle(job, titleEl);
-        updateJobToggles(job.status);
+        titleEl.onclick = () => startEditJobTitle(getJob(activeJobId), titleEl);
+        renderHeader();
         document.getElementById('job-reopen-form').hidden = true;
         updateJobReopenAction(job);
         updateJobWatchdogHeader(job, true);
@@ -286,8 +400,11 @@ export function createJobDetail({
             setJobInput(jobInput, `@${target} start this job`, true);
         } else {
             resizeJobInput(jobInput);
-            if (focus) jobInput.focus({ preventScroll: true });
             if (mentionTarget) jobInput.setSelectionRange(jobInput.value.length, jobInput.value.length);
+        }
+        if (focus) {
+            const focusTarget = mentionTarget ? jobInput : convView.querySelector('.jobs-back-btn');
+            focusTarget.focus({ preventScroll: true });
         }
         const viewport = document.getElementById('jobs-conv-messages');
         scroll.restore(viewport, jobId, Boolean(messages));
@@ -393,7 +510,7 @@ export function createJobDetail({
     // ---------------------------------------------------------------------------
 
     function startEditJobTitle(job, titleEl) {
-        if (titleEl.querySelector('input')) return; // already editing
+        if (!job || titleEl.querySelector('input')) return;
         const input = document.createElement('input');
         input.type = 'text';
         input.className = 'job-title-input';
@@ -409,16 +526,19 @@ export function createJobDetail({
             const newTitle = input.value.trim();
             if (newTitle && newTitle !== job.title) {
                 try {
-                    await fetch(`/api/jobs/${job.id}`, {
+                    const response = await fetch(`/api/jobs/${job.id}`, {
                         method: 'PATCH',
                         headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
                         body: JSON.stringify({ title: newTitle }),
                     });
-                    job.title = newTitle;
-                } catch (e) { console.error('Failed to update title:', e); }
+                    await window.requireOk(response);
+                    const updated = await response.json();
+                    applyJobUpdate(job, updated);
+                } catch (error) {
+                    if (activeJobId === job.id) showHeaderError(error.message);
+                }
             }
-            titleEl.textContent = job.title;
-            titleEl.onclick = () => startEditJobTitle(job, titleEl);
+            if (activeJobId === job.id && titleEl.contains(input)) titleEl.textContent = getJob(job.id)?.title ?? job.title;
         };
 
         input.addEventListener('keydown', (e) => {
@@ -426,6 +546,7 @@ export function createJobDetail({
             if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
             if (e.key === 'Escape') {
                 e.preventDefault();
+                e.stopPropagation();
                 input.value = job.title;
                 titleEl.focus();
             }
@@ -433,37 +554,131 @@ export function createJobDetail({
         input.addEventListener('blur', commit, { once: true });
     }
 
-    async function toggleJobStatus(status) {
-        if (!activeJobId) return;
+    function headerPeople() {
+        return getJobRecipientOptions().sort(comparePersonOptions);
+    }
+
+    function showHeaderError(message = '') {
+        document.getElementById('job-detail-update-error').textContent = message;
+    }
+
+    function closeHeaderPicker(restoreFocus = false) {
+        return headerPickers.some(picker => picker.close(restoreFocus));
+    }
+
+    function renderHeader() {
         const job = getJob(activeJobId);
         if (!job) return;
+        const state = jobStates.find(option => option.value === job.status);
+        const dot = document.getElementById('job-detail-status');
+        const stateButton = document.getElementById('job-detail-state');
+        const title = document.getElementById('jobs-conv-title');
+        const channel = document.getElementById('job-detail-channel');
+        const assignee = document.getElementById('job-detail-assignee');
+        const waiting = document.getElementById('job-waiting-toggle');
 
-        try {
-            await fetch(`/api/jobs/${activeJobId}`, {
-                method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-                body: JSON.stringify({ status }),
-            });
-            // Update local data
-            job.status = status;
-            if (status === 'archived') {
-                jobsBack();
-            } else {
-                updateJobToggles(status);
-                updateJobReopenAction(job);
-                waitingPicker?.render();
+        document.getElementById('job-detail-id').textContent = `#${job.id}`;
+        if (!title.querySelector('input')) title.textContent = job.title;
+        channel.textContent = job.channel ? `#${job.channel}` : '';
+        channel.hidden = !job.channel;
+        channel.href = `#${encodeURIComponent(job.channel || '')}`;
+        dot.className = `job-status-dot ${state?.value || ''}`;
+        dot.title = state?.label || 'State';
+        stateButton.textContent = state?.label || 'State';
+        stateButton.setAttribute('aria-label', state ? `State: ${state.label}` : 'State');
+        stateButton.dataset.state = state?.value || '';
+        stateButton.disabled = !window.SESSION_TOKEN || state?.value === 'archived';
+
+        const people = headerPeople();
+        const person = people.find(({ name }) => name === job.assignee);
+        assignee.textContent = `Assigned To: ${person?.label || job.assignee || '—'}`;
+        assignee.disabled = !window.SESSION_TOKEN;
+        const wait = waitingSelection(job, people, getJobs());
+        waiting.textContent = `Waiting On: ${wait.label}`;
+        waiting.dataset.state = wait.warning ? 'warning' : '';
+        waiting.disabled = !window.SESSION_TOKEN || !jobIsActive(job);
+        waiting.title = wait.description || '';
+        if (wait.description) waiting.setAttribute('aria-description', wait.description);
+        else waiting.removeAttribute('aria-description');
+
+        for (const button of [stateButton, assignee, waiting]) {
+            if (button.disabled && button.getAttribute('aria-expanded') === 'true') {
+                closeHeaderPicker();
+                document.querySelector('.jobs-back-btn').focus({ preventScroll: true });
             }
-            renderJobsList();
-        } catch (e) {
-            console.error('Failed to update job status:', e);
         }
     }
 
-    function updateJobToggles(activeStatus) {
-        const toggles = document.querySelectorAll('#jobs-status-toggles .job-toggle');
-        toggles.forEach(t => {
-            t.classList.toggle('active', t.dataset.status === activeStatus);
-        });
+    async function updateHeader(body) {
+        const job = getJob(activeJobId);
+        if (!job || pendingHeaderUpdates.has(job.id)) return false;
+        showHeaderError();
+        pendingHeaderUpdates.add(job.id);
+        try {
+            const response = await fetch(`/api/jobs/${job.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                body: JSON.stringify(body),
+            });
+            await window.requireOk(response);
+            applyJobUpdate(job, await response.json());
+            return true;
+        } catch (error) {
+            if (activeJobId === job.id) showHeaderError(error.message);
+            return false;
+        } finally {
+            pendingHeaderUpdates.delete(job.id);
+        }
+    }
+
+    function toggleJobStatus(status) {
+        const job = getJob(activeJobId);
+        return status === job?.status ? true : updateHeader({ status });
+    }
+
+    function setupHeader() {
+        const title = document.getElementById('jobs-conv-title');
+        title.onkeydown = event => {
+            if (event.target !== title || !['Enter', ' '].includes(event.key)) return;
+            event.preventDefault();
+            title.click();
+        };
+        document.getElementById('job-detail-channel').onclick = event => {
+            event.preventDefault();
+            const channel = getJob(activeJobId)?.channel;
+            if (channel) {
+                window.switchChannel(channel);
+                window.closeSidePanel('jobs');
+            }
+        };
+
+        function addPicker(id, options, select) {
+            const button = document.getElementById(id);
+            headerPickers.push(createHeaderListbox(button, options, select, () => {
+                closeHeaderPicker();
+                showHeaderError();
+            }));
+        }
+
+        addPicker('job-detail-state', () => ({
+            options: jobStates, selected: getJob(activeJobId)?.status,
+        }), option => toggleJobStatus(option.value));
+        addPicker('job-detail-assignee', () => ({
+            options: headerPeople().map(({ name, label }) => ({ label, value: name })),
+            selected: getJob(activeJobId)?.assignee,
+        }), option => updateHeader({ assignee: option.value }));
+        addPicker('job-waiting-toggle', () => {
+            const job = getJob(activeJobId);
+            const people = headerPeople();
+            for (const target of [window.username, job.waiting_on]) {
+                if (target && !people.some(({ name }) => name === target)) people.push({ name: target, label: target });
+            }
+            const jobs = getJobs();
+            return {
+                options: waitingOptions(job, people.sort(comparePersonOptions), jobs),
+                selected: waitingSelection(job, people, jobs).value,
+            };
+        }, option => updateHeader(option.body));
     }
 
     function updateJobReopenAction(job) {
@@ -523,7 +738,7 @@ export function createJobDetail({
     function handleJobEscape() {
         const view = document.getElementById('jobs-conversation-view');
         if (activeJobId === null || view.closest('.hidden')) return false;
-        if (waitingPicker?.close(true)) return true;
+        if (closeHeaderPicker(true)) return true;
         if (jobMentionVisible) {
             const focusId = jobRecipientOffset === null ? 'jobs-conv-input-text' : 'job-reply-target-btn';
             closeJobMentionMenu();
@@ -769,7 +984,8 @@ export function createJobDetail({
         scroll.save(activeJobId);
         activeJobId = null;
         onActiveJobChange(null);
-        waitingPicker?.render();
+        closeHeaderPicker();
+        showHeaderError();
         closeJobMentionMenu();
         updateJobReplyTargetUI();
         document.getElementById('jobs-conversation-view').classList.add('hidden');
@@ -824,7 +1040,6 @@ export function createJobDetail({
 
     function updateJobRecord(job) {
         if (activeJobId !== job.id) return;
-        updateJobToggles(job.status);
         updateJobReopenAction(job);
         updateJobWatchdogHeader(job);
     }
@@ -850,14 +1065,7 @@ export function createJobDetail({
         setupJobsInput();
         setupJobMentions();
         setupJobReopen();
-        waitingPicker ??= createWaitingPicker({
-            getJobs,
-            getActiveJob: () => getJob(activeJobId),
-            getJobRecipientOptions,
-            renderBadge: job => jobWaitingOnChip(job, _normalizeJobRecipient, getJobs()),
-            openJobConversation,
-            applyUpdate: applyWaitUpdate,
-        });
+        setupHeader();
         scroll.init();
     }
 
@@ -868,7 +1076,7 @@ export function createJobDetail({
         sendJobMessage, uploadJobImage, removeJobAttachment,
         receiveJobMessage, appendLiveMessage, removeLiveMessage,
         updateJobRecord, forgetJobScroll, forgetDeletedJob, reconcileJobs,
-        renderWaiting: () => waitingPicker?.render(),
+        renderHeader,
         queueThreadUpdate: thread.queueUpdate,
         appendJobMessage: thread.append,
         startDeleteJobMessage: thread.startDelete,

@@ -181,7 +181,7 @@ def check(page, url, screenshots):
     expect(detail.get_by_text("Reopen request pending")).to_be_visible()
     reopen_card.get_by_role("button", name="Approve").click()
     expect(reopen_card.get_by_text("You chose: Approve")).to_be_visible()
-    expect(detail.locator(".job-toggle.active")).to_have_text("ACTIVE")
+    expect(detail.get_by_role("button", name="State: Active")).to_have_text("Active")
     expect(detail.get_by_text("Reopen request pending")).to_be_hidden()
     assert [body["decision"] for body in requests["/api/jobs/3/reopen-requests/review-request/decision"]] == [
         "clarify", "approve",
