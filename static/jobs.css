@@ -950,66 +950,53 @@ body.archive-no-select * {
     position: relative;
 }
 
-.job-msg-actions {
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
+.job-msg > .job-msg-actions {
+    display: flex;
+    align-items: center;
+    inset-inline: auto 8px;
+    top: 0;
+    transform: translateY(-78%);
+    opacity: 0;
+}
+
+#jobs-conv-message-content:has(> .job-msg) { padding-top: 16px; }
+
+.job-msg:is(:hover, :focus-within) > .job-msg-actions,
+.job-msg > .job-msg-actions.confirming {
+    opacity: 1;
+    pointer-events: auto;
+    z-index: 2;
+}
+
+.job-msg-actions button:focus-visible,
+.job-message-reply button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+.job-msg > .job-msg-actions [data-message-action] {
+    display: grid;
+    place-items: center;
+    min-height: 24px;
+}
+
+.job-msg > .job-msg-actions [data-message-action]:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.job-msg > .job-msg-actions.confirming {
+    border-color: var(--error-color);
+}
+
+.job-msg > .job-msg-actions.confirming [data-message-action] {
+    display: none;
+}
+
+.job-msg-delete-controls {
     display: flex;
     align-items: center;
     gap: 4px;
-    opacity: 0;
-    transition: opacity 0.12s ease;
-    background: linear-gradient(to left, var(--bg-header), rgba(20, 20, 31, 0));
-    padding-left: 12px;
-    min-height: 20px;
-}
-
-.job-msg:hover .job-msg-actions,
-.job-msg-actions.confirming {
-    opacity: 1;
-}
-
-.job-msg-actions.confirming .job-msg-delete-label,
-.job-msg-actions.confirming .job-msg-confirm-yes,
-.job-msg-actions.confirming .job-msg-confirm-no {
-    animation: job-msg-confirm-reveal 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.job-msg-actions.confirming .job-msg-confirm-yes {
-    animation-delay: 20ms;
-}
-
-.job-msg-actions.confirming .job-msg-confirm-no {
-    animation-delay: 40ms;
-}
-
-@keyframes job-msg-confirm-reveal {
-    from {
-        opacity: 0;
-        transform: translateX(4px);
-    }
-    to {
-        opacity: 1;
-        transform: translateX(0);
-    }
-}
-
-.job-msg-del-btn {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    font-family: inherit;
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    cursor: pointer;
-    border-radius: var(--radius-sm);
-    padding: 1px 4px;
-}
-
-.job-msg-del-btn:hover {
-    color: var(--error-color);
-    background: rgba(248, 113, 113, 0.1);
 }
 
 .job-msg-delete-label {
@@ -1018,32 +1005,64 @@ body.archive-no-select * {
     white-space: nowrap;
 }
 
-.job-msg-confirm-yes,
-.job-msg-confirm-no {
-    font-family: inherit;
+.job-msg-delete-controls button {
+    width: auto;
+    padding: 2px 8px;
+    font: inherit;
     font-size: var(--fs-xs);
     font-weight: 600;
     border-radius: var(--radius-sm);
-    padding: 2px 8px;
-    cursor: pointer;
 }
 
-.job-msg-confirm-yes {
+.job-msg-delete-controls .job-msg-confirm-yes {
     background: var(--error-color);
     color: var(--text-on-accent);
-    border: none;
 }
 
-.job-msg-confirm-no {
-    background: transparent;
+.job-msg-delete-controls .job-msg-confirm-no {
     color: var(--text-dim);
     border: 1px solid var(--border);
 }
 
-.job-msg-confirm-no:hover {
-    color: var(--text);
+.job-msg-pin-todo > .todo-strip { background: var(--accent); }
+.job-msg-pin-done > .todo-strip { background: var(--online); }
+.job-msg-pin-done { opacity: 0.6; }
+.job-msg-pin-todo .job-msg-actions .todo-hint { color: var(--online); }
+
+@media (prefers-reduced-motion: reduce) {
+    .job-msg, .job-msg > .todo-strip, .job-msg > .job-msg-actions { transition: none; }
 }
 
+.job-message-reply {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-inline-start: 2px solid var(--accent);
+    padding: 3px 6px 3px 8px;
+    color: var(--text-muted);
+    background: var(--bg-elevated);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    font-size: var(--fs-xs);
+}
+
+.job-message-reply[hidden] { display: none; }
+
+.job-message-reply-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.job-message-reply button {
+    flex: none;
+    color: var(--text-dim);
+    font: inherit;
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+}
 .job-msg-sender {
     font-weight: 600;
 }
@@ -1051,10 +1070,6 @@ body.archive-no-select * {
 .job-msg-time {
     color: var(--text-dim);
     font-size: var(--fs-xs);
-}
-
-.job-msg-header:has(.job-msg-actions) .message-header-meta {
-    margin-right: 40px;
 }
 
 .job-msg-text {

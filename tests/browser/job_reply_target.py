@@ -204,7 +204,7 @@ def check_escape_shortcut(page):
     expect(conversation).to_be_visible()
     first_message = conversation.locator(".job-msg").first
     first_message.hover()
-    first_message.get_by_role("button", name="DEL", exact=True).click()
+    first_message.get_by_role("button", name="Delete message", exact=True).click()
     expect(first_message.get_by_role("button", name="No")).to_be_visible()
     page.keyboard.press("Escape")
     expect(first_message.get_by_role("button", name="No")).to_have_count(0)
@@ -650,10 +650,210 @@ def check_recipient_colors(page, url, screenshot_dir):
     assert not errors, errors
 
 
+def check_job_message_toolbar(page, url, screenshots):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("""(() => {
+        window.__SESSION_TOKEN__ = 'fixture-token';
+        const clipboard = [];
+        window.toolbarClipboard = clipboard;
+        Object.defineProperty(navigator, 'clipboard', { value: {
+            async write(items) {
+                if (window.failToolbarCopy) throw new Error('Clipboard unavailable');
+                const [item] = items;
+                clipboard.push(await (await item.getType('text/plain')).text());
+            },
+            async writeText() { throw new Error('Clipboard unavailable'); }
+        }});
+        document.execCommand = () => false;
+    })()""")
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+        body="window.marked = {setOptions() {}, parse: text => text};",
+    ))
+    page.route_web_socket(re.compile(r"/ws\?"), lambda _: None)
+    jobs = [
+        {"id": 42, "uid": "first-job", "title": "First thread", "status": "done"},
+        {"id": 43, "uid": "second-job", "title": "Second thread", "status": "done"},
+    ]
+    messages = {
+        42: [
+            {"id": 0, "sender": "claude", "text": "**First message**", "time": "10:14"},
+            {"id": 1, "sender": "agy", "type": "suggestion", "text": "Suggestion", "time": "10:15"},
+        ],
+        43: [{"id": 0, "sender": "codex", "text": "**Second message**", "time": "10:16"}],
+    }
+    pin_calls = []
+    delete_calls = []
+    pending_delete = []
+
+    def api(route):
+        path = route.request.url.split("?", 1)[0]
+        match = re.search(r"/api/jobs/(\d+)/messages(?:/(\d+)(/pin)?)?$", path)
+        if match:
+            job_id, msg_id, is_pin = match.groups()
+            job_id = int(job_id)
+            if msg_id is None and route.request.method == "GET":
+                return route.fulfill(json=messages[job_id])
+            if is_pin:
+                body = route.request.post_data_json
+                pin_calls.append((job_id, int(msg_id), body))
+                messages[job_id][int(msg_id)]["pin_state"] = body["state"]
+                return route.fulfill(json={
+                    "job_id": job_id, "job_uid": body["job_uid"], "message_id": int(msg_id), "state": body["state"],
+                })
+            if route.request.method == "DELETE":
+                delete_calls.append((job_id, int(msg_id)))
+                pending_delete.append(route)
+                return
+        route.fulfill(json=[] if path.endswith(("/messages", "/roles", "/todos")) else {})
+
+    def capture(state):
+        if screenshots:
+            page.locator("#jobs-panel").screenshot(path=screenshots / f"{state}.png")
+
+    page.route("**/api/**", api)
+    page.goto(url, wait_until="domcontentloaded")
+    page.evaluate("""jobs => {
+        appendMessage({id: 0, sender: 'user', text: 'Channel message', channel: 'general'});
+        appendMessage({id: 1, sender: 'user', text: 'Channel decision', type: 'decision',
+            channel: 'general', metadata: {choices: ['Accept', 'Dismiss']}});
+        Hub.emit('jobs', {data: jobs});
+    }""", jobs)
+
+    channel_bubble = page.locator('.message[data-id="0"] .chat-bubble')
+    channel_bubble.hover()
+    channel_copy = channel_bubble.get_by_role("button", name="Copy message")
+    channel_copy.click()
+    expect(channel_copy).to_have_class(re.compile(r"\bcopied\b"))
+    assert page.evaluate("toolbarClipboard") == ["Channel message"]
+
+    page.locator("#jobs-toggle").click()
+    panel = page.locator("#jobs-panel")
+    back = panel.locator(".jobs-back-btn")
+    first = panel.get_by_role("button", name="Job #42: First thread", exact=True)
+    second = panel.get_by_role("button", name="Job #43: Second thread", exact=True)
+    row = panel.locator('.job-msg[data-msg-id="0"]')
+    suggestion = panel.locator(".job-suggestion")
+    channel = page.locator('.message[data-id="0"]')
+    channel_decision = page.locator('.message[data-id="1"] .decision-choice')
+    composer = panel.locator("#jobs-conv-input-text")
+    actions = row.get_by_role("group", name="Message actions")
+    copy = actions.get_by_role("button", name="Copy message")
+    pin = actions.locator(".todo-hint")
+    reply = actions.get_by_role("button", name="Reply")
+    delete = actions.get_by_role("button", name="Delete message")
+
+    first.click()
+    expect(row).to_contain_text("First message")
+    expect(suggestion.get_by_role("button", name="Accept", exact=True)).to_be_visible()
+    expect(suggestion.get_by_role("button", name="Dismiss", exact=True)).to_be_visible()
+    expect(channel_decision).to_have_text(["Accept", "Dismiss"])
+    page.mouse.move(5, 5)
+    expect(actions).to_have_css("opacity", "0")
+    row.hover()
+    expect(actions).to_have_css("opacity", "1")
+    expect(actions.locator('button')).to_have_count(4)
+    expect(pin).to_have_attribute("title", "Pin message")
+    capture("toolbar-hover")
+
+    copy.click()
+    expect(copy).to_have_class(re.compile(r"\bcopied\b"))
+    assert page.evaluate("toolbarClipboard") == ["Channel message", "**First message**"]
+    capture("copied")
+    expect(copy).not_to_have_class(re.compile(r"\bcopied\b"), timeout=2500)
+    page.evaluate("window.failToolbarCopy = true")
+    copy.click()
+    expect(page.get_by_text("Could not copy message.", exact=True)).to_be_visible()
+
+    pin.click()
+    expect(pin).to_have_attribute("title", "Mark pinned message done")
+    expect(row).to_have_class(re.compile(r"\bjob-msg-pin-todo\b"))
+    pin.focus()
+    page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
+    expect(pin).to_have_css("outline-width", "2px")
+    capture("pinned-focus")
+    pin.click()
+    expect(pin).to_have_attribute("title", "Unpin message")
+    expect(row).to_have_css("opacity", "0.6")
+    capture("pinned-done")
+    back.click()
+    second.click()
+    expect(row).to_contain_text("Second message")
+    expect(pin).to_have_attribute("title", "Pin message")
+    assert not channel.evaluate("element => element.classList.contains('msg-todo')")
+    back.click()
+    first.click()
+    expect(pin).to_have_attribute("title", "Unpin message")
+    row.hover()
+    pin.click()
+    expect(pin).to_have_attribute("title", "Pin message")
+    assert pin_calls == [
+        (42, 0, {"job_uid": "first-job", "state": state}) for state in ("todo", "done", None)
+    ]
+
+    page.evaluate("""() => Hub.emit('job', {action: 'message_pin', data: {
+        job_id: 42, job_uid: 'stale', message_id: 0, state: 'todo'
+    }})""")
+    expect(pin).to_have_attribute("title", "Pin message")
+    page.evaluate("""() => Hub.emit('job', {action: 'message_pin', data: {
+        job_id: 42, job_uid: 'first-job', message_id: 0, state: 'todo'
+    }})""")
+    expect(pin).to_have_attribute("title", "Mark pinned message done")
+
+    row.hover()
+    reply.click()
+    assert not errors, errors
+    expect(composer).to_be_focused()
+    preview = panel.locator(".job-message-reply")
+    expect(preview).to_have_text("Replying to claude: First message×")
+    expect(page.locator("#reply-preview")).to_be_hidden()
+    capture("reply-preview")
+    back.click()
+    second.click()
+    expect(preview).to_be_hidden()
+    back.click()
+    first.click()
+    expect(preview).to_contain_text("First message")
+    preview.get_by_role("button", name="Cancel reply").click()
+    expect(preview).to_be_hidden()
+
+    row.hover()
+    delete.click()
+    expect(actions.get_by_text("Delete?", exact=True)).to_be_visible()
+    capture("delete-confirmation")
+    actions.get_by_role("button", name="No", exact=True).click()
+    expect(delete).to_be_focused()
+    delete.click()
+    page.keyboard.press("Escape")
+    expect(delete).to_be_focused()
+    delete.click()
+    expect(actions.get_by_text("Delete?", exact=True)).to_be_hidden(timeout=5000)
+    assert not delete_calls
+
+    delete.click()
+    with page.expect_request(lambda request: request.method == "DELETE") as request:
+        actions.get_by_role("button", name="Yes", exact=True).click()
+    assert request.value.url.endswith("/api/jobs/42/messages/0")
+    back.click()
+    second.click()
+    expect(row).to_contain_text("Second message")
+    with page.expect_response(lambda response: response.request.method == "DELETE") as response:
+        pending_delete.pop().fulfill(json={"ok": True, "job_id": 42, "message_id": 0})
+    response.value.finished()
+    page.evaluate("() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))")
+    expect(row).to_be_visible()
+    expect(row).not_to_have_class(re.compile(r"\bjob-msg-removing\b"))
+    assert delete_calls == [(42, 0)]
+    expect(channel).to_contain_text("Channel message")
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshot")
     parser.add_argument("--color-screenshots", type=Path)
+    parser.add_argument("--toolbar-screenshots", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     server = JobBrowserServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
@@ -673,12 +873,17 @@ def main():
                 browser.new_page(viewport={"width": 1280, "height": 760}, reduced_motion="reduce"),
                 url, args.color_screenshots,
             )
+            check_job_message_toolbar(
+                browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme="dark"),
+                url, args.toolbar_screenshots,
+            )
             browser.close()
         print("PASS: Job recipient picker, reply routing, Escape navigation, drafts and focus")
         print("PASS: Job assignment pills, keyboard and pointer activation, attachments and outgoing mentions")
         print("PASS: Job history/live reconciliation, watchdog and status actions, and reconnect snapshot")
         print("PASS: Job voice typing, draft isolation, stale events, and channel dictation")
         print("PASS: Job recipient colors, hover and focus, neutral and accent fallbacks, and keyboard updates")
+        print("PASS: Job message toolbar, clipboard, pin scope, reply context and delayed deletion")
     finally:
         server.shutdown()
         server.server_close()
