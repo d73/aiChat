@@ -1,9 +1,13 @@
 # Local Windows controls for this checkout's dChatroom process.
 param(
     [Parameter(Mandatory, Position=0)][ValidateSet('stop', 'start', 'restart')][string]$Action,
-    [string]$RulesFile
+    [string]$RulesFile,
+    [switch]$Interactive,
+    [switch]$InteractiveIfConsole
 )
 $ErrorActionPreference = 'Stop'
+$openTab = $Action -eq 'start' -and ($Interactive -or
+    ($InteractiveIfConsole -and -not [Console]::IsInputRedirected -and -not [Console]::IsOutputRedirected))
 if ($PSBoundParameters.ContainsKey('RulesFile')) {
     if ($Action -eq 'stop' -or $RulesFile -notmatch '^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/])' -or
         $RulesFile.IndexOfAny([IO.Path]::GetInvalidPathChars()) -ne -1) {
@@ -32,30 +36,47 @@ function Get-LaunchConfig {
 }
 
 function Get-Owners([int]$Port) {
-    Get-NetTCPConnection -State Listen -ErrorAction Stop |
-        Where-Object { $_.LocalPort -eq $Port } |
-        Select-Object -ExpandProperty OwningProcess -Unique
+    $table = & "$env:SystemRoot\System32\netstat.exe" -ano
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the TCP listener table.' }
+    # A TCP listener's foreign endpoint is the unspecified address and port 0.
+    # Match both address families without using the localized state name.
+    $pattern = "^\s*TCP\s+\S+:${Port}\s+(?:0\.0\.0\.0:0|\[::\]:0)\s+\S+\s+(\d+)\s*$"
+    $owners = [Collections.Generic.HashSet[int]]::new()
+    foreach ($line in $table) {
+        if ($line -match $pattern) { $null = $owners.Add([int]$Matches[1]) }
+    }
+    $owners
 }
 
-function Get-Chain([int]$ProcId) {
+function Get-Chain([int]$ProcId, [int]$ExpectedAncestor = 0) {
     $chain = @()
     $current = $ProcId
     for ($i = 0; $i -lt 4 -and $current; $i++) {
         $process = Get-CimInstance Win32_Process -Filter "ProcessId=$current" -ErrorAction SilentlyContinue
         if (-not $process) { break }
         $chain += $process
+        if ($current -eq $ExpectedAncestor -or
+            (-not $ExpectedAncestor -and (Test-OwnsServer $process $root))) { break }
         $current = $process.ParentProcessId
     }
     return $chain
 }
 
-function Get-CheckoutListener([int]$Port) {
-    $owners = @(Get-Owners $Port)
+function Get-CheckoutListener([int]$Port, [int[]]$Owners, [int]$ExpectedAncestor = 0) {
+    if (-not $PSBoundParameters.ContainsKey('Owners')) { $Owners = @(Get-Owners $Port) }
     if ($owners.Count -eq 0) { return }
-    if ($owners.Count -ne 1) { throw "Web port $Port has multiple listener owners." }
-    $chain = @(Get-Chain $owners[0])
-    if (-not (Test-ChainOwnsServer $chain $root)) {
-        throw "Web port $Port is held by PID $($owners[0]), which is not verified as this checkout's run.py."
+    if ($owners.Count -ne 1) {
+        $failure = [InvalidOperationException]::new("Web port $Port has multiple listener owners.")
+        $failure.Data['PortResult'] = 'port_in_use'
+        throw $failure
+    }
+    $chain = @(Get-Chain $owners[0] $ExpectedAncestor)
+    if (($ExpectedAncestor -and $ExpectedAncestor -notin $chain.ProcessId) -or
+        -not (Test-ChainOwnsServer $chain $root)) {
+        $failure = [InvalidOperationException]::new(
+            "Web port $Port is held by PID $($owners[0]), which is not verified as this checkout's run.py.")
+        $failure.Data['PortResult'] = 'port_in_use'
+        throw $failure
     }
     $chain[0]
 }
@@ -86,6 +107,58 @@ function Confirm-Ready([int]$Port) {
     } finally {
         $request.Dispose()
         $client.Dispose()
+    }
+}
+
+function Get-StartupStatus([int]$Port, [switch]$Reserve) {
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [System.Net.Http.HttpClientHandler]::new()
+    $handler.UseProxy = $false
+    $handler.AllowAutoRedirect = $false
+    $client = [System.Net.Http.HttpClient]::new($handler)
+    $client.Timeout = [TimeSpan]::FromMilliseconds(600)
+    try {
+        $request = [System.Net.Http.HttpRequestMessage]::new(
+            [System.Net.Http.HttpMethod]::Get, "http://127.0.0.1:${Port}/startup/status")
+        if ($Reserve) { $request.Headers.Add('X-DChatroom-Startup-Reserve', '1') }
+        try { $response = $client.SendAsync($request).GetAwaiter().GetResult() }
+        finally { $request.Dispose() }
+        try {
+            if ([int]$response.StatusCode -ne 200) { return }
+            $status = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+            if ($status.service -ceq 'dchatroom' -and $status.generation -cmatch '^[a-f0-9]{48}$' -and
+                $status.state -cin @('starting', 'ready', 'failed')) { $status }
+        } finally { $response.Dispose() }
+    } catch {
+        return
+    } finally { $client.Dispose() }
+}
+
+function Open-VerifiedStartupTab([int]$Port, $Snapshot, $Status) {
+    if (-not $Snapshot -or -not $Status -or $Status.pid -ne $Snapshot.ProcessId) { return $false }
+    if ($Status.tab -eq $true) { return $true }
+    # The checkout lock remains held from this reservation through the first browser acknowledgment.
+    $current = Get-CheckoutListener $Port
+    if (-not $current -or $current.ProcessId -ne $Snapshot.ProcessId -or
+        $current.CreationDate -ne $Snapshot.CreationDate) { return $false }
+    $lease = Get-StartupStatus $Port -Reserve
+    if (-not $lease -or $lease.pid -ne $Snapshot.ProcessId -or $lease.generation -cne $Status.generation) {
+        return $false
+    }
+    if ($lease.tab -eq $true) { return $true }
+    if ($lease.reservation -cnotmatch '^[a-f0-9]{48}$') { return $false }
+    Start-Process -FilePath "http://127.0.0.1:${Port}/startup#$($lease.reservation)"
+    return $true
+}
+
+function Wait-StartupTab([int]$Port, $Snapshot, $Status) {
+    if (-not $Status -or $Status.tab -eq $true) { return }
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    while ([DateTime]::UtcNow -lt $deadline) {
+        $page = Get-StartupStatus $Port
+        if (-not $page -or $page.pid -ne $Snapshot.ProcessId -or $page.generation -cne $Status.generation) { return }
+        if ($page.tab -eq $true) { return }
+        Start-Sleep -Milliseconds 100
     }
 }
 
@@ -176,26 +249,35 @@ function Initialize-Venv {
 }
 
 function Stop-LaunchedProcess($Process, [int]$WebPort, $Listener) {
-    if ($Listener) { $null = Stop-VerifiedServer $WebPort $Listener }
-    if (-not $Process.HasExited) {
-        & taskkill /PID $Process.Id /T /F | Out-Null
-        if (-not $Process.WaitForExit(5000)) { throw 'The attempted server did not exit.' }
+    try {
+        if ($Listener) { $null = Stop-VerifiedServer $WebPort $Listener }
+    } finally {
+        if (-not $Process.HasExited) {
+            & taskkill /PID $Process.Id /T /F | Out-Null
+            if (-not $Process.WaitForExit(5000)) { throw 'The attempted server did not exit.' }
+        }
     }
 }
 
-function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
+function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switch]$ShowStartup) {
     $managed = Confirm-ManagedHost $Launch
     $port = if ($Candidate) { $Candidate } else { [int]$Launch.port }
-    if (@(Get-Owners $port).Count) {
+    if (-not $ShowStartup -and @(Get-Owners $port).Count) {
         $failure = [InvalidOperationException]::new("Web port $port is already in use.")
         $failure.Data['PortResult'] = 'port_in_use'
         throw $failure
     }
-    Initialize-Venv
+    $site = Join-Path $root '.venv\Lib\site-packages'
+    if (-not $ShowStartup -or -not (Test-Path -LiteralPath (Join-Path $site 'fastapi\__init__.py')) -or
+        -not (Test-Path -LiteralPath (Join-Path $site 'mcp\__init__.py')) -or
+        -not (Test-Path -LiteralPath (Join-Path $site 'uvicorn\__init__.py'))) {
+        Initialize-Venv
+    }
     $stderrPath = Join-Path $Launch.data_dir 'server-startup.stderr.log'
     $cursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
     if ($managed) { $arguments += ' --managed-windows-port' }
+    if ($ShowStartup) { $arguments += ' --interactive-start' }
     if ($Candidate) {
         $arguments += " --web-port-candidate $Candidate --web-port-attempt $($Predecessor.id)"
     }
@@ -209,6 +291,8 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
     }
     $process = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $listener = $null
+    $browserStarted = $false
+    $startupStatus = $null
     try {
         $deadline = (Get-Date).AddSeconds(30)
         while ((Get-Date) -lt $deadline) {
@@ -217,15 +301,31 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
             }
             $owners = @(Get-Owners $port)
             if ($owners.Count) {
-                $parentOf = @{}
-                Get-CimInstance Win32_Process | ForEach-Object { $parentOf[[int]$_.ProcessId] = [int]$_.ParentProcessId }
-                if ($owners.Count -ne 1 -or -not (Test-InTree $owners[0] $process.Id $parentOf)) {
-                    $failure = [InvalidOperationException]::new("Web port $port is held by a process other than the one started.")
-                    $failure.Data['PortResult'] = 'port_in_use'
-                    throw $failure
+                try {
+                    $listener = Get-CheckoutListener $port -Owners $owners -ExpectedAncestor $process.Id
+                } catch {
+                    $_.Exception.Data['PortResult'] = 'port_in_use'
+                    throw
                 }
-                $listener = Get-CheckoutListener $port
-                if ($listener -and (-not $managed -or (
+                if ($ShowStartup) {
+                    $status = Get-StartupStatus $port
+                    if ($status -and $listener -and $status.pid -eq $listener.ProcessId) {
+                        if (-not $browserStarted) {
+                            $browserStarted = Open-VerifiedStartupTab $port $listener $status
+                            if ($browserStarted) { $startupStatus = $status }
+                        }
+                        if ($status.state -eq 'ready' -and $browserStarted -and
+                            (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId) -and (Confirm-Ready $port)) {
+                            $confirmed = Get-CheckoutListener $port
+                            if ($confirmed -and $confirmed.ProcessId -eq $listener.ProcessId -and
+                                $confirmed.CreationDate -eq $listener.CreationDate) {
+                                Wait-StartupTab $port $listener $startupStatus
+                                Write-Host "dChatroom ready on port $port."
+                                return $listener
+                            }
+                        }
+                    }
+                } elseif ($listener -and (-not $managed -or (
                     (Confirm-ManagedMarker $Launch $port $listener.ProcessId) -and
                     (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId) -and (Confirm-Ready $port)
                 ))) {
@@ -238,7 +338,8 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
                     }
                 }
             }
-            Start-Sleep -Milliseconds 250
+            if ($ShowStartup) { Start-Sleep -Milliseconds 60 }
+            else { Start-Sleep -Milliseconds 250 }
         }
         throw "dChatroom did not become ready on port $port in 30 seconds. See $stderrPath."
     } catch {
@@ -337,11 +438,36 @@ function Restart-Server($Launch) {
     }
 }
 
+function Start-InteractiveServer($Launch) {
+    if ($Launch.host -cnotin @('127.0.0.1', 'localhost', '0.0.0.0')) {
+        throw 'Interactive startup requires an IPv4 loopback configuration.'
+    }
+    $listener = Get-CheckoutListener $Launch.port
+    if (-not $listener) {
+        $null = Start-Server $Launch -ShowStartup
+        return
+    }
+    $status = Get-StartupStatus $Launch.port
+    if (-not $status -or $status.pid -ne $listener.ProcessId -or $status.state -ne 'ready' -or
+        -not (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId) -or -not (Confirm-Ready $Launch.port)) {
+        throw 'The existing dChatroom listener is not ready for interactive startup.'
+    }
+    if (-not (Open-VerifiedStartupTab $Launch.port $listener $status)) {
+        throw 'The dChatroom listener changed before launch.'
+    }
+    Wait-StartupTab $Launch.port $listener $status
+    Write-Host "Reusing dChatroom on port $($Launch.port)."
+}
+
 # Hold a checkout-wide lock across the whole process and config transaction.
 try {
     $controlLock = [IO.File]::Open((Join-Path $root '.dchatroom-server-control.lock'),
         [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 } catch {
+    if ($openTab) {
+        Write-Host 'A dChatroom start or control operation is already in progress.'
+        exit 0
+    }
     Write-Error 'Could not acquire the server-control lock. Another operation may be running.'
     exit 1
 }
@@ -352,12 +478,24 @@ try {
         'start' {
             if ($launch.port_state.attempt) {
                 Restore-Attempt $launch $launch.port_state.attempt 'startup_failed'
+                if ($openTab) { Start-InteractiveServer (Get-LaunchConfig) }
+            } elseif ($openTab) {
+                Start-InteractiveServer $launch
             } else {
                 $null = Start-Server $launch
             }
         }
         'restart' { Restart-Server $launch }
     }
+} catch {
+    if (-not $openTab) { throw }
+    $diagnostic = if ($_.Exception.Data['PortResult'] -eq 'port_in_use') {
+        'Another service is using the configured port.'
+    } else {
+        'The local dChatroom server could not be started.'
+    }
+    [Console]::Error.WriteLine($diagnostic)
+    exit 1
 } finally {
     $controlLock.Dispose()
 }
