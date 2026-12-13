@@ -7,11 +7,17 @@ if not exist ".venv\Scripts\python.exe" (
     call "%~dp0ensure_venv.bat"
     if errorlevel 1 exit /b 1
 )
-set "OPEN_TAB=-InteractiveIfConsole"
-if /i "%~1"=="--no-pause" set "OPEN_TAB="
-if "%DCHATROOM_NO_PAUSE%"=="1" set "OPEN_TAB="
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server_ctl.ps1" start %OPEN_TAB%
+if /i "%~1"=="--no-pause" goto quiet
+if "%DCHATROOM_NO_PAUSE%"=="1" goto quiet
+".venv\Scripts\python.exe" -m dchatroom.server.windows_start
 set "RESULT=%ERRORLEVEL%"
+goto report
+
+:quiet
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0server_ctl.ps1" start
+set "RESULT=%ERRORLEVEL%"
+
+:report
 if not "%RESULT%"=="0" (
     echo.
     echo Server control failed with exit code %RESULT%. See details above.
