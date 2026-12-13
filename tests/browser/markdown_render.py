@@ -141,6 +141,25 @@ def check_callers(page, url, screenshot_dir, label, baseline_marked=None):
     expect(chat.locator(".mention")).to_have_css("color", "rgb(215, 183, 242)")
     expect(chat.locator(".msg-hashtag")).to_have_text("#general")
     expect(chat.locator(".code-copy-btn")).to_have_count(1)
+    entities = '&copy; &nbsp;&mdash; &#169; `&copy;` [label](/docs "&copy;")'
+    send(sockets[0], "message", data=message(14, entities))
+    entity_row = page.locator("#message-14 .msg-text")
+    expect(entity_row.locator("code")).to_have_text("&copy;")
+    assert (entity_row.text_content() or "").startswith("\u00a9 \u00a0\u2014 \u00a9 ")
+    expect(entity_row.get_by_role("link", name="label")).to_have_attribute("title", "\u00a9")
+    screenshot("entities", page.locator("#message-14 .chat-bubble"))
+
+    for msg_id, separator, scope in [(15, "\n\n", "li > p"), (16, "\n", "li")]:
+        tasks = separator.join(["- [x] Done", "- [ ] Pending"])
+        send(sockets[0], "message", data=message(msg_id, tasks))
+        items = page.locator(f"#message-{msg_id} .msg-text {scope}")
+        expect(items).to_have_text(["Done", "Pending"])
+        expect(items.nth(0).locator(":scope > input")).to_be_checked()
+        expect(items.nth(1).locator(":scope > input")).not_to_be_checked()
+        for checkbox in items.locator(":scope > input").all():
+            expect(checkbox).to_be_disabled()
+    screenshot("loose-tasks", page.locator("#message-15 .chat-bubble"))
+
     if not baseline_marked:
         send(sockets[0], "message", data=message(13, RAW + "\n\n" + LINKS))
         raw = page.locator("#message-13 .msg-text")
