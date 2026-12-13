@@ -1,0 +1,250 @@
+{
+  "version": 1,
+  "observed_at": "2026-12-13T12:00:00Z",
+  "agent": "fixture-agent",
+  "session": "fixture-session-A",
+  "detection": [
+    {
+      "id": "claude_active",
+      "origin": "current_provider_pause_ui",
+      "text": "Usage limit reached again · set to continue automatically at 4:10am\nYou've hit your monthly spend limit · your 5-hour limit resets 4:10am (America/Los_Angeles)\n⚠ Usage limit reached · limit resets 4:10am\nContinuing automatically at 4:10am · esc to cancel · /usage-credits to continue now",
+      "expected": {
+        "state": "quota_paused",
+        "reason": "both",
+        "retry_at": "2026-12-13T12:10:00Z"
+      }
+    },
+    {
+      "id": "same_text_pasted",
+      "origin": "operator_input",
+      "text": "Usage limit reached again · set to continue automatically at 4:10am\nYou've hit your monthly spend limit · your 5-hour limit resets 4:10am (America/Los_Angeles)\n⚠ Usage limit reached · limit resets 4:10am\nContinuing automatically at 4:10am · esc to cancel · /usage-credits to continue now",
+      "expected": {
+        "state": "unchanged",
+        "reason": null,
+        "retry_at": null
+      }
+    },
+    {
+      "id": "same_text_quoted",
+      "origin": "assistant_quote",
+      "text": "Usage limit reached again · set to continue automatically at 4:10am\nYou've hit your monthly spend limit · your 5-hour limit resets 4:10am (America/Los_Angeles)\n⚠ Usage limit reached · limit resets 4:10am\nContinuing automatically at 4:10am · esc to cancel · /usage-credits to continue now",
+      "expected": {
+        "state": "unchanged",
+        "reason": null,
+        "retry_at": null
+      }
+    },
+    {
+      "id": "same_text_replayed",
+      "origin": "scrollback_replay",
+      "text": "Usage limit reached again · set to continue automatically at 4:10am\nYou've hit your monthly spend limit · your 5-hour limit resets 4:10am (America/Los_Angeles)\n⚠ Usage limit reached · limit resets 4:10am\nContinuing automatically at 4:10am · esc to cancel · /usage-credits to continue now",
+      "expected": {
+        "state": "unchanged",
+        "reason": null,
+        "retry_at": null
+      }
+    },
+    {
+      "id": "unknown_origin",
+      "origin": "unknown",
+      "text": "Usage limit reached again · set to continue automatically at 4:10am\nYou've hit your monthly spend limit · your 5-hour limit resets 4:10am (America/Los_Angeles)\n⚠ Usage limit reached · limit resets 4:10am\nContinuing automatically at 4:10am · esc to cancel · /usage-credits to continue now",
+      "expected": {
+        "state": "unchanged",
+        "reason": null,
+        "retry_at": null
+      }
+    },
+    {
+      "id": "spend_only",
+      "origin": "current_provider_pause_ui",
+      "text": "You've hit your monthly spend limit",
+      "expected": {
+        "state": "quota_paused",
+        "reason": "spend_limit",
+        "retry_at": null
+      }
+    },
+    {
+      "id": "mere_prompt",
+      "origin": "current_provider_prompt",
+      "text": "❯",
+      "expected": {
+        "state": "unchanged",
+        "reason": null,
+        "retry_at": null
+      }
+    },
+    {
+      "id": "successful_turn",
+      "origin": "verified_current_session_success",
+      "text": "Fixture request completed",
+      "expected": {
+        "state": "recovered",
+        "reason": null,
+        "retry_at": null
+      }
+    }
+  ],
+  "transitions": [
+    {
+      "id": "early_recovery",
+      "steps": [
+        "0m pause",
+        "9m recover",
+        "10m timer"
+      ],
+      "expected": "original owner; no offer; wakes resume"
+    },
+    {
+      "id": "timer_restart",
+      "steps": [
+        "0m pause",
+        "4m duplicate pause",
+        "8m server restart and reconcile same episode",
+        "10m two timer deliveries",
+        "11m accept"
+      ],
+      "expected": "one offer and one transfer; one card"
+    },
+    {
+      "id": "retry_not_recovery",
+      "steps": [
+        "0m pause; retry_at=3m",
+        "3m retry time passes"
+      ],
+      "expected": "still paused; deadline 10m; no duplicate wake"
+    },
+    {
+      "id": "shorten",
+      "steps": [
+        "0m pause",
+        "8m save grace=5"
+      ],
+      "expected": "one immediate eligible offer; same card"
+    },
+    {
+      "id": "extend",
+      "steps": [
+        "0m pause",
+        "8m save grace=30",
+        "10m timer"
+      ],
+      "expected": "deadline 30m; no offer"
+    },
+    {
+      "id": "manual_only",
+      "steps": [
+        "0m pause",
+        "8m save grace=0",
+        "15m manual handoff",
+        "16m accept",
+        "17m recover"
+      ],
+      "expected": "one manual transfer; no automatic offer or rollback"
+    },
+    {
+      "id": "stale_session",
+      "steps": [
+        "0m pause A",
+        "1m bind replacement B",
+        "2m replay A pause or recovery"
+      ],
+      "expected": "old events ignored; A cannot affect B"
+    },
+    {
+      "id": "out_of_order",
+      "steps": [
+        "0m pause seq=7",
+        "1m recover seq=8",
+        "2m replay pause seq=7"
+      ],
+      "expected": "available; no revived card or timer"
+    },
+    {
+      "id": "concurrent_manual",
+      "steps": [
+        "0m pause",
+        "10m manual handoff races timer",
+        "11m accept"
+      ],
+      "expected": "one effective transfer and audit entry"
+    },
+    {
+      "id": "no_recipient",
+      "steps": [
+        "0m pause",
+        "10m all recipients ineligible",
+        "12m eligible worker available"
+      ],
+      "expected": "ownership retained while blocked; one eligible offer at 12m"
+    },
+    {
+      "id": "pending_recovery",
+      "steps": [
+        "0m pause",
+        "10m automatic offer pending",
+        "11m recover before acceptance",
+        "12m stale acceptance"
+      ],
+      "expected": "original owner restored; stale acceptance rejected"
+    },
+    {
+      "id": "leader_fallback",
+      "steps": [
+        "0m Orchestrator pause; grace=0",
+        "0m eligible Codex changes Waiting on",
+        "1m verified recovery",
+        "2m stale fallback write"
+      ],
+      "expected": "first action audited immediately; later delegated write denied; no review authority granted"
+    }
+  ],
+  "authorization": [
+    {
+      "id": "cross_agent",
+      "credential_bound": {
+        "room": "R",
+        "agent": "A",
+        "session": "S1"
+      },
+      "report": {
+        "version": 1,
+        "agent": "B",
+        "session": "S1",
+        "seq": 1,
+        "state": "quota_paused",
+        "reason": "quota",
+        "retry_at": null
+      },
+      "expected": {
+        "http": 403,
+        "result": "denied",
+        "mutations": 0
+      }
+    },
+    {
+      "id": "paused_worker_manual",
+      "actor": "A",
+      "job_owner": "A",
+      "assigning_leader": "L",
+      "actor_role": "worker",
+      "paused": true,
+      "action": "manual_handoff",
+      "expected": {
+        "http": 403,
+        "mutations": 0,
+        "offers": 0
+      }
+    },
+    {
+      "id": "unbound_hook",
+      "source": "direct_pane_tool",
+      "hook_event_name": "StopFailure",
+      "error": "rate_limit",
+      "expected": {
+        "reports": 0,
+        "state": "unchanged"
+      }
+    }
+  ]
+}
