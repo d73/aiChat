@@ -1051,6 +1051,9 @@ body.archive-no-select * {
 .job-msg-time {
     color: var(--text-dim);
     font-size: var(--fs-xs);
+}
+
+.job-msg-header:has(.job-msg-actions) .message-header-meta {
     margin-right: 40px;
 }
 

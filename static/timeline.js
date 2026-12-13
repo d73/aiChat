@@ -1,4 +1,111 @@
 /* Chat timeline. Loaded as a classic script for the existing page startup order. */
+// Shared display-only projection for channel and Job message headers.
+window.MessageHeaders = (() => {
+    const sources = new WeakMap();
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const pixel = canvas.getContext('2d', { willReadFrequently: true });
+
+    function split(text = '', recipient) {
+        const recipients = new Map();
+        const add = name => {
+            const key = name.toLowerCase();
+            if (!recipients.has(key)) recipients.set(key, name);
+        };
+        const mention = /@(\w[\w-]*)(?=$|[\s,:;!?)]|\.(?![\w]))/y;
+        let start = text.match(/^ {0,3}/)[0].length;
+        let end = 0;
+        while (true) {
+            mention.lastIndex = start;
+            const match = mention.exec(text);
+            if (!match) break;
+            add(match[1]);
+            end = mention.lastIndex;
+            start = end + text.slice(end).match(/^[ \t]*,?[ \t]*/)[0].length;
+        }
+        if (/^\w[\w-]*$/.test(recipient || '')) add(recipient);
+        const body = end ? text.slice(end).replace(/^[ \t]*[,:]?[ \t]*(?:\r?\n)?/, '') : text;
+        return { recipients: [...recipients.values()], body };
+    }
+
+    function luminance(color) {
+        pixel.clearRect(0, 0, 1, 1);
+        pixel.fillStyle = 'transparent';
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+        const [r, g, b, alpha] = pixel.getImageData(0, 0, 1, 1).data;
+        if (alpha !== 255) return NaN;
+        const linear = value => {
+            const channel = value / 255;
+            return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        };
+        return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    }
+
+    const luminances = new Map();
+    function colorLuminance(color) {
+        if (!luminances.has(color)) {
+            if (luminances.size >= 256) luminances.clear();
+            luminances.set(color, luminance(color));
+        }
+        return luminances.get(color);
+    }
+
+    function refreshColors(root = document) {
+        const palette = getComputedStyle(document.documentElement);
+        const background = colorLuminance(palette.getPropertyValue('--bg-msg').trim());
+        for (const name of root.querySelectorAll('.message-header-name')) {
+            const source = sources.get(name);
+            if (!source) continue;
+            const candidate = window.getColor(source);
+            const variable = candidate.match(/^var\((--[\w-]+)\)$/)?.[1];
+            const foreground = colorLuminance(variable ? palette.getPropertyValue(variable).trim() : candidate);
+            const ratio = (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
+            name.style.color = ratio >= 4.5 ? candidate : 'var(--text)';
+        }
+    }
+
+    function recipientsMarkup(recipients, escapeHtml) {
+        if (!recipients.length) return '';
+        const visible = recipients.slice(0, 2).map(name =>
+            `<span class="message-header-name">${escapeHtml(name)}</span>`
+        ).join(', ');
+        const extra = recipients.length - 2;
+        const names = escapeHtml(recipients.join(', '));
+        const more = extra > 0 ? `
+            <span class="message-header-overflow">
+                <span class="message-header-more" tabindex="0" aria-label="and ${extra} more: ${escapeHtml(recipients.slice(2).join(', '))}">+${extra}</span>
+                <span class="message-header-tooltip" role="tooltip">To: ${names}</span>
+            </span>` : '';
+        return `
+            <svg class="message-header-arrow" width="15" height="12" viewBox="0 0 16 12" aria-hidden="true" fill="none"
+                stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 6h11M8.5 1.5 13 6l-4.5 4.5"/>
+            </svg><span class="sr-only">to</span>
+            <span class="message-header-recipients" title="${names}">${visible}</span>${more}`;
+    }
+
+    function metadataMarkup(msg, escapeHtml, timeClass = 'msg-time') {
+        const edited = msg.edited || msg.edited_at ? '<span class="message-header-edited">(edited)</span>' : '';
+        const id = Number.isSafeInteger(msg.id) ? `<span class="msg-num">#${msg.id}</span>` : '';
+        return `<span class="message-header-meta">
+            ${edited}<span class="${timeClass}">${escapeHtml(msg.time || '')}</span>${id}
+        </span>`;
+    }
+
+    function attach(header, message, recipients) {
+        const names = header.querySelectorAll('.message-header-name');
+        sources.set(names[0], message);
+        recipients.slice(0, 2).forEach((recipient, index) => sources.set(names[index + 1], recipient));
+        refreshColors(header);
+    }
+
+    new MutationObserver(() => refreshColors()).observe(document.documentElement, {
+        attributeFilter: ['data-theme'],
+    });
+    return { split, recipientsMarkup, metadataMarkup, attach, refreshColors };
+})();
+
 function decisionJobClosure(message) {
     const meta = message?.metadata;
     const closed = meta?.closed_by_job;
@@ -120,7 +227,7 @@ window.DecisionMailIndicators = (() => {
             badge = document.createElement('span');
             badge.className = 'decision-mail-badge';
             badge.setAttribute('role', 'img');
-            header.appendChild(badge);
+            header.insertBefore(badge, header.querySelector('.message-header-meta'));
         }
         if (isDecision && !decisionJobClosure(message)) badge.dataset.decisionMailId = message.id;
         else delete badge.dataset.decisionMailId;
@@ -390,6 +497,7 @@ window.createChatTimeline = function createChatTimeline({
         const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
         const avatarHtml = `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${appearance.avatar}</div>${hatHtml}</div>`;
 
+        const { recipients, body } = window.MessageHeaders.split(msg.text);
         const pinAction = todoAction(todoStatus);
         el.dataset.rawText = msg.text;
         const senderRole = state.agentRoles[appearance.name] || '';
@@ -416,7 +524,11 @@ window.createChatTimeline = function createChatTimeline({
             <div class="todo-strip"></div>${isSelf ? '' : avatarHtml}
             <div class="chat-bubble" style="--bubble-color: ${senderColor}" tabindex="-1">
                 ${replyHtml}
-                <div class="bubble-header"><span class="msg-sender" style="color: ${senderColor}">${escapeHtml(appearance.name)}</span>${rolePillHtml}<span class="msg-time">${escapeHtml(msg.time || '')}</span><span class="msg-num">#${msg.id}</span></div>
+                <div class="bubble-header message-header">
+                    <span class="msg-sender message-header-name message-header-speaker">${escapeHtml(appearance.name)}</span>
+                    ${window.MessageHeaders.recipientsMarkup(recipients, escapeHtml)}
+                    ${rolePillHtml}${window.MessageHeaders.metadataMarkup(msg, escapeHtml)}
+                </div>
                 <div class="msg-text"></div>${choicesHtml}${attachmentsHtml}
                 <div class="msg-actions bubble-actions" role="group" aria-label="Message actions">
                     <button type="button" class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message" aria-label="Copy message">${messageActionIcon('copy')}</button>
@@ -425,10 +537,12 @@ window.createChatTimeline = function createChatTimeline({
                     <button type="button" class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete message" aria-label="Delete message">${messageActionIcon('delete')}</button>
                 </div>
             </div>`;
+        const header = el.querySelector('.bubble-header');
+        window.MessageHeaders.attach(header, msg, recipients);
         if (msg.type === 'decision' || msg.from_decision_mail === true) {
-            window.DecisionMailIndicators.attach(el.querySelector('.bubble-header'), msg);
+            window.DecisionMailIndicators.attach(header, msg);
         }
-        el.querySelector('.msg-text').append(renderMarkdown(msg.text, { hashtags: true }));
+        el.querySelector('.msg-text').append(renderMarkdown(body, { hashtags: true }));
         window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');

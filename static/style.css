@@ -1001,7 +1001,76 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 .action-error-close { float: right; color: inherit; background: transparent; border: 0; cursor: pointer; font-size: var(--fs-2xl); }
 
-/* Keep custom message colors readable against light chat surfaces. */
-:root[data-theme="light"] .bubble-header .msg-sender {
-    color: color-mix(in srgb, var(--bubble-color) 35%, var(--surface-ink)) !important;
+.message-header.bubble-header,
+.message-header.bubble-header:has(.decision-mail-badge[tabindex="0"]) {
+    align-items: center;
+    flex-wrap: nowrap;
+}
+.message-header .bubble-role { order: 0; }
+.message-header {
+    position: relative;
+    min-width: 0;
+    white-space: nowrap;
+}
+.message-header-speaker,
+.message-header-recipients {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.message-header-recipients { font-weight: 600; }
+.message-header-arrow { color: var(--text); flex: none; }
+.message-header-meta {
+    display: inline-flex;
+    align-items: baseline;
+    flex-shrink: 0;
+    gap: 5px;
+    margin-left: auto;
+}
+.message-header-edited {
+    color: var(--text-dim);
+    font-size: var(--fs-xs);
+    font-style: italic;
+}
+.message-header-overflow { flex: none; }
+.message-header-more {
+    display: inline-block;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 0 5px;
+    background: var(--bg-msg-hover);
+    color: var(--text);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+}
+.message-header-more:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+.message-header-tooltip {
+    display: none;
+    position: absolute;
+    z-index: 3;
+    inset-block-start: calc(100% + 5px);
+    inset-inline-start: 0;
+    width: max-content;
+    max-width: min(260px, 100%);
+    padding: 5px 8px;
+    border: 1px solid var(--accent);
+    border-radius: 5px;
+    background: var(--bg-header);
+    color: var(--text);
+    font-size: var(--fs-xs);
+    font-weight: normal;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+}
+.message-header-overflow:is(:hover, :focus-within) .message-header-tooltip { display: block; }
+.message-header .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
 }

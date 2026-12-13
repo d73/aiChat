@@ -1160,7 +1160,7 @@ function recolorMessages() {
         const sender = el.querySelector('.msg-sender, .join-text strong, .summary-author, .proposal-author');
         if (!sender) continue;
         sender.textContent = name;
-        sender.style.color = color;
+        if (!sender.classList.contains('message-header-name')) sender.style.color = color;
         const dot = el.querySelector('.join-dot');
         if (dot) dot.style.background = color;
         const bubble = el.querySelector('.chat-bubble');
@@ -1175,10 +1175,13 @@ function recolorMessages() {
         // Re-render markdown with updated mention colors and hashtags
         const textEl = el.querySelector('.msg-text');
         if (textEl && el.dataset.rawText) {
-            textEl.replaceChildren(renderMarkdown(el.dataset.rawText, { hashtags: true }));
+            const body = el.querySelector('.message-header')
+                ? window.MessageHeaders.split(el.dataset.rawText).body : el.dataset.rawText;
+            textEl.replaceChildren(renderMarkdown(body, { hashtags: true }));
             addCodeCopyButtons(el);
         }
     }
+    window.MessageHeaders.refreshColors();
     updateAllHats();
     if (composer.replies.replyingTo) composer.replies.renderReplyPreview();
 }
