@@ -1,4 +1,4 @@
-"""Operator-managed channel folder links and their read-only validation."""
+"""Operator-managed channel folder links, validation, and Explorer dispatch."""
 
 import asyncio
 import os
@@ -22,6 +22,8 @@ INVALID = "Path must be an existing folder."
 MISSING = "Folder not found."
 STALE = "Channel changed. Reopen the local work folder."
 OPERATOR_REQUIRED = "Operator authorization required."
+INVALID_OPEN = "Invalid local work folder open request."
+OPEN_FAILED = "Could not open the local work folder in Explorer."
 
 
 def saved_folders(settings):
@@ -95,8 +97,8 @@ def _git_status(path):
     return result
 
 
-def inspect_folder(value):
-    """Check a literal local path, without changing cwd or writing to the folder."""
+def resolve_folder(value):
+    """Resolve an existing local directory without running a process."""
     if value == "":
         return {"status": "empty", "path": None}
     if not isinstance(value, str) or len(value) > 32767 or not _is_local_absolute(value):
@@ -114,7 +116,48 @@ def inspect_folder(value):
         return {"status": "invalid", "error": MISSING}
     except (OSError, RuntimeError, ValueError):
         return {"status": "invalid", "error": INVALID}
-    return {"path": str(resolved), **_git_status(resolved)}
+    return {"status": "local", "path": str(resolved)}
+
+
+def inspect_folder(value):
+    """Check a literal local path and report its Git state."""
+    result = resolve_folder(value)
+    if result["status"] == "local":
+        result.update(_git_status(Path(result["path"])))
+    return result
+
+
+def double_click_time_ms():
+    if os.name == "nt":
+        import ctypes
+
+        try:
+            return ctypes.WinDLL("user32", use_last_error=True).GetDoubleClickTime() or 500
+        except OSError:
+            pass
+    return 500
+
+
+def windows_explorer():
+    if os.name != "nt":
+        raise OSError("Windows Explorer is unavailable")
+    import ctypes
+
+    # Use the OS directory rather than PATH, cwd, or a configurable environment variable.
+    buffer = ctypes.create_unicode_buffer(32768)
+    length = ctypes.WinDLL("kernel32", use_last_error=True).GetSystemWindowsDirectoryW(buffer, len(buffer))
+    if not 0 < length < len(buffer) or not _is_local_absolute(buffer.value):
+        raise OSError("Could not locate the Windows directory")
+    return str(Path(buffer.value) / "explorer.exe")
+
+
+def launch_explorer(path):
+    executable = windows_explorer()
+    subprocess.Popen(
+        [executable, path], executable=executable, shell=False,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
 
 
 class ChannelWorkFolders:
@@ -187,7 +230,7 @@ class ChannelWorkFolders:
         return self.revisions[channel]
 
 
-def build_router(folders, is_operator, publish_settings):
+def build_router(folders, is_operator, publish_settings, *, launcher=None):
     router = APIRouter(prefix="/api/channel-work-folders")
 
     def respond(data, status=200):
@@ -197,7 +240,43 @@ def build_router(folders, is_operator, publish_settings):
     async def folder_links(request: Request):
         if not is_operator(request):
             return respond({"error": OPERATOR_REQUIRED}, 403)
-        return respond({"channels": folders.snapshot()})
+        return respond({"channels": folders.snapshot(), "double_click_ms": double_click_time_ms()})
+
+    @router.post("/open")
+    async def open_folder(request: Request):
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if (not isinstance(body, dict) or set(body) != {"channel", "revision"}
+                or not all(isinstance(value, str) and value for value in body.values())):
+            return respond({"error": INVALID_OPEN}, 400)
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+
+        channel, revision = body["channel"], body["revision"]
+        if not folders.matches(channel, revision):
+            return respond({"error": STALE, "status": "stale"}, 409)
+        path = saved_folders(folders.get_settings()).get(channel)
+        if not path:
+            return respond({"error": STALE, "status": "stale"}, 409)
+        result = await asyncio.to_thread(resolve_folder, path)
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        if (not folders.matches(channel, revision)
+                or saved_folders(folders.get_settings()).get(channel) != path):
+            return respond({"error": STALE, "status": "stale"}, 409)
+        if result["status"] == "invalid":
+            return respond({"error": result["error"]}, 404 if result["error"] == MISSING else 400)
+
+        # Dispatch without yielding after rechecking authority and the link.
+        try:
+            (launcher or launch_explorer)(result["path"])
+        except OSError:
+            return respond({"error": OPEN_FAILED}, 503)
+        return respond({"status": "opened"})
 
     async def update(request, *, save):
         if not is_operator(request):

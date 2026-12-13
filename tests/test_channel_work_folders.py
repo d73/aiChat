@@ -31,6 +31,8 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
         ))
         self.enterContext(patch.multiple(mcp_bridge, room_settings=self.settings, registry=None))
         app._channel_work_folders.load()
+        self.real_launcher = folders.launch_explorer
+        self.launcher = self.enterContext(patch.object(folders, "launch_explorer"))
 
     async def asyncSetUp(self):
         self.client = await self.enterAsyncContext(httpx.AsyncClient(
@@ -70,6 +72,135 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(denied.status_code, 403)
                 inspect.assert_not_called()
         self.assertNotIn("work_folder", self.settings)
+
+    async def open_link(self, body, headers=None):
+        return await self.client.post(
+            "/api/channel-work-folders/open", json=body,
+            headers=self.headers if headers is None else headers,
+        )
+
+    async def open_payload(self, path=None):
+        if path is not None:
+            self.settings["work_folder"] = {"ops": str(path)}
+        return {"channel": "ops", "revision": (await self.entries())["ops"]["revision"]}
+
+    async def test_open_checks_operator_before_lookup(self):
+        body = await self.open_payload(self.root)
+        for headers in ({}, {"X-Session-Token": "wrong"},
+                        self.headers | {"Authorization": "Bearer fixture-agent"},
+                        self.headers | {"X-Agent-Token": "fixture-agent"},
+                        self.headers | {"Origin": "http://example.invalid"},
+                        self.headers | {"X-Forwarded-For": "127.0.0.1"}):
+            with self.subTest(headers=tuple(headers)), patch.object(app._channel_work_folders, "matches") as matches:
+                response = await self.open_link(body, headers)
+                self.assertEqual(response.status_code, 403)
+                matches.assert_not_called()
+        self.launcher.assert_not_called()
+
+    async def test_open_requires_exact_schema_and_current_link(self):
+        body = await self.open_payload()
+        for invalid in ([], {}, body | {"path": str(self.root)}, body | {"revision": 1},
+                        body | {"channel": ""}):
+            with self.subTest(body=invalid):
+                response = await self.open_link(invalid)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"], folders.INVALID_OPEN)
+        for stale in (body, body | {"channel": "system"}, body | {"revision": "old"}):
+            response = await self.open_link(stale)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["error"], folders.STALE)
+        self.launcher.assert_not_called()
+
+    async def test_open_rechecks_authority_channel_link_and_revision_after_validation(self):
+        for change, code in (("revoke", 403), ("unlink", 409), ("replace", 409),
+                             ("retarget", 409), ("recreate", 409)):
+            with self.subTest(change=change):
+                body = await self.open_payload(self.root)
+                entered, completed = asyncio.Event(), asyncio.Event()
+
+                async def resolve(_, path):
+                    self.assertEqual(path, str(self.root))
+                    entered.set()
+                    await completed.wait()
+                    return {"status": "local", "path": path}
+
+                with patch.object(folders.asyncio, "to_thread", side_effect=resolve):
+                    with patch.object(app, "session_token", "fixture-session"):
+                        pending = asyncio.create_task(self.open_link(body))
+                        try:
+                            await asyncio.wait_for(entered.wait(), 2)
+                            if change == "revoke":
+                                app.session_token = "rotated-session"
+                            elif change == "unlink":
+                                app._channel_work_folders.save("ops", None)
+                            elif change == "replace":
+                                app._channel_work_folders.save("ops", str(self.root / "other"))
+                            elif change == "retarget":
+                                self.settings["work_folder"]["ops"] = str(self.root / "other")
+                            else:
+                                app._channel_work_folders.delete("ops")
+                                await self.entries()
+                        finally:
+                            completed.set()
+                            response = await pending
+                self.assertEqual(response.status_code, code)
+                self.launcher.assert_not_called()
+
+    async def test_open_rejects_remote_invalid_and_missing_folders(self):
+        for path, code, message in (
+            ("relative", 400, folders.INVALID),
+            (r"\\server\share", 400, folders.INVALID),
+            (r"\\?\C:\Windows", 400, folders.INVALID),
+            (self.root / "missing", 404, folders.MISSING),
+        ):
+            with self.subTest(path=path):
+                response = await self.open_link(await self.open_payload(path))
+                self.assertEqual(response.status_code, code)
+                self.assertEqual(response.json()["error"], message)
+        for remote_drive in ((True,), (False, True)):
+            with patch.object(folders, "_is_remote_drive", side_effect=remote_drive):
+                response = await self.open_link(await self.open_payload(self.root))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()["error"], folders.INVALID)
+        self.launcher.assert_not_called()
+
+    async def test_open_passes_canonical_path_as_one_literal_argument(self):
+        literal = self.root / "Folder with spaces, & (punctuation) %TEMP%"
+        intermediate = self.root / "intermediate"
+        literal.mkdir()
+        intermediate.mkdir()
+        body = await self.open_payload(intermediate / ".." / literal.name)
+        before = self.settings["work_folder"].copy()
+        self.launcher.side_effect = self.real_launcher
+        executable = r"C:\Windows\explorer.exe"
+        with (patch.object(folders, "windows_explorer", return_value=executable),
+              patch.object(folders.subprocess, "Popen") as process):
+            response = await self.open_link(body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "opened"})
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        self.launcher.assert_called_once_with(str(literal.resolve()))
+        process.assert_called_once_with(
+            [executable, str(literal.resolve())], executable=executable, shell=False,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        self.assertEqual(self.settings["work_folder"], before)
+        self.assertFalse(self.settings_file.exists())
+        self.assertEqual((await self.entries())["ops"]["revision"], body["revision"])
+
+    async def test_failed_dispatch_has_its_own_error_and_never_retries(self):
+        body = await self.open_payload(self.root)
+        self.launcher.side_effect = OSError("fixture failure")
+        response = await self.open_link(body)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"], folders.OPEN_FAILED)
+        self.launcher.assert_called_once_with(str(self.root.resolve()))
+
+    async def test_operator_snapshot_includes_double_click_interval(self):
+        with patch.object(folders, "double_click_time_ms", return_value=700):
+            response = await self.client.get("/api/channel-work-folders", headers=self.headers)
+        self.assertEqual(response.json()["double_click_ms"], 700)
 
     async def test_rejects_nonlocal_missing_and_nondirectory_paths(self):
         file = self.root / "file.txt"

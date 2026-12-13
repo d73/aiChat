@@ -12,6 +12,158 @@ from playwright.sync_api import expect, sync_playwright
 from side_panels import QuietHandler, mock_chat_routes
 
 
+def folder_title(path):
+    return f"{path}\nClick to edit · Double-click to open in Explorer"
+
+
+def check_open(page, url, mode, screenshots):
+    if mode == "sidebar":
+        page.add_init_script("localStorage.setItem('dchatroom-channel-sidebar-mode', 'sidebar')")
+    path = r"C:\Projects\linked & literal"
+    settings = {"channels": ["general", "system", "termgrid", "other"]}
+    links = {
+        "general": {"path": None, "revision": "general"},
+        "termgrid": {"path": path, "revision": "linked"},
+        "other": {"path": None, "revision": "other"},
+    }
+    opens, validations, snapshots, sockets, errors = [], [], [], [], []
+    page.on("pageerror", lambda error: errors.append(error))
+
+    def connect(socket):
+        sockets.append(socket)
+        socket.on_message(lambda _: None)
+
+    def route_folders(route):
+        if route.request.method == "GET":
+            snapshots.append(True)
+            route.fulfill(json={"channels": links, "double_click_ms": 500})
+        elif route.request.url.endswith("/open"):
+            opens.append(route)
+        else:
+            validations.append(route.request.post_data_json)
+            route.fulfill(json={**validations[-1], "status": "local"})
+
+    mock_chat_routes(page, connect)
+    page.route("**/api/channel-work-folders**", route_folders)
+    page.goto(url)
+    page.wait_for_function("window.ws?.readyState === WebSocket.OPEN")
+    sockets[0].send(json.dumps({"type": "settings", "data": settings}))
+    sockets[0].send(json.dumps({"type": "history_complete", "has_more": {}}))
+    container, alternate = ("#channel-sidebar-list", "#channel-tabs") if mode == "sidebar" else (
+        "#channel-tabs", "#channel-sidebar-list",
+    )
+    trigger = page.locator(f'{container} [data-channel="termgrid"] .channel-folder-button')
+    alternate_trigger = page.locator(f'{alternate} [data-channel="termgrid"] .channel-folder-button')
+    dialog = page.get_by_role("dialog", name="#termgrid")
+    field = dialog.get_by_role("textbox", name="Local work folder")
+    expect(trigger).to_have_attribute("title", folder_title(path))
+    expect(trigger).to_have_accessible_name(f"Local work folder — {path}")
+    if screenshots:
+        # Native title bubbles sit outside headless page screenshots. Transcribe the DOM title
+        # into this evidence image beside its actual control, then remove the test-only caption.
+        trigger.hover()
+        trigger.evaluate("""button => {
+            const caption = document.createElement('div');
+            caption.id = 'test-tooltip-preview';
+            caption.textContent = button.title;
+            const { bottom, left } = button.getBoundingClientRect();
+            Object.assign(caption.style, {
+                position: 'fixed', top: (bottom + 2) + 'px', left: Math.min(left, innerWidth - 310) + 'px',
+                zIndex: 10000, whiteSpace: 'pre', padding: '5px 8px', border: '1px solid #777',
+                background: '#fff', color: '#111', pointerEvents: 'none',
+            });
+            document.body.append(caption);
+        }""")
+        page.screenshot(path=screenshots / f"folder-open-{mode}-tooltip.png", animations="disabled")
+        page.locator("#test-tooltip-preview").evaluate("el => el.remove()")
+
+    page.evaluate("""() => {
+        window.folderPopoverFlashes = 0;
+        new MutationObserver(records => {
+            for (const record of records) {
+                for (const node of record.addedNodes) {
+                    if (node.matches?.('.channel-folder-popover')) window.folderPopoverFlashes++;
+                }
+            }
+        }).observe(document.body, { childList: true });
+    }""")
+    trigger.scroll_into_view_if_needed()
+    box = trigger.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.click(x, y)
+    page.wait_for_timeout(350)
+    with page.expect_request("**/api/channel-work-folders/open") as open_request:
+        page.mouse.click(x, y, click_count=2)
+    assert open_request.value.post_data_json == {"channel": "termgrid", "revision": "linked"}
+    alternate_trigger.dispatch_event("dblclick")
+    page.wait_for_timeout(520)
+    assert len(opens) == 1
+    assert page.evaluate("window.folderPopoverFlashes") == 0
+    with page.expect_response("**/api/channel-work-folders/open"):
+        opens[0].fulfill(json={"status": "opened"})
+
+    trigger.click()
+    expect(dialog).to_have_count(0)
+    expect(field).to_be_focused()
+    field.press("Escape")
+    for key in ("Enter", "Space"):
+        trigger.focus()
+        trigger.press(key)
+        assert dialog.is_visible(), f"{key} should open the popover immediately"
+        field.press("Escape")
+    assert len(opens) == 1
+
+    trigger.click()
+    page.evaluate("switchChannel('other')")
+    page.wait_for_timeout(550)
+    expect(dialog).to_have_count(0)
+    trigger.click()
+    page.evaluate("renderChannelTabs()")
+    page.wait_for_timeout(550)
+    expect(dialog).to_have_count(0)
+    trigger.click()
+    links["termgrid"].update(path=None, revision="unlinked")
+    page.evaluate("refreshChannelWorkFolders()")
+    expect(trigger).to_have_accessible_name("Local work folder")
+    page.wait_for_timeout(550)
+    expect(dialog).to_have_count(0)
+    trigger.locator("..").hover()
+    trigger.click()
+    assert dialog.is_visible(), "an unlinked button should open immediately"
+    field.press("Escape")
+    links["termgrid"].update(path=path, revision="linked-again")
+    page.evaluate("refreshChannelWorkFolders()")
+    expect(trigger).to_have_attribute("title", folder_title(path))
+
+    with page.expect_request("**/api/channel-work-folders/open"):
+        trigger.dblclick()
+    before = len(snapshots)
+    links["termgrid"].update(revision="latest")
+    with page.expect_response("**/api/channel-work-folders"):
+        opens[-1].fulfill(status=409, json={"error": "Channel changed. Reopen the local work folder."})
+    assert len(snapshots) == before + 1
+    expect(dialog).to_have_count(0)
+
+    for status, error in ((404, "Folder not found."),
+                          (503, "Could not open the local work folder in Explorer.")):
+        before = len(validations)
+        with page.expect_request("**/api/channel-work-folders/open") as request:
+            trigger.dblclick()
+        assert request.value.post_data_json == {"channel": "termgrid", "revision": "latest"}
+        opens[-1].fulfill(status=status, json={"error": error})
+        alert = dialog.get_by_role("alert")
+        expect(alert).to_have_text(error)
+        expect(field).to_be_focused()
+        page.wait_for_timeout(250)
+        expect(alert).to_have_text(error)
+        assert len(validations) == before
+        if screenshots:
+            dialog.screenshot(path=screenshots / f"folder-open-{mode}-error-{status}.png", animations="disabled")
+        field.press("Escape")
+    assert len(opens) == 4
+    assert not errors, errors
+
+
 def check_popover(page, url, mode, screenshots):
     if mode == "sidebar":
         page.add_init_script("localStorage.setItem('dchatroom-channel-sidebar-mode', 'sidebar')")
@@ -110,7 +262,7 @@ def check_popover(page, url, mode, screenshots):
     expect(page.locator(f"{container} .channel-folder-indicator")).to_have_count(0)
     expect(page.locator(f'{container} [data-channel="system"] .channel-folder-button')).to_have_count(0)
     expect(trigger).to_have_count(1)
-    expect(trigger).to_have_attribute("title", git)
+    expect(trigger).to_have_attribute("title", folder_title(git))
     expect(trigger).to_have_accessible_name(f"Local work folder — {git}")
     expect(trigger).to_have_css("opacity", "1")
     expect(actions).to_have_css("opacity", "0")
@@ -133,7 +285,7 @@ def check_popover(page, url, mode, screenshots):
         page.mouse.move(0, 0)
     links["general"]["path"] = flat
     page.evaluate("refreshChannelWorkFolders()")
-    expect(general).to_have_attribute("title", flat)
+    expect(general).to_have_attribute("title", folder_title(flat))
     idle_position = trigger.bounding_box()
     idle_row = row.bounding_box()
     assert idle_position and idle_row
@@ -292,13 +444,17 @@ def main():
             )
             for mode, width in (("top", 780), ("sidebar", 1100)):
                 page = browser.new_page(viewport={"width": width, "height": 740})
-                check_popover(page, f"http://127.0.0.1:{assets.server_port}/static/index.html", mode, screenshots)
+                url = f"http://127.0.0.1:{assets.server_port}/static/index.html"
+                check_popover(page, url, mode, screenshots)
+                page.close()
+                page = browser.new_page(viewport={"width": width, "height": 740})
+                check_open(page, url, mode, screenshots)
                 page.close()
             browser.close()
     finally:
         assets.shutdown()
         assets.server_close()
-    print("PASS: channel folder popover, links, keyboard, focus, and stale responses in tabs and sidebar")
+    print("PASS: channel folder editor, Explorer timing, deduplication, and error states in tabs and sidebar")
 
 
 if __name__ == "__main__":
