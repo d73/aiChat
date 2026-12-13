@@ -105,11 +105,13 @@ class SecurityMiddleware(BaseHTTPMiddleware):
     def __init__(
         self, app: ASGIApp, *, port: int, session_token: str,
         resolve_agent: Callable[[str], object], ready_path: str, plugin_asset_prefix: str,
+        archive_job_authorizer: Callable[[str], Callable[[], bool] | None] | None = None,
     ) -> None:
         super().__init__(app)
         self.port = port
         self.session_token = session_token
         self.resolve_agent = resolve_agent
+        self.archive_job_authorizer = archive_job_authorizer
         self.ready_path = ready_path
         self.plugin_asset_prefix = plugin_asset_prefix
 
@@ -168,5 +170,17 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
         supplied_token = request.headers.get("x-session-token") or request.query_params.get("token")
         if not token_matches(supplied_token, self.session_token):
+            if (
+                request.method == "POST"
+                and path == "/api/import"
+                and auth_header.lower().startswith("bearer ")
+                and self.archive_job_authorizer is not None
+            ):
+                # Verify before FastAPI parses the upload. The archive service
+                # rechecks this same credential and identity at write admission.
+                authorize_jobs = self.archive_job_authorizer(auth_header[7:].strip())
+                if authorize_jobs is not None:
+                    request.state.archive_job_authorizer = authorize_jobs
+                    return await call_next(request)
             return JSONResponse({"error": "forbidden: invalid or missing session token"}, status_code=403)
         return await call_next(request)

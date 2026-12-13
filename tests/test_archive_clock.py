@@ -33,7 +33,9 @@ class ArchiveClockTests(unittest.TestCase):
             jobs = JobStore(str(root / "jobs.json"))
             strftime = time.strftime
             with patch("aichat.server.store.time.strftime", side_effect=lambda fmt, *args: strftime(fmt, *args) if args else "12:34:56"):
-                result = archive.import_archive(data.getvalue(), messages, jobs, None, None, ["general"])
+                result = archive.import_archive(
+                    data.getvalue(), messages, jobs, None, None, ["general"], can_restore_jobs=lambda: True,
+                )
 
             self.assertTrue(result["ok"])
             expected = values[:2] + ["12:34:56", "12:34:56", "07:08:09"]
