@@ -110,6 +110,7 @@ function renderChannelTabs() {
     const container = document.getElementById('channel-tabs');
     if (!container) return;
 
+    cancelFolderClicks(container);
     // Preserve inline create input if it exists
     hideChannelName();
     const existingCreate = container.querySelector('.channel-inline-create');
@@ -209,6 +210,7 @@ function renderChannelSidebar() {
     const list = document.getElementById('channel-sidebar-list');
     if (!list) return;
 
+    cancelFolderClicks(list);
     // Preserve inline create/rename if present
     hideChannelName();
     const existingCreate = list.querySelector('.channel-inline-create');
@@ -376,6 +378,7 @@ function _sidebarConfirmDelete(name, row, label) {
 
 function switchChannel(name) {
     if (name === window.activeChannel) return;
+    cancelFolderClicks();
     const focusedList = document.activeElement?.closest('#channel-tabs, #channel-sidebar-list');
     const prevChannel = window.activeChannel;
     // Save top-visible message ID for current channel
@@ -445,13 +448,27 @@ const CHANNEL_FOLDER_ICON = '<svg aria-hidden="true" width="14" height="14" view
 let channelWorkFolders = new Map();
 let workFolderRefresh = null;
 let workFolderEditor = null;
+let folderDoubleClickMs = 500;
+const pendingFolderClicks = new Map();
+const openingFolders = new Set();
+
+function cancelFolderClick(button) {
+    clearTimeout(pendingFolderClicks.get(button));
+    pendingFolderClicks.delete(button);
+}
+
+function cancelFolderClicks(container = document) {
+    for (const button of pendingFolderClicks.keys()) {
+        if (container.contains(button)) cancelFolderClick(button);
+    }
+}
 
 function setFolderControlState(button, folder) {
     if (!button) return;
     const path = folder?.path;
     button.hidden = !folder;
     button.classList.toggle('linked', Boolean(path));
-    button.title = path || 'Local work folder';
+    button.title = path ? path + '\nClick to edit · Double-click to open in Explorer' : 'Local work folder';
     button.setAttribute('aria-label', path ? 'Local work folder — ' + path : button.title);
 }
 
@@ -464,10 +481,55 @@ function addChannelWorkFolderControl(name, entry, containerId) {
     button.innerHTML = CHANNEL_FOLDER_ICON;
     button.onclick = (event) => {
         event.stopPropagation();
-        openChannelWorkFolder(name, button, containerId);
+        const folder = channelWorkFolders.get(name);
+        if (!folder?.path || event.detail === 0) {
+            openChannelWorkFolder(name, button, containerId);
+        } else if (event.detail === 1) {
+            cancelFolderClick(button);
+            pendingFolderClicks.set(button, setTimeout(() => {
+                pendingFolderClicks.delete(button);
+                openChannelWorkFolder(name, button, containerId);
+            }, folderDoubleClickMs));
+        }
+    };
+    button.ondblclick = (event) => {
+        event.stopPropagation();
+        cancelFolderClick(button);
+        if (channelWorkFolders.get(name)?.path) openLinkedFolder(name, containerId);
     };
     entry.appendChild(button);
     setFolderControlState(button, channelWorkFolders.get(name));
+}
+
+async function openLinkedFolder(name, containerId) {
+    const folder = channelWorkFolders.get(name);
+    if (!folder?.path || openingFolders.has(name)) return;
+    openingFolders.add(name);
+    const activeChannel = window.activeChannel;
+    let error;
+    try {
+        const response = await fetch(CHANNEL_FOLDER_API + '/open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+            body: JSON.stringify({ channel: name, revision: folder.revision }),
+        });
+        if (response.ok) return;
+        if (response.status === 409 || response.status === 403) {
+            await refreshChannelWorkFolders();
+            return;
+        }
+        ({ error } = await response.json());
+    } catch {
+        error = 'Could not open the local work folder in Explorer.';
+    } finally {
+        openingFolders.delete(name);
+    }
+    if (!error || activeChannel !== window.activeChannel || workFolderEditor
+        || channelWorkFolders.get(name)?.revision !== folder.revision) return;
+    const container = document.getElementById(containerId);
+    const row = container && findChannelEntry(container, name);
+    const button = row?.querySelector('.channel-folder-button');
+    if (button && !button.hidden) openChannelWorkFolder(name, button, containerId, error);
 }
 
 async function refreshChannelWorkFolders() {
@@ -475,23 +537,31 @@ async function refreshChannelWorkFolders() {
     const controller = new AbortController();
     workFolderRefresh = controller;
     let channels = {};
+    let doubleClickMs;
     try {
         const response = await fetch(CHANNEL_FOLDER_API, {
             headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
             signal: controller.signal,
         });
-        if (response.ok) ({ channels } = await response.json());
+        if (response.ok) ({ channels, double_click_ms: doubleClickMs } = await response.json());
         else if (response.status !== 403 && response.status !== 404) return;
     } catch {
         return;
     }
     if (controller.signal.aborted) return;
+    folderDoubleClickMs = Number.isInteger(doubleClickMs) && doubleClickMs > 0 ? doubleClickMs : 500;
+    const previous = channelWorkFolders;
     channelWorkFolders = new Map(Object.entries(channels || {}));
     document.querySelectorAll('#channel-tabs .channel-tab, #channel-sidebar-list .channel-sidebar-row')
-        .forEach(row => setFolderControlState(
-            row.querySelector('.channel-folder-button'),
-            channelWorkFolders.get(row.dataset.channel),
-        ));
+        .forEach(row => {
+            const button = row.querySelector('.channel-folder-button');
+            const folder = channelWorkFolders.get(row.dataset.channel);
+            const oldFolder = previous.get(row.dataset.channel);
+            if (folder?.revision !== oldFolder?.revision || folder?.path !== oldFolder?.path) {
+                cancelFolderClick(button);
+            }
+            setFolderControlState(button, folder);
+        });
     const editor = workFolderEditor;
     const current = editor && channelWorkFolders.get(editor.name);
     if (editor && (!current || (!editor.saving && current.revision !== editor.revision))) editor.close();
@@ -513,9 +583,10 @@ function syncChannelWorkFolderAnchor() {
     editor.position();
 }
 
-function openChannelWorkFolder(name, trigger, containerId) {
+function openChannelWorkFolder(name, trigger, containerId, error) {
     const folder = channelWorkFolders.get(name);
-    if (!folder) return;
+    if (!folder || !trigger.isConnected) return;
+    cancelFolderClicks();
     workFolderEditor?.close();
     closeChannelEditor?.();
     hideChannelName();
@@ -670,7 +741,8 @@ function openChannelWorkFolder(name, trigger, containerId) {
     document.addEventListener('scroll', editor.position, true);
     document.addEventListener('click', outside, true);
     document.addEventListener('keydown', escape, true);
-    validateInput();
+    if (error) report(error, 'invalid');
+    else validateInput();
     input.focus();
     input.select();
 }
@@ -765,6 +837,7 @@ function showInlineChannelRename(container, oldName) {
 }
 
 function openChannelEditor(container, trigger, oldName) {
+    cancelFolderClicks();
     closeChannelEditor?.();
     workFolderEditor?.close();
     hideChannelName();
