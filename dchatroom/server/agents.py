@@ -14,6 +14,7 @@ import uuid
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.mention_recovery import MentionRecovery
+from dchatroom.server.quota_reports import quota_wake_lock, read_quota_retirements
 from dchatroom.common.role_labels import mention_role, role_memberships
 
 log = logging.getLogger(__name__)
@@ -41,11 +42,17 @@ def _wake_key(payload: str, default_kind: str) -> tuple | None:
     return entry.get("channel", "general"), entry.get("job_id"), entry.get("kind", default_kind)
 
 
-def _take_spooled_trigger(queue: Path, default_kind: str | None = None) -> str | None:
+def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True) -> str | None:
     paths = iter(sorted(queue.glob("*.json")))
     for path in paths:
         try:
             payload = path.read_text(encoding="utf-8")
+            if not allowed(payload):
+                if path.name.startswith(_RETAINED_WAKE_PREFIXES):
+                    path.rename(path.with_suffix(".delivered"))
+                else:
+                    path.unlink()
+                continue
             if path.name.startswith(_RETAINED_WAKE_PREFIXES):
                 # Keep the publication proof after the wrapper claims the queue entry.
                 path.rename(path.with_suffix(".delivered"))
@@ -77,22 +84,83 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None) -> str |
 
 def take_identity_trigger(data_dir: Path, identity_id: str) -> str | None:
     """Read one complete trigger addressed to this registration."""
-    if identity_id:
-        return _take_spooled_trigger(data_dir / "identity_triggers" / identity_id)
-    return None
+    if not identity_id:
+        return None
+    try:
+        with quota_wake_lock(data_dir, blocking=False):
+            held, allowed = _quota_wake_gate(data_dir, identity_id)
+            return None if held else _take_spooled_trigger(data_dir / "identity_triggers" / identity_id, allowed=allowed)
+    except (OSError, TypeError, KeyError, ValueError):
+        return None
+
+
+def _quota_wake_gate(data_dir, identity_id):
+    records = read_quota_retirements(data_dir)
+    if records is not None and (identity_id not in records or records[identity_id]["retired"]):
+        return True, None
+    if not identity_id:
+        return False, lambda _entry: True
+    try:
+        states = json.loads((data_dir / "quota-wake-state.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        states = {}
+    if not isinstance(states, dict):
+        raise ValueError("Invalid quota wake state")
+    pause = states.get(identity_id)
+    if pause is not None and type(pause) is not bool:
+        raise ValueError("Invalid registration wake state")
+    if pause:
+        return True, None
+
+    def allowed(payload):
+        entry = json.loads(payload)
+        if not isinstance(entry, dict):
+            return True
+        job_id = entry.get("job_id")
+        offer_id = entry.get("quota_assignment_id")
+        if job_id is None or (pause is None and offer_id is None):
+            return True
+        try:
+            jobs = json.loads((data_dir / "jobs.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            # No native Jobs have been written in this room.
+            return offer_id is None
+        job = next((item for item in jobs if item["id"] == job_id), None)
+        if job is None:
+            return False
+        if offer_id is not None:
+            offer = job.get("_quota_offer") or {}
+            return (offer.get("assignment_id") == offer_id and offer.get("assignee_identity_id") == identity_id
+                    and job["lifecycle"]["version"] == entry.get("job_version"))
+        assignment = job.get("assignment") or {}
+        return (identity_id not in job.get("_quota_fenced", ())
+                or identity_id == assignment.get("assignee_identity_id"))
+
+    return False, allowed
 
 
 def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
+    """Consume a wake only once its registration can receive it."""
+    try:
+        with quota_wake_lock(queue_file.parent, blocking=False):
+            held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
+            return None if held else _take_trigger(queue_file, identity_id, allowed)
+    except (OSError, TypeError, KeyError, ValueError):
+        # Do not consume a wake when a persisted pause or assignment cannot be checked.
+        return None
+
+
+def _take_trigger(queue_file, identity_id, allowed):
     """Take one wake, preserving any other queued work for later polls."""
     payload = (_take_spooled_trigger(queue_file.parent / "identity_triggers" / identity_id,
-                                     "suggestion_accepted") if identity_id else None)
+                                     "suggestion_accepted", allowed=allowed) if identity_id else None)
     if payload is not None:
         entry = json.loads(payload)
         # Older identity spool records are suggestion acceptances.
         entry.setdefault("kind", "suggestion_accepted")
         return entry
 
-    payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention")
+    payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention", allowed=allowed)
     if payload is not None:
         return json.loads(payload)
 
@@ -111,6 +179,8 @@ def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
         except json.JSONDecodeError:
             continue
         if isinstance(entry, dict):
+            if not allowed(line):
+                continue
             key = _wake_key(line, "mention")
             remaining = [other for other in lines[index + 1:]
                          if key is None or _wake_key(other, "mention") != key]
@@ -145,8 +215,9 @@ def _is_trigger_directory(path: Path) -> bool:
 
 
 class AgentTrigger:
-    def __init__(self, registry, data_dir: str = "./data"):
+    def __init__(self, registry, data_dir: str = "./data", *, quota_pause=lambda _identity: None):
         self._registry = registry
+        self._quota_pause = quota_pause
         self._data_dir = Path(data_dir)
         self.mentions = MentionRecovery(self._data_dir)
         self._proposal_queue = self._data_dir / "proposal_writer_queue"
@@ -267,14 +338,17 @@ class AgentTrigger:
                 uid = entry["uid"]
                 identity = entry["recipient_identity"]
                 instance = self._registry.get_active_instance_by_identity(identity)
-                if instance is None or not is_online(instance["name"]):
+                if instance is None or self.quota_pause(identity) or not is_online(instance["name"]):
                     self._job_invitation_wakes.discard(uid)
                     continue
                 name = instance["name"]
                 if uid in self._job_invitation_wakes or is_active(name) or is_needs_input(name):
                     continue
                 try:
-                    self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity)
+                    quota = ({"quota_assignment_id": entry["quota_assignment_id"], "job_version": entry["job_version"],
+                              "alert_uid": entry["uid"]} if "quota_assignment_id" in entry else {})
+                    self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
+                                      **quota)
                 except OSError:
                     log.exception("Could not queue Job #%s invitation; will retry", entry["job_id"])
                     continue
@@ -349,8 +423,12 @@ class AgentTrigger:
                 continue
             self._proposal_dispatch_at[identity] = now
 
+    def quota_pause(self, identity_id):
+        return self._quota_pause(identity_id) if identity_id is not None else None
+
     def is_available(self, name: str) -> bool:
-        return self._registry.is_registered(name)
+        instance = self._registry.get_instance(name)
+        return instance is not None and self.quota_pause(instance["identity_id"]) is None
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
         """Queue a Job wake that survives renames and cannot follow a reused ID."""
@@ -387,6 +465,10 @@ class AgentTrigger:
         return {
             name: {
                 "available": is_online(name),
+                "quota_pause": (
+                    {"reason": pause["reason"], "retry_at": pause["retry_at"]}
+                    if (pause := self.quota_pause(info["identity_id"])) else None
+                ),
                 "busy": is_active(name) if is_activity_known(name) else None,
                 "activity_known": is_activity_known(name),
                 "needs_input": is_online(name) and is_needs_input(name),
@@ -425,6 +507,8 @@ class AgentTrigger:
             entry["prompt"] = custom_prompt.strip()
         if job_id is not None:
             entry["job_id"] = job_id
+        if quota_assignment_id := kwargs.get("quota_assignment_id"):
+            entry.update(quota_assignment_id=quota_assignment_id, job_version=kwargs["job_version"])
 
         tracked = identity_id and mention_id is not None and job_id is None and "prompt" not in entry
         if tracked:

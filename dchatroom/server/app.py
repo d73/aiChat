@@ -28,7 +28,7 @@ from dchatroom.server.store import MessageStore
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.summaries import SummaryStore
 from dchatroom.jobs.jobs import JobStore
-from dchatroom.jobs.job_service import JobService
+from dchatroom.jobs.job_service import JobService, select_quota_handoff_worker
 from dchatroom.jobs.job_watchdog import JobWatchdog, interval_seconds
 from dchatroom.mail import away
 from dchatroom.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
@@ -45,6 +45,7 @@ from dchatroom.sessions.session_drafts import store_session_draft
 from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
 from dchatroom.server.plugin_host import ASSET_PREFIX
+from dchatroom.server.quota_reports import QuotaProducers
 from dchatroom.server.operator_auth import verify_operator
 from dchatroom.server import channel_work_folders
 from dchatroom.server.security import SecurityMiddleware, is_local_client, origin_allowed
@@ -66,7 +67,7 @@ from dchatroom.server.system_events import build_system_event
 from dchatroom.common.loop_guard_state import GuardScope
 from dchatroom.server.wake_delivery import WakeDelivery
 from dchatroom.server.web_socket import WebSocketTransport
-from dchatroom.server.web_routes import decision_mail
+from dchatroom.server.web_routes import decision_mail, quota_pause
 from dchatroom.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, schedules as schedule_routes, sessions
 
 log = logging.getLogger(__name__)
@@ -424,6 +425,7 @@ def _load_settings():
     room_settings.pop("agent_pill_order_names", None)
     room_settings["away"] = away.off()
     room_settings["idle_away_minutes"] = 0
+    room_settings["quota_handoff_grace_minutes"] = 10
     room_settings["hidden_controls"] = []
     p = _settings_path()
     if p.exists():
@@ -483,6 +485,9 @@ def _load_settings():
     room_settings["channels"] = ordered_room_channels(room_settings.get("channels"))
     _channel_work_folders.load()
     _normalise_channel_prefs()
+    grace = room_settings.get("quota_handoff_grace_minutes")
+    if type(grace) is not int or not 0 <= grace <= 1440:
+        room_settings["quota_handoff_grace_minutes"] = 10
     room_settings["away"] = away.current(room_settings.get("away"), time.time())
     room_settings["idle_away_minutes"] = away.idle_minutes(room_settings.get("idle_away_minutes")) or 0
 
@@ -640,6 +645,7 @@ def _install_security_middleware(token: str, cfg: dict):
 def configure(
     cfg: dict, session_token: str = "", *, decision_mail_transport=None,
     handle_decision_mail_reply=None, matches_decision_mail_reply=None, startup_rules_file: Path | None = None,
+    quota_storage_isolated=None,
 ):
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
@@ -689,7 +695,8 @@ def configure(
 
     jobs = JobStore(str(jobs_path), history_next_id=store.next_job_id_from_history, message_store=store,
                     boot_id=_SERVER_BOOT_ID, wait_identity=_registered_wait_assignee, record_event=record_event,
-                    notify_decision_closed=_notify_closed_decision)
+                    notify_decision_closed=_notify_closed_decision,
+                    known_handoff_identity=lambda identity: bool(registry and registry.is_known_identity(identity)))
     jobs.on_change(_on_job_change)
     limits = RotationLimits.from_config(cfg)
     job_store = jobs
@@ -722,10 +729,81 @@ def configure(
     registry.seed(cfg.get("agents", {}))
     system_boot.set_prior_agents(registry.get_identity_ids())
     registry.on_change(_on_registry_change)
+    room_registry = registry
+
+    def current_producer_registration(name, identity, epoch):
+        instance = room_registry.get_instance(name, include_reclaimable=True)
+        return bool(instance and instance["identity_id"] == identity and instance["epoch"] == epoch)
+
+    producers = QuotaProducers(
+        data_dir, current_registration=current_producer_registration,
+        isolated=quota_storage_isolated or (lambda _state, _directory, _retirements: False),
+        clock=time.time,
+        initialize_registry=registry.initialize_quota_fences,
+    )
+    app.state.quota_producers = producers
+    registry.on_retirement(lambda identities, _names: producers.retire(identities))
 
     # Router starts with base agent names (backward compat for direct MCP users),
     # registry.on_change updates it dynamically when instances register/deregister
-    from dchatroom.server.mcp_bridge import get_all_roles
+    from dchatroom.server.mcp_bridge import capture_status_presence, get_all_roles, is_needs_input, is_online
+
+    def quota_fallback(job):
+        assignment = job.get("assignment") or {}
+        assigner = assignment.get("assigned_by_identity_id")
+        pause = producers.pause(assigner)
+        if pause is None:
+            return None
+        role = room_registry.quota_leader_role(assigner)
+        claude_name = approvals.get("claude_name", "claude")
+        agy_name = approvals.get("agy_name", "agy")
+        chain = {
+            "orchestrator": (("codex", "architect"), (agy_name, "ux lead")),
+            "architect": ((claude_name, "orchestrator"),),
+        }.get(role)
+        if chain is None:
+            return None
+        for name, fallback_role in chain:
+            candidate = room_registry.get_instance(name)
+            if not candidate:
+                continue
+            identity = candidate["identity_id"]
+            if (identity != assigner and is_online(name) and not is_needs_input(name)
+                    and producers.pause(identity) is None
+                    and room_registry.has_active_leader_authority(name, identity, role=fallback_role)):
+                return {"episode": pause["episode"], "identity_id": identity, "name": name}
+        return {"episode": pause["episode"], "identity_id": None, "name": None}
+
+    def quota_policy_exclusions(job, blocked):
+        policy = job["handoff_policy"]
+        return blocked | set(policy["excluded"]) | {policy[key] for key in ("lead", "security", "qa")}
+
+    def select_handoff(job, blocked):
+        return select_quota_handoff_worker(
+            room_registry.get_all(), required_subtype=job["handoff_policy"]["worker_subtype"],
+            subtype_for=room_registry.verified_worker_subtype, excluded=quota_policy_exclusions(job, blocked),
+            is_paused=producers.pause, capture_presence=capture_status_presence,
+        )
+
+    def valid_handoff_reservation(job, offer, blocked):
+        identity = offer["assignee_identity_id"]
+        subtype = room_registry.verified_worker_subtype(offer["assignee_name"], identity, include_reclaimable=True)
+        return identity not in quota_policy_exclusions(job, blocked) and subtype == job["handoff_policy"]["worker_subtype"]
+
+    def accept_handoff(job, offer, blocked):
+        identity = offer["assignee_identity_id"]
+        name = offer["assignee_name"]
+        return (
+            valid_handoff_reservation(job, offer, blocked)
+            and room_registry.is_active_identity(identity)
+            and producers.pause(identity) is None and is_online(name) and not is_needs_input(name)
+        )
+
+    job_store.configure_quota_handoffs(
+        producers, grace=lambda: room_settings.get("quota_handoff_grace_minutes", 10),
+        select=select_handoff, accept_recipient=accept_handoff, clock=time.time,
+        reservation_valid=valid_handoff_reservation, fallback=quota_fallback,
+    )
 
     agent_names = list(cfg.get("agents", {}).keys())
     router = Router(
@@ -735,7 +813,7 @@ def configure(
         online_checker=lambda: set(registry.get_active_names()) if registry else set(),
         roles_checker=get_all_roles,
     )
-    agents = AgentTrigger(registry, data_dir=data_dir)
+    agents = AgentTrigger(registry, data_dir=data_dir, quota_pause=producers.pause)
     app.state.job_service = JobService(jobs, router, registry, agents)
 
     # Sessions
@@ -1243,6 +1321,12 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
         except OSError:
             log.exception("Could not dispatch pending proposal requests")
 
+        try:
+            registry.reconcile_quota_fences()
+            app.state.quota_producers.retry_cleanup()
+            jobs.reconcile_quota_pauses(time.time())
+        except OSError:
+            log.exception("Could not reconcile quota pauses")
         agents.dispatch_job_invitations(jobs)
         wait_readiness = getattr(app.state, "job_waits_ready", None)
         if wait_readiness is not None and wait_readiness.is_set():
@@ -1598,7 +1682,10 @@ async def _initialize_websocket(websocket: WebSocket):
     await _websockets.initialize(
         websocket,
         store=store,
-        settings_payload=_settings_payload,
+        settings_payload=lambda: {
+            **_settings_payload(),
+            "quota_handoff_editable": _away_operator(websocket, browser_token=websocket.query_params.get("token", "")),
+        },
         delivery_events=lambda: decision_mail.delivery_events(
             getattr(app.state, "decision_mail_store", None),
         ),
@@ -2299,7 +2386,13 @@ async def _on_archive_imported(channels_changed: bool) -> None:
     await _broadcast(json.dumps({"type": "reload"}))
 
 
+def _quota_pause_for(identity):
+    producers = getattr(app.state, "quota_producers", None)
+    return producers.pause(identity) if producers is not None else None
+
+
 message_dispatcher = MessageDispatcher(
+    quota_pause=_quota_pause_for,
     get_loop=lambda: _event_loop,
     get_store=lambda: store,
     get_router=lambda: router,
@@ -2367,6 +2460,7 @@ identity_handlers = identity.IdentityHandlers(
     broadcast_settings=lambda: broadcast_settings(),
     hex_color_pattern=_HEX_COLOR_RE,
     logger=log,
+    operator_for=_browser_operator,
 )
 
 # Keep direct Python entry points for existing callers.
@@ -2415,3 +2509,39 @@ open_path = runtime.open_path
 
 app.include_router(runtime.build_router(runtime_handlers))
 app.include_router(decision_mail.router)
+@app.patch("/api/settings/quota-handoff")
+async def edit_quota_handoff_grace(request: Request):
+    if _browser_operator(request) is None:
+        return JSONResponse({"error": "Local browser session required"}, status_code=403)
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    value = body.get("quota_handoff_grace_minutes") if isinstance(body, dict) else None
+    if type(value) is not int or not 0 <= value <= 1440 or len(body) != 1:
+        return JSONResponse({"error": "Enter a whole number from 0 to 1440 (0 = manual only)."}, status_code=400)
+
+    def save():
+        previous = room_settings.get("quota_handoff_grace_minutes", 10)
+        room_settings["quota_handoff_grace_minutes"] = value
+        try:
+            _save_settings()
+        except OSError:
+            room_settings["quota_handoff_grace_minutes"] = previous
+            raise
+
+    await asyncio.to_thread(jobs.save_quota_grace, save)
+    await asyncio.to_thread(jobs.reconcile_quota_pauses, time.time())
+    await asyncio.to_thread(agents.dispatch_job_invitations, jobs)
+    await broadcast_settings()
+    return {"quota_handoff_grace_minutes": value}
+
+
+async def _quota_report_changed():
+    await asyncio.to_thread(jobs.reconcile_quota_pauses, time.time())
+    await broadcast_status()
+
+
+app.include_router(quota_pause.build_router(
+    lambda: getattr(app.state, "quota_producers", None), _quota_report_changed, _away_operator,
+))

@@ -27,6 +27,7 @@ class MessageDispatcher:
         record_activity,
         store_session_draft,
         logger,
+        quota_pause=lambda _identity: None,
     ):
         self._get_loop = get_loop
         self._get_store = get_store
@@ -42,6 +43,7 @@ class MessageDispatcher:
         self._record_activity = record_activity
         self._store_session_draft = store_session_draft
         self._logger = logger
+        self._quota_pause = quota_pause
 
         # Only an explicit OK reply from the requested agent in the same channel
         # satisfies a ping scoped to this message ID.
@@ -137,7 +139,13 @@ class MessageDispatcher:
         # Use the same Job header visibility as the Jobs board. Thread messages
         # can have a bound recipient and are never read by the status formatter.
         visible_jobs = self._list_active_jobs() if targets else []
-        text, followups = agent_status.build_snapshot(targets, presence, visible_jobs, channel)
+        quota_pauses = {
+            name: self._quota_pause(info["identity_id"])
+            for name, info in (roster or {}).items() if name in targets
+        }
+        text, followups = agent_status.build_snapshot(
+            targets, presence, visible_jobs, channel, quota_pauses=quota_pauses,
+        )
         store.add("system", text or agent_status.USAGE, msg_type="system", channel=channel,
                   reply_to=reply_to, uid=uid, metadata={"agent_status": True})
         prompt = (

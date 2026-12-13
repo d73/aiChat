@@ -1520,6 +1520,8 @@ async function appendConfiguredRoleChips(container, agentName, close) {
     error.className = 'configured-role-error';
     error.setAttribute('role', 'alert');
     const chips = new Map();
+    let registrationIdentity = null;
+    let verifiedWorkerSubtype = null;
     container.setAttribute('aria-busy', 'true');
     for (const role of configuredRoleTitles) {
         const chip = document.createElement('button');
@@ -1535,7 +1537,9 @@ async function appendConfiguredRoleChips(container, agentName, close) {
             error.textContent = '';
             try {
                 const active = chip.getAttribute('aria-pressed') === 'true';
-                await _setRole(agentName, active ? '' : role);
+                const workerSubtype = ['builder', 'qa', 'support'].includes(role.toLowerCase());
+                const verifyWorkerSubtype = workerSubtype || Boolean(verifiedWorkerSubtype);
+                await _setRole(agentName, active ? '' : role, { verifyWorkerSubtype, registrationIdentity });
                 if (container.isConnected) close();
             } catch (err) {
                 error.textContent = err.message || 'Could not save agent role';
@@ -1553,9 +1557,14 @@ async function appendConfiguredRoleChips(container, agentName, close) {
             headers: { 'X-Session-Token': SESSION_TOKEN },
         });
         if (!response.ok) throw new Error('Could not load agent role');
-        const { title } = await response.json();
+        const { title, verified_worker_subtype: grant, registration_identity: identity } = await response.json();
+        registrationIdentity = identity;
+        verifiedWorkerSubtype = grant;
         if (!container.isConnected) return;
-        const activeChip = chips.get(title);
+        const workerSubtype = title?.toLowerCase();
+        const awaitingGrant = ['builder', 'qa', 'support'].includes(workerSubtype) && workerSubtype !== grant;
+        const activeChip = awaitingGrant ? null : chips.get(title);
+        if (awaitingGrant && chips.has(title)) chips.get(title).title = 'Click to verify worker subtype';
         if (activeChip) {
             activeChip.classList.add('active');
             activeChip.setAttribute('aria-pressed', 'true');
@@ -1948,11 +1957,12 @@ function _syncBubbleRolePills(agentName) {
     });
 }
 
-function _setRole(agentName, role) {
+function _setRole(agentName, role, { verifyWorkerSubtype = false, registrationIdentity = null } = {}) {
     const request = fetch(`/api/roles/${agentName}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
-        body: JSON.stringify({ role }),
+        body: JSON.stringify(verifyWorkerSubtype
+            ? { role, verify_worker_subtype: true, registration_identity: registrationIdentity } : { role }),
     });
     if (configuredRoleTitles !== null) {
         return request.then(async (response) => {
@@ -2088,7 +2098,48 @@ function saveAppearanceSettings(data) {
     }
 }
 
+let quotaGraceSaved = 10;
+let quotaGraceSaving = false;
+
+async function saveQuotaGrace(input) {
+    if (input.readOnly || quotaGraceSaving) return;
+    const feedback = document.getElementById('quota-grace-feedback');
+    const value = input.valueAsNumber;
+    if (value === quotaGraceSaved) return;
+    if (!Number.isInteger(value) || value < 0 || value > 1440) {
+        input.setAttribute('aria-invalid', 'true');
+        feedback.textContent = 'Invalid input: Enter a whole number from 0 to 1440 (0 = manual only).';
+        return;
+    }
+    input.removeAttribute('aria-invalid');
+    quotaGraceSaving = true;
+    try {
+        const response = await fetch('/api/settings/quota-handoff', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+            body: JSON.stringify({ quota_handoff_grace_minutes: value }),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Could not save quota auto-handoff.');
+        quotaGraceSaved = body.quota_handoff_grace_minutes;
+        feedback.textContent = '✓ Saved';
+    } catch (error) {
+        feedback.textContent = error.message;
+    } finally {
+        quotaGraceSaving = false;
+    }
+}
+
 function applySettings(data, appearanceRequestId) {
+    const quotaGrace = document.getElementById('setting-quota-grace');
+    if (quotaGrace && Number.isInteger(data.quota_handoff_grace_minutes)) {
+        quotaGraceSaved = data.quota_handoff_grace_minutes;
+        if (document.activeElement !== quotaGrace) quotaGrace.value = String(quotaGraceSaved);
+        if (typeof data.quota_handoff_editable === 'boolean') {
+            window.quotaHandoffEditable = data.quota_handoff_editable;
+            quotaGrace.readOnly = !data.quota_handoff_editable;
+        }
+    }
     window.HeaderToolbar.updateAway(data.away, appearanceRequestId);
     window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes, appearanceRequestId);
     alertControls.applyAwayMute(data, appearanceRequestId);
@@ -2482,6 +2533,16 @@ function saveSettings() {
 }
 
 function setupSettingsKeys() {
+    const quotaGrace = document.getElementById('setting-quota-grace');
+    if (quotaGrace) {
+        quotaGrace.addEventListener('blur', () => saveQuotaGrace(quotaGrace));
+        quotaGrace.addEventListener('keydown', event => {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                quotaGrace.blur();
+            }
+        });
+    }
     // Auto-save on blur/Enter for text/number fields
     for (const id of ['setting-username', 'setting-subtitle', 'setting-hops', 'setting-inactive-days']) {
         const el = document.getElementById(id);

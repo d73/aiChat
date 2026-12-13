@@ -166,6 +166,29 @@ class JobService:
                 wake.trigger_sync(target, message=chat_message, channel=channel, job_id=job_id)
 
 
+def select_quota_handoff_worker(registrations, *, required_subtype, subtype_for,
+                                excluded, is_paused, capture_presence):
+    """Choose an eligible recipient from one snapshot of raw idle durations."""
+    candidates = {
+        name: item["identity_id"]
+        for name, item in registrations.items()
+        if (item["state"] == "active"
+            and item["identity_id"] not in excluded
+            and subtype_for(name, item["identity_id"]) == required_subtype
+            and not is_paused(item["identity_id"]))
+    }
+    presence = capture_presence(candidates)
+    ranked = []
+    for name, identity in candidates.items():
+        status = presence[name]
+        if status.online and status.active is False and status.idle_seconds is not None and not status.needs_input:
+            ranked.append((-status.idle_seconds, name.casefold(), identity, name))
+    if not ranked:
+        return None
+    _idle, _name_key, identity, name = min(ranked)
+    return {"name": name, "identity_id": identity}
+
+
 class AssignmentRepository(Protocol):
     def get(self, job_id: int) -> dict | None: ...
 
@@ -173,6 +196,8 @@ class AssignmentRepository(Protocol):
         self, job_id: int | None, *, channel: str, assigned_by: str, assigned_by_identity_id: str,
         assignee_name: str, assignee_identity_id: str, instructions: str, title: str | None,
         spec: str | None, decision_cards: list[dict] | None = None,
+        handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
+        quota_episode: str | None = None, expected_version: int | None = None,
     ) -> dict | None: ...
 
     def accept(
@@ -201,12 +226,17 @@ class JobAssignmentService:
     def assign(
         self, job_id: int | None, channel: str | None, *, actor: dict, recipient: dict,
         instructions: str, title: str | None, spec: str | None, decision_cards: list[dict] | None = None,
+        handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
+        quota_episode: str | None = None, expected_version: int | None = None,
     ) -> dict | None:
+        options = {} if handoff_policy is None else {"handoff_policy": handoff_policy, "authorize_policy": authorize_policy}
+        if quota_episode is not None:
+            options.update(quota_episode=quota_episode, expected_version=expected_version)
         return self._repository.assign(
             job_id, channel=self._channel(job_id, channel),
             assigned_by=actor["name"], assigned_by_identity_id=actor["identity_id"],
             assignee_identity_id=recipient["identity_id"], assignee_name=recipient["name"],
-            instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
+            instructions=instructions, title=title, spec=spec, decision_cards=decision_cards, **options,
         )
 
     def decide(

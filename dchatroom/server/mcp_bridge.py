@@ -18,6 +18,7 @@ from pydantic import Field
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.jobs.job_lifecycle import TODO
+from dchatroom.jobs.jobs import AssignmentConflict
 from dchatroom.jobs.job_reopen import ReopenConflict, delegate_role
 from dchatroom.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from dchatroom.common.role_labels import check_role_assignment, is_leader_role, normalize_role
@@ -388,10 +389,15 @@ def chat_send(
             recipient_identity=recipient_identity or None,
             expected_scope=job_scope,
         )
-        msg = job_service.post_message_sync(
-            job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
-            context=context, on_saved=lambda: _touch_presence(sender),
-        )
+        try:
+            msg = job_service.post_message_sync(
+                job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
+                context=context, on_saved=lambda: _touch_presence(sender),
+            )
+        except AssignmentConflict as exc:
+            if attachment_path is not None:
+                attachment_path.unlink(missing_ok=True)
+            return f"Error: {exc}"
         if msg is None:
             if attachment_path is not None:
                 attachment_path.unlink(missing_ok=True)
@@ -593,7 +599,7 @@ def _commit_roles(roles: dict[str, str]) -> None:
     _roles = roles
 
 
-def set_role(name: str, role: str, *, registration=None, source: str = "role picker"):
+def set_role(name: str, role: str, *, registration=None, source: str = "role picker", worker_grant_operator=None):
     """Set or clear a display role and update authority for the selected registration."""
     global _roles
     check_role_assignment(role)
@@ -610,6 +616,7 @@ def set_role(name: str, role: str, *, registration=None, source: str = "role pic
             try:
                 role_registry.set_leader_authority(
                     name, identity_id, is_leader_role(role), role=normalize_role(role), source=source,
+                    worker_grant_operator=worker_grant_operator,
                 )
             except (OSError, ValueError):
                 try:
@@ -830,12 +837,19 @@ def chat_read(
             "waiting_on": job.get("waiting_on"),
             "anchor_msg_id": job.get("anchor_msg_id"),
             "decision_cards": job.get("decision_cards", []),
+            **({"handoff_policy": job["handoff_policy"]} if job.get("handoff_policy") else {}),
         }]
         caller_identity = authenticated["identity_id"] if authenticated else None
         if wait := job.get("wait_target"):
             out[0]["wait_target"] = {key: value for key, value in wait.items()
                                      if key != "job_id" or caller_identity is not None}
         assignment = job.get("assignment")
+        if offer := job.get("quota_offer"):
+            if caller_identity == offer["assignee_identity_id"]:
+                out[0]["assignment"] = {key: offer[key] for key in ("assignment_id", "state")}
+        for field in ("quota_pause_card", "quota_fallback"):
+            if job.get(field):
+                out[0][field] = job[field]
         if assignment and "spec_message_id" in assignment:
             out[0]["spec_message_id"] = assignment["spec_message_id"]
         if (assignment and caller_identity == assignment["assignee_identity_id"]
@@ -1361,7 +1375,9 @@ def _assignment_result(job, *, include_work=False):
 
 def job_assign(assignee: str, instructions: str, job_id: int | None = None,
                title: str | None = None, channel: str | None = None, ctx: Context | None = None,
-               *, spec: str | None = None, decision_cards: list[dict] | None = None) -> str:
+               *, spec: str | None = None, decision_cards: list[dict] | None = None,
+               handoff_policy: dict | None = None, quota_episode: str | None = None,
+               expected_version: int | None = None) -> str:
     """Create and assign a Job by title, or reassign your own To Do Job.
 
     Use the worker's exact registered chat ID. Supply either job_id or title.
@@ -1384,10 +1400,13 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     recipient = registry.get_instance(assignee.strip(), include_reclaimable=True)
     if not recipient or recipient["state"] != "active":
         return "Error: assignee must be an exact registered agent chat ID."
+
     try:
         job = _assignment_service().assign(
             job_id, channel, actor=actor, recipient=recipient,
             instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
+            handoff_policy=handoff_policy, authorize_policy=lambda: _active_job_leader(actor),
+            quota_episode=quota_episode, expected_version=expected_version,
         )
     except ValueError as exc:
         return f"Error: {exc}"
@@ -1432,6 +1451,47 @@ def job_decline(job_id: int, assignment_id: str, reason: str | None = None,
     return _decide_assignment(job_id, assignment_id, channel, ctx, accept=False, reason=reason)
 
 
+def job_quota_handoff(job_id: int, episode: str, choice: str, ctx: Context | None = None) -> str:
+    """Keep waiting or offer a handoff for the current quota pause episode."""
+    actor = _assignment_actor(ctx)
+    if not actor or jobs is None:
+        return "Error: a verified registration is required."
+    try:
+        job = jobs.quota_handoff_action(job_id, episode, choice, time.time(),
+                                       actor=actor, is_leader=_active_job_leader)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except OSError:
+        log.exception("Could not persist quota handoff action")
+        return "Error: the quota handoff action could not be saved."
+    if job is None:
+        return "Error: Job not found."
+    if agents is not None:
+        agents.dispatch_job_invitations(jobs)
+    return json.dumps({**_job_reference(job), "quota_pause_card": job.get("quota_pause_card")})
+
+
+def job_set_handoff_policy(job_id: int, job_uid: str, expected_version: int, expected_assignment_id: str | None,
+                           handoff_policy: dict,
+                           ctx: Context | None = None) -> str:
+    """Set Job handoff eligibility as the assigning leader or current lifecycle delegate."""
+    actor = _assignment_actor(ctx)
+    if not actor or jobs is None:
+        return "Error: an authenticated Job leader is required."
+    try:
+        job = jobs.update_handoff_policy(job_id, job_uid, expected_version, handoff_policy,
+                                        expected_assignment_id=expected_assignment_id,
+                                        actor=actor, is_leader=_active_job_leader)
+    except ValueError as exc:
+        return f"Error: {exc}"
+    except OSError:
+        log.exception("Could not persist Job handoff policy")
+        return "Error: the Job handoff policy could not be saved."
+    if job is None:
+        return "Error: the Job ID and UID do not identify a current Job."
+    return json.dumps({**_job_reference(job), "handoff_policy": job["handoff_policy"]})
+
+
 def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict],
                            ctx: Context | None = None) -> str:
     """Replace a To Do Job's ordinary decision-card links as an active Leader.
@@ -1457,7 +1517,7 @@ def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict]
 
 
 def job_close(job_id: int, expected_version: int, note: str | None = None,
-              channel: str | None = None, ctx: Context | None = None) -> str:
+              channel: str | None = None, ctx: Context | None = None, *, quota_episode: str | None = None) -> str:
     """Complete an Active Job in any channel with an active Leader registration.
 
     The Job must have no pending assignment. Use the Job header's lifecycle.version
@@ -1470,7 +1530,7 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
         return "Error: the Job store is unavailable."
     try:
         job = jobs.close_as_leader(job_id, channel=channel, actor=actor, is_leader=_active_job_leader(actor),
-                                   expected_version=expected_version, note=note)
+                                   expected_version=expected_version, note=note, quota_episode=quota_episode)
         if job is None and channel is None:
             return f"Error: {_missing_job_message(job_id, 'Job not found.')}"
     except ValueError as exc:
@@ -1486,7 +1546,8 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
                        "closed_by": job["lifecycle_events"][-1]["actor_name"], "waiting_on": None})
 
 
-def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None = None) -> str:
+def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None = None, *,
+                       quota_episode: str | None = None, expected_version: int | None = None) -> str:
     """Set or clear an Active Job's Waiting on field as the assignee, assigning leader, or current waiting-on recipient."""
     actor = _assignment_actor(ctx)
     if not actor:
@@ -1494,7 +1555,8 @@ def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None 
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
-        job = jobs.update_waiting_on(job_id, waiting_on, agent=actor, is_leader=_active_job_leader(actor))
+        job = jobs.update_waiting_on(job_id, waiting_on, agent=actor, is_leader=_active_job_leader(actor),
+                                     quota_episode=quota_episode, expected_version=expected_version)
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1653,7 +1715,7 @@ _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
-    job_set_decision_cards, decision_resolve,
+    job_set_decision_cards, job_set_handoff_policy, job_quota_handoff, decision_resolve,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,
 ]
 

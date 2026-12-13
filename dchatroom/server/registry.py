@@ -15,11 +15,13 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import chain, count
 from pathlib import Path
 
 from dchatroom.common.atomic_io import atomic_write_text, repair_corrupt_json
+from dchatroom.server.quota_reports import initialize_quota_registry, sync_quota_registry
 from dchatroom.common.role_labels import matches_leader_grant, role_audit_log
 
 log = logging.getLogger(__name__)
@@ -56,6 +58,8 @@ class Instance:
     startup_color: str | None = None
     leader_authority: bool = False
     leader_role: str | None = None
+    worker_grant: dict | None = None
+    worker_grant_version: int = 0
 
     @property
     def display_color(self) -> str:
@@ -86,6 +90,8 @@ class RuntimeRegistry:
         except OSError:
             log.warning("Skipped registration data cleanup because the registry could not be loaded")
             raise
+        self._durable_quota_epochs = {item.identity_id: item.epoch for item in self._known_instances_locked()}
+        self.reconcile_quota_fences()
 
     # --- Setup ---
 
@@ -176,8 +182,25 @@ class RuntimeRegistry:
 
     def _write_instances(self, data: str) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(self._instances_path(), data)
+        snapshot = json.loads(data)
+        identities = {
+            item["identity_id"]: item.get("epoch", 1)
+            for group in ("instances", "reclaimable") for item in snapshot[group].values()
+        }
+        sync_quota_registry(self._data_dir, identities, persist=lambda: atomic_write_text(self._instances_path(), data))
+        self._durable_quota_epochs = identities
         self.has_persisted_snapshot = True
+
+    def initialize_quota_fences(self):
+        with self._persistence_lock:
+            initialize_quota_registry(self._data_dir, self._durable_quota_epochs)
+
+    def reconcile_quota_fences(self):
+        with self._persistence_lock:
+            try:
+                sync_quota_registry(self._data_dir, self._durable_quota_epochs)
+            except (OSError, ValueError):
+                log.warning("Could not reconcile quota retirement fences from the durable registry")
 
     def _save_instances(self) -> bool:
         """Persist live + reclaimable instances (incl. tokens) to disk.
@@ -440,12 +463,13 @@ class RuntimeRegistry:
         Optional identity and last-seen checks are evaluated with the removal
         under the same lock as authenticated heartbeat updates.
         """
-        with self._lock:
+        with self._persistence_lock, self._lock:
             inst_removed = self._instances.get(name)
             if (inst_removed is None
                     or (identity_id is not None and inst_removed.identity_id != identity_id)
                     or (last_seen_before is not None and inst_removed.last_seen >= last_seen_before)):
                 return None
+            previous = self._retirement_snapshot_locked()
             self._remember_profile_locked(inst_removed)
             del self._instances[name]
             if reclaimable:
@@ -454,19 +478,32 @@ class RuntimeRegistry:
             retired = self._evict_reclaimable_collisions_locked()
             if not reclaimable:
                 retired.append(inst_removed)
+            self._commit_removed_registrations_locked(retired, previous)
 
         self._notify()
         self._save_renames()
-        if self._save_instances():
+        if retired or self._save_instances():
             self._notify_retirement(retired)
         return {"ok": True}
+
+    def _retirement_snapshot_locked(self):
+        return deepcopy((self._instances, self._reclaimable, self._profiles, self._renames))
+
+    def _commit_removed_registrations_locked(self, retired, previous):
+        if not retired:
+            return
+        try:
+            self._write_instances(self._serialize_instances_locked())
+        except OSError:
+            self._instances, self._reclaimable, self._profiles, self._renames = previous
+            raise
 
     # --- Identity Claim ---
 
     def claim(self, sender: str, target_name: str | None = None, *,
               identity_id: str | None = None) -> dict | str:
         """Confirm or rename one exact registered identity without moving its slot."""
-        with self._lock:
+        with self._persistence_lock, self._lock:
             inst = self._instances.get(sender)
             reclaim = inst is None
             if reclaim:
@@ -482,6 +519,7 @@ class RuntimeRegistry:
                 if error := self._chat_id_error_locked(target_name, inst.base, self._instances):
                     return error
 
+            previous = self._retirement_snapshot_locked()
             if reclaim:
                 del self._reclaimable[sender]
                 inst.last_seen = time.monotonic()
@@ -492,11 +530,12 @@ class RuntimeRegistry:
                 inst.state = "active"
 
             retired = self._evict_reclaimable_collisions_locked()
+            self._commit_removed_registrations_locked(retired, previous)
             result = _inst_dict(inst)
 
         self._notify()
         self._save_renames()
-        if self._save_instances():
+        if retired or self._save_instances():
             self._notify_retirement(retired)
             if reclaim:
                 self._record_lifecycle("reconnected", result["identity_id"])
@@ -520,7 +559,7 @@ class RuntimeRegistry:
     def rename(self, old_name: str, new_name: str, label: str | None = None) -> dict | str:
         """Change the chat ID and display label without moving the registry slot."""
         retired = []
-        with self._lock:
+        with self._persistence_lock, self._lock:
             inst = self._instances.get(old_name)
             if not inst:
                 return f"Not found: {old_name}"
@@ -531,13 +570,15 @@ class RuntimeRegistry:
             else:
                 if error := self._chat_id_error_locked(new_name, inst.base, self._instances):
                     return error
+                previous = self._retirement_snapshot_locked()
                 self._rename_locked(inst, new_name, label or new_name)
                 retired = self._evict_reclaimable_collisions_locked()
+                self._commit_removed_registrations_locked(retired, previous)
             result = _inst_dict(inst)
 
         self._notify()
         self._save_renames()
-        if self._save_instances():
+        if retired or self._save_instances():
             self._notify_retirement(retired)
         return result
 
@@ -699,6 +740,15 @@ class RuntimeRegistry:
         with self._lock:
             return name in self._instances
 
+    def verified_worker_subtype(self, name: str, identity_id: str, *, include_reclaimable=False) -> str | None:
+        # Registration display labels cannot verify an assignment subtype.
+        with self._lock:
+            instance = self._instance_for_name_locked(name, include_reclaimable=include_reclaimable)
+            if instance is None or instance.state != "active" or instance.identity_id != identity_id:
+                return None
+            grant = instance.worker_grant
+            return grant["subtype"] if grant and grant["identity_id"] == identity_id else None
+
     def is_active_identity(self, identity_id: str) -> bool:
         with self._lock:
             return self._active_instance_for_identity_locked(identity_id) is not None
@@ -717,7 +767,7 @@ class RuntimeRegistry:
 
     def set_leader_authority(
         self, name: str, identity_id: str, enabled: bool, *, role: str | None = None,
-        source: str = "trusted assignment",
+        source: str = "trusted assignment", worker_grant_operator: str | None = None,
     ) -> None:
         """Persist authority only for the registration the operator selected."""
         with self._persistence_lock, self._lock:
@@ -726,14 +776,28 @@ class RuntimeRegistry:
                 raise ValueError("Registration changed. Select the agent again.")
             previous = instance.leader_authority, instance.leader_role
             updated = enabled, role if enabled else None
-            if previous == updated:
+            previous_grant, previous_version = instance.worker_grant, instance.worker_grant_version
+            if worker_grant_operator is not None:
+                subtype = role if role in ("builder", "qa", "support") else None
+                if subtype != (previous_grant or {}).get("subtype"):
+                    instance.worker_grant_version += 1
+                    instance.worker_grant = None if subtype is None else {
+                        "identity_id": identity_id, "subtype": subtype, "granted_by": worker_grant_operator,
+                        "granted_at": time.time(), "version": instance.worker_grant_version,
+                    }
+            if previous == updated and instance.worker_grant_version == previous_version:
                 return
             instance.leader_authority, instance.leader_role = updated
             try:
                 self._write_instances(self._serialize_instances_locked())
             except OSError:
                 instance.leader_authority, instance.leader_role = previous
+                instance.worker_grant, instance.worker_grant_version = previous_grant, previous_version
                 raise
+        if instance.worker_grant_version != previous_version:
+            role_audit_log.info("Worker subtype changed for registration %s by %s", identity_id, worker_grant_operator)
+        if previous == updated:
+            return
         role_audit_log.info(
             "Leader authority %s for registration %s (source: %s)",
             "granted" if enabled else "revoked", identity_id, source,
@@ -763,6 +827,13 @@ class RuntimeRegistry:
                     "Leader authority revoked for registration %s (source: server startup)", instance.identity_id,
                 )
 
+    def quota_leader_role(self, identity_id):
+        with self._lock:
+            for instance in self._known_instances_locked():
+                if instance.identity_id == identity_id and instance.leader_authority:
+                    return instance.leader_role
+        return None
+
     def has_active_leader_authority(
         self, name: str, identity_id: str, *, role: str | None = None,
     ) -> bool:
@@ -790,7 +861,8 @@ class RuntimeRegistry:
         reactivated = False
         changed = False
         retired = []
-        with self._lock:
+        previous = None
+        with self._persistence_lock, self._lock:
             for inst in self._instances.values():
                 if inst.token == token:
                     inst.last_seen = time.monotonic()
@@ -803,6 +875,8 @@ class RuntimeRegistry:
                 # rename-back). Drop it rather than reviving a colliding second instance.
                 if any(li.base == inst.base and li.slot == inst.slot
                        for li in self._instances.values()):
+                    if previous is None:
+                        previous = self._retirement_snapshot_locked()
                     retired.append(self._reclaimable.pop(name))
                     changed = True
                     continue
@@ -814,9 +888,10 @@ class RuntimeRegistry:
                 reactivated = True
                 changed = True
                 break
+            self._commit_removed_registrations_locked(retired, previous)
         if reactivated:
             self._notify()
-        if changed and self._save_instances():
+        if changed and (retired or self._save_instances()):
             self._notify_retirement(retired)
             if reactivated:
                 self._record_lifecycle("reconnected", result["identity_id"])
@@ -885,11 +960,20 @@ def _inst_full(inst: Instance) -> dict:
         data["leader_authority"] = True
         if inst.leader_role is not None:
             data["leader_role"] = inst.leader_role
+    if inst.worker_grant_version:
+        data["worker_grant_version"] = inst.worker_grant_version
+        data["worker_grant"] = inst.worker_grant
     return data
 
 
 def _inst_from_dict(d: dict) -> Instance:
+    grant_version = d.get("worker_grant_version", 0)
+    grant = d.get("worker_grant")
+    if (not isinstance(grant, dict) or grant.get("identity_id") != d.get("identity_id")
+            or grant.get("subtype") not in ("builder", "qa", "support") or grant.get("version") != grant_version):
+        grant = None
     return Instance(
+        worker_grant=grant, worker_grant_version=grant_version if type(grant_version) is int else 0,
         name=d["name"], base=d["base"], slot=int(d["slot"]), label=d["label"],
         color=d["color"], identity_id=d.get("identity_id", uuid.uuid4().hex),
         token=d["token"], epoch=int(d.get("epoch", 1)), state=d.get("state", "active"),

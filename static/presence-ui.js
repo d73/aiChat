@@ -219,18 +219,39 @@ window.createPresenceUi = function createPresenceUi({
             const pill = document.getElementById(`status-${name}`);
             if (!pill) continue;
 
-            pill.classList.remove('available', 'working', 'offline');
+            pill.classList.remove('available', 'working', 'offline', 'quota-paused');
+            const quota = info.quota_pause;
+            pill.classList.toggle('quota-paused', Boolean(quota));
+            if (!pill.dataset.baseTitle) pill.dataset.baseTitle = pill.title;
+            pill.title = pill.dataset.baseTitle;
+            const label = pill.querySelector('.status-quota-retry');
+            if (label) label.remove();
+            if (quota) {
+                const reason = { quota: 'usage limit', spend_limit: 'monthly spend limit',
+                    both: 'usage limit and monthly spend limit' }[quota.reason];
+                const retry = quota.retry_at ? new Date(quota.retry_at).toLocaleTimeString([], {
+                    hour: 'numeric', minute: '2-digit',
+                }).replace(/\s/g, '').toLowerCase() : '';
+                const retryLabel = document.createElement('span');
+                retryLabel.className = 'status-quota-retry';
+                retryLabel.textContent = retry || 'Quota paused';
+                pill.appendChild(retryLabel);
+                pill.title = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
+                pill.setAttribute('aria-label', `${info.label || name} · ${pill.title}`);
+            } else {
+                pill.removeAttribute('aria-label');
+            }
             const wasNeedsInput = pill.classList.contains('needs-input');
-            const needsInput = pill.dataset.workflowAttention === undefined
-                ? !!(info.needs_input && info.available) : pill.dataset.workflowAttention === 'true';
-            const unknown = info.available && info.activity_known === false;
+            const needsInput = !quota && (pill.dataset.workflowAttention === undefined
+                ? !!(info.needs_input && info.available) : pill.dataset.workflowAttention === 'true');
+            const unknown = !quota && info.available && info.activity_known === false;
             const unknownIcon = pill.querySelector('.status-unknown');
             if (unknownIcon) unknownIcon.hidden = !unknown;
             pill.classList.toggle('needs-input', needsInput);
             // Sound once when a pill starts needing you (not on every status refresh, not during history replay).
             if (needsInput && !wasNeedsInput) playAttentionSound(name);
             // Pending pills keep their pending animation (set when the pill is rendered)
-            if (!pill.classList.contains('pending')) {
+            if (!quota && !pill.classList.contains('pending')) {
                 if (info.busy && info.available && !unknown) {
                     pill.classList.add('working');
                 } else if (info.available) {
