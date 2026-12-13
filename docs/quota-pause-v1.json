@@ -198,5 +198,53 @@
       ],
       "expected": "first action audited immediately; later delegated write denied; no review authority granted"
     }
+  ],
+  "authorization": [
+    {
+      "id": "cross_agent",
+      "credential_bound": {
+        "room": "R",
+        "agent": "A",
+        "session": "S1"
+      },
+      "report": {
+        "version": 1,
+        "agent": "B",
+        "session": "S1",
+        "seq": 1,
+        "state": "quota_paused",
+        "reason": "quota",
+        "retry_at": null
+      },
+      "expected": {
+        "http": 403,
+        "result": "denied",
+        "mutations": 0
+      }
+    },
+    {
+      "id": "paused_worker_manual",
+      "actor": "A",
+      "job_owner": "A",
+      "assigning_leader": "L",
+      "actor_role": "worker",
+      "paused": true,
+      "action": "manual_handoff",
+      "expected": {
+        "http": 403,
+        "mutations": 0,
+        "offers": 0
+      }
+    },
+    {
+      "id": "unbound_hook",
+      "source": "direct_pane_tool",
+      "hook_event_name": "StopFailure",
+      "error": "rate_limit",
+      "expected": {
+        "reports": 0,
+        "state": "unchanged"
+      }
+    }
   ]
 }
