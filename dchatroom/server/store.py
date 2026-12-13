@@ -128,11 +128,13 @@ class MessageStore:
             return {"path": str(self._path.resolve()), "error": self._log_error}
 
     def append_system_event(self, event_key, *, category, action, actor="server", job_id=None,
-                            decision_id=None, channel=None, count=None, revision=None, agent=None):
+                            decision_id=None, channel=None, count=None, revision=None, agent=None,
+                            rules_import=None):
         """Append an allowlisted server event once through the normal history stream."""
         uid, text, record = build_system_event(event_key, category=category, action=action, actor=actor,
                                                job_id=job_id, decision_id=decision_id, channel=channel,
-                                               count=count, revision=revision, agent=agent)
+                                               count=count, revision=revision, agent=agent,
+                                               rules_import=rules_import)
         return self.add("system", text, msg_type="system", channel=SYSTEM_CHANNEL, uid=uid, once=True,
                         sender_kind="system", _system_event=record, _authority=_SYSTEM_EVENT_AUTHORITY)
 

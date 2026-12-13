@@ -677,6 +677,91 @@ Server and wrappers share the same `DCHATROOM_*` env vars and the same flag name
 
 With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the browser tab title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
 
+### Provisioning TermGrid startup rules on Windows
+
+Use the Windows account that runs dChatroom and TermGrid. Processes under that
+account, including its panes, are trusted to import. Keep the dChatroom
+installation and its git-ignored `config/secrets/` directory outside pane
+workspaces. Use the installation's Python environment and an OpenSSL executable.
+
+Set the example paths and an unused loopback TCP port for this room. The first
+command uses `room_binding()` to print the exact folder. Its name is the
+SHA-256 of the resolved, Windows-normalized installation and data paths joined
+with a NUL byte. Use the same existing, absolute data directory as the server
+and TermGrid profile.
+
+```powershell
+$dchatroomInstall = 'C:\path\to\dChatroom'
+$dchatroomData = 'C:\path\to\room-data'
+$dchatroomOpenSsl = 'C:\path\to\openssl.exe'
+$dchatroomImportPort = 18443 # Choose an unused local port for this room.
+$dchatroomPython = Join-Path $dchatroomInstall '.venv\Scripts\python.exe'
+
+Push-Location -LiteralPath $dchatroomInstall
+try {
+    $dchatroomBinding = & $dchatroomPython -B -c 'from pathlib import Path; from sys import argv; from dchatroom.server.startup_rules_import import room_binding; print(room_binding(Path.cwd(), Path(argv[1]))[0])' $dchatroomData
+    if ($LASTEXITCODE -ne 0) { throw 'Could not resolve the room binding.' }
+} finally { Pop-Location }
+$dchatroomBinding
+
+if (Test-Path -LiteralPath $dchatroomBinding) { throw 'Room binding already exists.' }
+[IO.Directory]::CreateDirectory($dchatroomBinding) | Out-Null
+$dchatroomSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+& icacls.exe $dchatroomBinding /inheritance:r /grant:r ('*{0}:(OI)(CI)F' -f $dchatroomSid)
+if ($LASTEXITCODE -ne 0) { throw 'Could not protect the room binding.' }
+
+Push-Location -LiteralPath $dchatroomBinding
+try {
+    & $dchatroomOpenSsl req -x509 -newkey rsa:2048 -nodes -sha256 -days 365 -subj '/CN=localhost' -out server.pem -keyout server-key.pem
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the room TLS identity.' }
+    @'
+from hashlib import sha256
+from pathlib import Path
+from secrets import token_hex
+from ssl import PEM_cert_to_DER_cert
+from sys import argv
+
+port = int(argv[1])
+if not 1 <= port <= 65535:
+    raise SystemExit('Choose a valid TCP port.')
+pin = sha256(PEM_cert_to_DER_cert(Path('server.pem').read_text(encoding='ascii'))).hexdigest()
+with Path('.env').open('x', encoding='ascii') as binding:
+    binding.write(f'PORT={port}\nCERT_SHA256={pin}\nIMPORT_TOKEN={token_hex(32)}\n')
+'@ | & $dchatroomPython -B - $dchatroomImportPort
+    if ($LASTEXITCODE -ne 0) { throw 'Could not write the room binding.' }
+} finally { Pop-Location }
+```
+
+Start or restart dChatroom for that room before starting the configured
+TermGrid profile. An absent or invalid binding causes the import to fail before
+panes launch.
+
+To rotate only the token while the room is running, run the following from the
+dChatroom installation using the variables above. The next import rejects the
+previous token.
+
+```powershell
+@'
+from pathlib import Path
+from secrets import token_hex
+from sys import argv
+from dchatroom.common.atomic_io import atomic_write_text
+from dchatroom.server.startup_rules_import import read_binding
+
+folder = Path(argv[1])
+current = read_binding(folder)
+atomic_write_text(folder / '.env', f'PORT={current.port}\nCERT_SHA256={current.fingerprint}\nIMPORT_TOKEN={token_hex(32)}\n', 'ascii')
+'@ | & $dchatroomPython -B - $dchatroomBinding
+if ($LASTEXITCODE -ne 0) { throw 'Could not rotate the import token.' }
+```
+
+To change the port or replace the certificate and key, remove the old `.env`
+first to revoke the binding, stop dChatroom, delete that room's binding folder,
+then repeat provisioning and start dChatroom. To disable imports, remove the
+profile's `dchatroom_rules_file` setting and delete the room's binding folder.
+Deletion revokes the token on the next request and leaves the import listener
+off at the next dChatroom start. The source file and last saved rules are retained.
+
 ### API agents (local models)
 
 Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM Studio, vLLM, etc.) to the chat room. API agents get status pills, activity indicators, @mention routing, and multi-instance support — just like the CLI agents.
