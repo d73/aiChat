@@ -1321,6 +1321,7 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
             log.exception("Could not dispatch pending proposal requests")
 
         try:
+            app.state.quota_producers.retry_cleanup()
             jobs.reconcile_quota_pauses(time.time())
         except OSError:
             log.exception("Could not reconcile quota pauses")

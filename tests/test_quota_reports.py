@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from dchatroom.server import app
+from dchatroom.server.agents import _spool_trigger, take_trigger
 from dchatroom.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.security import SecurityMiddleware
@@ -129,6 +130,70 @@ class TestQuotaProducers(unittest.TestCase):
         self.assertEqual(self.service.apply(token, {**self.body, "session": "new-session"}), ("accepted", 1))
         self.service.retire({"identity"})
         self.assertEqual(self.service.apply(token, {**self.body, "session": "new-session"}), ("denied", None))
+
+
+    def test_retirement_cleanup_resumes_after_projection_failure_and_restart(self):
+        path, token = self.provision()
+        self.assertEqual(self.service.apply(token, self.body), ("accepted", 1))
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        queue = self.root / "identity_triggers" / "identity"
+        _spool_trigger(queue, {"kind": "mention", "text": "held for retired registration"})
+
+        with mock.patch.object(self.service, "_project_wake_state", side_effect=OSError):
+            self.service.retire({"identity"})
+            self.assertTrue(path.exists())
+            self.assertEqual(self.service.apply(token, self.body), ("denied", None))
+            self.assertIsNone(take_trigger(queue_file, "identity"))
+
+        self.service = self.new_service()
+        self.service.retire({"identity"})  # Can safely replay the retirement event.
+        self.assertFalse(path.exists())
+        self.assertEqual(self.service.apply(token, self.body), ("denied", None))
+        self.assertIsNone(take_trigger(queue_file, "identity"))
+        self.assertNotIn("_cleanup", json.loads((self.root / "private" / "quota-bindings.json").read_text()))
+
+        current_queue = self.root / "identity_triggers" / "new-identity"
+        _spool_trigger(current_queue, {"kind": "mention", "text": "current registration"})
+        self.assertEqual(take_trigger(queue_file, "new-identity")["text"], "current registration")
+
+    def test_generation_replacement_releases_current_wake_after_projection_retry(self):
+        old_path, old_token = self.provision()
+        self.assertEqual(self.service.apply(old_token, self.body), ("accepted", 1))
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        queue = self.root / "identity_triggers" / "identity"
+        _spool_trigger(queue, {"kind": "mention", "text": "held until generation replacement"})
+        self.epoch = 2
+
+        with mock.patch.object(self.service, "_project_wake_state", side_effect=OSError):
+            new_path, new_token = self.provision("replacement")
+            self.assertTrue(old_path.exists())
+            self.assertEqual(self.service.apply(old_token, self.body), ("denied", None))
+            self.assertIsNone(take_trigger(queue_file, "identity"))
+
+        self.service = self.new_service()
+        self.assertFalse(old_path.exists())
+        self.assertTrue(new_path.exists())
+        self.assertEqual(self.service.apply(old_token, self.body), ("denied", None))
+        self.assertTrue(self.service.recognizes(new_token))
+        self.assertEqual(take_trigger(queue_file, "identity")["text"], "held until generation replacement")
+        self.assertIsNone(take_trigger(queue_file, "identity"))
+
+    def test_cleanup_retry_does_not_release_new_generation_pause(self):
+        old_path, old_token = self.provision()
+        self.service.apply(old_token, self.body)
+        with mock.patch.object(self.service, "_remove_secret", side_effect=OSError):
+            new_path, new_token = self.provision("replacement")
+            self.assertEqual(self.service.apply(new_token, {**self.body, "session": "replacement"}), ("accepted", 1))
+            self.assertTrue(old_path.exists())
+
+        self.service = self.new_service()
+        self.assertFalse(old_path.exists())
+        self.assertTrue(new_path.exists())
+        self.assertEqual(self.service.apply(old_token, self.body), ("denied", None))
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        queue = self.root / "identity_triggers" / "identity"
+        _spool_trigger(queue, {"kind": "mention", "text": "still held"})
+        self.assertIsNone(take_trigger(queue_file, "identity"))
 
     def test_isolation_is_required_for_provision_and_report(self):
         _, token = self.provision()

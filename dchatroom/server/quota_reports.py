@@ -102,14 +102,19 @@ class QuotaProducers:
             self._bindings = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             self._bindings = {}
+        self._cleanup = self._bindings.pop("_cleanup", {})
+        self.retry_cleanup()
 
     @staticmethod
     def _digest(token):
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    def _save(self, bindings):
-        atomic_write_text(self._path, json.dumps(bindings, separators=(",", ":")))
+    def _save(self, bindings, *, cleanup=None):
+        pending = self._cleanup if cleanup is None else cleanup
+        snapshot = {**bindings, "_cleanup": pending} if pending else bindings
+        atomic_write_text(self._path, json.dumps(snapshot, separators=(",", ":")))
         self._bindings = bindings
+        self._cleanup = pending
 
     def _project_wake_state(self, identity, paused):
         with quota_wake_lock(self._wake_state_path.parent, blocking=True):
@@ -126,13 +131,33 @@ class QuotaProducers:
             current[identity] = paused
             atomic_write_text(self._wake_state_path, json.dumps(current, separators=(",", ":")))
 
-    def _remove_secret(self, binding):
-        if binding is None:
-            return
-        try:
-            (self._directory / f"{binding['id']}.env").unlink(missing_ok=True)
-        except OSError:
-            log.warning("Could not remove an obsolete quota-producer file")
+    def _remove_secret(self, binding_id):
+        if not isinstance(binding_id, str) or not re.fullmatch(r"[0-9a-f]{32}", binding_id):
+            raise OSError("Invalid quota-producer file identifier")
+        (self._directory / f"{binding_id}.env").unlink(missing_ok=True)
+
+    def retry_cleanup(self):
+        """Finish obsolete-file and wake cleanup without restoring any revoked digest."""
+        with self.lock:
+            pending = dict(self._cleanup)
+            for binding_id, identity in self._cleanup.items():
+                current = self._bindings.get(identity)
+                # A retired registration stays fenced. On replacement, project the
+                # current generation's state, since it may have paused again.
+                paused = current is None or "episode" in current
+                try:
+                    self._project_wake_state(identity, paused)
+                    self._remove_secret(binding_id)
+                except OSError:
+                    log.warning("Quota producer cleanup is pending and will retry")
+                else:
+                    del pending[binding_id]
+            if pending != self._cleanup:
+                try:
+                    self._save(self._bindings, cleanup=pending)
+                except OSError:
+                    # Both cleanup operations are safe to repeat after a restart.
+                    log.warning("Could not record completed quota producer cleanup")
 
     def provision(self, agent, identity, epoch, session):
         """Issue into protected storage after local operator verification."""
@@ -154,31 +179,35 @@ class QuotaProducers:
             }
             path = self._directory / f"{binding_id}.env"
             atomic_write_text(path, f"QUOTA_PRODUCER_TOKEN={token}\n")
+            pending = dict(self._cleanup)
+            if previous:
+                pending[previous["id"]] = identity
             try:
-                self._save({**self._bindings, identity: binding})
+                self._save({**self._bindings, identity: binding}, cleanup=pending)
             except OSError:
-                self._remove_secret(binding)
+                try:
+                    self._remove_secret(binding_id)
+                except OSError:
+                    log.warning("Could not remove an uncommitted quota-producer file")
                 raise
             if not same_session:
                 self._reconciled.discard(identity)
-                if previous and "episode" in previous:
-                    self._project_wake_state(identity, False)
-            self._remove_secret(previous)
+            self.retry_cleanup()
             return path
 
     def retire(self, identities):
         """Revoke digests before attempting to remove retired secret files."""
         with self.lock:
             retired = self._bindings.keys() & identities
-            if not retired:
-                return
-            previous = self._bindings
-            self._save({identity: binding for identity, binding in previous.items() if identity not in retired})
-            self._reconciled.difference_update(retired)
-            for identity in retired:
-                if "episode" in previous[identity]:
-                    self._project_wake_state(identity, False)
-                self._remove_secret(previous[identity])
+            if retired:
+                pending = {
+                    **self._cleanup,
+                    **{self._bindings[identity]["id"]: identity for identity in retired},
+                }
+                remaining = {identity: binding for identity, binding in self._bindings.items() if identity not in retired}
+                self._save(remaining, cleanup=pending)
+                self._reconciled.difference_update(retired)
+            self.retry_cleanup()
 
     def _authenticate_locked(self, token):
         if not token or not self._isolated(self._path, self._directory):
