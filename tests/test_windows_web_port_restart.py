@@ -57,10 +57,13 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         self.addCleanup(self.control, "stop", None)
         self.control("start")
 
-    def control(self, action, expected=0):
+    def control(self, action, expected=0, *, rules_file=None):
+        command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                   "-File", str(self.root / "windows" / "server_ctl.ps1"), action]
+        if rules_file is not None:
+            command.extend(("-RulesFile", str(rules_file)))
         result = subprocess.run(
-            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-             "-File", str(self.root / "windows" / "server_ctl.ps1"), action],
+            command,
             cwd=self.root, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
             text=True, errors="replace", creationflags=HIDDEN, timeout=110,
         )
@@ -110,6 +113,88 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         actions = [json.loads(line).get("system_event", {}).get("action")
                    for line in journal.read_text("utf-8").splitlines()]
         self.assertEqual(actions.count("restart_requested"), 1, actions)
+
+    def test_rules_snapshot_before_readiness_and_failed_start_preserves_saved_rules(self):
+        fixture = (ROOT / "tests" / "fixtures" / "startup-rules-v1.txt").read_bytes()
+        source = self.root / "rules & %NOT_EXPANDED% (! ^).txt"
+        source.write_bytes(fixture)
+        self.control("restart", rules_file=source)
+        self.prove_running(self.old)
+        self.assertEqual(fixture, self.request(self.old, "/api/rules/export", token=self.token(self.old)))
+        pid = str(read_runtime(self.data_dir)["pid"])
+        listeners = subprocess.check_output(["netstat.exe", "-ano", "-p", "tcp"], text=True, errors="replace",
+                                            creationflags=HIDDEN, timeout=8)
+        ports = {int(fields[1].rsplit(":", 1)[1]) for fields in map(str.split, listeners.splitlines())
+                 if len(fields) == 5 and fields[3:] == ["LISTENING", pid]}
+        self.assertEqual({self.old, self.mcp}, ports)
+        previous = (self.data_dir / "rules.json").read_bytes()
+        self.control("restart", rules_file=source)
+        self.assertEqual(previous, (self.data_dir / "rules.json").read_bytes())
+
+        token = self.token(self.old)
+        payload = {"text": "#all A Rules panel edit.\n"}
+        preview = self.request(self.old, "/api/rules/import/preview", token=token, method="POST", payload=payload)
+        self.request(self.old, "/api/rules/import/apply", token=token, method="POST",
+                     payload=dict(payload, epoch=json.loads(preview)["epoch"]))
+        self.control("restart")
+        self.assertEqual(payload["text"].encode(), self.request(
+            self.old, "/api/rules/export", token=self.token(self.old),
+        ))
+        self.control("restart", rules_file=source)
+        self.assertEqual(fixture, self.request(self.old, "/api/rules/export", token=self.token(self.old)))
+        previous = (self.data_dir / "rules.json").read_bytes()
+        source.write_text("invalid contents\n", "utf-8")
+        self.assertIn("Startup rules text", self.control("restart", 1, rules_file=source).stderr)
+        source.unlink()
+        self.assertIn("missing or could not be read", self.control("start", 1, rules_file=source).stderr)
+        self.assertEqual(previous, (self.data_dir / "rules.json").read_bytes())
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", self.old), timeout=1)
+
+    def test_candidate_and_previous_port_retry_forward_the_same_literal_rules_path(self):
+        source = self.root / "rules & %NOT_EXPANDED% (! ^).txt"
+        source.write_bytes((ROOT / "tests" / "fixtures" / "startup-rules-v1.txt").read_bytes())
+        self.stage(self.old, self.new)
+        self.control("restart", rules_file=source)
+        self.prove_running(self.new)
+        self.assertEqual(source.read_bytes(), self.request(
+            self.new, "/api/rules/export", token=self.token(self.new),
+        ))
+        source.write_text("#all Retried on the previous port.\n", "utf-8")
+        self.stage(self.new, self.other)
+        script = self.root / "run.py"
+        arguments_log = self.root / "observed-rules-paths.jsonl"
+        script.write_text(
+            "import json as _test_json, sys as _test_sys\n"
+            "if '--rules-file' in _test_sys.argv:\n"
+            "    _test_candidate = '--web-port-candidate' in _test_sys.argv\n"
+            "    _test_path = _test_sys.argv[_test_sys.argv.index('--rules-file') + 1]\n"
+            f"    with open({str(arguments_log)!r}, 'a', encoding='utf-8') as _test_log:\n"
+            "        _test_log.write(_test_json.dumps([_test_candidate, _test_path]) + '\\n')\n"
+            "    if _test_candidate:\n"
+            "        raise SystemExit('forced candidate failure')\n" + script.read_text("utf-8"),
+            "utf-8",
+        )
+        self.control("restart", 1, rules_file=source)
+        self.prove_running(self.new)
+        self.assertEqual(source.read_bytes().replace(b"\r\n", b"\n"), self.request(
+            self.new, "/api/rules/export", token=self.token(self.new),
+        ))
+        self.assertEqual([[True, str(source)], [False, str(source)]],
+                         [json.loads(line) for line in arguments_log.read_text("utf-8").splitlines()])
+
+    def test_interrupted_recovery_restarts_surviving_listener_with_requested_rules(self):
+        source = self.root / "startup rules.txt"
+        source.write_text("#leader Must be visible after recovery.\n", "utf-8")
+        old_pid = read_runtime(self.data_dir)["pid"]
+        self.stage(self.old, self.new)
+        self.store.begin(self.old, old_pid, self.mcp, launch_scope(self.data_dir, "127.0.0.1"))
+        self.control("restart", rules_file=source)
+        self.prove_running(self.old)
+        self.assertNotEqual(old_pid, read_runtime(self.data_dir)["pid"])
+        self.assertEqual(source.read_bytes().replace(b"\r\n", b"\n"), self.request(
+            self.old, "/api/rules/export", token=self.token(self.old),
+        ))
 
     def test_stages_syncs_then_switches_with_unchanged_mcp_and_local_config(self):
         original = self.local.read_bytes()

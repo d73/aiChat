@@ -1,6 +1,15 @@
 # Local Windows controls for this checkout's dChatroom process.
-param([Parameter(Mandatory)][ValidateSet('stop', 'start', 'restart')][string]$Action)
+param(
+    [Parameter(Mandatory, Position=0)][ValidateSet('stop', 'start', 'restart')][string]$Action,
+    [string]$RulesFile
+)
 $ErrorActionPreference = 'Stop'
+if ($PSBoundParameters.ContainsKey('RulesFile')) {
+    if ($Action -eq 'stop' -or $RulesFile -notmatch '^(?:[a-zA-Z]:[\\/]|[\\/]{2}[^\\/])' -or
+        $RulesFile.IndexOfAny([IO.Path]::GetInvalidPathChars()) -ne -1) {
+        throw '-RulesFile requires an absolute file path and a start or restart action.'
+    }
+}
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 . "$PSScriptRoot\server_ctl_lib.ps1"
@@ -193,6 +202,11 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null) {
     if ($Predecessor) {
         $arguments += " --restart-from-pid $($Predecessor.old_pid) --restart-from-port $($Predecessor.old_port)"
     }
+    if ($RulesFile) {
+        # Start-Process accepts a Windows command line. Quote the path as one
+        # argument and double trailing backslashes before the closing quote.
+        $arguments += ' --rules-file "' + ($RulesFile -replace '(\\+)$', '$1$1') + '"'
+    }
     $process = Start-Process -FilePath $venvPy -ArgumentList $arguments -WorkingDirectory $root -WindowStyle Hidden -PassThru
     $listener = $null
     try {
@@ -272,9 +286,14 @@ function Restore-Attempt($Launch, $Attempt, [string]$Result) {
     $null = Stop-ClaimedCandidate $Attempt
     $old = Get-CheckoutListener $Attempt.old_port
     if ($old) {
-        $null = Get-ManagedListener $Launch
+        $old = Get-ManagedListener $Launch
         if (-not (Confirm-Ready $Attempt.old_port)) { throw 'The previous listener is not ready. Retry the local restart.' }
-    } else {
+        if ($RulesFile) {
+            # A surviving listener cannot have applied this invocation's file.
+            $null = Stop-VerifiedServer $Attempt.old_port $old
+        }
+    }
+    if (-not $old -or $RulesFile) {
         $null = Start-Server $Launch -Predecessor $Attempt
     }
     $null = Invoke-PortState @('finish', "$($Attempt.new_port)", $Result)
@@ -309,7 +328,11 @@ function Restart-Server($Launch) {
         $reason = $_
         if (-not $result) { $result = $_.Exception.Data['PortResult'] }
         if ($result -ne 'port_in_use') { $result = 'startup_failed' }
-        Restore-Attempt $Launch $attempt $result
+        try {
+            Restore-Attempt $Launch $attempt $result
+        } catch {
+            throw "Could not apply port $($attempt.new_port). $reason Recovery also failed. $_"
+        }
         throw "Could not apply port $($attempt.new_port). $reason"
     }
 }

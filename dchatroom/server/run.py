@@ -46,9 +46,8 @@ def _parse_args():
     )
     parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
     parser.add_argument(
-        "--import-rules-stdin", action="store_true",
-        help="Replace rules in the running room selected by an absolute --data-dir. "
-             "Uses the room binding in config/secrets/startup-rules/<room>/.env.",
+        "--rules-file", type=Path,
+        help="Replace saved rules from an absolute UTF-8 file before the server becomes ready.",
     )
     parser.add_argument("--port",          default=None, help="Override server.port (int)")
     parser.add_argument("--mcp-http-port", default=None, help="Override mcp.http_port (int)")
@@ -103,10 +102,6 @@ def main():
     from dchatroom.common.web_ports import WebPortStore, launch_scope, read_runtime, record_runtime
 
     args = _parse_args()
-    if args.import_rules_stdin:
-        from dchatroom.server.startup_rules_import import import_cli
-
-        return import_cli(ROOT, args.data_dir, sys.stdin.buffer)
     env_port = bool(os.environ.get("DCHATROOM_PORT"))
     apply_cli_overrides()
     locked_by = "flag" if args.port is not None else "env" if env_port else None
@@ -200,7 +195,10 @@ def main():
     # Configure the FastAPI app (creates shared store)
     from dchatroom.server.app import app, configure, set_event_loop, set_shutdown_hook
     from dchatroom.server.port_settings import WebPortSettings
-    configure(config, session_token=session_token)
+    if args.rules_file is None:
+        configure(config, session_token=session_token)
+    else:
+        configure(config, session_token=session_token, startup_rules_file=args.rules_file)
     boot_events = app.state.system_boot
     predecessor_port = port if args.restart_from_port is None else args.restart_from_port
     boot_events.restart_requested(port=predecessor_port, previous_pid=args.restart_from_pid)
@@ -328,24 +326,6 @@ def main():
     install_web_startup(app, set_event_loop, session_engine, web_started=lambda: server.started,
                         resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
-
-    from dchatroom.server.startup_rules_import import apply_import, start_listener
-
-    import_listener = None
-
-    @app.on_event("startup")
-    async def start_rules_import():
-        nonlocal import_listener
-        import_listener = await start_listener(
-            ROOT, data_dir, lambda text: apply_import(rules, store, text),
-            ready=lambda: server.started and not server.should_exit,
-        )
-
-    @app.on_event("shutdown")
-    async def stop_rules_import():
-        if import_listener is not None:
-            import_listener.close()
-            await import_listener.wait_closed()
 
     run_web_server(server, set_shutdown_hook, plugins)
 
