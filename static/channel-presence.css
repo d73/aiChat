@@ -202,7 +202,7 @@
     padding: 0 4px;
 }
 
-/* Edit/delete icons on tab hover — animated slide-in (only for active tab) */
+/* Channel actions slide in to the left of the folder button in edit mode. */
 .channel-tab-actions {
     display: flex;
     align-items: center;
@@ -211,7 +211,7 @@
     opacity: 0;
     overflow: hidden;
     transition: max-width 0.2s ease, opacity 0.2s ease, margin-left 0.2s ease;
-    margin-left: 0;
+    margin-left: -6px;
 }
 .channel-tab.editing .channel-tab-actions,
 .channel-tab-actions:focus-within {
@@ -324,19 +324,32 @@
     pointer-events: none;
 }
 
-.channel-folder-button[hidden],
-.channel-folder-indicator[hidden] {
+.channel-folder-button[hidden] {
     display: none;
 }
 
 .channel-folder-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
     color: var(--text-dim);
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
     border-radius: var(--radius-sm);
     padding: 2px;
     cursor: pointer;
     line-height: 1;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s, background 0.12s;
+}
+
+.channel-sidebar-row:is(:hover, :focus-within) > .channel-folder-button,
+.channel-tab:is(:hover, :focus-within, .editing) > .channel-folder-button,
+.channel-folder-button:is(.linked, [aria-expanded="true"]) {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 .channel-folder-button:hover,
@@ -345,14 +358,14 @@
     background: var(--white-08);
 }
 
-.channel-folder-indicator {
+.channel-folder-button.linked {
     color: var(--accent-ink);
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    padding: 1px 2px;
+    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+
+.channel-folder-button.linked:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .channel-folder-popover {
@@ -666,13 +679,17 @@
     display: flex;
     gap: 2px;
     flex-shrink: 0;
+    max-width: 0;
+    margin-inline-start: -6px;
+    overflow: hidden;
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.12s;
+    transition: max-width 0.12s, margin-inline-start 0.12s, opacity 0.12s;
 }
 
-.channel-sidebar-row:hover .channel-sidebar-row-actions,
-.channel-sidebar-row:focus-within .channel-sidebar-row-actions {
+.channel-sidebar-row:is(:hover, :focus-within, .confirm-delete) .channel-sidebar-row-actions {
+    max-width: 84px;
+    margin-inline-start: 0;
     opacity: 1;
     pointer-events: auto;
 }
@@ -682,7 +699,7 @@
     border: none;
     color: var(--text-dim);
     cursor: pointer;
-    padding: 2px 4px;
+    padding: 2px;
     border-radius: var(--radius-sm);
     opacity: 0.7;
     transition: opacity 0.12s, background 0.12s;
