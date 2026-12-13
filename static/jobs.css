@@ -961,6 +961,24 @@ body.archive-no-select * {
 .job-brief-card .job-brief-text p:last-child { margin-bottom: 0; }
 .job-brief-card .job-brief-text a { color: rgba(168, 85, 247, 0.9); }
 
+.jobs-conv-scroll {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+}
+
+#job-scroll-anchor {
+    position: absolute;
+    bottom: 12px;
+    z-index: 1;
+}
+
+#job-scroll-anchor .unread-badge[hidden] {
+    display: none;
+}
+
 .jobs-conv-messages {
     flex: 1;
     overflow-y: auto;

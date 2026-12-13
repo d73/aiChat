@@ -1152,6 +1152,11 @@ main#timeline {
 #scroll-anchor {
     position: fixed;
     bottom: 130px;
+    z-index: 60;
+}
+
+#scroll-anchor,
+#job-scroll-anchor {
     left: 50%;
     transform: translateX(-50%);
     background: var(--accent-action);
@@ -1165,17 +1170,19 @@ main#timeline {
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    z-index: 60;
     box-shadow: 0 2px 8px rgba(0,0,0,0.3);
     transition: opacity 0.2s, bottom 0.2s ease-out;
 }
 
-#scroll-anchor:hover {
+#scroll-anchor:hover,
+#job-scroll-anchor:hover {
     transform: translateX(-50%) scale(1.1);
     box-shadow: 0 4px 12px rgba(0,0,0,0.4);
 }
-#scroll-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-#scroll-anchor.hidden { display: none; }
+#scroll-anchor:focus-visible,
+#job-scroll-anchor:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+#scroll-anchor.hidden,
+#job-scroll-anchor.hidden { display: none; }
 
 .unread-badge {
     position: absolute;

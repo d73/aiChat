@@ -10,6 +10,11 @@ from threading import Thread
 from playwright.sync_api import expect, sync_playwright
 
 
+class FixtureServer(ThreadingHTTPServer):
+    # The page loads more than the default five queued connections on Windows.
+    request_queue_size = 64
+
+
 class QuietHandler(SimpleHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -18,6 +23,10 @@ class QuietHandler(SimpleHTTPRequestHandler):
 def check(page, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def main_message(message_id, text="Main timeline message"):
+        return {"id": message_id, "type": "chat", "sender": "fixture", "text": text, "channel": "general"}
+
     page.route_web_socket(re.compile(r"/ws\?"), lambda _: None)
     page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
         body="window.marked = {setOptions() {}, parse: text => text};",
@@ -35,6 +44,7 @@ def check(page, url):
         42: [message(101)],
         43: [message(i) for i in range(201, 261)],
         44: [message(i) for i in range(301, 361)],
+        45: [message(i) for i in range(401, 461)],
     }
     held_images = {}
     released_images = set()
@@ -65,6 +75,14 @@ def check(page, url):
 
     page.route("**/uploads/*.svg", image)
     page.goto(url, wait_until="domcontentloaded")
+    page.evaluate("""async messages => {
+        await jobDetailReady;
+        handleServerEvent({ type: 'settings', data: {} });
+        handleServerEvent({ type: 'history', messages });
+        handleServerEvent({ type: 'history_complete', has_more: {} });
+    }""", [main_message(i) for i in range(1000, 1080)])
+    page.wait_for_function("!historyLoading")
+    page.locator("#jobs-toggle").click()
     page.evaluate("""() => {
         agentConfig = {c1: {label: 'Worker One'}, c2: {label: 'Worker Two'}};
         Hub.emit('jobs', {data: [
@@ -72,14 +90,17 @@ def check(page, url):
             {id: 42, title: 'Short', status: 'open'},
             {id: 43, title: 'Other long', status: 'open'},
             {id: 44, title: 'Archived', status: 'archived'},
+            {id: 45, title: 'Jump to latest', status: 'open', body: 'Job brief for the scroll fixture.'},
         ]});
     }""")
-    page.locator("#jobs-toggle").click()
+    expect(page.locator('.job-card[data-id="45"]')).to_be_visible()
     viewport = page.locator("#jobs-conv-messages")
     composer = page.locator("#jobs-conv-input-text")
 
     def open_job(job_id, first_id):
-        page.evaluate("(id) => openJobConversation(id)", job_id)
+        opened = page.evaluate("(id) => openJobConversation(id)", job_id)
+        assert opened, (job_id, opened, errors, page.locator("#jobs-panel").get_attribute("class"),
+                        page.locator("#jobs-conv-message-content").text_content())
         expect(viewport.locator(".job-msg").first).to_have_attribute("data-msg-id", str(first_id))
 
     def set_anchor(message_id, offset):
@@ -110,6 +131,132 @@ def check(page, url):
             const el = document.getElementById('jobs-conv-messages');
             return el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
         }""")
+
+    open_job(45, 401)
+    jump = page.locator("#job-scroll-anchor")
+    badge = jump.locator(".unread-badge")
+    status = page.locator("#job-unread-message-status[role=status]")
+    panel = page.locator("#jobs-panel")
+    shots = os.environ.get("DCHATROOM_TEST_SCREENSHOTS")
+
+    def capture(name):
+        if shots:
+            panel.screenshot(path=str(Path(shots) / name), animations="disabled")
+
+    def set_remaining(distance):
+        return viewport.evaluate("""async (el, distance) => {
+            const remaining = distance === 'page' ? el.clientHeight : distance;
+            el.scrollTop = el.scrollHeight - el.clientHeight - remaining;
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return el.scrollHeight - el.clientHeight - el.scrollTop;
+        }""", distance)
+
+    def timeline_state():
+        return page.evaluate("""() => ({
+            top: document.getElementById('timeline').scrollTop,
+            badge: document.querySelector('#scroll-anchor .unread-badge').textContent,
+            status: document.getElementById('unread-message-status').textContent,
+        })""")
+
+    # The side-panel opener temporarily disables smooth scrolling while preserving the timeline position.
+    page.wait_for_function("document.getElementById('timeline').style.scrollBehavior === ''")
+    page.locator("#timeline").evaluate("""timeline => {
+        window.keepTimelinePosition();
+        timeline.scrollTo({ top: 240, behavior: 'instant' });
+    }""")
+    page.wait_for_function("!window.autoScroll && document.getElementById('timeline').scrollTop === 240")
+    expect(page.locator("#scroll-anchor")).to_be_visible()
+    page.evaluate("message => window.appendMessage(message)", main_message(1080, "Main unread message"))
+    expect(page.locator("#unread-message-status")).to_have_text("1 unread message")
+    main_state = timeline_state()
+    assert main_state["badge"] == "1", main_state
+
+    expect(jump).to_have_accessible_name("Jump to latest")
+    expect(jump).to_have_attribute("title", "Jump to latest")
+    expect(jump).to_be_visible()
+    expect(badge).to_be_hidden()
+    expect(status).to_be_empty()
+    expect(page.locator(".job-brief-card")).to_be_visible()
+    height = viewport.evaluate("(el) => el.clientHeight")
+    assert set_remaining(height + 1) == height + 1
+    expect(jump).to_be_visible()
+    page.keyboard.press("Tab")
+    jump.focus()
+    expect(jump).to_have_css("outline-style", "solid")
+    geometry = jump.evaluate("""button => {
+        const anchor = button.getBoundingClientRect();
+        const composer = document.querySelector('.jobs-conv-input').getBoundingClientRect();
+        return [anchor.width, anchor.height, composer.top - anchor.bottom,
+            (anchor.left + anchor.right - composer.left - composer.right) / 2];
+    }""")
+    assert all(abs(actual - expected) <= 1 for actual, expected in zip(geometry, [40, 40, 12, 0])), geometry
+    capture("job236-scrolled-up.png")
+    assert set_remaining("page") == height
+    expect(jump).to_be_hidden()
+    expect(viewport).to_be_focused()
+
+    set_anchor(420, -8)
+    status.evaluate("""node => {
+        window.jobAnnouncements = [];
+        new MutationObserver(() => window.jobAnnouncements.push(node.textContent))
+            .observe(node, { childList: true });
+    }""")
+    first_live = message(461)
+    emit("message", {"job_id": 45, "message": first_live})
+    expect(badge).to_have_text("1")
+    expect(status).to_have_text("1 unread message")
+    expect_anchor(420, -8)
+    emit("message", {"job_id": 45, "message": first_live})
+    expect(viewport.locator("[data-msg-id='461']")).to_have_count(1)
+    assert page.evaluate("window.jobAnnouncements") == ["1 unread message"]
+    second_live = message(462)
+    emit("message", {"job_id": 45, "message": second_live})
+    expect(badge).to_have_text("2")
+    expect(status).to_have_text("2 unread messages")
+    expect_anchor(420, -8)
+    capture("job236-unread.png")
+
+    threads[45].extend([first_live, second_live, message(463)])
+    open_job(42, 101)
+    expect(jump).to_be_hidden()
+    expect(status).to_be_empty()
+    open_job(45, 401)
+    expect(viewport.locator("[data-msg-id='463']")).to_have_count(1)
+    expect_anchor(420, -8)
+    expect(jump).to_be_visible()
+    expect(badge).to_be_hidden()
+    expect(status).to_be_empty()
+    # A delayed live delivery of a message already in history does not append or count it.
+    emit("message", {"job_id": 45, "message": message(463)})
+    expect(viewport.locator("[data-msg-id='463']")).to_have_count(1)
+    expect(status).to_be_empty()
+    assert timeline_state() == main_state, (main_state, timeline_state())
+
+    emit("message", {"job_id": 45, "message": message(464)})
+    expect(status).to_have_text("1 unread message")
+    assert set_remaining(33) == 33
+    expect(jump).to_be_hidden()
+    expect(status).to_have_text("1 unread message")
+    assert set_remaining(32) == 32
+    expect(status).to_be_empty()
+    emit("message", {"job_id": 45, "message": message(465)})
+    expect_bottom()
+    expect(status).to_be_empty()
+
+    for action in ("Enter", "Space", "click"):
+        set_anchor(420, -8)
+        expect(jump).to_be_visible()
+        jump.focus()
+        if action == "click":
+            jump.click()
+        else:
+            page.keyboard.press(action)
+        expect_bottom()
+        expect(viewport).to_be_focused()
+        expect(jump).to_be_hidden()
+        expect(status).to_be_empty()
+        assert timeline_state() == main_state, (main_state, timeline_state())
+    capture("job236-pinned.png")
 
     open_job(41, 1)
     assert viewport.evaluate("(el) => el.scrollTop") == 0
@@ -227,21 +374,21 @@ def check(page, url):
 
 def main():
     root = Path(__file__).resolve().parents[2]
-    server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
+    server = FixtureServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
             )
-            page = browser.new_page(viewport={"width": 1280, "height": 760})
+            page = browser.new_page(viewport={"width": 1280, "height": 760}, reduced_motion="reduce")
             page.set_default_timeout(8000)
             check(page, f"http://127.0.0.1:{server.server_port}/static/index.html")
             browser.close()
     finally:
         server.shutdown()
         server.server_close()
-    print("PASS: Job scroll restoration, live updates, late images, races and permanent deletion")
+    print("PASS: Job jump control, unread and focus isolation, scroll restoration, late images, races and deletion")
 
 
 if __name__ == "__main__":
