@@ -84,6 +84,82 @@ class WebSocketAuthorityTests(unittest.TestCase):
         self.save_settings.assert_not_called()
         self.channel_transition.assert_not_called()
 
+    def test_registered_and_unverified_connections_cannot_name_agents_or_change_colors(self):
+        name = self.agent["name"]
+        self.registry._instances[name].state = "pending"
+        initial_settings = copy.deepcopy(self.settings)
+        broadcast = self.enterContext(patch.object(app, "_broadcast", wraps=app._broadcast))
+        color = {"type": "agent_color_changes", "request_id": 1, "changes": {name: "#336699"}}
+
+        for headers in (
+            {"Authorization": f"Bearer {self.agent['token']}"},
+            {"X-Agent-Token": "unregistered-fixture"},
+        ):
+            with self.subTest(credential=next(iter(headers))), self.connect(headers) as socket:
+                actions = (
+                    color,
+                    {"type": "name_pending", "name": name, "label": "Operator Label"},
+                    {"type": "name_pending", "name": name, "label": ""},
+                    color,  # A later reply detects a missing response to accepting the default.
+                )
+                for action in actions:
+                    socket.send_json(action)
+                for action in actions:
+                    self.assert_action_error(socket, action["type"], "Operator authorization required.")
+
+        agent = self.registry.resolve_token(self.agent["token"])
+        self.assertEqual((agent["name"], agent["label"]), (name, self.agent["label"]))
+        self.assertTrue(self.registry.is_pending(name))
+        self.assertEqual(self.settings, initial_settings)
+        self.save_settings.assert_not_called()
+        broadcast.assert_not_awaited()
+
+    def test_verified_operator_can_name_pending_agents_and_accept_the_default(self):
+        name = self.agent["name"]
+        default = self.registry.register("claude", requested_name="default-worker")
+        for agent_name in (name, default["name"]):
+            self.registry._instances[agent_name].state = "pending"
+
+        with self.connect() as socket:
+            socket.send_json({"type": "name_pending", "name": name, "label": "Operator Label"})
+            renamed = socket.receive_json()
+            self.assertEqual(renamed["type"], "agent_renamed")
+            self.assertEqual(renamed["old_name"], name)
+            self.assertEqual(renamed["new_name"], "operator-label")
+            agent = self.registry.resolve_token(self.agent["token"])
+            self.assertEqual((agent["name"], agent["label"]), ("operator-label", "Operator Label"))
+            self.assertFalse(self.registry.is_pending(agent["name"]))
+
+            socket.send_json({"type": "name_pending", "name": default["name"], "label": ""})
+            # The default-name path sends no acknowledgement. Synchronize with a later reply.
+            socket.send_json({"type": "channel_hide", "name": "system"})
+            self.assertEqual(socket.receive_json()["type"], "channel_error")
+            self.assertFalse(self.registry.is_pending(default["name"]))
+            confirmed = self.registry.resolve_token(default["token"])
+            self.assertEqual((confirmed["name"], confirmed["label"]), (default["name"], default["label"]))
+
+    def test_verified_operator_can_seed_set_and_clear_agent_colors(self):
+        with self.connect() as socket:
+            for request_id, changes, seed, expected in (
+                (4, {}, {"claude": "#112233"}, {"claude": "#112233"}),
+                (9, {"fixture-worker": "#336699"}, {"claude": "#ffffff"},
+                 {"claude": "#112233", "fixture-worker": "#336699"}),
+                (12, {"fixture-worker": None}, None, {"claude": "#112233"}),
+            ):
+                socket.send_json({
+                    "type": "agent_color_changes", "request_id": request_id, "changes": changes, "seed": seed,
+                })
+                self.assertEqual(socket.receive_json(), {
+                    "type": "agent_colors_saved", "request_id": request_id, "data": expected,
+                    "revision": self.save_settings.call_count,
+                })
+                settings = socket.receive_json()
+                self.assertEqual(settings["type"], "settings")
+                self.assertEqual(settings["data"]["agent_colors"], expected)
+        self.assertEqual(self.settings["agent_colors"], {"claude": "#112233"})
+        self.assertEqual(self.settings["agent_colors_revision"], 3)
+        self.assertEqual(self.save_settings.call_count, 3)
+
     def test_verified_operator_can_update_messages_todos_and_settings(self):
         msg_id = self.store.add("Derek", "Message")["id"]
         with self.connect() as socket:
