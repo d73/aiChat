@@ -1,4 +1,4 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js?v=6';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=7';
 import { createMentions } from './mentions.js?v=1';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js';
@@ -7,12 +7,12 @@ import { createVoiceInput } from './voice.js?v=1';
 // The existing classic chat script creates the controller before its DOM-ready setup.
 export function createChatComposer({ state, escapeHtml, orderedAgentEntries, updateSchedulePopoverState,
     renderedSender, senderAppearance, uploadFiles, uploadAttachment, createAttachmentPreview,
-    repositionScrollAnchor, scrollToBottom, rememberMention }) {
+    repositionScrollAnchor, scrollToBottom }) {
     const voice = createVoiceInput();
     const mentions = createMentions({ state, orderedAgentEntries, updateSchedulePopoverState });
     const replies = createReplies({ renderedSender, senderAppearance, escapeHtml, selectReplyTarget: mentions.selectReplyTarget });
     const menus = createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit: voice.restartVoiceAfterEdit,
-        sendMessage, rememberMention });
+        sendMessage });
     const uploads = createUploads({ state, uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, updateSendButton });
 
     function setupInput() {

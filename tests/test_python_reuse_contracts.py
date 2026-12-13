@@ -129,9 +129,8 @@ class BackgroundLoopTests(unittest.TestCase):
             patch.object(mcp_bridge, "_renamed_from", set()),
             patch.object(mcp_bridge, "is_needs_input", return_value=False),
         ):
-            agents.dispatch_proposal_writers.side_effect = [OSError("queue unavailable"), None]
             for name, operation in (
-                ("prune", prune), ("expire", expire), ("proposals", agents.dispatch_proposal_writers),
+                ("prune", prune), ("expire", expire),
                 ("invitations", agents.dispatch_job_invitations), ("watchdog", tick), ("shutdown", shutdown),
             ):
                 operations.attach_mock(operation, name)
@@ -140,12 +139,11 @@ class BackgroundLoopTests(unittest.TestCase):
 
         self.assertEqual(runner_clock.sleep.call_args_list, [call(3)] * 3)
         self.assertEqual([item[0] for item in operations.mock_calls], [
-            "expire", "proposals", "invitations", "watchdog",
-            "rotate", "prune", "expire", "proposals", "invitations", "watchdog",
+            "expire", "invitations", "watchdog",
+            "rotate", "prune", "expire", "invitations", "watchdog",
             "expire", "shutdown",
         ])
         self.assertEqual([record.getMessage() for record in logs.records], [
-            "Could not dispatch pending proposal requests",
             "Active Job watchdog check failed",
             "Could not clean up acknowledged Job watchdog wakes",
         ])

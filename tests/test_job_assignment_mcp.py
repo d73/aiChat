@@ -19,12 +19,14 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.registry = RuntimeRegistry(data_dir=str(self.data))
         self.registry.seed({"codex": {}})
         self.leader = self.registry.register("codex", requested_name="leader")
+        self.registry.set_leader_authority("leader", self.leader["identity_id"], True)
         self.worker = self.registry.register("codex", requested_name="worker")
         self.other = self.registry.register("codex", requested_name="other")
         self.path = self.data / "jobs.json"
         self.jobs = JobStore(str(self.path))
         self.agents = AgentTrigger(self.registry, str(self.data))
         for name, value in {
+            "_roles": {"leader": "leader", "worker": "worker", "other": "worker"},
             "registry": self.registry, "jobs": self.jobs, "agents": self.agents,
             "room_settings": {"channels": ["general", "dev"]},
             "_presence": {}, "_activity": {}, "_activity_ts": {}, "_needs_input_ts": {},
@@ -45,13 +47,46 @@ class JobAssignmentMcpTests(unittest.TestCase):
     def take_wake(self, agent):
         return take_trigger(self.data / f"{agent['name']}_queue.jsonl", agent["identity_id"])
 
-    def test_authenticated_agents_create_regardless_of_role_and_reused_name_grants_no_access(self):
-        with patch.object(bridge, "_roles", {"leader": "leader", "other": "worker"}):
-            self.assertEqual(("leader", "worker"), (bridge.get_role("leader"), bridge.get_role("other")))
-            self.assertIn("authenticated", bridge.job_assign("worker", "Work", title="Unverified"))
-            first = self.assign(title="Leader created")
-            second = self.assign(self.other, title="Worker created")
-        self.assertNotEqual(first["job_id"], second["job_id"])
+    def test_only_active_leader_can_create_and_reused_name_grants_no_access(self):
+        on_change = Mock()
+        self.jobs.on_change(on_change)
+        error = "Error: an active registration with the Leader role is required to create a Job."
+        self.assertIn("authenticated", bridge.job_assign("worker", "Work", title="Unverified"))
+        self.assertEqual(error, bridge.job_assign(
+            "worker", "Work", title="Worker created", ctx=self.context(self.other),
+        ))
+        with patch.object(self.registry._instances["leader"], "state", "pending"):
+            self.assertEqual(error, bridge.job_assign(
+                "worker", "Work", title="Pending registration", ctx=self.context(self.leader),
+            ))
+        self.assertFalse(self.jobs.list_all())
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.jobs.pending_assignment_deliveries())
+        on_change.assert_not_called()
+
+        spec = "# Outcome\n\n" + "- Verify **the full spec**.\n" * 80
+        first = self.assign(title="Leader created", spec=spec)
+        self.assertEqual(len(self.jobs.list_all()), 1)
+        self.assertEqual(first["state"], "pending")
+        thread = json.loads(bridge.chat_read(job_id=first["job_id"], ctx=self.context(self.worker)))
+        self.assertEqual(thread[1]["id"], thread[0]["spec_message_id"])
+        self.assertEqual(thread[1]["text"], spec)
+        snapshot = self.path.read_bytes()
+        deliveries = self.jobs.pending_assignment_deliveries()
+        on_change.reset_mock()
+        self.registry.set_leader_authority("leader", self.leader["identity_id"], False)
+        self.assertEqual(error, bridge.job_assign(
+            "worker", "Work", title="Revoked", ctx=self.context(self.leader),
+        ))
+        self.registry.deregister("leader")
+        self.assertIn("authenticated", bridge.job_assign(
+            "worker", "Work", title="Inactive", ctx=self.context(self.leader),
+        ))
+        self.assertEqual(self.path.read_bytes(), snapshot)
+        self.assertEqual(self.jobs.pending_assignment_deliveries(), deliveries)
+        self.assertEqual(len(self.jobs.list_all()), 1)
+        on_change.assert_not_called()
+
         self.assertTrue(bridge.job_assign(
             "other", "Other agent's Job", job_id=first["job_id"], ctx=self.context(self.other),
         ).startswith("Error"))

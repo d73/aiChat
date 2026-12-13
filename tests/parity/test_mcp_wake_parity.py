@@ -358,7 +358,7 @@ class McpWakeParityTests(LocalServerTestCase):
     def test_expanded_channel_routing_and_restart(self):
         name = ".release_v2-" + "x" * 88
         renamed = "__next.release"
-        writer = wrapper._register_instance(self.web, "claude", name="channel-writer")
+        writer = wrapper._register_instance(self.web, "claude", name="channel-writer", role="Leader")
         reader = wrapper._register_instance(self.web, "codex", name="channel-reader")
         web = base_url(self.web)
         page = self.client.get(web)
@@ -392,9 +392,9 @@ class McpWakeParityTests(LocalServerTestCase):
             self.assertIsNotNone(wake)
             self.assertEqual(json.loads(wake)["channel"], name)
 
-            created = self.client.post(f"{web}/api/jobs", headers=headers, json={"title": "Verify channel", "channel": name})
-            created.raise_for_status()
-            job_id = created.json()["id"]
+            assigned = json.loads(self.tool("job_assign", writer, assignee=reader["name"],
+                                            title="Verify channel", channel=name, instructions="Check"))
+            job_id = assigned["job_id"]
             socket.send(json.dumps({"type": "channel_rename", "old_name": name, "new_name": renamed.upper()}))
             rename = receive(socket, "channel_renamed", channel=renamed)
             self.assertEqual((rename["old_name"], rename["new_name"]), (name, renamed))
@@ -491,7 +491,7 @@ class McpWakeParityTests(LocalServerTestCase):
         self.assertEqual(sent, f"Sent to job #{job_id} (msg_id={message['id']})")
 
     def test_http_and_mcp_posts_share_a_thread_with_bound_mention_delivery(self):
-        writer = wrapper._register_instance(self.web, "claude", name="parity-writer")
+        writer = wrapper._register_instance(self.web, "claude", name="parity-writer", role="Leader")
         recipient = wrapper._register_instance(self.web, "codex", name="parity-recipient")
         observer = wrapper._register_instance(self.web, "codex", name="parity-observer")
         web = base_url(self.web)
@@ -500,9 +500,12 @@ class McpWakeParityTests(LocalServerTestCase):
         token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', page.text)
         self.assertIsNotNone(token)
         headers = {"X-Session-Token": token[1]}
-        response = self.client.post(f"{web}/api/jobs", headers=headers, json={"title": "Shared thread"})
-        response.raise_for_status()
-        job_id = response.json()["id"]
+        assigned = json.loads(self.tool("job_assign", writer, assignee=recipient["name"],
+                                        title="Shared thread", instructions="Check"))
+        job_id = assigned["job_id"]
+        self.tool("job_accept", recipient, job_id=job_id, assignment_id=assigned["assignment_id"])
+        take_identity_trigger(self.data, recipient["identity_id"])
+        initial_thread = self.client.get(f"{web}/api/jobs/{job_id}/messages", headers=headers).json()
         endpoint = f"{web}/api/jobs/{job_id}/messages"
         browser_text = f"@{observer['name']} from the browser"
         response = self.client.post(endpoint, headers=headers, json={"sender": "user", "text": browser_text})
@@ -519,7 +522,8 @@ class McpWakeParityTests(LocalServerTestCase):
         )
         response = self.client.get(endpoint, headers=headers)
         response.raise_for_status()
-        browser_post, mcp_post = response.json()
+        self.assertEqual(response.json()[:len(initial_thread)], initial_thread)
+        browser_post, mcp_post = response.json()[len(initial_thread):]
         self.assertEqual(browser_post, {key: value for key, value in browser_row.items() if key != "job_id"})
         self.assertEqual(sent, f"Sent to job #{job_id} (msg_id={mcp_post['id']}) [suggestion]")
         self.assertEqual(mcp_post["id"], browser_post["id"] + 1)
@@ -537,8 +541,10 @@ class McpWakeParityTests(LocalServerTestCase):
 
         _, *recipient_thread = json.loads(self.tool("chat_read", recipient, sender="codex", job_id=job_id))
         _, *observer_thread = json.loads(self.tool("chat_read", observer, sender="codex", job_id=job_id))
-        self.assertEqual([row["id"] for row in recipient_thread], [browser_post["id"], mcp_post["id"]])
-        self.assertEqual([row["id"] for row in observer_thread], [browser_post["id"]])
+        self.assertEqual([row["id"] for row in recipient_thread[len(initial_thread):]],
+                         [browser_post["id"], mcp_post["id"]])
+        self.assertEqual([row["id"] for row in observer_thread if row["id"] >= browser_post["id"]],
+                         [browser_post["id"]])
 
     def assert_wake(self, worker, job_id, *, sender, text):
         queue = self.data / f"{worker['name']}_queue.jsonl"

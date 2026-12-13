@@ -15,7 +15,7 @@ export function comparePersonOptions(first, second) {
         || first.name.localeCompare(second.name, 'en');
 }
 
-export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage, rememberMention }) {
+export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage }) {
     // --- Slash command menu ---
 
     let slashMenuIndex = 0;
@@ -175,7 +175,6 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
 
     function selectMention(name) {
         const input = document.getElementById('input');
-        rememberMention(name);
         const text = input.value;
         const cursor = input.selectionStart;
         // Replace from @ to cursor with @name + space

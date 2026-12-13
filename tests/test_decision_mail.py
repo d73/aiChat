@@ -499,6 +499,8 @@ def load_config(root):
 def configure(config, session_token=""):
     room.room_settings["username"] = "Derek"
     original_configure(config, session_token, decision_mail_transport=FixtureTransport())
+    if not room.jobs.list_all():
+        room.jobs.create("Away fixture", "job", "general", "Derek")
     if {enabled!r}:
         room.app.state.decision_mail_store.ensure_enabled(room.time.time() - 2_500)
     room.store.add(
@@ -702,13 +704,12 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.assertNotIn("from_decision_mail", row)
             self.assertIs(row["verified_operator"], True)
 
-            job = self.client.post(
-                self.origin + "/api/jobs", json={"title": "Away fixture"}, headers=self.headers,
-            )
-            job.raise_for_status()
+            jobs = self.client.get(self.origin + "/api/jobs", headers=self.headers)
+            jobs.raise_for_status()
+            job, = jobs.json()
             self.set_away(ws)
             response = self.client.post(
-                f"{self.origin}/api/jobs/{job.json()['id']}/messages",
+                f"{self.origin}/api/jobs/{job['id']}/messages",
                 json={"sender": "Derek", "text": "Job reply", **forged}, headers=self.headers,
             )
             response.raise_for_status()

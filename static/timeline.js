@@ -272,29 +272,30 @@ window.createChatTimeline = function createChatTimeline({
         const title = escapeHtml(meta.title || '');
         const color = appearance.color;
         const status = meta.status || 'pending';
-        const isPending = status === 'pending';
-        el.dataset.proposalTitle = meta.title || '';
-        el.dataset.proposalBody = meta.body || '';
-        el.dataset.proposalSender = msg.sender || '';
+        const hasJobLink = status === 'accepted' && Number.isSafeInteger(meta.job_id) && meta.job_id > 0;
         el.innerHTML = `
-            <div class="proposal-card ${isPending ? '' : 'proposal-resolved'}">
+            <div class="proposal-card ${status === 'dismissed' ? 'proposal-resolved' : ''}">
                 <div class="proposal-header">
                     <span class="proposal-pill">Job Proposal</span>
                     <span class="proposal-author" style="color: ${color}">${escapeHtml(appearance.name)}</span>
                 </div>
                 <div class="proposal-title">${title}</div>
                 ${meta.body ? '<div class="proposal-body"></div>' : ''}
-                ${isPending ? `
-                    <div class="proposal-actions">
-                        <button class="proposal-accept" onclick="acceptProposal(${msg.id})">Accept</button>
-                        <button class="proposal-request-changes" onclick="requestChangesProposal(${msg.id})">Request Changes</button>
-                        <button class="proposal-dismiss" onclick="dismissProposal(${msg.id})">Dismiss</button>
-                    </div>
-                ` : `
-                    <div class="proposal-status-resolved">${status === 'accepted' ? 'Accepted' : 'Dismissed'}</div>
-                `}
+                ${status === 'accepted' ? '<div class="proposal-status-resolved">Accepted</div>' : ''}
+                ${status === 'dismissed' ? '<div class="proposal-status-resolved">Dismissed</div>' : ''}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>` : ''}`;
+            <div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>`;
+        if (hasJobLink) {
+            const link = document.createElement('a');
+            link.href = `/?job=${meta.job_id}`;
+            link.textContent = `Job #${meta.job_id}`;
+            link.addEventListener('click', event => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                void window.openJobFromBreadcrumb(meta.job_id);
+            });
+            el.querySelector('.proposal-status-resolved').append(' · ', link);
+        }
         if (meta.body) el.querySelector('.proposal-body').append(renderMarkdown(meta.body));
     }
 
@@ -357,17 +358,6 @@ window.createChatTimeline = function createChatTimeline({
 
         const isSelf = msg.sender_kind !== 'agent' && !msg.sender_identity
             && msg.sender.toLowerCase() === state.username.toLowerCase();
-        if (isSelf) {
-            const mentions = msg.text.match(/@(\w[\w-]*)/g);
-            if (mentions) {
-                const lastMention = mentions[mentions.length - 1].slice(1).toLowerCase();
-                // Check against registered agents (agentConfig keys are name labels)
-                if (state.agentConfig[lastMention]) {
-                    state.lastMentionedAgent = lastMention;
-                }
-            }
-        }
-
         const senderColor = appearance.color;
         el.classList.add(isSelf ? 'self' : 'other');
 
@@ -432,7 +422,6 @@ window.createChatTimeline = function createChatTimeline({
                     <button type="button" class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message" aria-label="Copy message">${messageActionIcon('copy')}</button>
                     <button type="button" class="todo-hint" onclick="event.stopPropagation(); todoCycle(${msg.id});" title="${pinAction.label}" aria-label="${pinAction.label}">${messageActionIcon(pinAction.icon)}</button>
                     <button type="button" class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button>
-                    <button type="button" class="convert-job-btn" onclick="event.stopPropagation(); startJobFromMessage(${msg.id});" title="Convert to Job" aria-label="Convert to Job">${messageActionIcon('job')}</button>
                     <button type="button" class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete message" aria-label="Delete message">${messageActionIcon('delete')}</button>
                 </div>
             </div>`;

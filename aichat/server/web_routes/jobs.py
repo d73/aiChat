@@ -1,10 +1,8 @@
-"""Jobs and Job proposal HTTP routes."""
+"""Jobs and related message HTTP routes."""
 
 import json
-import logging
 import time
 import traceback
-import uuid
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -13,24 +11,16 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
-from aichat.common.decision_cards import closed_decision_card, ordinary_decision
+from aichat.common.decision_cards import closed_decision_card
 
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
 from aichat.jobs.jobs import (
     AssignmentConflict, DecisionReconciliationPending, JobStore, WaitPermissionError, normalize_waiting_on,
 )
-from aichat.server.agents import AgentTrigger, PROPOSAL_WRITER_BASES
+from aichat.server.agents import AgentTrigger
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.store import MessageStore
-
-
-log = logging.getLogger(__name__)
-
-
-def job_source_message(store, msg_id):
-    message = store.get_by_id(msg_id) if type(msg_id) is int and msg_id >= 0 else None
-    return message if message is not None and not is_system_channel(message.get("channel")) else None
 
 
 @dataclass
@@ -208,152 +198,6 @@ class JobWriteHandlers:
         if updated:
             await self.broadcast(json.dumps({"type": "message_update", "message": updated}))
         return {"ok": True, "chosen": chosen}
-
-    async def request_job_proposal(self, request: Request):
-        """Request a proposal from one instance of the chosen writer type."""
-        store = self.get_store()
-        body = await request.json()
-        if not isinstance(body, dict) or body.get("writer_base") not in PROPOSAL_WRITER_BASES:
-            return JSONResponse({"error": "unknown proposal writer type"}, status_code=400)
-        source_id = body.get("source_msg_id")
-        source = job_source_message(store, source_id)
-        if not source:
-            return self.missing_message(source_id, "source message not found")
-        channel = source.get("channel", "general")
-        prompt = (
-            f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond "
-            f"- conversion request: read message #{source_id} and call chat_propose_job "
-            f"with channel={channel!r}, source_msg_id={source_id}, title (max 80 chars) "
-            "and body (max 500 chars)."
-        )
-        try:
-            dispatched = self.get_agents().queue_proposal_writer(
-                base=body["writer_base"], channel=channel, prompt=prompt, source_msg_id=source_id,
-            )
-        except OSError:
-            log.exception("Could not queue proposal for message %s", source_id)
-            return JSONResponse({"error": "could not queue proposal request"}, status_code=503)
-        return {"status": "dispatched" if dispatched else "queued"}
-
-    def _get_source_job(self, source):
-        jobs = self.get_jobs()
-        store = self.get_store()
-        source_id = source["id"]
-        job = jobs.get_for_source(source_id)
-        if job is not None:
-            return job
-
-        # Read legacy links only from a stored direct anchor or a proposal's
-        # explicit source reference. A bare proposal-card ID has no source link.
-        channel = source.get("channel", "general")
-        for job in jobs.list_all(channel=channel):
-            if job.get("source_msg_id") is not None:
-                continue
-            anchor = job_source_message(store, job.get("anchor_msg_id"))
-            if anchor is None or anchor.get("channel", "general") != channel:
-                continue
-            if anchor.get("type") == "job_proposal":
-                metadata = anchor.get("metadata") or {}
-                if metadata.get("source_msg_uid", source["uid"]) != source["uid"]:
-                    continue
-                saved_source = metadata.get("source_msg_id")
-            else:
-                saved_source = anchor["id"]
-            if type(saved_source) is int and saved_source == source_id:
-                return jobs.bind_existing_source(job["id"], job["uid"], source_id)
-        return None
-
-    def _post_job_breadcrumb(self, job):
-        store = self.get_store()
-        store.add(job["created_by"], f"Job created: {job['title']}", msg_type="job_created",
-                  channel=job["channel"], metadata={"job_id": job["id"]}, sender_kind="human")
-
-    async def create_job(self, request: Request):
-        """Create a new job."""
-        store = self.get_store()
-        jobs = self.get_jobs()
-        registry = self.get_registry()
-        body = await request.json()
-        title = body.get("title", "").strip()
-        if not title:
-            return JSONResponse({"error": "title required"}, status_code=400)
-        job_type = body.get("type", "job")
-        channel = body.get("channel", "general")
-        created_by = body.get("created_by", "user")
-        anchor_msg_id = body.get("anchor_msg_id")
-        if is_system_channel(channel) or (type(anchor_msg_id) is int and store.is_system_message(anchor_msg_id)):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
-        handoff_policy = body.get("handoff_policy")
-        if "handoff_policy" in body and self.operator_for(request) is None:
-            return JSONResponse({"error": "Local browser session required"}, status_code=403)
-        assignee = body.get("assignee", "")
-        job_body = body.get("body", "")
-        anchor = job_source_message(store, anchor_msg_id)
-        proposal = anchor if isinstance(anchor, dict) and anchor.get("type") == "job_proposal" else None
-        if proposal and proposal.get("channel", "general") != channel:
-            return JSONResponse({"error": "proposal is in a different channel"}, status_code=409)
-        meta = dict(proposal.get("metadata") or {}) if proposal else {}
-        if proposal:
-            author_identity = proposal.get("sender_identity")
-            if author_identity:
-                writer = registry.get_active_instance_by_identity(author_identity) if registry else None
-                assignee = writer["name"] if writer else ""
-            else:
-                assignee = proposal.get("sender", "")
-        if meta.get("status") == "accepted":
-            linked_id = meta.get("job_id")
-            existing = jobs.get(linked_id) if type(linked_id) is int else None
-            if existing is not None and existing["uid"] == meta.get("job_uid"):
-                return existing
-            existing = jobs.get_for_proposal(anchor_msg_id)
-            if existing is not None:
-                return existing
-            return JSONResponse({"error": "the proposal's Job was already accepted"}, status_code=409)
-
-        source = None
-        if proposal and "source_msg_id" in meta:
-            source = job_source_message(store, meta["source_msg_id"])
-            if (source is None or source.get("channel", "general") != channel
-                    or meta.get("source_msg_uid", source["uid"]) != source["uid"]):
-                return JSONResponse({"error": "proposal source message not found in this channel"}, status_code=409)
-        candidate_uid = str(uuid.uuid4())
-        decision_cards = []
-        for card in (source, anchor):
-            if ordinary_decision(card):
-                if self.operator_for(request) is None:
-                    return JSONResponse({"error": "Local browser session required"}, status_code=403)
-                if (card is anchor and body.get("anchor_msg_uid", card["uid"]) != card["uid"]):
-                    return JSONResponse({"error": "Decision card anchor is stale"}, status_code=409)
-                link = {"message_id": card["id"], "message_uid": card["uid"]}
-                if link not in decision_cards:
-                    decision_cards.append(link)
-        result = self._get_source_job(source) if source else None
-        if result is None:
-            try:
-                result = jobs.create(
-                    title=title, job_type=job_type, channel=channel,
-                    created_by=created_by, anchor_msg_id=anchor_msg_id,
-                    assignee=assignee, body=job_body, uid=candidate_uid,
-                    from_proposal=bool(proposal),
-                    source_msg_id=source["id"] if source else None,
-                    proposal_author=proposal.get("sender") if proposal else None,
-                    proposal_author_identity=proposal.get("sender_identity") if proposal else None,
-                    decision_cards=decision_cards,
-                    handoff_policy=handoff_policy,
-                )
-            except AssignmentConflict as exc:
-                return JSONResponse({"error": str(exc)}, status_code=409)
-            except ValueError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=400)
-        updated_msg = None
-        if proposal:
-            meta.update(status="accepted", job_id=result["id"], job_uid=result["uid"])
-            updated_msg = store.update_message(anchor_msg_id, {"metadata": meta})
-        if result["uid"] == candidate_uid:
-            self._post_job_breadcrumb(result)
-        if updated_msg:
-            await self.broadcast(json.dumps({"type": "edit", "message": updated_msg}))
-        return result
 
     async def quota_handoff_action(self, job_id: int, request: Request):
         if self.operator_for(request) is None:
@@ -600,8 +444,6 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
     router.add_api_route("/api/jobs", get_jobs, methods=["GET"])
     router.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
     router.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
-    router.add_api_route("/api/jobs/proposal-requests", handlers.request_job_proposal, methods=["POST"])
-    router.add_api_route("/api/jobs", handlers.create_job, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}", get_job, methods=["GET"])
     router.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
     router.add_api_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])

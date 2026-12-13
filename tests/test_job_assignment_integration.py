@@ -110,6 +110,30 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
 
         return asyncio.run(call())
 
+    def test_retired_proposal_is_unknown_to_mcp_and_creates_nothing(self):
+        self.start_assignment_server()
+        worker = self.register("proposal-worker")
+        path = self.data / "jobs.json"
+        before = path.read_bytes() if path.exists() else None
+
+        async def call():
+            async with asyncio.timeout(8), httpx.AsyncClient(
+                headers=self.headers(worker), trust_env=False,
+            ) as client, streamable_http_client(
+                f"{base_url(self.mcp)}/mcp", http_client=client,
+            ) as (reader, writer, _):
+                async with ClientSession(reader, writer) as session:
+                    await session.initialize()
+                    self.assertNotIn("chat_propose_job", {tool.name for tool in (await session.list_tools()).tools})
+                    result = await session.call_tool("chat_propose_job", {"sender": worker["name"], "title": "Retired"})
+                    self.assertTrue(result.isError)
+                    self.assertIn("unknown tool", result.content[0].text.lower())
+
+        asyncio.run(call())
+        self.assertEqual(path.read_bytes() if path.exists() else None, before)
+        self.assertEqual(self.job_request("GET", "/api/jobs"), [])
+        self.assertIsNone(take_identity_trigger(self.data, worker["identity_id"]))
+
     def job(self, tool_name, agent, **arguments):
         result = self.tool(tool_name, agent, **arguments)
         self.assertFalse(result.startswith("Error:"), result)
@@ -132,7 +156,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
 
     def test_waiting_on_round_trips_through_rest_and_mcp(self):
         self.start_assignment_server()
-        creator = self.register("waiting-creator")
+        creator = self.register("waiting-creator", role="Leader")
         worker = self.register("waiting-worker")
         invitation = self.job("job_assign", creator, title="Waiting fixture", assignee=worker["name"],
                               instructions="Set the waiting-on field.")
@@ -141,6 +165,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.assertIsNone(self.job_request("GET", route)["waiting_on"])
         self.rejected("job_set_waiting_on", worker, job_id=job_id, waiting_on="Derek")
         self.job("job_accept", worker, job_id=job_id, assignment_id=invitation["assignment_id"])
+        self.job_request("POST", f"/api/roles/{creator['name']}", {"role": ""})
         self.rejected("job_set_waiting_on", creator, job_id=job_id, waiting_on="Derek")
         self.assertEqual(self.job("job_set_waiting_on", worker, job_id=job_id, waiting_on="derek")["waiting_on"],
                          "Derek")
@@ -156,7 +181,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
 
     def test_full_spec_is_committed_verbatim_before_the_assignee_wakes(self):
         self.start_assignment_server()
-        leader = self.register("spec-leader")
+        leader = self.register("spec-leader", role="Leader")
         worker = self.register("spec-worker")
         self.post(f"/api/heartbeat/{worker['name']}", agent=worker, body={"active": False})
         summary = "s" * 200
@@ -237,7 +262,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
 
     def test_verified_roles_can_assign_but_reused_names_do_not_inherit_authority(self):
         self.start_assignment_server()
-        creator = self.register("assignment-creator", role="planner")
+        creator = self.register("assignment-creator", role="Leader")
         worker = self.register("assignment-worker")
         stranger = self.register("assignment-stranger")
         new = {"title": "Fixture Job", "assignee": worker["name"], "instructions": "Review the fixtures."}
@@ -245,11 +270,9 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.rejected("job_assign", **new)
         assigned = self.job("job_assign", creator, **new)
         self.assertEqual((assigned["status"], assigned["state"]), ("core.todo", "pending"))
-        worker_job = self.job(
-            "job_assign", worker, title="Worker-created fixture", assignee=creator["name"],
-            instructions="Review the other fixture.",
-        )
-        self.assertEqual(worker_job["assignee"], creator["name"])
+        self.assertEqual(self.tool("job_assign", worker, **new),
+                         "Error: an active registration with the Leader role is required to create a Job.")
+        self.assertEqual(len(self.job_request("GET", "/api/jobs")), 1)
 
         target = {"job_id": assigned["job_id"], "assignment_id": assigned["assignment_id"]}
         reassign = {"job_id": assigned["job_id"], "assignee": worker["name"], "instructions": "Updated work."}
@@ -267,7 +290,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.rejected("job_accept", replacement, **target)
 
         self.post(f"/api/deregister/{creator['name']}", agent=creator)
-        impostor = self.register(creator["name"], role="planner")
+        impostor = self.register(creator["name"], role="Leader")
         self.assertNotEqual(impostor["identity_id"], creator["identity_id"])
         self.rejected("job_assign", impostor, **reassign)
 
@@ -278,7 +301,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
 
     def test_browser_reassignment_or_status_change_invalidates_old_invitation(self):
         self.start_assignment_server()
-        creator = self.register("browser-creator")
+        creator = self.register("browser-creator", role="Leader")
         worker = self.register("browser-worker")
         other = self.register("browser-other")
 
@@ -300,7 +323,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
 
     def test_missing_invitation_wake_and_lost_acceptance_response_recover(self):
         server = self.start_assignment_server(fail_spool=True)
-        creator = self.register("recovery-creator")
+        creator = self.register("recovery-creator", role="Leader")
         worker = self.register("recovery-worker")
         instructions = "Inspect the isolated recovery fixture."
         assigned = self.job(

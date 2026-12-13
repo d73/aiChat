@@ -31,12 +31,11 @@ class UnreadCursorTests(unittest.TestCase):
         self.assertEqual(unread[1:], self.read(limit=2))
         self.assertTrue(bridge.chat_read("reader", channel="general").startswith("No new messages"))
 
-    def test_sends_and_job_proposals_leave_unread_messages_pending(self):
+    def test_sends_leave_unread_messages_pending(self):
         self.add(2)
         self.read(limit=1)
         unread = self.add(2)
         self.assertTrue(bridge.chat_send("reader", "reply", channel="general").startswith("Sent"))
-        self.assertTrue(bridge.chat_propose_job("reader", "Job", channel="general").startswith("Proposed"))
         self.assertEqual(unread, self.read(limit=2))
 
     def test_nonzero_explicit_paging_does_not_move_live_cursor(self):

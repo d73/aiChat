@@ -1,13 +1,11 @@
-import asyncio
 import io
 import json
 import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import Mock, patch
 
-from aichat.server import app
 from aichat.server import archive
 from aichat.jobs.jobs import JobStore
 from aichat.server.store import MessageStore
@@ -130,25 +128,6 @@ class JobLifecycleTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), original)
         callback.assert_not_called()
         self.assertIsNotNone(self.emit(job, "start", actor_kind="human"))
-
-    def test_proposal_acceptance_uses_first_message_and_is_idempotent(self):
-        messages = MessageStore(self.root / "messages.jsonl")
-        proposal = messages.add("proposal-writer", "The draft", "job_proposal", sender_kind="agent",
-                                sender_identity="stable-writer")
-        request = Mock(json=AsyncMock(return_value={"title": "Job", "anchor_msg_id": proposal["id"]}))
-        with patch.multiple(app, jobs=self.jobs, store=messages, _broadcast=AsyncMock()):
-            first = asyncio.run(app.job_write_handlers.create_job(request))
-            second = asyncio.run(app.job_write_handlers.create_job(request))
-            self.jobs.update_status(first["id"], "archived")
-            self.jobs.delete(first["id"])
-            removed = asyncio.run(app.job_write_handlers.create_job(request))
-        self.assertEqual(first, second)
-        self.assertIsNone(first["lifecycle"]["stage_id"])
-        self.assertEqual(first["proposal_author_identity"], "stable-writer")
-        self.assertEqual(first["assignee"], "")
-        self.assertEqual(removed.status_code, 409)
-        self.assertEqual(self.jobs.list_all(), [])
-        self.assertEqual(sum(msg["type"] == "job_created" for msg in messages.get_recent()), 1)
 
     def test_archive_preserves_proposal_and_audit_without_replaying_operations(self):
         source_messages = MessageStore(self.root / "source.jsonl")

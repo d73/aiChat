@@ -151,7 +151,6 @@ class SystemChannelStoreTests(unittest.TestCase):
             self.assertEqual(message["uid"], event["uid"])
             self.assertIn("read-only", mcp_bridge.chat_send("worker", "forged", channel="SYSTEM"))
             self.assertIn("read-only", mcp_bridge.chat_send("worker", "redirect", channel="general", reply_to=event["id"]))
-            self.assertIn("read-only", mcp_bridge.chat_propose_job("worker", "forged", channel=" SYSTEM "))
             self.assertIn("read-only", mcp_bridge.chat_rules("propose", "worker", rule="forged", channel="system"))
             mcp_bridge.rules.propose.assert_not_called()
         with patch.object(mcp_bridge, "agents") as agents:

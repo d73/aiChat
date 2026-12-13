@@ -734,7 +734,6 @@ export function createJobDetail({
 
     function selectJobMention(name) {
         const input = document.getElementById('jobs-conv-input-text');
-        window._lastMentionedAgent = name; // track for future job creation
         const text = input.value;
         const cursor = input.selectionStart;
         const before = text.slice(0, jobMentionStart);

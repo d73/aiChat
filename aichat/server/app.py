@@ -1317,11 +1317,6 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
             pass
 
         try:
-            agents.dispatch_proposal_writers()
-        except OSError:
-            log.exception("Could not dispatch pending proposal requests")
-
-        try:
             registry.reconcile_quota_fences()
             app.state.quota_producers.retry_cleanup()
             jobs.reconcile_quota_pauses(time.time())
@@ -2282,47 +2277,6 @@ def _missing_message(msg_id, fallback="message not found"):
     return JSONResponse({"error": missing_record(store, "Message", msg_id, fallback)}, status_code=404)
 
 
-async def trigger_agent_silent(request: Request):
-    """Silently trigger an agent with a message (no chat message posted)."""
-    body = await request.json()
-    agent_name = body.get("agent", "").strip()
-    message = body.get("message", "").strip()
-    channel = body.get("channel", "general")
-    if is_system_channel(channel):
-        return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
-    source_msg_id = body.get("source_msg_id")
-    if not agent_name or not message:
-        return JSONResponse({"error": "agent and message required"}, status_code=400)
-
-    custom_prompt = body.get("prompt", "").strip()
-    if source_msg_id is not None:
-        source = job_routes.job_source_message(store, source_msg_id)
-        if source is None or source.get("channel", "general") != channel:
-            return JSONResponse({"error": "source message not found in this channel"}, status_code=400)
-        if not custom_prompt:
-            custom_prompt = f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond"
-        custom_prompt += (
-            f" - conversion request: read message #{source_msg_id} and call chat_propose_job "
-            f"with channel={channel!r}, source_msg_id={source_msg_id}, title (max 80 chars) "
-            "and body (max 500 chars)."
-        )
-    elif not custom_prompt:
-        custom_prompt = (
-            f"use mcp to read #{channel} - you're mentioned, take appropriate action and respond "
-            "- conversion request: use chat_propose_job to propose a job from the referenced message."
-        )
-    # Resolve to instances if multi-instance
-    targets = [agent_name]
-    if registry:
-        resolved = registry.resolve_to_instances(agent_name)
-        if resolved:
-            targets = resolved
-    for target in targets:
-        if agents.is_available(target):
-            await agents.trigger(target, message=message, channel=channel, prompt=custom_prompt)
-    return {"ok": True, "triggered": targets}
-
-
 def _missing_job(job_id, fallback="not found"):
     return JSONResponse({"error": missing_record(jobs, "Job", job_id, fallback)}, status_code=404)
 
@@ -2473,7 +2427,7 @@ deregister_agent = identity_handlers.deregister_agent
 rename_agent_label = identity_handlers.rename_agent_label
 heartbeat = identity_handlers.heartbeat
 
-identity_router = identity.build_router(identity_handlers, trigger_agent_silent=trigger_agent_silent)
+identity_router = identity.build_router(identity_handlers)
 app.include_router(identity_router)
 app.include_router(schedule_routes.router)
 session_handlers = sessions.SessionHandlers(

@@ -10,7 +10,7 @@
  * Reads from window: activeChannel, username, SESSION_TOKEN, ws,
  *                    agentConfig, escapeHtml, getColor, renderMarkdown,
  *                    getMentionCandidates, openImageModal,
- *                    _lastMentionedAgent, _preserveScroll, startReply,
+ *                    _preserveScroll,
  *                    soundEnabled, playNotificationSound
  */
 
@@ -43,15 +43,10 @@ const jobAttention = window.createJobAttention({
         return response.json();
     },
 });
-const proposalWriterOptions = [
-    ['antigravity', 'Agy (Default)'],
-    ['claude', 'Claude'],
-    ['codex', 'Codex'],
-];
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=4').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=5').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -86,7 +81,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=4').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=5').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -471,77 +466,6 @@ async function changeJobStatusFromBoard(jobId, status) {
 }
 
 // ---------------------------------------------------------------------------
-// Create job
-// ---------------------------------------------------------------------------
-
-function showCreateJob() {
-    const list = document.getElementById('jobs-list');
-    if (!list) return;
-    // Remove existing form if any
-    const existing = list.querySelector('.job-create-form');
-    if (existing) { existing.remove(); return; }
-
-    const form = document.createElement('div');
-    form.className = 'job-create-form';
-    form.innerHTML = `
-        <input type="text" placeholder="Job title" class="job-create-title" maxlength="120" autofocus>
-        <textarea placeholder="Description (optional)" class="job-create-body" maxlength="1000" rows="2"></textarea>
-        <div class="job-create-actions">
-            <button class="cancel-btn" onclick="this.closest('.job-create-form').remove()">Cancel</button>
-            <button class="create-btn" onclick="submitCreateJob(this)">Create</button>
-        </div>
-    `;
-    list.prepend(form);
-    const titleInput = form.querySelector('.job-create-title');
-    titleInput.focus();
-    // Enter on title moves to body, Enter on empty body submits
-    titleInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            form.querySelector('.job-create-body').focus();
-        } else if (e.key === 'Escape') {
-            form.remove();
-        }
-    });
-    const bodyTA = form.querySelector('.job-create-body');
-    bodyTA.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') form.remove();
-    });
-    bodyTA.addEventListener('input', () => {
-        bodyTA.style.height = 'auto';
-        bodyTA.style.height = bodyTA.scrollHeight + 'px';
-    });
-}
-
-async function submitCreateJob(btn) {
-    const form = btn.closest('.job-create-form');
-    const titleInput = form.querySelector('.job-create-title');
-    const title = titleInput.value.trim();
-    if (!title) { titleInput.focus(); return; }
-    const bodyInput = form.querySelector('.job-create-body');
-    const jobBody = bodyInput ? bodyInput.value.trim() : '';
-
-    try {
-        const response = await fetch('/api/jobs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                title,
-                body: jobBody,
-                type: 'job',
-                channel: window.activeChannel,
-                created_by: window.username,
-                assignee: window._lastMentionedAgent || '',
-            }),
-        });
-        await window.requireOk(response);
-        form.remove();
-    } catch (e) {
-        window.showActionError('Could not create job. Your text is still in the form.', e);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Job WS event handler
 // ---------------------------------------------------------------------------
 
@@ -637,90 +561,6 @@ function handleJobEvent(action, data) {
 }
 
 // ---------------------------------------------------------------------------
-// Convert-to-Job Lightbox
-// ---------------------------------------------------------------------------
-
-function showConvertToJobModal(msgId) {
-    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
-    if (!msgEl) return;
-    const rawText = msgEl.dataset.rawText || '';
-
-    let modal = document.getElementById('convert-job-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'convert-job-modal';
-        modal.className = 'convert-job-modal hidden';
-        modal.innerHTML = `
-            <div class="convert-job-dialog">
-                <h3 class="convert-job-title">Convert to Job</h3>
-                <div class="convert-job-preview"></div>
-                <label class="convert-job-label" for="convert-job-writer">Proposal Writer</label>
-                <select id="convert-job-writer" class="convert-job-agent"></select>
-                <div class="convert-job-actions">
-                    <button class="convert-job-cancel">Cancel</button>
-                    <button class="convert-job-confirm">Create Job</button>
-                </div>
-            </div>`;
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) closeConvertJobModal();
-        });
-        document.body.appendChild(modal);
-    }
-
-    modal.dataset.sourceMsgId = String(msgId);
-
-    // Populate message preview
-    const previewEl = modal.querySelector('.convert-job-preview');
-    previewEl.replaceChildren(window.renderMarkdown(rawText.substring(0, 500)));
-
-    const selectEl = modal.querySelector('.convert-job-agent');
-    selectEl.innerHTML = '';
-    for (const [name, label] of proposalWriterOptions) {
-        const opt = document.createElement('option');
-        opt.value = name;
-        opt.textContent = label;
-        selectEl.appendChild(opt);
-    }
-    selectEl.value = 'antigravity';
-
-    // Wire buttons (clone to remove old listeners)
-    const cancelBtn = modal.querySelector('.convert-job-cancel');
-    const confirmBtn = modal.querySelector('.convert-job-confirm');
-    const newCancel = cancelBtn.cloneNode(true);
-    cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
-    const newConfirm = confirmBtn.cloneNode(true);
-    confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
-
-    newCancel.addEventListener('click', closeConvertJobModal);
-    newConfirm.addEventListener('click', _doConvertToJob);
-
-    modal.classList.remove('hidden');
-    requestAnimationFrame(() => selectEl.focus());
-}
-
-async function _doConvertToJob() {
-    const modal = document.getElementById('convert-job-modal');
-    if (!modal) return;
-    const writer = modal.querySelector('.convert-job-agent').value;
-    const sourceMsgId = Number(modal.dataset.sourceMsgId);
-    const button = modal.querySelector('.convert-job-confirm');
-    if (button.disabled || !proposalWriterOptions.some(([value]) => value === writer)
-        || !Number.isSafeInteger(sourceMsgId)) return;
-
-    button.disabled = true;
-    try {
-        const result = await postJobAction('/api/jobs/proposal-requests', {
-            writer_base: writer, source_msg_id: sourceMsgId,
-        });
-        window.showToast?.(result.status === 'queued' ? 'Proposal request queued.' : 'Proposal requested.');
-        closeConvertJobModal();
-    } catch (e) {
-        window.showActionError('Could not create Job. Please try again.', e);
-    } finally {
-        button.disabled = false;
-    }
-}
-
 async function postJobAction(path, body) {
     const response = await fetch(path, {
         method: 'POST',
@@ -934,12 +774,6 @@ function appendJobWatchdogAlert(el, msg) {
     else el.append(controls);
 }
 
-function closeConvertJobModal() {
-    const modal = document.getElementById('convert-job-modal');
-    if (modal) modal.classList.add('hidden');
-}
-
-// ---------------------------------------------------------------------------
 // Delete-Job Lightbox
 // ---------------------------------------------------------------------------
 
@@ -948,14 +782,14 @@ function showDeleteJobModal(jobId) {
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'delete-job-modal';
-        modal.className = 'convert-job-modal hidden';
+        modal.className = 'delete-job-modal hidden';
         modal.innerHTML = `
-            <div class="convert-job-dialog delete-job-dialog">
-                <h3 class="convert-job-title">Delete Job Permanently?</h3>
-                <p class="convert-job-subtitle">This removes the job and its messages permanently. This cannot be undone.</p>
+            <div class="delete-job-dialog">
+                <h3 class="delete-job-title">Delete Job Permanently?</h3>
+                <p class="delete-job-subtitle">This removes the job and its messages permanently. This cannot be undone.</p>
                 <div class="delete-job-target"></div>
-                <div class="convert-job-actions">
-                    <button class="convert-job-cancel">Cancel</button>
+                <div class="delete-job-actions">
+                    <button class="delete-job-cancel">Cancel</button>
                     <button class="delete-job-confirm">Delete</button>
                 </div>
             </div>`;
@@ -973,7 +807,7 @@ function showDeleteJobModal(jobId) {
         target.textContent = title;
     }
 
-    const cancelBtn = modal.querySelector('.convert-job-cancel');
+    const cancelBtn = modal.querySelector('.delete-job-cancel');
     const confirmBtn = modal.querySelector('.delete-job-confirm');
     const newCancel = cancelBtn.cloneNode(true);
     cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
@@ -992,74 +826,6 @@ function closeDeleteJobModal() {
     pendingDeleteJobId = null;
 }
 
-function startJobFromMessage(msgId) {
-    showConvertToJobModal(msgId);
-}
-
-// ---------------------------------------------------------------------------
-// Proposal accept/dismiss/request-changes
-// ---------------------------------------------------------------------------
-
-async function acceptProposal(msgId) {
-    const msgEl = document.querySelector(`.message[data-id="${msgId}"]`);
-    if (!msgEl) return;
-    const title = msgEl.dataset.proposalTitle;
-    const body = msgEl.dataset.proposalBody;
-    const proposalSender = msgEl.dataset.proposalSender;
-    if (!title) return;
-
-    try {
-        const job = await postJobAction('/api/jobs', {
-            title,
-            body: body || '',
-            type: 'job',
-            channel: msgEl.dataset.channel || window.activeChannel,
-            created_by: proposalSender,
-            anchor_msg_id: msgId,
-        });
-        if (job && job.id) {
-            // Update the proposal card to show "Accepted"
-            const card = msgEl.querySelector('.proposal-card');
-            if (card) {
-                card.classList.add('proposal-resolved');
-                const actions = card.querySelector('.proposal-actions');
-                if (actions) actions.innerHTML = '<div class="proposal-status-resolved">Accepted</div>';
-            }
-            if (!jobsData.some(existing => existing.id === job.id)) jobsData.push(job);
-            await openJobFromBreadcrumb(job.id);
-        }
-    } catch (e) {
-        window.showActionError('Could not accept the proposal. Please try again.', e);
-    }
-}
-
-async function dismissProposal(msgId) {
-    // Demote on server — converts proposal to regular chat message
-    try {
-        await fetch(`/api/messages/${msgId}/demote`, {
-            method: 'POST',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
-    } catch (e) {
-        console.error('Failed to demote proposal:', e);
-    }
-}
-
-async function requestChangesProposal(msgId) {
-    // Demote proposal to chat message, then open a reply to it
-    try {
-        await fetch(`/api/messages/${msgId}/demote`, {
-            method: 'POST',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
-        });
-        // Wait briefly for WS edit event to re-render the message as chat
-        setTimeout(() => window.startReply(msgId), 200);
-    } catch (e) {
-        console.error('Failed to request changes on proposal:', e);
-    }
-}
-
-// ---------------------------------------------------------------------------
 // Breadcrumb navigation
 // ---------------------------------------------------------------------------
 
@@ -1239,7 +1005,6 @@ function _jobsInit(restoreSidePanel, revealLinkedJobPanel) {
 // ---------------------------------------------------------------------------
 
 window.toggleJobsPanel = toggleJobsPanel;
-window.showCreateJob = showCreateJob;
 window.jobsBack = (...args) => withJobDetail(detail => detail.jobsBack(...args));
 window.toggleJobStatus = (...args) => withJobDetail(detail => detail.toggleJobStatus(...args));
 window.openJobConversation = openJobConversation;
@@ -1251,16 +1016,11 @@ window.cycleJobReplyTarget = (...args) => withJobDetail(detail => detail.cycleJo
 window.startDeleteJobMessage = (...args) => withJobDetail(detail => detail.startDeleteJobMessage(...args));
 window.confirmDeleteJobMessage = (...args) => withJobDetail(detail => detail.confirmDeleteJobMessage(...args));
 window.cancelDeleteJobMessage = (...args) => withJobDetail(detail => detail.cancelDeleteJobMessage(...args));
-window.startJobFromMessage = startJobFromMessage;
-window.acceptProposal = acceptProposal;
-window.dismissProposal = dismissProposal;
-window.requestChangesProposal = requestChangesProposal;
 window.acceptSuggestion = (...args) => withJobDetail(detail => detail.acceptSuggestion(...args));
 window.dismissSuggestion = (...args) => withJobDetail(detail => detail.dismissSuggestion(...args));
 window.deleteJobPermanent = deleteJobPermanent;
 window.showDeleteJobModal = showDeleteJobModal;
 window.closeDeleteJobModal = closeDeleteJobModal;
-window.submitCreateJob = submitCreateJob;
 window.uploadJobImage = (...args) => withJobDetail(detail => detail.uploadJobImage(...args));
 window.removeJobAttachment = (...args) => withJobDetail(detail => detail.removeJobAttachment(...args));
 window.reorderJobWithinGroup = reorderJobWithinGroup;

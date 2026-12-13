@@ -113,14 +113,6 @@ def check_callers(page, url, screenshot_dir, label, baseline_marked=None):
         page.evaluate("switchChannel('system')")
         screenshot("system", page.locator("#message-12"))
         page.evaluate("switchChannel('general')")
-    page.evaluate("startJobFromMessage(10)")
-    preview = page.locator(".convert-job-preview")
-    expect(preview.locator("strong")).to_have_text("Build ready")
-    screenshot("preview", page.locator(".convert-job-dialog"))
-    page.keyboard.press("Escape")
-    if page.locator("#convert-job-modal").is_visible():
-        page.evaluate("closeConvertToJobModal()")
-
     page.evaluate("openJobFromBreadcrumb(7)")
     detail = page.locator("#jobs-conversation-view")
     expect(detail.locator(".job-brief-text strong").first).to_have_text("Job brief")
