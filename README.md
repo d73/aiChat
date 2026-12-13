@@ -629,8 +629,8 @@ they follow the wrapper's MCP arguments and precede arguments passed after `--`.
 Changes apply when the agent is next launched. Keep credentials out of this file.
 On Windows, configured arguments containing command-shell metacharacters or unquoted
 argument separators (`,`, `;`, `=`) are rejected when the resolved executable is a
-`.cmd` or `.bat` script. To switch models from the
-localhost dashboard, avoid setting a model flag here: it overrides the agent's settings.
+`.cmd` or `.bat` script. To switch models from myDash,
+avoid setting a model flag here: it overrides the agent's settings.
 `config.local.toml` can add new agents, but it does not override agent entries already in `config.toml`.
 
 For work that needs a durable handoff, copy [features/_TEMPLATE.md](features/_TEMPLATE.md)
