@@ -1724,7 +1724,7 @@ async def websocket_endpoint(websocket: WebSocket):
             if event_type in (
                 "delete", "todo_add", "todo_toggle", "todo_remove", "rename_agent",
                 "channel_create", "channel_rename", "channel_delete", "channel_archive",
-                "channel_hide", "channel_reorder", "update_settings",
+                "channel_hide", "channel_reorder", "update_settings", "name_pending", "agent_color_changes",
             ) and not is_operator():
                 await send_action_error(event_type, "Operator authorization required.")
                 continue
