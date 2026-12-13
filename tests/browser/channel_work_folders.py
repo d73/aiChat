@@ -18,9 +18,10 @@ def check_popover(page, url, mode, screenshots):
     git = r"C:\Projects\termgrid"
     flat = r"C:\Projects\notes"
     missing = r"C:\Projects\missing-repo"
-    settings = {"channels": ["general", "system", "termgrid", "other"]}
+    settings = {"channels": ["general", "system", "dchatroom", "termgrid", "other"]}
     links = {
         "general": {"path": None, "revision": "general"},
+        "dchatroom": {"path": flat, "revision": "dchatroom"},
         "termgrid": {"path": git, "revision": "termgrid-first"},
         "other": {"path": None, "revision": "other"},
     }
@@ -31,8 +32,6 @@ def check_popover(page, url, mode, screenshots):
     def connect(socket):
         sockets.append(socket)
         socket.on_message(lambda _: None)
-        socket.send(json.dumps({"type": "settings", "data": settings}))
-        socket.send(json.dumps({"type": "history_complete", "has_more": {}}))
 
     def finish(route, request):
         value = request["path"]
@@ -56,7 +55,7 @@ def check_popover(page, url, mode, screenshots):
             route.fulfill(json={"channels": links})
             return
         request = route.request.post_data_json
-        if request["path"] == flat or (route.request.method == "POST" and request["path"].endswith("late")):
+        if request["path"] in (flat, flat + "x") or request["path"].endswith("late"):
             pending.append((route, request))
         else:
             finish(route, request)
@@ -64,23 +63,36 @@ def check_popover(page, url, mode, screenshots):
     mock_chat_routes(page, connect)
     page.route("**/api/channel-work-folders**", folders)
     page.goto(url)
+    page.wait_for_function("window.ws?.readyState === WebSocket.OPEN")
+    socket = sockets[0]
+    socket.send(json.dumps({"type": "settings", "data": settings}))
+    socket.send(json.dumps({"type": "history_complete", "has_more": {}}))
     container = "#channel-sidebar-list" if mode == "sidebar" else "#channel-tabs"
     row = page.locator(f'{container} [data-channel="termgrid"]')
-    trigger = row.get_by_role("button", name="Local work folder")
-    indicator = row.locator(".channel-folder-indicator")
+    trigger = row.locator(".channel-folder-button")
+    actions = row.locator(".channel-sidebar-row-actions, .channel-tab-actions")
+    label = row.locator(".channel-sidebar-row-label, .channel-tab-label")
     dialog = page.get_by_role("dialog", name="#termgrid")
     field = dialog.get_by_role("textbox", name="Local work folder")
     save = dialog.get_by_role("button", name="Save local work folder")
 
     def open_editor():
-        if mode == "top":
-            if "active" not in row.get_attribute("class").split():
-                row.click()
-            if "editing" not in row.get_attribute("class").split():
-                row.click()
-        else:
-            row.hover()
+        row.hover()
         trigger.click()
+
+    def capture_layout(state):
+        if screenshots is not None:
+            panel = "#channel-sidebar" if mode == "sidebar" else "#channel-bar"
+            bounds = page.locator(panel).bounding_box()
+            if mode == "sidebar":
+                last_row = row.bounding_box()
+                bounds["height"] = last_row["y"] + last_row["height"] - bounds["y"] + 12
+            page.screenshot(path=screenshots / f"work-folder-{mode}-{state}.png",
+                            animations="disabled", clip=bounds)
+
+    def request_matches(request, method, value):
+        return (request.method == method and "/api/channel-work-folders" in request.url
+                and request.post_data_json["path"] == value)
 
     def capture(state):
         if screenshots is not None and mode == "sidebar":
@@ -95,9 +107,63 @@ def check_popover(page, url, mode, screenshots):
                 "height": int(rect["y"] + rect["height"]) - y + margin,
             })
 
-    expect(indicator).to_have_attribute("title", git)
+    expect(page.locator(f"{container} .channel-folder-indicator")).to_have_count(0)
     expect(page.locator(f'{container} [data-channel="system"] .channel-folder-button')).to_have_count(0)
-    open_editor()
+    expect(trigger).to_have_count(1)
+    expect(trigger).to_have_attribute("title", git)
+    expect(trigger).to_have_accessible_name(f"Local work folder — {git}")
+    expect(trigger).to_have_css("opacity", "1")
+    expect(actions).to_have_css("opacity", "0")
+
+    general = page.locator(f'{container} [data-channel="general"] .channel-folder-button')
+    expect(general).to_have_attribute("title", "Local work folder")
+    expect(general).to_have_accessible_name("Local work folder")
+    expect(general).to_have_css("opacity", "0")
+    general.focus()
+    expect(general).to_have_css("opacity", "1")
+    general.blur()
+    expect(general).to_have_css("opacity", "0")
+    general.locator("..").hover()
+    expect(general).to_have_css("opacity", "1")
+    page.mouse.move(0, 0)
+    expect(general).to_have_css("opacity", "0")
+
+    if mode == "top":
+        label.click()
+        page.mouse.move(0, 0)
+    links["general"]["path"] = flat
+    page.evaluate("refreshChannelWorkFolders()")
+    expect(general).to_have_attribute("title", flat)
+    idle_position = trigger.bounding_box()
+    idle_row = row.bounding_box()
+    assert idle_position and idle_row
+    assert label.evaluate("el => el.scrollWidth <= el.clientWidth")
+    expect(actions).to_have_css("max-width", "0px")
+    capture_layout("idle")
+    if mode == "sidebar":
+        label.hover()
+        state = "hover"
+    else:
+        label.click()
+        state = "editing"
+    expect(actions).to_have_css("opacity", "1")
+    for title in ("Rename", "Archive", "Delete"):
+        expect(actions.get_by_title(title, exact=True)).to_be_visible()
+    shown_position = trigger.bounding_box()
+    shown_row = row.bounding_box()
+    assert shown_position and shown_row
+    idle_right = idle_row["x"] + idle_row["width"] - idle_position["x"] - idle_position["width"]
+    shown_right = shown_row["x"] + shown_row["width"] - shown_position["x"] - shown_position["width"]
+    assert abs(idle_right - shown_right) <= 1
+    if mode == "sidebar":
+        assert abs(idle_position["x"] - shown_position["x"]) <= 1
+        assert label.evaluate("el => el.scrollWidth <= el.clientWidth")
+    capture_layout(state)
+    if mode == "top":
+        label.click()
+    page.mouse.move(0, 0)
+    expect(actions).to_have_css("opacity", "0")
+    trigger.click()
     expect(field).to_have_value(git)
     expect(dialog.get_by_role("status")).to_have_text("✓ Git repo (main)")
     expect(save).to_be_enabled()
@@ -113,17 +179,31 @@ def check_popover(page, url, mode, screenshots):
     field.press("Enter")
     assert saved == []
 
-    field.fill(flat)
+    with page.expect_request(lambda request: request_matches(request, "POST", flat + "x")):
+        field.fill(flat + "x")
     expect(dialog.get_by_role("status")).to_have_text("Checking…")
-    expect(field).to_be_disabled()
+    expect(field).to_be_editable()
     expect(save).to_be_disabled()
     capture("checking")
-    assert pending
-    finish(*pending.pop(0))
+    with page.expect_event("requestfailed",
+                           predicate=lambda request: request_matches(request, "POST", flat + "x")):
+        with page.expect_request(lambda request: request_matches(request, "POST", flat)):
+            field.press("End")
+            field.press("Backspace")
+    expect(field).to_have_value(flat)
+    expect(field).to_be_focused()
+    expect(save).to_be_disabled()
+    superseded, newest = pending
+    assert superseded[1]["path"] == flat + "x"
+    pending.clear()
+    finish(*superseded)
+    expect(dialog.get_by_role("status")).to_have_text("Checking…")
+    finish(*newest)
     expect(dialog.get_by_role("status")).to_have_text("✓ Local folder")
     expect(field).not_to_have_attribute("aria-invalid", "true")
     capture("local")
-    field.press("Enter")
+    with page.expect_request(lambda request: request_matches(request, "PUT", flat)):
+        field.press("Enter")
     expect(dialog.get_by_role("status")).to_have_text("Saving…")
     expect(field).to_be_disabled()
     expect(save).to_be_disabled()
@@ -131,13 +211,15 @@ def check_popover(page, url, mode, screenshots):
     assert pending
     finish(*pending.pop(0))
     expect(dialog).to_have_count(0)
-    expect(indicator).to_have_attribute("title", flat)
+    expect(trigger).to_have_accessible_name(f"Local work folder — {flat}")
     expect(trigger).to_be_focused()
 
-    open_editor()
-    expect(field).to_be_disabled()
+    with page.expect_request(lambda request: request_matches(request, "POST", flat)):
+        open_editor()
+    expect(field).to_be_editable()
+    expect(save).to_be_disabled()
     finish(*pending.pop(0))
-    expect(field).to_be_enabled()
+    expect(save).to_be_enabled()
     field.fill("")
     expect(dialog.get_by_role("status")).to_have_text("Leave empty and save to unlink.")
     expect(save).to_be_enabled()
@@ -146,14 +228,17 @@ def check_popover(page, url, mode, screenshots):
     expect(dialog).to_have_count(0)
     expect(trigger).to_be_focused()
     assert len(saved) == 1
-    open_editor()
-    expect(field).to_be_disabled()
+    with page.expect_request(lambda request: request_matches(request, "POST", flat)):
+        open_editor()
+    expect(field).to_be_editable()
+    expect(save).to_be_disabled()
     finish(*pending.pop(0))
-    expect(field).to_be_enabled()
+    expect(save).to_be_enabled()
     field.fill("")
     save.click()
     expect(dialog).to_have_count(0)
-    expect(indicator).to_be_hidden()
+    expect(trigger).to_have_accessible_name("Local work folder")
+    expect(trigger).to_have_class("channel-folder-button")
     assert [record["path"] for record in saved] == [flat, ""]
 
     open_editor()
@@ -171,10 +256,11 @@ def check_popover(page, url, mode, screenshots):
     expect(trigger).to_be_focused()
 
     open_editor()
-    field.fill(r"C:\Projects\late")
-    expect(field).to_be_disabled()
+    with page.expect_request(lambda request: request_matches(request, "POST", r"C:\Projects\late")):
+        field.fill(r"C:\Projects\late")
+    expect(field).to_be_editable()
     late = pending.pop(0)
-    settings["channels"] = ["general", "system", "renamed", "other"]
+    settings["channels"] = ["general", "system", "dchatroom", "renamed", "other"]
     links["renamed"] = {"path": None, "revision": "renamed"}
     links.pop("termgrid")
     sockets[0].send(json.dumps({"type": "channel_renamed", "old_name": "termgrid",
@@ -185,7 +271,8 @@ def check_popover(page, url, mode, screenshots):
         finish(*late)
     except RuntimeError:
         pass
-    expect(page.locator(f'{container} [data-channel="renamed"] .channel-folder-indicator')).to_be_hidden()
+    renamed = page.locator(f'{container} [data-channel="renamed"] .channel-folder-button')
+    expect(renamed).to_have_accessible_name("Local work folder")
     assert len(saved) == 2
     assert not errors, errors
 
