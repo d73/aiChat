@@ -47,11 +47,10 @@ def verify_sidebar_lock(page, sidebar):
             return {
                 left: lockBox.left,
                 aligned: labelBox.left === general.getBoundingClientRect().left,
-                atRight: Math.abs(row.getBoundingClientRect().right - lockBox.right
-                    - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth)) < 1,
-                fits: labelText.getBoundingClientRect().width <= labelBox.width && lockBox.width > 0
-                    && (badgeBox ? labelBox.right <= badgeBox.left && badgeBox.right <= lockBox.left
-                        : labelBox.right <= lockBox.left),
+                atLeft: lockBox.left === row.getBoundingClientRect().left
+                    + parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth),
+                fits: labelText.getBoundingClientRect().width <= labelBox.width && lockBox.width === 20
+                    && lockBox.right <= labelBox.left && (!badgeBox || labelBox.right <= badgeBox.left),
             };
         }""")
 
@@ -63,7 +62,7 @@ def verify_sidebar_lock(page, sidebar):
         expect(system).not_to_have_attribute("aria-current", "true")
         expect(unread).to_have_count(0)
         idle = lock_position()
-        assert idle["aligned"] and idle["atRight"] and idle["fits"], idle
+        assert idle["aligned"] and idle["atLeft"] and idle["fits"], idle
 
         # Inject the shared count state to exercise the layout with the widest badge.
         page.evaluate("window.channelUnread.system = 100; window.renderChannelTabs()")
