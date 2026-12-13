@@ -209,7 +209,7 @@ main#timeline {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 16px;
+    padding: 16px 8px;
     scroll-behavior: smooth;
     min-width: 0;
     height: 100%;
@@ -269,7 +269,7 @@ main#timeline {
 .message {
     display: flex;
     align-items: flex-start;
-    padding: 2px 10px;
+    padding: 2px 6px;
     gap: 8px;
     line-height: 1.5;
     position: relative;
@@ -387,13 +387,14 @@ main#timeline {
     border-radius: 16px;
     border-top-left-radius: 4px;
     padding: 8px 14px;
-    max-width: 85%;
+    max-width: calc(100% - 40px);
     min-width: 200px;
     overflow-wrap: break-word;
     position: relative;
 }
 
 .message.self .chat-bubble {
+    max-width: 100%;
     border-top-left-radius: 16px;
     border-top-right-radius: 4px;
 }
@@ -491,12 +492,18 @@ main#timeline {
 /* --- Todo strip --- */
 
 .todo-strip {
+    /* Keep the marker in the row gutter without reserving space in the flex layout. */
+    position: absolute;
+    inset-block: 2px;
+    inset-inline-start: 0;
     width: 3px;
-    flex-shrink: 0;
     border-radius: 2px;
-    align-self: stretch;
     background: transparent;
     transition: background 0.1s;
+}
+
+.message.self .todo-strip {
+    inset-inline: auto 0;
 }
 
 .message.msg-todo-todo .todo-strip {
