@@ -637,6 +637,7 @@ def _install_security_middleware(token: str, cfg: dict):
         port=configured_port(cfg),
         session_token=token,
         resolve_agent=lambda bearer: registry and registry.resolve_token(bearer),
+        archive_job_authorizer=_archive_job_authorizer,
         ready_path=WEB_READY_PATH,
         plugin_asset_prefix=ASSET_PREFIX,
     )

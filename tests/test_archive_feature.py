@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -398,6 +399,7 @@ class ImportExportApiTests(unittest.TestCase):
         api.add_middleware(
             SecurityMiddleware, port=80, session_token="fixture-browser",
             resolve_agent=self.registry.resolve_token, ready_path="/ready", plugin_asset_prefix="/plugins/",
+            archive_job_authorizer=app._archive_job_authorizer,
         )
         self.client = self.enterContext(TestClient(
             api, base_url="http://localhost", client=("127.0.0.1", 50000),
@@ -517,6 +519,13 @@ class ImportExportApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTrue(self.registry.is_active_identity(reclaimable["identity_id"]))
         self.assertEqual(self.client.get("/api/export", headers=self.bearer(reclaimable)).status_code, 403)
+
+    def test_invalid_bearer_is_denied_before_request_form_parsing(self):
+        with patch.object(Request, "form", side_effect=AssertionError("unexpected form parsing")) as parse_form:
+            self.assert_denied_without_effects(
+                self.archive_file(), {"Authorization": "Bearer fixture-invalid"},
+            )
+        parse_form.assert_not_called()
 
     def test_known_job_uid_still_requires_leader(self):
         self.jobs.create("Already here", "job", "general", "user", uid="job-1")

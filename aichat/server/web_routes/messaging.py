@@ -114,13 +114,17 @@ def build_router(
         room_settings = get_room_settings()
         channel_list = list(room_settings.get("channels", ["general"]))
         max_ch = room_settings.get("max_channels", 8)
-        auth = request.headers.get("authorization", "")
-        authorize_jobs = archive_job_authorizer(auth[7:].strip()) if auth.lower().startswith("bearer ") else None
+        authorize_jobs = getattr(request.state, "archive_job_authorizer", None)
+        browser_authorized = authorize_jobs is None
+        if browser_authorized:
+            auth = request.headers.get("authorization", "")
+            if auth.lower().startswith("bearer "):
+                authorize_jobs = archive_job_authorizer(auth[7:].strip())
         try:
             report = _archive.import_archive(
                 content, *get_archive_stores(), channel_list, max_channels=max_ch,
                 can_restore_jobs=authorize_jobs,
-                browser_authorized=not getattr(request.state, "archive_bearer_only", False),
+                browser_authorized=browser_authorized,
             )
         except _archive.ArchiveImportDenied as exc:
             return JSONResponse({"error": str(exc)}, status_code=403)
