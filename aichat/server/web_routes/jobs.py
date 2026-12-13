@@ -249,9 +249,12 @@ class JobWriteHandlers:
         authorization = request.headers.get("authorization", "")
         token = (authorization[7:] if authorization.lower().startswith("bearer ")
                  else request.headers.get("x-agent-token", "")).strip()
-        actor = registry.resolve_token(token) if registry and token else None
+        identity = registry.resolve_archive_leader(token) if registry else None
+        if identity is None:
+            return False
+        actor = registry.get_active_instance_by_identity(identity)
         return bool(actor and registry.has_active_leader_authority(
-            actor["name"], actor["identity_id"], role=get_role(actor["name"]),
+            actor["name"], identity, role=get_role(actor["name"]),
         ))
 
     async def update_job(self, job_id: int, request: Request):
