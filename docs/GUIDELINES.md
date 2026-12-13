@@ -1,6 +1,6 @@
 # dChatroom refactor guidelines
 
-Follow the [web-app-template local-backend profile](https://github.com/d73/web-app-template/blob/main/TEMPLATE.md). When these guidelines conflict with the template, the template takes precedence unless Derek approves an exception, recorded at the [pre-cutover code check](CODE_CHECK_PLAN.md#rules-for-the-gate). These practices apply as code is refactored. Each refactor still needs its own approved scope.
+Follow the [app-template local-backend profile](https://github.com/d73/app-template/blob/main/TEMPLATE.md). When these guidelines conflict with the template, the template takes precedence unless Derek approves an exception, recorded at the [pre-cutover code check](CODE_CHECK_PLAN.md#rules-for-the-gate). These practices apply as code is refactored. Each refactor still needs its own approved scope.
 
 ## Boundaries and state
 
