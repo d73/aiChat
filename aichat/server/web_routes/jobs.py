@@ -16,7 +16,8 @@ from aichat.common.decision_cards import closed_decision_card
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
 from aichat.jobs.jobs import (
-    AssignmentConflict, DecisionReconciliationPending, JobStore, WaitPermissionError, normalize_waiting_on,
+    AssignmentConflict, DecisionReconciliationPending, JobPinConflict, JobStore, WaitPermissionError,
+    normalize_waiting_on,
 )
 from aichat.server.agents import AgentTrigger
 from aichat.server.mcp_bridge import get_role
@@ -406,6 +407,30 @@ class JobWriteHandlers:
             await self.on_operator_activity(request)
         return msg
 
+    async def set_job_message_pin(self, job_id: int, msg_id: int, request: Request):
+        """Set the pin state of one message in the identified Job."""
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "operator access required"}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+
+        if msg_id < 0:
+            return JSONResponse({"error": "invalid message id"}, status_code=400)
+        if not isinstance(body, dict) or not isinstance(body.get("job_uid"), str) or not body["job_uid"]:
+            return JSONResponse({"error": "job_uid is required"}, status_code=400)
+        if "state" not in body or body["state"] not in (None, "todo", "done"):
+            return JSONResponse({"error": "state must be todo, done, or null"}, status_code=400)
+
+        try:
+            target = self.get_jobs().set_message_pin(job_id, body["job_uid"], msg_id, body["state"])
+        except JobPinConflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        if target is None:
+            return JSONResponse({"error": "Job message not found"}, status_code=404)
+        return target
+
     async def delete_job_message(self, job_id: int, msg_id: int):
         """Soft-delete a message in a job thread."""
         result = self.get_jobs().delete_message(job_id, msg_id)
@@ -482,6 +507,9 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
     router.add_api_route("/api/jobs/reorder", handlers.reorder_jobs, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}/messages", get_job_messages, methods=["GET"])
     router.add_api_route("/api/jobs/{job_id}/messages", handlers.post_job_message, methods=["POST"])
+    router.add_api_route(
+        "/api/jobs/{job_id}/messages/{msg_id}/pin", handlers.set_job_message_pin, methods=["PUT"],
+    )
     router.add_api_route("/api/jobs/{job_id}/messages/{msg_id}", handlers.delete_job_message, methods=["DELETE"])
     router.add_api_route(
         "/api/jobs/{job_id}/messages/{msg_index}/resolve",

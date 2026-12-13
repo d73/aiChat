@@ -13,13 +13,15 @@ function jobMessageRecipient(msg, assignment) {
 }
 
 // Own the loaded thread, in-flight live updates and message-level actions.
-export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMarkup }) {
+export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMarkup, startReply }) {
     let pendingJobMessages = null;
+    let confirmation = null;
+    const pinRequests = new Map();
 
     async function loadJobMessages(jobId) {
         if (getActiveJobId() !== jobId) return null;
         const container = document.getElementById('jobs-conv-message-content');
-        const pending = { jobId, updates: new Map() };
+        const pending = { jobId, jobUid: getJob(jobId)?.uid, updates: new Map(), pins: new Map() };
         pendingJobMessages = pending;
         const isCurrent = () => getActiveJobId() === jobId && pendingJobMessages === pending;
 
@@ -34,6 +36,10 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             for (const [id, update] of pending.updates) {
                 if (update) messages.set(id, update);
                 else messages.delete(id);
+            }
+            for (const [id, state] of pending.pins) {
+                const message = messages.get(id);
+                if (message && !message.deleted) messages.set(id, { ...message, pin_state: state });
             }
             const currentMessages = [...messages.values()];
             const visibleMsgs = currentMessages.filter(msg => !msg?.deleted);
@@ -69,15 +75,69 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
     }
 
     // ---------------------------------------------------------------------------
-    // Job message delete
-    // ---------------------------------------------------------------------------
+    // Job message toolbar
 
-    const _jobMsgDeleteTimers = new Map();
-    function _clearJobMsgDeleteTimer(jobId, msgId) {
-        const key = `${jobId}:${msgId}`;
-        const timer = _jobMsgDeleteTimers.get(key);
-        if (timer) clearTimeout(timer);
-        _jobMsgDeleteTimers.delete(key);
+    function getRow(jobId, messageId) {
+        if (getActiveJobId() !== jobId) return null;
+        const row = document.querySelector('.job-msg[data-msg-id="' + CSS.escape(String(messageId)) + '"]');
+        return row?.dataset.jobUid === (getJob(jobId)?.uid || '') ? row : null;
+    }
+
+    function paintPin(row, state) {
+        row.dataset.pinState = state || '';
+        row.classList.toggle('job-msg-pin-todo', state === 'todo');
+        row.classList.toggle('job-msg-pin-done', state === 'done');
+        window.MessageToolbar.paintPin(row.querySelector('.todo-hint'), state);
+    }
+
+    function receivePin({ job_id: jobId, job_uid: jobUid, message_id: messageId, state }) {
+        if (getJob(jobId)?.uid !== jobUid) return;
+        if (pendingJobMessages?.jobId === jobId && pendingJobMessages.jobUid === jobUid) {
+            pendingJobMessages.pins.set(String(messageId), state);
+        }
+        const row = getRow(jobId, messageId);
+        if (row && row.dataset.removing !== '1') paintPin(row, state);
+    }
+
+    window.Hub.on('job', ({ action, data }) => {
+        if (action !== 'message_pin') return;
+        const request = pinRequests.get(data.job_uid + ':' + data.message_id);
+        if (request) request.sawEvent = true;
+        receivePin(data);
+    });
+
+    function canPin(job) {
+        return Boolean(job?.uid && window.SESSION_TOKEN && job.lifecycle?.core_id !== 'core.closed'
+            && job.status !== 'archived');
+    }
+
+    function updatePinAvailability(job) {
+        for (const button of document.querySelectorAll('#jobs-conv-message-content .todo-hint')) {
+            button.disabled = !canPin(job);
+        }
+    }
+
+    async function cyclePin(jobId, jobUid, messageId, row) {
+        const key = jobUid + ':' + messageId;
+        if (pinRequests.has(key)) return;
+        const current = row.dataset.pinState;
+        const state = current === 'todo' ? 'done' : current === 'done' ? null : 'todo';
+        const request = { sawEvent: false };
+        pinRequests.set(key, request);
+        try {
+            const response = await fetch('/api/jobs/' + jobId + '/messages/' + messageId + '/pin', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                body: JSON.stringify({ job_uid: jobUid, state }),
+            });
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const committed = await response.json();
+            if (!request.sawEvent) receivePin(committed);
+        } catch {
+            window.showToast('Could not update pin.', 'error');
+        } finally {
+            pinRequests.delete(key);
+        }
     }
 
     function _animateRemoveJobMessage(msgEl) {
@@ -102,70 +162,57 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         setTimeout(cleanup, 240);
     }
 
-    function _renderJobMsgDeleteDefault(actions, jobId, msgId) {
-        if (!actions) return;
+    function cancelDeleteJobMessage() {
+        const current = confirmation;
+        if (!current) return false;
+        confirmation = null;
+        clearTimeout(current.timer);
+        const { actions, controls } = current;
+        const focused = controls.contains(document.activeElement);
+        controls.remove();
         actions.classList.remove('confirming');
-        actions.innerHTML = `<button class="job-msg-del-btn" onclick="startDeleteJobMessage(${jobId}, ${msgId})">DEL</button>`;
+        if (focused) actions.querySelector('.delete-btn').focus({ preventScroll: true });
+        return true;
     }
 
-    function startDeleteJobMessage(jobId, msgId, event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        const selector = `.job-msg[data-msg-id="${msgId}"]`;
-        const msgEl = document.querySelector(selector);
-        const actions = msgEl?.querySelector('.job-msg-actions');
+    function startDeleteJobMessage(jobId, messageId) {
+        const row = getRow(jobId, messageId);
+        const actions = row?.querySelector('.job-msg-actions');
         if (!actions) return;
-
-        document.querySelectorAll('.job-msg-actions.confirming').forEach((el) => {
-            const parent = el.closest('.job-msg');
-            const priorId = Number(parent?.dataset.msgId || NaN);
-            if (Number.isFinite(priorId) && priorId !== Number(msgId)) {
-                _clearJobMsgDeleteTimer(jobId, priorId);
-                _renderJobMsgDeleteDefault(el, jobId, priorId);
-            }
-        });
-
+        cancelDeleteJobMessage();
+        const controls = document.createElement('span');
+        controls.className = 'job-msg-delete-controls';
+        controls.innerHTML = '<span class="job-msg-delete-label">Delete?</span>'
+            + '<button type="button" class="job-msg-confirm-yes">Yes</button>'
+            + '<button type="button" class="job-msg-confirm-no">No</button>';
+        const yes = controls.querySelector('.job-msg-confirm-yes');
+        confirmation = { jobId, messageId, row, actions, controls, timer: setTimeout(cancelDeleteJobMessage, 4000) };
+        actions.append(controls);
         actions.classList.add('confirming');
-        actions.innerHTML = `
-            <span class="job-msg-delete-label">Delete?</span>
-            <button class="job-msg-confirm-yes" onclick="confirmDeleteJobMessage(${jobId}, ${msgId})">Yes</button>
-            <button class="job-msg-confirm-no" onclick="cancelDeleteJobMessage(${jobId}, ${msgId})">No</button>
-        `;
-        _clearJobMsgDeleteTimer(jobId, msgId);
-        const key = `${jobId}:${msgId}`;
-        _jobMsgDeleteTimers.set(key, setTimeout(() => {
-            cancelDeleteJobMessage(jobId, msgId);
-        }, 4000));
+        yes.addEventListener('click', () => confirmDeleteJobMessage(jobId, messageId));
+        controls.querySelector('.job-msg-confirm-no').addEventListener('click', cancelDeleteJobMessage);
+        yes.focus({ preventScroll: true });
     }
 
-    async function confirmDeleteJobMessage(jobId, msgId, event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        _clearJobMsgDeleteTimer(jobId, msgId);
+    async function confirmDeleteJobMessage(jobId, messageId) {
+        const current = confirmation;
+        if (current?.jobId !== jobId || current.messageId !== messageId
+                || current.row !== getRow(jobId, messageId) || current.sending) return;
+        current.sending = true;
+        clearTimeout(current.timer);
         try {
-            const resp = await fetch(`/api/jobs/${jobId}/messages/${msgId}`, {
+            const response = await fetch('/api/jobs/' + jobId + '/messages/' + messageId, {
                 method: 'DELETE',
                 headers: { 'X-Session-Token': window.SESSION_TOKEN },
             });
-            if (!resp.ok) {
-                cancelDeleteJobMessage(jobId, msgId);
-                return;
-            }
-            const msgEl = document.querySelector(`.job-msg[data-msg-id="${msgId}"]`);
-            _animateRemoveJobMessage(msgEl);
-        } catch (err) {
-            console.error('Failed to delete job message:', err);
-            cancelDeleteJobMessage(jobId, msgId);
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            const row = getRow(jobId, messageId);
+            if (row?.dataset.jobUid === current.row.dataset.jobUid) _animateRemoveJobMessage(row);
+        } catch {
+            window.showToast('Could not delete message.', 'error');
+        } finally {
+            if (confirmation === current) cancelDeleteJobMessage();
         }
-    }
-
-    function cancelDeleteJobMessage(jobId, msgId, event) {
-        event?.preventDefault?.();
-        event?.stopPropagation?.();
-        _clearJobMsgDeleteTimer(jobId, msgId);
-        const msgEl = document.querySelector(`.job-msg[data-msg-id="${msgId}"]`);
-        const actions = msgEl?.querySelector('.job-msg-actions');
-        _renderJobMsgDeleteDefault(actions, jobId, msgId);
     }
 
     // ---------------------------------------------------------------------------
@@ -179,9 +226,11 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : '');
         div.dataset.msgId = String(msg.id ?? '');
         const msgId = Number(msg.id);
-        const canDelete = Number.isFinite(msgId);
+        const canAct = msg.id != null && Number.isSafeInteger(msgId) && msgId >= 0;
         const activeJobId = getActiveJobId();
         const job = getJob(msg.job_id ?? activeJobId);
+        div.dataset.jobUid = job?.uid || '';
+        div.dataset.rawText = msg.text || '';
         const headers = window.MessageHeaders;
         const { recipients, body } = headers.split(msg.text || '', jobMessageRecipient(msg, job?.assignment));
         const content = window.renderMarkdown(body);
@@ -189,17 +238,12 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             <span class="job-msg-sender message-header-name message-header-speaker">${window.escapeHtml(msg.sender)}</span>
             ${headers.recipientsMarkup(recipients, window.escapeHtml)}
             ${headers.metadataMarkup(msg, window.escapeHtml, 'job-msg-time')}`;
-        const deleteActionHtml = canDelete
-            ? `<div class="job-msg-actions"><button class="job-msg-del-btn" onclick="startDeleteJobMessage(${activeJobId}, ${msgId})">DEL</button></div>`
-            : '';
-
         if (msg.type === 'suggestion') {
             const resolved = msg.resolved;
             div.innerHTML = `
                 <div class="job-msg-header message-header">
                     <span class="suggestion-pill">Suggestion</span>
                     ${headerContent}
-                    ${deleteActionHtml}
                 </div>
                 <div class="job-msg-text"></div>
                 <div class="suggestion-actions">${resolved
@@ -219,7 +263,6 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             div.innerHTML = `
                 <div class="job-msg-header message-header">
                     ${headerContent}
-                    ${deleteActionHtml}
                 </div>
                 ${content.hasChildNodes() ? '<div class="job-msg-text"></div>' : ''}
                 ${attHtml}
@@ -227,6 +270,24 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         }
         headers.attach(div.querySelector('.job-msg-header'), msg, recipients);
         div.querySelector('.job-msg-text')?.append(content);
+        if (canAct) {
+            const strip = document.createElement('div');
+            strip.className = 'todo-strip';
+            div.prepend(strip);
+            const actions = document.createElement('div');
+            actions.className = 'msg-actions bubble-actions job-msg-actions';
+            actions.setAttribute('role', 'group');
+            actions.setAttribute('aria-label', 'Message actions');
+            actions.innerHTML = window.MessageToolbar.render(msg.pin_state, !canPin(job));
+            div.append(actions);
+            window.MessageToolbar.bind(actions, {
+                copy: () => window.copyMessageContent(div, '.job-msg-text'),
+                pin: () => cyclePin(activeJobId, job?.uid, msgId, div),
+                reply: () => startReply(activeJobId, msg, div.querySelector('.job-msg-text')?.textContent),
+                delete: () => startDeleteJobMessage(activeJobId, msgId),
+            });
+            paintPin(div, msg.pin_state);
+        }
         window.MentionAlerts?.decorate(div, msg);
         container.appendChild(div);
     }
@@ -269,6 +330,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         append: appendJobMessage,
         remove: _animateRemoveJobMessage,
         queueUpdate,
+        updatePinAvailability,
         startDelete: startDeleteJobMessage,
         confirmDelete: confirmDeleteJobMessage,
         cancelDelete: cancelDeleteJobMessage,

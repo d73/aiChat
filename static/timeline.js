@@ -1,4 +1,58 @@
 /* Chat timeline. Loaded as a classic script for the existing page startup order. */
+window.MessageToolbar = (() => {
+    const MESSAGE_ACTION_ICONS = {
+        copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/>',
+        reply: '<path d="M9 4 4 9l5 5M4 9h8c4 0 6 2 6 6"/>',
+        pin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7"/>',
+        done: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M16 16l2 2 4-5"/>',
+        unpin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M4 3l17 17"/>',
+        delete: '<path d="M5 6h14M9 3h6M7 6l1 12h8l1-12M10 9v6M14 9v6"/>'
+    };
+    function messageActionIcon(name) {
+        return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MESSAGE_ACTION_ICONS[name]}</svg>`;
+    }
+    function pinAction(status) {
+        if (!status) return { label: 'Pin message', icon: 'pin' };
+        if (status === 'todo') return { label: 'Mark pinned message done', icon: 'done' };
+        return { label: 'Unpin message', icon: 'unpin' };
+    }
+
+    function render(state, pinDisabled = false) {
+        const pin = pinAction(state);
+        const buttons = [
+            ['copy', 'bubble-copy', 'Copy message', 'copy'],
+            ['pin', 'todo-hint', pin.label, pin.icon],
+            ['reply', 'reply-btn', 'Reply', 'reply'],
+            ['delete', 'delete-btn', 'Delete message', 'delete'],
+        ];
+        return buttons.map(([action, className, label, icon]) =>
+            '<button type="button" class="' + className + '" data-message-action="' + action
+            + '" title="' + label + '" aria-label="' + label + '"'
+            + (action === 'pin' && pinDisabled ? ' disabled' : '') + '>'
+            + messageActionIcon(icon) + '</button>'
+        ).join('');
+    }
+
+    function bind(toolbar, handlers) {
+        for (const button of toolbar.querySelectorAll('[data-message-action]')) {
+            button.addEventListener('click', event => {
+                event.stopPropagation();
+                handlers[button.dataset.messageAction](event);
+            });
+        }
+    }
+
+    function paintPin(button, state) {
+        if (!button) return;
+        const { label, icon } = pinAction(state);
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.innerHTML = messageActionIcon(icon);
+    }
+
+    return { render, bind, paintPin, icon: messageActionIcon };
+})();
+
 // Shared display-only projection for channel and Job message headers.
 window.MessageHeaders = (() => {
     const sources = new WeakMap();
@@ -286,7 +340,7 @@ window.DecisionMailIndicators = (() => {
 
 window.createChatTimeline = function createChatTimeline({
     state, senderAppearance, escapeHtml, renderMarkdown, attachmentMarkup,
-    messageActionIcon, todoAction, resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
+    resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
     renderChannelTabs, mentionsUser, playNotificationSound, showToast, getTopVisibleMsgId,
 }) {
     let unreadCount = 0;
@@ -437,7 +491,7 @@ window.createChatTimeline = function createChatTimeline({
                 ${status === 'accepted' ? '<div class="proposal-status-resolved">Accepted</div>' : ''}
                 ${status === 'dismissed' ? '<div class="proposal-status-resolved">Dismissed</div>' : ''}
             </div>
-            <div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>`;
+            <div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${window.MessageToolbar.icon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${window.MessageToolbar.icon('delete')}</button></div>`;
         if (hasJobLink) {
             const link = document.createElement('a');
             link.href = `/?job=${meta.job_id}`;
@@ -476,7 +530,7 @@ window.createChatTimeline = function createChatTimeline({
                     <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
                 `}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>` : ''}`;
+            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${window.MessageToolbar.icon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${window.MessageToolbar.icon('delete')}</button></div>` : ''}`;
     }
 
     function renderSystem(el, msg) {
@@ -544,7 +598,6 @@ window.createChatTimeline = function createChatTimeline({
         const avatarHtml = `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${appearance.avatar}</div>${hatHtml}</div>`;
 
         const { recipients, body } = window.MessageHeaders.split(msg.text);
-        const pinAction = todoAction(todoStatus);
         el.dataset.rawText = msg.text;
         const senderRole = state.agentRoles[appearance.name] || '';
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
@@ -577,12 +630,15 @@ window.createChatTimeline = function createChatTimeline({
                 </div>
                 <div class="msg-text"></div>${choicesHtml}${attachmentsHtml}
                 <div class="msg-actions bubble-actions" role="group" aria-label="Message actions">
-                    <button type="button" class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message" aria-label="Copy message">${messageActionIcon('copy')}</button>
-                    <button type="button" class="todo-hint" onclick="event.stopPropagation(); todoCycle(${msg.id});" title="${pinAction.label}" aria-label="${pinAction.label}">${messageActionIcon(pinAction.icon)}</button>
-                    <button type="button" class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button>
-                    <button type="button" class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete message" aria-label="Delete message">${messageActionIcon('delete')}</button>
+                    ${window.MessageToolbar.render(todoStatus)}
                 </div>
             </div>`;
+        window.MessageToolbar.bind(el.querySelector('.bubble-actions'), {
+            copy: event => window.copyMessage(msg.id, event),
+            pin: () => window.todoCycle(msg.id),
+            reply: event => window.startReply(msg.id, event),
+            delete: event => window.deleteClick(msg.id, event),
+        });
         const header = el.querySelector('.bubble-header');
         window.MessageHeaders.attach(header, msg, recipients);
         if (msg.type === 'decision' || msg.from_decision_mail === true) {

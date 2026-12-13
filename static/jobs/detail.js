@@ -1,7 +1,7 @@
 import { comparePersonOptions } from '../composer/menus.js';
 import { createVoiceInput } from '../composer/voice.js?v=3';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=1';
+import { createJobThread } from './thread.js?v=2';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=2';
 
 const jobStates = [
@@ -129,6 +129,12 @@ export function createJobDetail({
     let activeJobId = null; // currently viewing job in conversation view
     const jobReplyTargets = {}; // { job_id: default agent recipient }
     const jobDrafts = new Map();
+    let messageReply = null;
+    const replyPreview = document.createElement('div');
+    replyPreview.className = 'job-message-reply';
+    replyPreview.hidden = true;
+    replyPreview.innerHTML = '<span class="job-message-reply-text"></span>'
+        + '<button type="button" title="Cancel reply" aria-label="Cancel reply">×</button>';
     const jobDraftMentions = new Map(); // range of the mention inserted by a Job pill
     const jobAttachmentDrafts = new Map();
     let jobOpenRequest = 0;
@@ -142,7 +148,9 @@ export function createJobDetail({
     const voice = createVoiceInput({ inputId: 'jobs-conv-input-text', buttonId: 'job-mic' });
     const stopVoice = () => voice.stopVoice(false);
     const scroll = createJobScroll();
-    const thread = createJobThread({ getActiveJobId: () => activeJobId, getJob, scroll, attachmentMarkup });
+    const thread = createJobThread({
+        getActiveJobId: () => activeJobId, getJob, scroll, attachmentMarkup, startReply: startMessageReply,
+    });
 
     function setupJobsInput() {
         const input = document.getElementById('jobs-conv-input-text');
@@ -318,7 +326,9 @@ export function createJobDetail({
         const job = getJob(jobId);
         if (!job) return;
         const request = ++jobOpenRequest;
+        if (jobId !== activeJobId) clearMessageReply();
         stopVoice();
+        thread.cancelDelete();
         saveJobDraft();
         scroll.save(activeJobId);
         closeJobMentionMenu();
@@ -416,6 +426,7 @@ export function createJobDetail({
         if (!jobId) return;
         const input = document.getElementById('jobs-conv-input-text');
         const draft = input.value;
+        const reply = messageReply;
         const text = draft.trim();
         const attachments = jobAttachmentDrafts.get(jobId) ?? [];
         if (jobUploads > 0 || (!text && attachments.length === 0)) return;
@@ -444,6 +455,7 @@ export function createJobDetail({
             });
             await window.requireOk(resp);
             if (resp.ok) {
+                if (messageReply === reply) clearMessageReply();
                 const currentDraft = activeJobId === jobId ? input.value : jobDrafts.get(jobId);
                 if (currentDraft === draft) {
                     jobDrafts.delete(jobId);
@@ -750,10 +762,9 @@ export function createJobDetail({
             reopen.querySelector('button[type="button"]').click();
             return true;
         }
-        const confirming = view.querySelector('.job-msg-actions.confirming');
-        if (confirming) {
-            thread.cancelDelete(activeJobId, Number(confirming.closest('.job-msg').dataset.msgId));
-            confirming.querySelector('button')?.focus();
+        if (thread.cancelDelete()) return true;
+        if (clearMessageReply()) {
+            document.getElementById('jobs-conv-input-text').focus();
             return true;
         }
         jobsBack();
@@ -979,7 +990,9 @@ export function createJobDetail({
     }
 
     function showJobsListView() {
+        clearMessageReply();
         stopVoice();
+        thread.cancelDelete();
         saveJobDraft();
         scroll.save(activeJobId);
         activeJobId = null;
@@ -1032,6 +1045,7 @@ export function createJobDetail({
     }
 
     function removeLiveMessage(jobId, messageId) {
+        if (activeJobId === jobId && messageReply?.messageId === messageId) clearMessageReply();
         if (!isViewingJob(jobId)) return;
         const viewport = document.getElementById('jobs-conv-messages');
         thread.remove(viewport.querySelector(`.job-msg[data-msg-id="${messageId}"]`));
@@ -1042,6 +1056,7 @@ export function createJobDetail({
         if (activeJobId !== job.id) return;
         updateJobReopenAction(job);
         updateJobWatchdogHeader(job);
+        thread.updatePinAvailability(job);
     }
 
     function forgetJobScroll(jobId) {
@@ -1061,7 +1076,39 @@ export function createJobDetail({
         scroll.retain(extantIds);
     }
 
+    function renderMessageReply() {
+        const reply = messageReply;
+        const target = replyPreview.querySelector('.job-message-reply-text');
+        replyPreview.hidden = !reply;
+        target.replaceChildren();
+        if (!reply) return;
+        const name = document.createElement('strong');
+        name.textContent = reply.sender;
+        name.style.color = window.getColor(reply.sender);
+        target.append('Replying to ', name, ': ', reply.text);
+    }
+
+    function startMessageReply(jobId, message, renderedText) {
+        if (activeJobId !== jobId) return;
+        const text = (renderedText ?? message.text ?? '').replace(/\s+/g, ' ').trim();
+        messageReply = { messageId: message.id, sender: message.sender, text };
+        renderMessageReply();
+        document.getElementById('jobs-conv-input-text').focus();
+    }
+
+    function clearMessageReply() {
+        if (!messageReply) return false;
+        messageReply = null;
+        renderMessageReply();
+        return true;
+    }
+
     function init() {
+        document.querySelector('.job-input-row').before(replyPreview);
+        replyPreview.querySelector('button').addEventListener('click', () => {
+            clearMessageReply();
+            document.getElementById('jobs-conv-input-text').focus();
+        });
         setupJobsInput();
         setupJobMentions();
         setupJobReopen();

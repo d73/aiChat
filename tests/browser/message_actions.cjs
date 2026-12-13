@@ -4,7 +4,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const src = fs.readFileSync('static/chat.js', 'utf8');
 const timeline = fs.readFileSync('static/timeline.js', 'utf8');
-const section = src.slice(src.indexOf('const MESSAGE_ACTION_ICONS'), src.indexOf('function todoCycle(msgId)'));
+const section = timeline.slice(timeline.indexOf('window.MessageToolbar ='),
+  timeline.indexOf('// Shared display-only projection'));
 const update = src.slice(src.indexOf('function updateTodoState(msgId, status)'), src.indexOf('// --- Delete mode ---'));
 
 test('pin states update the icon, hover tooltip and accessible label', () => {
@@ -12,7 +13,7 @@ test('pin states update the icon, hover tooltip and accessible label', () => {
   const button = {title: '', innerHTML: '', setAttribute: (name, value) => { attrs[name] = value; }};
   const message = {classList: {add() {}, remove() {}}, querySelector: () => button};
   const document = {querySelector: () => message, getElementById: () => null};
-  const ctx = {document};
+  const ctx = {document, window: {}};
   vm.runInNewContext(section + update, ctx);
   for (const [status, label] of [[null, 'Pin message'], ['todo', 'Mark pinned message done'], ['done', 'Unpin message']]) {
     ctx.updateTodoState(1, status);
@@ -23,18 +24,20 @@ test('pin states update the icon, hover tooltip and accessible label', () => {
   }
 });
 
-test('chat bubble toolbar uses labeled icons in the approved order', () => {
-  const toolbar = timeline.match(/class="msg-actions bubble-actions"[^>]*>([\s\S]*?)<\/div>/);
-  assert.ok(toolbar);
-  const actions = [...toolbar[1].matchAll(/title="([^"]+)" aria-label="([^"]+)">\$\{messageActionIcon\(([^)]+)\)\}/g)];
-  assert.deepEqual(actions.map(([, title, label, icon]) => {
+test('shared toolbar uses labeled icons in the approved order', () => {
+  const ctx = {window: {}};
+  vm.runInNewContext(section, ctx);
+  const markup = ctx.window.MessageToolbar.render(null);
+  const actions = [...markup.matchAll(/data-message-action="([^"]+)" title="([^"]+)" aria-label="([^"]+)"><svg/g)];
+  assert.deepEqual(actions.map(([, action, title, label]) => {
     assert.equal(title, label);
-    return [label, icon];
+    return [action, label];
   }), [
-    ['Copy message', "'copy'"],
-    ['${pinAction.label}', 'pinAction.icon'],
-    ['Reply', "'reply'"],
-    ['Convert to Job', "'job'"],
-    ['Delete message', "'delete'"],
+    ['copy', 'Copy message'],
+    ['pin', 'Pin message'],
+    ['reply', 'Reply'],
+    ['delete', 'Delete message'],
   ]);
+  assert.match(timeline, /MessageToolbar\.render\(todoStatus\)/);
+  assert.match(ctx.window.MessageToolbar.render('done', true), /title="Unpin message"[^>]*disabled/);
 });

@@ -1088,7 +1088,7 @@ const {
         get channelUnread() { return channelUnread; },
     },
     senderAppearance, escapeHtml, renderMarkdown, attachmentMarkup,
-    messageActionIcon, todoAction, resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
+    resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
     renderChannelTabs, mentionsUser, playNotificationSound, showToast, getTopVisibleMsgId: _getTopVisibleMsgId,
 });
 window.scrollToBottom = scrollToBottom;
@@ -2774,8 +2774,11 @@ async function writeMessageClipboard(markdown, html) {
 async function copyMessage(msgId, event) {
     if (event) event.stopPropagation();
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
-    if (!el) return;
-    const msgText = el.querySelector('.msg-text');
+    if (el) await copyMessageContent(el, '.msg-text');
+}
+
+async function copyMessageContent(el, selector) {
+    const msgText = el.querySelector(selector);
     const html = msgText?.innerHTML || '';
     const markdown = el.dataset.rawText || msgText?.innerText || '';
     if (!await writeMessageClipboard(markdown, html)) {
@@ -2790,23 +2793,6 @@ async function copyMessage(msgId, event) {
 }
 
 // --- Todos ---
-
-const MESSAGE_ACTION_ICONS = {
-    copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/>',
-    reply: '<path d="M9 4 4 9l5 5M4 9h8c4 0 6 2 6 6"/>',
-    pin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7"/>',
-    done: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M16 16l2 2 4-5"/>',
-    unpin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M4 3l17 17"/>',
-    delete: '<path d="M5 6h14M9 3h6M7 6l1 12h8l1-12M10 9v6M14 9v6"/>'
-};
-function messageActionIcon(name) {
-    return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MESSAGE_ACTION_ICONS[name]}</svg>`;
-}
-function todoAction(status) {
-    if (!status) return { label: 'Pin message', icon: 'pin' };
-    if (status === 'todo') return { label: 'Mark pinned message done', icon: 'done' };
-    return { label: 'Unpin message', icon: 'unpin' };
-}
 
 function todoCycle(msgId) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -2847,13 +2833,7 @@ function updateTodoState(msgId, status) {
             el.classList.add('msg-todo', 'msg-todo-done');
         }
 
-        const hint = el.querySelector('.todo-hint');
-        if (hint) {
-            const action = todoAction(status);
-            hint.title = action.label;
-            hint.setAttribute('aria-label', action.label);
-            hint.innerHTML = messageActionIcon(action.icon);
-        }
+        window.MessageToolbar.paintPin(el.querySelector('.todo-hint'), status);
     }
 
     // Update panel if open
