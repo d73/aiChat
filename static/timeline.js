@@ -132,7 +132,7 @@ window.DecisionMailIndicators = (() => {
 })();
 
 window.createChatTimeline = function createChatTimeline({
-    state, senderAppearance, escapeHtml, renderMarkdown, styleHashtags, attachmentMarkup,
+    state, senderAppearance, escapeHtml, renderMarkdown, attachmentMarkup,
     messageActionIcon, todoAction, resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
     renderChannelTabs, mentionsUser, playNotificationSound, showToast, getTopVisibleMsgId,
 }) {
@@ -270,7 +270,6 @@ window.createChatTimeline = function createChatTimeline({
         el.classList.add('proposal-msg');
         const meta = msg.metadata || {};
         const title = escapeHtml(meta.title || '');
-        const body = meta.body ? renderMarkdown(meta.body) : '';
         const color = appearance.color;
         const status = meta.status || 'pending';
         const isPending = status === 'pending';
@@ -284,7 +283,7 @@ window.createChatTimeline = function createChatTimeline({
                     <span class="proposal-author" style="color: ${color}">${escapeHtml(appearance.name)}</span>
                 </div>
                 <div class="proposal-title">${title}</div>
-                ${body ? `<div class="proposal-body">${body}</div>` : ''}
+                ${meta.body ? '<div class="proposal-body"></div>' : ''}
                 ${isPending ? `
                     <div class="proposal-actions">
                         <button class="proposal-accept" onclick="acceptProposal(${msg.id})">Accept</button>
@@ -296,6 +295,7 @@ window.createChatTimeline = function createChatTimeline({
                 `}
             </div>
             ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${messageActionIcon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${messageActionIcon('delete')}</button></div>` : ''}`;
+        if (meta.body) el.querySelector('.proposal-body').append(renderMarkdown(meta.body));
     }
 
     function renderRuleProposal(el, msg, appearance) {
@@ -368,8 +368,6 @@ window.createChatTimeline = function createChatTimeline({
             }
         }
 
-        let textHtml = styleHashtags(renderMarkdown(msg.text));
-
         const senderColor = appearance.color;
         el.classList.add(isSelf ? 'self' : 'other');
 
@@ -429,7 +427,7 @@ window.createChatTimeline = function createChatTimeline({
             <div class="chat-bubble" style="--bubble-color: ${senderColor}" tabindex="-1">
                 ${replyHtml}
                 <div class="bubble-header"><span class="msg-sender" style="color: ${senderColor}">${escapeHtml(appearance.name)}</span>${rolePillHtml}<span class="msg-time">${escapeHtml(msg.time || '')}</span><span class="msg-num">#${msg.id}</span></div>
-                <div class="msg-text">${textHtml}</div>${choicesHtml}${attachmentsHtml}
+                <div class="msg-text"></div>${choicesHtml}${attachmentsHtml}
                 <div class="msg-actions bubble-actions" role="group" aria-label="Message actions">
                     <button type="button" class="bubble-copy" onclick="copyMessage(${msg.id}, event)" title="Copy message" aria-label="Copy message">${messageActionIcon('copy')}</button>
                     <button type="button" class="todo-hint" onclick="event.stopPropagation(); todoCycle(${msg.id});" title="${pinAction.label}" aria-label="${pinAction.label}">${messageActionIcon(pinAction.icon)}</button>
@@ -441,6 +439,7 @@ window.createChatTimeline = function createChatTimeline({
         if (msg.type === 'decision' || msg.from_decision_mail === true) {
             window.DecisionMailIndicators.attach(el.querySelector('.bubble-header'), msg);
         }
+        el.querySelector('.msg-text').append(renderMarkdown(msg.text, { hashtags: true }));
         window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');

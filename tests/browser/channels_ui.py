@@ -211,7 +211,7 @@ def check_channels(page, url, mode, screenshots=None):
 
     toolbar = page.locator("#header-toolbar").bounding_box()
     assert toolbar["x"] + toolbar["width"] <= page.viewport_size["width"]
-    assert 'class="msg-hashtag"' in page.evaluate("(name) => styleHashtags('#' + name)", long_name)
+    assert page.evaluate("(name) => renderMarkdown('#' + name, { hashtags: true }).querySelector('.msg-hashtag')?.textContent", long_name) == "#" + long_name
     long_entry = container.get_by_role("button", name="# " + long_name, exact=True)
     tooltip = page.locator(".channel-name-tooltip")
     long_entry.hover()
@@ -241,7 +241,11 @@ def check_channels(page, url, mode, screenshots=None):
     editor.fill(".Config")
     editor.press("Enter")
     expect(container.locator(f'{entry}[data-channel=".config"]')).to_have_class(re.compile(r"\bactive\b"))
-    styled = page.evaluate("styleHashtags(renderMarkdown('See #.CONFIG. #__proto__ #123 #.config-extra'))")
+    styled = page.evaluate("""() => {
+        const el = document.createElement('div');
+        el.append(renderMarkdown('See #.CONFIG. #__proto__ #123 #.config-extra', { hashtags: true }));
+        return el.innerHTML;
+    }""")
     assert styled == ('See <span class="msg-hashtag">#.CONFIG</span>. '
                       '<span class="msg-hashtag">#__proto__</span> #123 #.config-extra')
     assert not errors, errors

@@ -61,10 +61,10 @@ const cases = {
         check(node.querySelector('strong')?.textContent === 'bold', 'missing Markdown styling');
         check(node.querySelector('code')?.textContent === 'a & b', 'code lost literal characters');
         check(node.textContent.includes('<script>marker</script>'), 'raw HTML was not displayed as text');
-        check(node.textContent.includes('image label'), 'missing image alternative text');
-        check(node.querySelectorAll('a').length === 1, 'unsafe link was allowed');
+        check(node.querySelector('img')?.alt === 'image label', 'missing Markdown image alternative text');
+        check(node.querySelectorAll('a[href]').length === 1, 'unsafe link was allowed');
         check(new URL(node.querySelector('a').href).searchParams.get('two') === '2', 'link lost query parameters');
-        check(!node.querySelector('script, img'), 'raw markup became DOM elements');
+        check(!node.querySelector('script') && node.querySelectorAll('img').length === 1, 'raw markup became DOM elements');
         check(renderText('<b>text</b>').nodeValue === '<b>text</b>', 'text helper changed input');
         check(renderMarkdown('**fallback**', { lexer: null }).textContent === '**fallback**', 'missing text fallback');
     },

@@ -1,5 +1,6 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const LINK_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:']);
+const IMAGE_PROTOCOLS = new Set(['https:', 'http:']);
 const INLINE_TAGS = new Map([
     ['paragraph', 'p'], ['blockquote', 'blockquote'], ['strong', 'strong'],
     ['em', 'em'], ['del', 'del'],
@@ -23,19 +24,21 @@ function decodeText(text) {
     });
 }
 
-function renderLink(token, parent, doc) {
-    let url;
+function safeUrl(value, doc, protocols) {
+    const href = decodeText(value);
     try {
-        url = new URL(decodeText(token.href), doc.baseURI);
+        if (protocols.has(new URL(href, doc.baseURI).protocol)) return href;
     } catch {
         // Keep the label readable when the destination could not be parsed.
     }
-    if (!url || !LINK_PROTOCOLS.has(url.protocol)) {
-        appendTokens(token.tokens, parent, doc);
-        return;
-    }
+    return null;
+}
+
+function renderLink(token, parent, doc) {
+    const href = safeUrl(token.href, doc, LINK_PROTOCOLS);
     const link = doc.createElement('a');
-    link.href = url.href;
+    if (href === null) link.dataset.blockedHref = '1';
+    else link.href = href;
     if (token.title) link.title = decodeText(token.title);
     appendTokens(token.tokens, link, doc);
     parent.append(link);
@@ -84,8 +87,10 @@ function appendToken(token, parent, doc) {
         case 'code':
         case 'codespan': {
             const code = doc.createElement('code');
-            code.textContent = token.type === 'code' ? token.text : decodeText(token.text);
+            code.textContent = token.type === 'code' ? token.text.replace(/\n$/, '') + '\n' : decodeText(token.text);
             if (token.type === 'code') {
+                const language = token.lang?.trim().split(/\s+/, 1)[0];
+                if (language) code.className = 'language-' + language;
                 const pre = doc.createElement('pre');
                 pre.append(code);
                 parent.append(pre);
@@ -127,9 +132,22 @@ function appendToken(token, parent, doc) {
             else parent.append(renderText(decodeText(token.text), doc));
             break;
         case 'escape':
-        case 'image':
             parent.append(renderText(decodeText(token.text), doc));
             break;
+        case 'image': {
+            const alt = decodeText(token.text);
+            const src = safeUrl(token.href, doc, IMAGE_PROTOCOLS);
+            if (src === null) {
+                parent.append(renderText(alt, doc));
+            } else {
+                const image = doc.createElement('img');
+                image.alt = alt;
+                if (token.title) image.title = decodeText(token.title);
+                image.src = src;
+                parent.append(image);
+            }
+            break;
+        }
         case 'space':
             break;
         default:

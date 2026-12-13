@@ -809,7 +809,11 @@
         <div class="dropzone-inner">Drop files here</div>
     </div>
 
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <script src="/static/vendor/marked-12.0.2.min.js"></script>
+    <script type="module">
+        import { renderMarkdown } from '/static/core/safe-render.js?v=1';
+        window.renderSafeMarkdown = renderMarkdown;
+    </script>
     <script src="/static/core.js?v=223"></script>
     <script src="/static/store.js?v=223"></script>
     <script type="module" src="/static/sessions.js?v=226"></script>
@@ -818,8 +822,8 @@
     <script src="/static/alert-controls.js?v=3"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
     <script src="/static/jobs/attention.js?v=2"></script>
-    <script src="/static/jobs.js?v=252"></script>
-    <script src="/static/system-channel.js?v=5"></script>
+    <script src="/static/jobs.js?v=253"></script>
+    <script src="/static/system-channel.js?v=6"></script>
     <script src="/static/channels.js?v=235"></script>
     <script src="/static/rules-transfer.js?v=1"></script>
     <script src="/static/rules-panel.js?v=231"></script>
@@ -828,10 +832,10 @@
     <script src="/static/horizontal-reorder.js?v=5"></script>
     <script src="/static/header-toolbar.js?v=5"></script>
     <script src="/static/visible-controls.js?v=1"></script>
-    <script src="/static/timeline.js?v=10"></script>
+    <script src="/static/timeline.js?v=11"></script>
     <script type="module" src="/static/composer/index.js?v=8"></script>
     <script src="/static/presence-ui.js?v=2"></script>
     <script src="/static/web-port-settings.js?v=1"></script>
-    <script src="/static/chat.js?v=331"></script>
+    <script src="/static/chat.js?v=332"></script>
 </body>
 </html>

@@ -10,16 +10,17 @@ export function renderJobMessageText(msg, assignment) {
     }
 
     const text = msg.text || '';
-    const html = text ? window.renderMarkdown(text) : '';
-    if (!recipient || !/^\w[\w-]*$/.test(recipient)) return html;
+    const content = window.renderMarkdown(text);
+    if (!recipient || !/^\w[\w-]*$/.test(recipient)) return content;
     const leadingMention = text.trimStart().match(/^@(\w[\w-]*)/)?.[1];
-    if (leadingMention?.toLowerCase() === recipient.toLowerCase()) return html;
+    if (leadingMention?.toLowerCase() === recipient.toLowerCase()) return content;
 
-    // Render the prefix separately so it cannot change a list, code block or heading.
+    // Insert the prefix after Markdown parsing so block elements keep their structure.
     const prefix = window.renderMarkdown('@' + recipient);
-    if (!html) return prefix;
-    if (/^\s*<p>/.test(html)) return html.replace(/^(\s*<p>)/, '$1' + prefix + ' ');
-    return prefix + ' ' + html;
+    if (!content.hasChildNodes()) return prefix;
+    const first = content.firstChild;
+    (first.nodeName === 'P' ? first : content).prepend(prefix, ' ');
+    return content;
 }
 
 // Own the loaded thread, in-flight live updates and message-level actions.
@@ -193,7 +194,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         const canDelete = Number.isFinite(msgId);
         const activeJobId = getActiveJobId();
         const job = getJob(msg.job_id ?? activeJobId);
-        const textHtml = renderJobMessageText(msg, job?.assignment);
+        const content = renderJobMessageText(msg, job?.assignment);
         const deleteActionHtml = canDelete
             ? `<div class="job-msg-actions"><button class="job-msg-del-btn" onclick="startDeleteJobMessage(${activeJobId}, ${msgId})">DEL</button></div>`
             : '';
@@ -207,7 +208,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
                     <span class="job-msg-time">${msg.time || ''}</span>
                     ${deleteActionHtml}
                 </div>
-                <div class="job-msg-text">${textHtml}</div>
+                <div class="job-msg-text"></div>
                 <div class="suggestion-actions">${resolved
                     ? `<span class="suggestion-resolved">${window.escapeHtml(resolved)}</span>`
                     : `<button class="suggestion-accept" onclick="acceptSuggestion(${activeJobId}, ${msg.id})">Accept</button><button class="suggestion-dismiss" onclick="dismissSuggestion(${activeJobId}, ${msg.id})">Dismiss</button>`
@@ -228,10 +229,11 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
                     <span class="job-msg-time">${msg.time || ''}</span>
                     ${deleteActionHtml}
                 </div>
-                ${textHtml ? `<div class="job-msg-text">${textHtml}</div>` : ''}
+                ${content.hasChildNodes() ? '<div class="job-msg-text"></div>' : ''}
                 ${attHtml}
             `;
         }
+        div.querySelector('.job-msg-text')?.append(content);
         window.MentionAlerts?.decorate(div, msg);
         container.appendChild(div);
     }

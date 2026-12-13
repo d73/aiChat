@@ -291,7 +291,7 @@ window.SystemChannel = (() => {
             sender.textContent = message.sender || '';
             const text = document.createElement('div');
             text.className = 'msg-text';
-            text.innerHTML = renderMarkdown(message.text || '');
+            text.append(renderMarkdown(message.text || ''));
             row.append(clock, sender, content);
             content.appendChild(text);
             if (Array.isArray(message.attachments) && message.attachments.length) {
