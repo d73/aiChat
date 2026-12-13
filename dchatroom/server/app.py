@@ -737,8 +737,9 @@ def configure(
 
     producers = QuotaProducers(
         data_dir, current_registration=current_producer_registration,
-        isolated=quota_storage_isolated or (lambda _state, _directory: False),
+        isolated=quota_storage_isolated or (lambda _state, _directory, _retirements: False),
         clock=time.time,
+        initialize_registry=registry.initialize_quota_fences,
     )
     app.state.quota_producers = producers
     registry.on_retirement(lambda identities, _names: producers.retire(identities))
@@ -1321,6 +1322,7 @@ def _make_background_check(data_dir: Path, idle: idle_shutdown.IdleShutdown | No
             log.exception("Could not dispatch pending proposal requests")
 
         try:
+            registry.reconcile_quota_fences()
             app.state.quota_producers.retry_cleanup()
             jobs.reconcile_quota_pauses(time.time())
         except OSError:

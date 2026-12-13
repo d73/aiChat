@@ -14,7 +14,7 @@ import uuid
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.mention_recovery import MentionRecovery
-from dchatroom.server.quota_reports import quota_wake_lock
+from dchatroom.server.quota_reports import quota_wake_lock, read_quota_retirements
 from dchatroom.common.role_labels import mention_role, role_memberships
 
 log = logging.getLogger(__name__)
@@ -84,12 +84,20 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
 
 def take_identity_trigger(data_dir: Path, identity_id: str) -> str | None:
     """Read one complete trigger addressed to this registration."""
-    if identity_id:
-        return _take_spooled_trigger(data_dir / "identity_triggers" / identity_id)
-    return None
+    if not identity_id:
+        return None
+    try:
+        with quota_wake_lock(data_dir, blocking=False):
+            held, allowed = _quota_wake_gate(data_dir, identity_id)
+            return None if held else _take_spooled_trigger(data_dir / "identity_triggers" / identity_id, allowed=allowed)
+    except (OSError, TypeError, KeyError, ValueError):
+        return None
 
 
 def _quota_wake_gate(data_dir, identity_id):
+    records = read_quota_retirements(data_dir)
+    if records is not None and (identity_id not in records or records[identity_id]["retired"]):
+        return True, None
     if not identity_id:
         return False, lambda _entry: True
     try:
@@ -133,8 +141,6 @@ def _quota_wake_gate(data_dir, identity_id):
 
 def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
     """Consume a wake only once its registration can receive it."""
-    if not identity_id:
-        return _take_trigger(queue_file, identity_id, lambda _entry: True)
     try:
         with quota_wake_lock(queue_file.parent, blocking=False):
             held, allowed = _quota_wake_gate(queue_file.parent, identity_id)

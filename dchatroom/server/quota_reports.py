@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 
 
 QUOTA_REPORT_PATH = "/api/quota-pause/v1/reports"
+_QUOTA_RETIREMENTS = "quota-retired-registrations.json"
+_QUOTA_RETIREMENT_INITIALIZED = "quota-retirements.initialized"
 _RETRY_UTC = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]+)?(?:[Zz]|\+00:00)"
@@ -80,19 +82,108 @@ def quota_wake_lock(data_dir, *, blocking):
         yield
 
 
+def read_quota_retirements(data_dir):
+    """Read the reader-safe registry, or return None for a legacy room."""
+    directory = Path(data_dir)
+    try:
+        (directory / _QUOTA_RETIREMENT_INITIALIZED).stat()
+    except FileNotFoundError:
+        return None
+    records = json.loads((directory / _QUOTA_RETIREMENTS).read_text(encoding="utf-8"))
+    if not isinstance(records, dict) or any(
+        not identity or not isinstance(record, dict) or record.keys() != {"retired", "epoch"}
+        or type(record["retired"]) is not bool or type(record["epoch"]) is not int
+        for identity, record in records.items()
+    ):
+        raise ValueError("Invalid quota retirement state")
+    return records
+
+
+def _write_quota_retirements(directory, records):
+    atomic_write_text(directory / _QUOTA_RETIREMENTS, json.dumps(records, separators=(",", ":")))
+
+
+def _registry_fences(records, identities):
+    return {
+        **{identity: {**record, "retired": True} for identity, record in records.items()
+           if identity not in identities},
+        **{identity: {"retired": False, "epoch": epoch} for identity, epoch in identities.items()},
+    }
+
+
+def sync_quota_registry(data_dir, identities, *, persist=None):
+    """Fence removed IDs before publishing registry state, then publish new IDs.
+
+    Lock order is registry persistence/registry lock -> spool lock. The
+    callback writes registry bytes only and never acquires the producer lock.
+    Producer code reads the registration snapshot before taking the spool lock.
+    """
+    directory = Path(data_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    with quota_wake_lock(directory, blocking=True):
+        try:
+            records = read_quota_retirements(directory)
+        except ValueError as exc:
+            raise OSError("Quota retirement ledger is invalid") from exc
+        if records is None:
+            if persist is not None:
+                persist()
+            return
+        updated = _registry_fences(records, identities)
+        if persist is None:
+            if updated != records:
+                _write_quota_retirements(directory, updated)
+            return
+
+        # New registrations become readable only after the private registry save.
+        fenced = {identity: updated[identity] if identity not in identities else record
+                  for identity, record in records.items()}
+        if fenced != records:
+            _write_quota_retirements(directory, fenced)
+        try:
+            persist()
+        except OSError:
+            if fenced != records:
+                try:
+                    _write_quota_retirements(directory, records)
+                except OSError:
+                    log.warning("Quota fence rollback will retry from the durable registry")
+            raise
+
+        if updated != fenced:
+            try:
+                _write_quota_retirements(directory, updated)
+            except OSError:
+                log.warning("Quota fence publication will retry from the durable registry")
+
+
+def initialize_quota_registry(data_dir, identities):
+    """Create the ledger before the durable, ID-free activation marker."""
+    directory = Path(data_dir)
+    with quota_wake_lock(directory, blocking=True):
+        if read_quota_retirements(directory) is None:
+            _write_quota_retirements(directory, _registry_fences({}, identities))
+            atomic_write_text(directory / _QUOTA_RETIREMENT_INITIALIZED, "1")
+
+
 class QuotaProducers:
     """Room-local credential bindings and verified quota state.
 
-    The caller must attest isolation of both paths before provisioning. State
+    The caller must attest privacy of the binding paths and integrity of the
+    wrapper-readable retirement fence before provisioning. State
     reads used for handoff must be held through the Job store commit.
     """
 
     def __init__(self, data_dir, *, current_registration, isolated, clock,
-                 generation_verified=lambda *_: False):
-        self._wake_state_path = Path(data_dir) / "quota-wake-state.json"
+                 generation_verified=lambda *_: False, initialize_registry=None):
+        self._data_dir = Path(data_dir)
+        self._wake_state_path = self._data_dir / "quota-wake-state.json"
+        self._retirement_path = self._data_dir / _QUOTA_RETIREMENTS
+        self._retirement_marker = self._data_dir / _QUOTA_RETIREMENT_INITIALIZED
         self._directory = Path(data_dir) / "private" / "quota-producers"
         self._path = self._directory.parent / "quota-bindings.json"
         self._current_registration = current_registration
+        self._initialize_registry = initialize_registry
         self._isolated = isolated
         self._generation_verified = generation_verified
         self._clock = clock
@@ -126,9 +217,14 @@ class QuotaProducers:
                 raise OSError("The quota wake state cannot be read") from exc
             if not isinstance(current, dict):
                 raise OSError("The quota wake state is invalid")
-            if current.get(identity) is paused:
-                return
-            current[identity] = paused
+            if paused is None:
+                if identity not in current:
+                    return
+                del current[identity]
+            else:
+                if current.get(identity) is paused:
+                    return
+                current[identity] = paused
             atomic_write_text(self._wake_state_path, json.dumps(current, separators=(",", ":")))
 
     def _remove_secret(self, binding_id):
@@ -139,12 +235,16 @@ class QuotaProducers:
     def retry_cleanup(self):
         """Finish obsolete-file and wake cleanup without restoring any revoked digest."""
         with self.lock:
+            try:
+                self._remove_retired_bindings()
+            except (OSError, ValueError):
+                log.warning("Could not journal retired quota bindings; cleanup will retry")
             pending = dict(self._cleanup)
             for binding_id, identity in self._cleanup.items():
                 current = self._bindings.get(identity)
                 # A retired registration stays fenced. On replacement, project the
                 # current generation's state, since it may have paused again.
-                paused = current is None or "episode" in current
+                paused = None if current is None else "episode" in current
                 try:
                     self._project_wake_state(identity, paused)
                     self._remove_secret(binding_id)
@@ -158,16 +258,23 @@ class QuotaProducers:
                 except OSError:
                     # Both cleanup operations are safe to repeat after a restart.
                     log.warning("Could not record completed quota producer cleanup")
+            try:
+                self._prune_retired_fences()
+            except (OSError, ValueError):
+                log.warning("Could not prune completed quota retirement fences")
 
     def provision(self, agent, identity, epoch, session):
         """Issue into protected storage after local operator verification."""
         with self.lock:
-            if not self._isolated(self._path, self._directory):
+            if not self._storage_isolated():
                 raise PermissionError("Quota producer storage isolation is required")
             if not self._current_registration(agent, identity, epoch):
                 raise PermissionError("The producer registration is no longer current")
             if not self._generation_verified(agent, identity, session):
                 raise PermissionError("The producer generation is not verified")
+            self._publish_registration(identity, epoch)
+            if not self._current_registration(agent, identity, epoch):
+                raise PermissionError("The producer registration is no longer current")
             previous = self._bindings.get(identity)
             same_session = previous and (previous["epoch"], previous["session"]) == (epoch, session)
             binding_id = uuid.uuid4().hex
@@ -195,26 +302,77 @@ class QuotaProducers:
             self.retry_cleanup()
             return path
 
+    def _remove_retired_bindings(self):
+        if not self._bindings:
+            return
+        with quota_wake_lock(self._data_dir, blocking=True):
+            records = read_quota_retirements(self._data_dir)
+            if records is None:
+                return
+            retired = {identity for identity in self._bindings
+                       if identity not in records or records[identity]["retired"]}
+            if not retired:
+                return
+            pending = {**self._cleanup, **{self._bindings[identity]["id"]: identity for identity in retired}}
+            remaining = {identity: binding for identity, binding in self._bindings.items() if identity not in retired}
+            self._save(remaining, cleanup=pending)
+            self._reconciled.difference_update(retired)
+
+    def _publish_registration(self, identity, epoch):
+        if self._initialize_registry:
+            self._initialize_registry()
+        else:
+            initialize_quota_registry(self._data_dir, {identity: epoch})
+        with quota_wake_lock(self._data_dir, blocking=True):
+            records = read_quota_retirements(self._data_dir)
+            if self._initialize_registry is None and not records.get(identity, {}).get("retired"):
+                # Isolated producer fixtures can model registration without a registry.
+                records[identity] = {"retired": False, "epoch": epoch}
+                _write_quota_retirements(self._data_dir, records)
+            record = records.get(identity)
+            if record != {"retired": False, "epoch": epoch}:
+                raise PermissionError("The producer registration is no longer current")
+
     def retire(self, identities):
-        """Revoke digests before attempting to remove retired secret files."""
+        """Run after registry commit; detached producer fixtures retire directly."""
         with self.lock:
-            retired = self._bindings.keys() & identities
-            if retired:
-                pending = {
-                    **self._cleanup,
-                    **{self._bindings[identity]["id"]: identity for identity in retired},
-                }
-                remaining = {identity: binding for identity, binding in self._bindings.items() if identity not in retired}
-                self._save(remaining, cleanup=pending)
-                self._reconciled.difference_update(retired)
+            if self._initialize_registry is None:
+                with quota_wake_lock(self._data_dir, blocking=True):
+                    records = read_quota_retirements(self._data_dir)
+                    if records is not None and any(identity in records for identity in identities):
+                        updated = {identity: {**record, "retired": True} if identity in identities else record
+                                   for identity, record in records.items()}
+                        _write_quota_retirements(self._data_dir, updated)
             self.retry_cleanup()
 
+    def _prune_retired_fences(self):
+        with quota_wake_lock(self._data_dir, blocking=True):
+            records = read_quota_retirements(self._data_dir)
+            if records is None:
+                return
+            pending = self._bindings.keys() | set(self._cleanup.values())
+            updated = {identity: record for identity, record in records.items()
+                       if not record["retired"] or identity in pending}
+            if updated != records:
+                _write_quota_retirements(self._data_dir, updated)
+
+    def _binding_is_current(self, identity, binding):
+        try:
+            with quota_wake_lock(self._data_dir, blocking=True):
+                records = read_quota_retirements(self._data_dir)
+        except (OSError, ValueError):
+            return False
+        return records is not None and records.get(identity) == {"retired": False, "epoch": binding["epoch"]}
+
+    def _storage_isolated(self):
+        return self._isolated(self._path, self._directory, (self._retirement_path, self._retirement_marker))
+
     def _authenticate_locked(self, token):
-        if not token or not self._isolated(self._path, self._directory):
+        if not token or not self._storage_isolated():
             return None
         digest = self._digest(token)
         for identity, binding in self._bindings.items():
-            if (hmac.compare_digest(digest, binding["digest"])
+            if (hmac.compare_digest(digest, binding["digest"]) and self._binding_is_current(identity, binding)
                     and self._current_registration(binding["agent"], identity, binding["epoch"])):
                 return identity
         return None
@@ -268,9 +426,9 @@ class QuotaProducers:
     def pause(self, identity, *, reconciled=False):
         with self.lock:
             binding = self._bindings.get(identity)
-            if (not binding or "episode" not in binding
+            if (not binding or "episode" not in binding or not self._binding_is_current(identity, binding)
                     or (reconciled and identity not in self._reconciled)
-                    or not self._isolated(self._path, self._directory)
+                    or not self._storage_isolated()
                     or not self._current_registration(binding["agent"], identity, binding["epoch"])):
                 return None
             report = binding["report"]

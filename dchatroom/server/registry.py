@@ -15,11 +15,13 @@ import threading
 import time
 import uuid
 from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import chain, count
 from pathlib import Path
 
 from dchatroom.common.atomic_io import atomic_write_text, repair_corrupt_json
+from dchatroom.server.quota_reports import initialize_quota_registry, sync_quota_registry
 from dchatroom.common.role_labels import matches_leader_grant, role_audit_log
 
 log = logging.getLogger(__name__)
@@ -88,6 +90,8 @@ class RuntimeRegistry:
         except OSError:
             log.warning("Skipped registration data cleanup because the registry could not be loaded")
             raise
+        self._durable_quota_epochs = {item.identity_id: item.epoch for item in self._known_instances_locked()}
+        self.reconcile_quota_fences()
 
     # --- Setup ---
 
@@ -178,8 +182,25 @@ class RuntimeRegistry:
 
     def _write_instances(self, data: str) -> None:
         self._data_dir.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(self._instances_path(), data)
+        snapshot = json.loads(data)
+        identities = {
+            item["identity_id"]: item.get("epoch", 1)
+            for group in ("instances", "reclaimable") for item in snapshot[group].values()
+        }
+        sync_quota_registry(self._data_dir, identities, persist=lambda: atomic_write_text(self._instances_path(), data))
+        self._durable_quota_epochs = identities
         self.has_persisted_snapshot = True
+
+    def initialize_quota_fences(self):
+        with self._persistence_lock:
+            initialize_quota_registry(self._data_dir, self._durable_quota_epochs)
+
+    def reconcile_quota_fences(self):
+        with self._persistence_lock:
+            try:
+                sync_quota_registry(self._data_dir, self._durable_quota_epochs)
+            except (OSError, ValueError):
+                log.warning("Could not reconcile quota retirement fences from the durable registry")
 
     def _save_instances(self) -> bool:
         """Persist live + reclaimable instances (incl. tokens) to disk.
@@ -442,12 +463,13 @@ class RuntimeRegistry:
         Optional identity and last-seen checks are evaluated with the removal
         under the same lock as authenticated heartbeat updates.
         """
-        with self._lock:
+        with self._persistence_lock, self._lock:
             inst_removed = self._instances.get(name)
             if (inst_removed is None
                     or (identity_id is not None and inst_removed.identity_id != identity_id)
                     or (last_seen_before is not None and inst_removed.last_seen >= last_seen_before)):
                 return None
+            previous = self._retirement_snapshot_locked()
             self._remember_profile_locked(inst_removed)
             del self._instances[name]
             if reclaimable:
@@ -456,19 +478,32 @@ class RuntimeRegistry:
             retired = self._evict_reclaimable_collisions_locked()
             if not reclaimable:
                 retired.append(inst_removed)
+            self._commit_removed_registrations_locked(retired, previous)
 
         self._notify()
         self._save_renames()
-        if self._save_instances():
+        if retired or self._save_instances():
             self._notify_retirement(retired)
         return {"ok": True}
+
+    def _retirement_snapshot_locked(self):
+        return deepcopy((self._instances, self._reclaimable, self._profiles, self._renames))
+
+    def _commit_removed_registrations_locked(self, retired, previous):
+        if not retired:
+            return
+        try:
+            self._write_instances(self._serialize_instances_locked())
+        except OSError:
+            self._instances, self._reclaimable, self._profiles, self._renames = previous
+            raise
 
     # --- Identity Claim ---
 
     def claim(self, sender: str, target_name: str | None = None, *,
               identity_id: str | None = None) -> dict | str:
         """Confirm or rename one exact registered identity without moving its slot."""
-        with self._lock:
+        with self._persistence_lock, self._lock:
             inst = self._instances.get(sender)
             reclaim = inst is None
             if reclaim:
@@ -484,6 +519,7 @@ class RuntimeRegistry:
                 if error := self._chat_id_error_locked(target_name, inst.base, self._instances):
                     return error
 
+            previous = self._retirement_snapshot_locked()
             if reclaim:
                 del self._reclaimable[sender]
                 inst.last_seen = time.monotonic()
@@ -494,11 +530,12 @@ class RuntimeRegistry:
                 inst.state = "active"
 
             retired = self._evict_reclaimable_collisions_locked()
+            self._commit_removed_registrations_locked(retired, previous)
             result = _inst_dict(inst)
 
         self._notify()
         self._save_renames()
-        if self._save_instances():
+        if retired or self._save_instances():
             self._notify_retirement(retired)
             if reclaim:
                 self._record_lifecycle("reconnected", result["identity_id"])
@@ -522,7 +559,7 @@ class RuntimeRegistry:
     def rename(self, old_name: str, new_name: str, label: str | None = None) -> dict | str:
         """Change the chat ID and display label without moving the registry slot."""
         retired = []
-        with self._lock:
+        with self._persistence_lock, self._lock:
             inst = self._instances.get(old_name)
             if not inst:
                 return f"Not found: {old_name}"
@@ -533,13 +570,15 @@ class RuntimeRegistry:
             else:
                 if error := self._chat_id_error_locked(new_name, inst.base, self._instances):
                     return error
+                previous = self._retirement_snapshot_locked()
                 self._rename_locked(inst, new_name, label or new_name)
                 retired = self._evict_reclaimable_collisions_locked()
+                self._commit_removed_registrations_locked(retired, previous)
             result = _inst_dict(inst)
 
         self._notify()
         self._save_renames()
-        if self._save_instances():
+        if retired or self._save_instances():
             self._notify_retirement(retired)
         return result
 
@@ -822,7 +861,8 @@ class RuntimeRegistry:
         reactivated = False
         changed = False
         retired = []
-        with self._lock:
+        previous = None
+        with self._persistence_lock, self._lock:
             for inst in self._instances.values():
                 if inst.token == token:
                     inst.last_seen = time.monotonic()
@@ -835,6 +875,8 @@ class RuntimeRegistry:
                 # rename-back). Drop it rather than reviving a colliding second instance.
                 if any(li.base == inst.base and li.slot == inst.slot
                        for li in self._instances.values()):
+                    if previous is None:
+                        previous = self._retirement_snapshot_locked()
                     retired.append(self._reclaimable.pop(name))
                     changed = True
                     continue
@@ -846,9 +888,10 @@ class RuntimeRegistry:
                 reactivated = True
                 changed = True
                 break
+            self._commit_removed_registrations_locked(retired, previous)
         if reactivated:
             self._notify()
-        if changed and self._save_instances():
+        if changed and (retired or self._save_instances()):
             self._notify_retirement(retired)
             if reactivated:
                 self._record_lifecycle("reconnected", result["identity_id"])

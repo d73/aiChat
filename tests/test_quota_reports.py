@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from dchatroom.server import app
 from dchatroom.server.agents import _spool_trigger, take_trigger
-from dchatroom.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport
+from dchatroom.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport, sync_quota_registry
 from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.security import SecurityMiddleware
 from dchatroom.server.web_routes.quota_pause import build_router
@@ -80,7 +80,7 @@ class TestQuotaProducers(unittest.TestCase):
             current_registration=lambda agent, identity, epoch: (
                 agent == "fixture-agent" and identity == "identity" and epoch == self.epoch
             ),
-            isolated=lambda _state, _producer: self.isolated,
+            isolated=lambda _state, _producer, _retirements: self.isolated,
             clock=lambda: self.now,
             generation_verified=lambda *_: self.generation_verified,
         )
@@ -152,9 +152,224 @@ class TestQuotaProducers(unittest.TestCase):
         self.assertIsNone(take_trigger(queue_file, "identity"))
         self.assertNotIn("_cleanup", json.loads((self.root / "private" / "quota-bindings.json").read_text()))
 
+        sync_quota_registry(self.root, {"new-identity": 1})
         current_queue = self.root / "identity_triggers" / "new-identity"
         _spool_trigger(current_queue, {"kind": "mention", "text": "current registration"})
+        sync_quota_registry(self.root, {"new-identity": 1})
         self.assertEqual(take_trigger(queue_file, "new-identity")["text"], "current registration")
+
+    def test_never_paused_retirement_fences_identity_and_name_spools_on_projection_error(self):
+        path, token = self.provision()
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        identity_queue = self.root / "identity_triggers" / "identity"
+        _spool_trigger(identity_queue, {"kind": "mention", "text": "retired identity"})
+        _spool_trigger(queue_file.with_suffix(".d"), {"kind": "mention", "text": "current name"})
+
+        with mock.patch.object(QuotaProducers, "_project_wake_state", side_effect=OSError):
+            self.service.retire({"identity"})
+            self.assertFalse(self.service.recognizes(token))
+            self.assertIsNone(take_trigger(queue_file, "identity"))
+            self.service = self.new_service()
+            self.assertFalse(self.service.recognizes(token))
+            self.assertIsNone(take_trigger(queue_file, "identity"))
+
+        self.service.retry_cleanup()
+        self.assertFalse(path.exists())
+        self.assertIsNone(take_trigger(queue_file, "identity"))
+        sync_quota_registry(self.root, {"new-identity": 1})
+        self.assertEqual(take_trigger(queue_file, "new-identity")["text"], "current name")
+        self.assertEqual(len(list(identity_queue.glob("*.json"))), 1)
+
+    def test_fence_write_failure_leaves_retirement_uncommitted(self):
+        _, token = self.provision()
+        from dchatroom.server import quota_reports
+
+        write = quota_reports.atomic_write_text
+
+        def fail_fence(path, text):
+            if path == self.root / "quota-retired-registrations.json":
+                raise OSError("retirement ledger write interrupted")
+            write(path, text)
+
+        with mock.patch.object(quota_reports, "atomic_write_text", side_effect=fail_fence):
+            with self.assertRaisesRegex(OSError, "retirement ledger"):
+                self.service.retire({"identity"})
+        self.assertTrue(self.new_service().recognizes(token))
+
+    def test_restart_reconciles_retirement_before_private_cleanup_is_saved(self):
+        path, token = self.provision()
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        queue_file.write_text('{"kind":"mention","text":"legacy name-based wake"}\n', encoding="utf-8")
+
+        with mock.patch.object(QuotaProducers, "_save", side_effect=OSError("private write interrupted")):
+            self.service.retire({"identity"})
+            self.assertTrue(path.exists())
+            self.assertFalse(self.service.recognizes(token))
+            self.assertIsNone(take_trigger(queue_file, "identity"))
+
+        self.service = self.new_service()
+        self.assertFalse(path.exists())
+        self.assertFalse(self.service.recognizes(token))
+        self.assertIsNone(take_trigger(queue_file, "identity"))
+        sync_quota_registry(self.root, {"new-identity": 1})
+        self.assertEqual(take_trigger(queue_file, "new-identity")["text"], "legacy name-based wake")
+        self.assertIsNone(take_trigger(queue_file, "new-identity"))
+
+    def test_initialized_room_with_missing_or_corrupt_fence_holds_wakes(self):
+        self.provision()
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        spool = queue_file.with_suffix(".d")
+        _spool_trigger(spool, {"kind": "mention", "text": "held while ledger unavailable"})
+        fence = self.root / "quota-retired-registrations.json"
+        fence.unlink()
+        self.assertIsNone(take_trigger(queue_file, "identity"))
+        fence.write_text('{"identity": {"retired": "invalid", "epoch": 1}}', encoding="utf-8")
+        self.assertIsNone(take_trigger(queue_file, "identity"))
+        self.assertEqual(len(list(spool.glob("*.json"))), 1)
+
+    def test_real_registry_retirement_fences_stale_reader_of_reused_name(self):
+        registry = RuntimeRegistry(self.root)
+        registry.seed({"codex": {}})
+        old = registry.register("codex", requested_name="fixture-agent")
+
+        service = self.new_service_from_registry(registry)
+        registry.on_retirement(lambda identities, _names: service.retire(identities))
+        path = service.provision(old["name"], old["identity_id"], old["epoch"], "old-generation")
+        token = path.read_text(encoding="utf-8").strip().split("=", 1)[1]
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        with mock.patch.object(QuotaProducers, "_project_wake_state", side_effect=OSError):
+            registry.retire_authenticated(old["token"])
+            current = registry.register("codex", requested_name="fixture-agent")
+            spool = queue_file.with_suffix(".d")
+            _spool_trigger(spool, {"kind": "mention", "text": "replacement name-based wake"})
+            self.assertFalse(service.recognizes(token))
+            self.assertIsNone(take_trigger(queue_file, old["identity_id"]))
+            reopened_registry = RuntimeRegistry(self.root)
+            reopened_registry.seed({"codex": {}})
+            reopened_registry.resolve_token(current["token"])
+            reopened = self.new_service_from_registry(reopened_registry)
+            self.assertFalse(reopened.recognizes(token))
+            self.assertIsNone(take_trigger(queue_file, old["identity_id"]))
+
+        reopened.retry_cleanup()
+        self.assertFalse(path.exists())
+        self.assertIsNone(take_trigger(queue_file, old["identity_id"]))
+        self.assertEqual(take_trigger(queue_file, current["identity_id"])["text"], "replacement name-based wake")
+        self.assertIsNone(take_trigger(queue_file, current["identity_id"]))
+
+    def test_registry_failure_rolls_fence_back_and_restart_repairs_interrupted_rollback(self):
+        registry = RuntimeRegistry(self.root)
+        registry.seed({"codex": {}})
+        worker = registry.register("codex", requested_name="fixture-agent")
+        service = self.new_service_from_registry(registry)
+        path = service.provision(worker["name"], worker["identity_id"], worker["epoch"], "producer-session")
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        spool = queue_file.with_suffix(".d")
+        _spool_trigger(spool, {"kind": "mention", "text": "still current"})
+
+        with mock.patch("dchatroom.server.registry.atomic_write_text", side_effect=OSError("registry commit failed")):
+            with self.assertRaisesRegex(OSError, "registry commit failed"):
+                registry.retire_authenticated(worker["token"])
+        self.assertEqual(registry.get_instance(worker["name"])["identity_id"], worker["identity_id"])
+        self.assertEqual(take_trigger(queue_file, worker["identity_id"])["text"], "still current")
+
+        _spool_trigger(spool, {"kind": "mention", "text": "after restart"})
+        from dchatroom.server import quota_reports
+        write_fence = quota_reports._write_quota_retirements
+        first_write = True
+
+        def interrupt_rollback(directory, records):
+            nonlocal first_write
+            if not first_write:
+                raise OSError("rollback interrupted")
+            first_write = False
+            write_fence(directory, records)
+
+        with (
+            mock.patch("dchatroom.server.registry.atomic_write_text", side_effect=OSError("registry commit failed")),
+            mock.patch.object(quota_reports, "_write_quota_retirements", side_effect=interrupt_rollback),
+        ):
+            with self.assertRaisesRegex(OSError, "registry commit failed"):
+                registry.retire_authenticated(worker["token"])
+
+        self.assertIsNone(take_trigger(queue_file, worker["identity_id"]))
+        reopened = RuntimeRegistry(self.root)
+        reopened.seed({"codex": {}})
+        reopened.resolve_token(worker["token"])
+        restarted = self.new_service_from_registry(reopened)
+        token = path.read_text(encoding="utf-8").strip().split("=", 1)[1]
+        self.assertTrue(restarted.recognizes(token))
+        self.assertEqual(take_trigger(queue_file, worker["identity_id"])["text"], "after restart")
+
+    def test_registry_fence_write_failure_keeps_registration_and_bearer_current(self):
+        registry = RuntimeRegistry(self.root)
+        registry.seed({"codex": {}})
+        worker = registry.register("codex", requested_name="fixture-agent")
+        service = self.new_service_from_registry(registry)
+        path = service.provision(worker["name"], worker["identity_id"], worker["epoch"], "producer-session")
+        token = path.read_text(encoding="utf-8").strip().split("=", 1)[1]
+        with mock.patch("dchatroom.server.quota_reports._write_quota_retirements", side_effect=OSError("fence write")):
+            with self.assertRaisesRegex(OSError, "fence write"):
+                registry.retire_authenticated(worker["token"])
+        self.assertEqual(registry.get_instance(worker["name"])["identity_id"], worker["identity_id"])
+        self.assertTrue(service.recognizes(token))
+        self.assertIn(worker["identity_id"], RuntimeRegistry(self.root).get_identity_ids())
+
+    def test_startup_finishes_registry_retirement_committed_before_callbacks(self):
+        registry = RuntimeRegistry(self.root)
+        registry.seed({"codex": {}})
+        worker = registry.register("codex", requested_name="fixture-agent")
+        service = self.new_service_from_registry(registry)
+        path = service.provision(worker["name"], worker["identity_id"], worker["epoch"], "producer-session")
+        token = path.read_text(encoding="utf-8").strip().split("=", 1)[1]
+        queue_file = self.root / "fixture-agent_queue.jsonl"
+        _spool_trigger(queue_file.with_suffix(".d"), {"kind": "mention", "text": "same name"})
+        self.assertEqual(registry.retire_authenticated(worker["token"]), worker["name"])
+        self.assertTrue(path.exists())
+        self.assertFalse(service.recognizes(token))
+        self.assertIsNone(take_trigger(queue_file, worker["identity_id"]))
+
+        reopened = RuntimeRegistry(self.root)
+        reopened.seed({"codex": {}})
+        current = reopened.register("codex", requested_name="fixture-agent")
+        reopened_service = self.new_service_from_registry(reopened)
+        self.assertFalse(path.exists())
+        self.assertFalse(reopened_service.recognizes(token))
+        records = json.loads((self.root / "quota-retired-registrations.json").read_text())
+        self.assertNotIn(worker["identity_id"], records)
+        self.assertIsNone(take_trigger(queue_file, worker["identity_id"]))
+        self.assertIsNone(take_trigger(queue_file))
+        self.assertEqual(take_trigger(queue_file, current["identity_id"])["text"], "same name")
+        self.assertIsNone(take_trigger(queue_file, current["identity_id"]))
+
+    def test_two_registry_retirements_complete_without_deadlock(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        registry = RuntimeRegistry(self.root)
+        registry.seed({"codex": {}})
+        workers = [registry.register("codex", requested_name=f"fixture-agent-{index}") for index in range(2)]
+        service = self.new_service_from_registry(registry)
+        paths = [service.provision(worker["name"], worker["identity_id"], worker["epoch"], "generation")
+                 for worker in workers]
+        registry.on_retirement(lambda identities, _names: service.retire(identities))
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            retirements = [pool.submit(registry.retire_authenticated, worker["token"]) for worker in workers]
+            self.assertEqual([result.result(timeout=5) for result in retirements], [worker["name"] for worker in workers])
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+        self.assertTrue(all(not path.exists() for path in paths))
+
+    def new_service_from_registry(self, registry):
+        def is_current(name, identity, epoch):
+            instance = registry.get_instance(name)
+            return bool(instance and instance["identity_id"] == identity and instance["epoch"] == epoch)
+
+        return QuotaProducers(
+            self.root, current_registration=is_current, isolated=lambda *_: True,
+            generation_verified=lambda *_: True, clock=lambda: self.now,
+            initialize_registry=registry.initialize_quota_fences,
+        )
 
     def test_generation_replacement_releases_current_wake_after_projection_retry(self):
         old_path, old_token = self.provision()
