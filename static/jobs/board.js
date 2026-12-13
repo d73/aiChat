@@ -312,17 +312,10 @@ export function createJobsBoard({
             empty.textContent = visibleGroups.length ? 'No Jobs in the selected statuses.' : 'Select a status to see Jobs.';
             list.appendChild(empty);
         } else if (channelJobs.length === 0) {
-            const ghost = document.createElement('div');
-            ghost.className = 'sb-ghost-card';
-            ghost.innerHTML = `
-                <div class="sb-ghost-title">Create your first job</div>
-                <div class="sb-ghost-meta">Track work items with threaded conversations. Use @mentions to loop in agents.</div>
-            `;
-            ghost.onclick = () => {
-                const btn = document.querySelector('.jobs-create-btn');
-                if (btn) btn.click();
-            };
-            list.appendChild(ghost);
+            const empty = document.createElement('div');
+            empty.className = 'jobs-empty';
+            empty.textContent = 'Ask a Leader agent to create and assign a Job.';
+            list.appendChild(empty);
         }
 
         for (const group of visibleGroups) {

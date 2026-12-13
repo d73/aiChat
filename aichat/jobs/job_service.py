@@ -218,10 +218,16 @@ class JobAssignmentService:
         repository: AssignmentRepository,
         channel_names: Callable[[], Collection[str]],
         missing_job: Callable[[int, str], str],
+        is_active_leader: Callable[[dict], bool],
     ) -> None:
         self._repository = repository
         self._channel_names = channel_names
         self._missing_job = missing_job
+        self._is_active_leader = is_active_leader
+
+    def authorize_creation(self, actor: dict) -> None:
+        if not self._is_active_leader(actor):
+            raise ValueError("an active registration with the Leader role is required to create a Job.")
 
     def assign(
         self, job_id: int | None, channel: str | None, *, actor: dict, recipient: dict,
@@ -229,6 +235,8 @@ class JobAssignmentService:
         handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
         quota_episode: str | None = None, expected_version: int | None = None,
     ) -> dict | None:
+        if job_id is None:
+            self.authorize_creation(actor)
         options = {} if handoff_policy is None else {"handoff_policy": handoff_policy, "authorize_policy": authorize_policy}
         if quota_episode is not None:
             options.update(quota_episode=quota_episode, expected_version=expected_version)

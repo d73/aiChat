@@ -102,8 +102,8 @@ class HttpWebSocketParityTests(unittest.TestCase):
             ws.send(json.dumps({"type": "load_earlier", "channel": "system", "before_id": event["id"] + 1, "limit": 1}))
             self.assertEqual(self.event(ws, "history_earlier", ("status",))["messages"], [event])
 
-            self.payload(http.post("/api/jobs", json={"title": "Forged", "channel": "System"}), 403)
-            self.payload(http.post("/api/jobs", json={"title": "Redirect", "anchor_msg_id": event["id"]}), 403)
+            self.payload(http.post("/api/jobs", json={"title": "Forged", "channel": "System"}), 405)
+            self.payload(http.post("/api/jobs", json={"title": "Redirect", "anchor_msg_id": event["id"]}), 405)
             registration = self.payload(http.post("/api/register", json={"base": "codex", "name": "fixture-system"}))
             registered = self.event(ws, "system_message", ("agents", "status", "log_status"))["data"]
             self.assertEqual(registered["system_event"], {
@@ -255,27 +255,11 @@ class HttpWebSocketParityTests(unittest.TestCase):
             time.sleep(0.025)
         self.fail("WebSocket mention was not routed to the registered identity")
 
-    def create_job(self, http, ws) -> dict:
-        job = self.payload(http.post("/api/jobs", json={"title": "Parity Job", "body": "Test thread"}))
-        self.assert_fields(job, {"title": "Parity Job", "body": "Test thread", "status": "open", "channel": "general"})
-        self.assertEqual(job["lifecycle"]["core_id"], "core.todo")
-        self.assertEqual(
-            self.event(ws, "job", ("status", "log_status")),
-            {
-                "type": "job",
-                "action": "create",
-                "data": job,
-            },
-        )
-        self.assert_fields(
-            self.event(ws, "message", ("status", "log_status"))["data"],
-            {
-                "type": "job_created",
-                "text": "Job created: Parity Job",
-                "metadata": {"job_id": job["id"]},
-            },
-        )
-        return job
+    def seed_job(self, folder=None):
+        data = (folder or self.folder) / "data"
+        data.mkdir(exist_ok=True)
+        store = JobStore(data / "jobs.json")
+        return store.create("Parity Job", "job", "general", "user", body="Test thread")
 
     def post_job_reply(self, http, ws, job: dict) -> dict:
         endpoint = f"/api/jobs/{job['id']}/messages"
@@ -294,10 +278,10 @@ class HttpWebSocketParityTests(unittest.TestCase):
         return stored
 
     def test_job_list_detail_and_thread_post(self) -> None:
+        job = self.seed_job()
         with web_server(self.folder) as http, web_socket(http) as ws:
-            self.assertEqual(self.snapshot(ws)["jobs"], [])
+            self.assertEqual(self.snapshot(ws)["jobs"], [job])
             self.assertEqual(self.payload(http.get("/api/jobs/9999"), 404), {"error": "Job not found"})
-            job = self.create_job(http, ws)
             self.assertEqual(self.payload(http.get("/api/jobs?channel=general&status=open")), [job])
             self.assertEqual(self.payload(http.get("/api/jobs?channel=other")), [])
             self.assertEqual(self.payload(http.get(f"/api/jobs/{job['id']}")), job)
@@ -369,6 +353,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
         source.mkdir()
         target.mkdir()
 
+        job = self.seed_job(source)
         with web_server(source) as http, web_socket(http) as ws:
             self.snapshot(ws)
             ws.send(json.dumps({"type": "message", "sender": "user", "text": "Parent café"}))
@@ -377,7 +362,6 @@ class HttpWebSocketParityTests(unittest.TestCase):
                 "type": "message", "sender": "user", "text": "Reply", "reply_to": parent["id"],
             }))
             reply = self.event(ws, "message", ("status", "log_status"))["data"]
-            job = self.create_job(http, ws)
             attachment = self.payload(http.post("/api/upload", files={"file": ("note.txt", b"file fixture")}))
             thread = self.payload(http.post(
                 f"/api/jobs/{job['id']}/messages", json={"text": "Attachment", "attachments": [attachment]},
@@ -396,7 +380,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
             ])
             manifest = json.loads(archive.read("manifest.json"))
             self.assertEqual(manifest["schema_version"], 1)
-            self.assertEqual(manifest["counts"], {"messages": 3, "jobs": 1, "rules": 0, "summaries": 0})
+            self.assertEqual(manifest["counts"], {"messages": 2, "jobs": 1, "rules": 0, "summaries": 0})
             self.assertFalse(manifest["attachments_included"])
             messages = archive.read("messages.jsonl").splitlines()
             self.assertEqual([json.loads(line)["id"] for line in messages][:2], [parent["id"], reply["id"]])
@@ -413,7 +397,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
             report = self.payload(http.post("/api/import", files=files))
             self.assertEqual(self.event(ws, "reload", ("status", "log_status")), {"type": "reload"})
             self.assertTrue(report["ok"])
-            self.assertEqual(report["sections"]["messages"]["created"], 3)
+            self.assertEqual(report["sections"]["messages"]["created"], 2)
             imported = self.payload(http.get("/api/messages?channel=general"))
             restored_parent, restored_reply = imported[:2]
             self.assertEqual(restored_parent["text"], "Parent café")
@@ -553,17 +537,17 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(self.payload(http.get("/api/schedules")), [])
 
     def test_restart_replays_history_and_persisted_jobs_and_schedules(self) -> None:
+        job = self.seed_job()
         with web_server(self.folder) as http, web_socket(http) as ws:
             self.snapshot(ws)
             ws.send(json.dumps({"type": "message", "text": "save across restart"}))
             first = self.event(ws, "message", ("status", "log_status"))["data"]
-            job = self.create_job(http, ws)
             job_path = f"/api/jobs/{job['id']}"
             reply = self.post_job_reply(http, ws, job)
             saved_job = self.payload(http.get(job_path))
             schedule = self.create_schedule(http, ws)
             history = self.payload(http.get("/api/messages?channel=general"))
-            self.assertEqual([message["type"] for message in history], ["chat", "job_created"])
+            self.assertEqual([message["type"] for message in history], ["chat"])
             self.assertEqual(history[0], first)
 
         with web_server(self.folder) as http, web_socket(http) as ws:

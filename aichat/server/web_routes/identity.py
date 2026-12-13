@@ -315,15 +315,10 @@ class IdentityHandlers:
         return resp
 
 
-def build_router(
-    handlers: IdentityHandlers,
-    *,
-    trigger_agent_silent: Callable[[Request], Awaitable[dict | JSONResponse]],
-) -> APIRouter:
+def build_router(handlers: IdentityHandlers) -> APIRouter:
     router = APIRouter()
     router.add_api_route("/api/launcher/registrations", handlers.get_launcher_registrations, methods=["GET"])
     router.add_api_route("/api/hat/{agent_name}", handlers.delete_hat, methods=["DELETE"])
-    router.add_api_route("/api/trigger-agent", trigger_agent_silent, methods=["POST"])
     router.add_api_route("/api/roles", handlers.get_roles, methods=["GET"])
     router.add_api_route("/api/roles/{agent_name}", handlers.get_configured_title, methods=["GET"])
     router.add_api_route("/api/roles/{agent_name}", handlers.set_agent_role, methods=["POST"])

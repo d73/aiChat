@@ -601,26 +601,6 @@ class JobStore:
             self._save_job_update_locked(job, {_GUARD_HISTORY_KEY: asdict(updated)})
             return updated
 
-    def bind_existing_source(self, job_id: int, job_uid: str, source_msg_id: int) -> dict | None:
-        """Preserve a verified source reference on a legacy Job."""
-        with self._lock:
-            for job in self._jobs:
-                if job.get("source_msg_id") == source_msg_id:
-                    return self._snapshot(job)
-            job = next((item for item in self._jobs
-                        if item["id"] == job_id and item["uid"] == job_uid), None)
-            if job is None or job.get("source_msg_id") is not None:
-                return None
-            job["source_msg_id"] = source_msg_id
-            try:
-                self._save()
-            except OSError:
-                del job["source_msg_id"]
-                raise
-            result = self._snapshot(job)
-        self._fire("update", result)
-        return result
-
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
             changed = [job for job in self._jobs if job.get("channel") == old_name]

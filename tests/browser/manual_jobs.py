@@ -40,7 +40,7 @@ def check(page, url, screenshots):
 
     source = message(101, "Check the launch behavior on a clean setup.")
     proposal = message(102, "Proposed work", kind="job_proposal", metadata={
-        "title": active["title"], "body": active["body"], "status": "pending",
+        "title": active["title"], "body": active["body"], "status": "accepted", "job_id": active["id"], "job_uid": active["uid"],
     })
     historical = message(103, "Historical decision text", kind="decision", metadata={
         "choices": ["Retired action"], "resolved": False, "legacy_provider": {"id": "a"},
@@ -59,7 +59,7 @@ def check(page, url, screenshots):
     def connect(socket):
         sockets.append(socket)
         send("agents", data={"codex": {"label": "Codex", "base": "codex", "state": "named"}})
-        send("jobs", data=[closed, project, legacy, agent_blocked, todo, unblocked])
+        send("jobs", data=[active, closed, project, legacy, agent_blocked, todo, unblocked])
         send("history", messages=[source, proposal, historical, ordinary])
         send("history_complete", has_more={})
 
@@ -68,10 +68,6 @@ def check(page, url, screenshots):
         path = urlsplit(request.url).path
         if request.method == "POST":
             requests.setdefault(path, []).append(request.post_data_json)
-        if path == "/api/jobs/proposal-requests":
-            return route.fulfill(json={"status": "queued"})
-        if path == "/api/jobs" and request.method == "POST":
-            return route.fulfill(json=active)
         if path == "/api/jobs/2/messages" and request.method == "POST":
             route.fulfill(json={"ok": True})
             send("job", action="message", data={"job_id": 2, "message": {
@@ -113,25 +109,29 @@ def check(page, url, screenshots):
     page.route("**/api/**", api)
     page.goto(url)
     source_bubble = page.locator('.message[data-id="101"]')
-    source_bubble.locator(".chat-bubble").focus()
-    source_bubble.get_by_role("button", name="Convert to Job").press("Enter")
-    picker = page.get_by_label("Proposal Writer")
-    expect(picker).to_have_value("antigravity")
-    expect(picker.locator("option")).to_have_text(["Agy (Default)", "Claude", "Codex"])
-    capture("convert-to-job", page.locator(".convert-job-dialog"))
-    page.locator("#convert-job-modal").get_by_role("button", name="Create Job", exact=True).click()
-    expect(page.locator("#convert-job-modal")).to_be_hidden()
-    assert requests["/api/jobs/proposal-requests"] == [{"writer_base": "antigravity", "source_msg_id": 101}]
+    source_bubble.locator(".chat-bubble").hover()
+    expect(source_bubble.get_by_role("button", name="Convert to Job")).to_have_count(0)
+    expect(source_bubble.get_by_role("button", name="Reply")).to_be_visible()
+    capture("message-toolbar", source_bubble.locator(".bubble-actions"))
+    page.get_by_role("button", name="Help", exact=True).click()
+    help_card = page.locator("#hg-jobs")
+    expect(help_card).to_contain_text("Ask a Leader agent to create and assign a Job.")
+    expect(help_card.locator(".hg-mock-panel-add")).to_have_count(0)
+    capture("jobs-help", help_card)
+    page.keyboard.press("Escape")
+    proposal_card = page.locator('.message[data-id="102"]')
+    expect(proposal_card.get_by_role("button", name="Accept")).to_have_count(0)
+    expect(proposal_card.locator(".proposal-body")).to_have_text(active["body"])
+    capture("historical-proposal", proposal_card)
     historical_bubble = page.locator('.message[data-id="103"]')
     expect(historical_bubble.get_by_text(historical["text"])).to_be_visible()
     expect(historical_bubble.get_by_role("button", name="Retired action")).to_have_count(0)
     page.locator('.message[data-id="104"]').get_by_role("button", name="PowerShell").click()
     expect(page.locator('.message[data-id="104"] .decision-resolved')).to_contain_text("PowerShell")
 
-    page.locator('.message[data-id="102"]').get_by_role("button", name="Accept").click()
+    proposal_card.get_by_role("link", name="Job #2").click()
     detail = page.locator("#jobs-conversation-view")
     expect(detail.get_by_text(active["title"])).to_be_visible()
-    assert requests["/api/jobs"][0]["anchor_msg_id"] == 102
     detail.get_by_role("textbox", name="Job message").fill("@codex verify setup")
     detail.get_by_role("button", name="Send", exact=True).click()
     expect(detail.get_by_role("textbox", name="Job message")).to_have_value("")
@@ -141,6 +141,8 @@ def check(page, url, screenshots):
 
     detail.get_by_role("button", name="Back to Jobs").click()
     listing = page.locator("#jobs-list-view")
+    expect(page.get_by_role("button", name="Create Job", exact=True)).to_have_count(0)
+    capture("jobs-sidebar", listing)
     project_title = listing.locator('.job-card[data-id="39"] .job-title')
     expect(project_title).to_have_text(long_title)
     expect(project_title).to_have_attribute("aria-label", f"Job #39: {long_title}")
@@ -317,7 +319,7 @@ def main():
         server.shutdown()
         server.server_close()
         thread.join()
-    print("PASS: manual proposal acceptance, Job mention request, reopen decision, and watchdog controls")
+    print("PASS: Leader-only Jobs UI, historical proposal link, Job reply, reopen, and watchdog controls")
 
 
 if __name__ == "__main__":

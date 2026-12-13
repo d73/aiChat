@@ -1,4 +1,4 @@
-"""Regression tests for manual Job proposal acceptance and source linking."""
+"""Regression tests for retired creation routes and historical Jobs."""
 import asyncio
 import tempfile
 import unittest
@@ -7,6 +7,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import AsyncMock, Mock, patch
+
+from fastapi.testclient import TestClient
 
 from aichat.server import app
 from aichat.server import archive
@@ -32,7 +34,6 @@ class JobProposalAcceptanceTests(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
-        self.stack = stack
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         self.job_path = root / "jobs.json"
         self.msg_path = root / "messages.jsonl"
@@ -51,60 +52,47 @@ class JobProposalAcceptanceTests(unittest.TestCase):
     def message(self, text="Keep the selected row visible.", channel="tools", **fields):
         return self.messages.add("Derek", text, channel=channel, sender_kind="human", **fields)
 
-    def proposal(self, source):
-        result = mcp_bridge.chat_propose_job("visitor", "Keep row visible", channel=source["channel"],
-                                             source_msg_id=source["id"])
-        self.assertIn("Proposed job", result)
-        return self.messages.get_recent(1)[0]
-
-    def accept(self, proposal):
-        return asyncio.run(app.job_write_handlers.create_job(BrowserRequest({
-            "title": "Keep row visible", "channel": proposal["channel"], "anchor_msg_id": proposal["id"],
-        })))
-
-    def test_manual_conversion_passes_the_original_source_to_its_writer(self):
-        source = self.message()
-        agents = Mock()
-        agents.trigger = AsyncMock()
-        with patch.object(app, "agents", agents):
-            response = asyncio.run(app.trigger_agent_silent(BrowserRequest({
-                "agent": "writer", "channel": source["channel"], "message": "Draft this",
-                "source_msg_id": source["id"],
-            })))
-        self.assertTrue(response["ok"])
-        self.assertIn(f"source_msg_id={source['id']}", agents.trigger.await_args.kwargs["prompt"])
-        error = mcp_bridge.chat_propose_job("visitor", "Wrong channel", channel="notes",
-                                            source_msg_id=source["id"])
-        self.assertIn("does not exist in this channel", error)
-
-    def test_proposal_acceptance_assigns_the_verified_writer_after_rename(self):
-        source = self.message()
+    def historical_proposal(self, source):
         proposal = self.messages.add(
-            "former-name", "Job proposal", msg_type="job_proposal", channel=source["channel"],
-            metadata={"status": "pending", "source_msg_id": source["id"]},
-            sender_kind="agent", sender_identity=self.writer["identity_id"], sender_base="codex",
+            "writer", "Job proposal", msg_type="job_proposal", channel=source["channel"],
+            metadata={"title": "Keep row visible", "body": "**Preserve** the full context.",
+                      "source_msg_id": source["id"], "source_msg_uid": source["uid"]},
         )
-        self.registry.register("codex", requested_name="former-name")
-        job = self.accept(proposal)
-        self.assertEqual(job["lifecycle"]["managed_by"], "manual")
-        self.assertEqual(job["assignee"], "writer")
-        self.assertEqual(job["proposal_author_identity"], self.writer["identity_id"])
+        job = self.jobs.create(
+            "Keep row visible", "job", source["channel"], "Derek", anchor_msg_id=proposal["id"],
+            source_msg_id=source["id"], from_proposal=True, proposal_author="writer",
+        )
+        proposal = self.messages.update_message(proposal["id"], {"metadata": {
+            **proposal["metadata"], "status": "accepted", "job_id": job["id"], "job_uid": job["uid"],
+        }})
+        return proposal, job
 
-    def test_legacy_explicit_source_is_recovered_without_changing_its_proposal_link(self):
+    def test_retired_http_creation_routes_leave_job_and_message_state_unchanged(self):
         source = self.message()
-        proposal = self.proposal(source)
-        legacy = self.jobs.create("Existing", "job", "tools", "Derek",
-                                  anchor_msg_id=proposal["id"], from_proposal=True)
-        found = self.accept(proposal)
-        self.assertEqual(found["uid"], legacy["uid"])
-        self.assertEqual(found["anchor_msg_id"], proposal["id"])
-        restored = JobStore(str(self.job_path))
-        self.assertEqual(restored.get_for_source(source["id"])["uid"], legacy["uid"])
+        proposal, _job = self.historical_proposal(source)
+        snapshots = self.job_path.read_bytes(), self.msg_path.read_bytes()
+        event = Mock()
+        self.jobs.on_change(event)
+        browser = TestClient(app.app)
+        with patch.object(app, "session_token", "fixture-session"):
+            for path, payload, statuses in (
+                ("/api/jobs", {"title": "Direct"}, (405,)),
+                ("/api/jobs", {"title": "Forged", "created_by": "leader"}, (405,)),
+                ("/api/jobs", {"title": "Proposal", "anchor_msg_id": proposal["id"]}, (405,)),
+                ("/api/jobs/proposal-requests", {"writer_base": "codex", "source_msg_id": source["id"]}, (404, 405)),
+                ("/api/trigger-agent", {"agent": "writer", "source_msg_id": source["id"]}, (404, 405)),
+            ):
+                with self.subTest(path=path, payload=payload):
+                    for headers in ({}, {"X-Session-Token": "fixture-session"}):
+                        response = browser.post(path, json=payload, headers=headers)
+                        self.assertIn(response.status_code, statuses)
+                        self.assertEqual((self.job_path.read_bytes(), self.msg_path.read_bytes()), snapshots)
+                        event.assert_not_called()
+        self.assertEqual(len(self.jobs.list_all()), 1)
 
     def test_archive_remaps_the_source_of_an_accepted_proposal(self):
         source = self.message()
-        proposal = self.proposal(source)
-        original = self.accept(proposal)
+        proposal, original = self.historical_proposal(source)
 
         with tempfile.TemporaryDirectory() as directory:
             dest_root = Path(directory)
@@ -126,18 +114,32 @@ class JobProposalAcceptanceTests(unittest.TestCase):
             self.assertEqual(imported[proposal["uid"]]["metadata"]["job_id"], job["id"])
             self.assertEqual(imported[proposal["uid"]]["metadata"]["source_msg_id"], imported_source["id"])
 
-    def test_repeated_acceptance_returns_the_closed_job(self):
+    def test_read_and_reopen_a_historical_job_preserves_the_proposal_and_source(self):
         source = self.message()
-        proposal = self.proposal(source)
-        created = self.accept(proposal)
-        closed = self.jobs.update_status(created["id"], "done")
-        self.assertIsNotNone(closed)
-        with patch.object(app, "jobs", JobStore(str(self.job_path))):
-            repeated = self.accept(proposal)
-        self.assertEqual(repeated["uid"], closed["uid"])
-        self.assertEqual(repeated["lifecycle"], closed["lifecycle"])
-        self.assertEqual(repeated["assignee"], closed["assignee"])
-        self.assertEqual(sum(row["type"] == "job_created" for row in self.messages.get_recent()), 1)
+        proposal, job = self.historical_proposal(source)
+        self.jobs.add_message(job["id"], "writer", "Existing thread text")
+        self.jobs.update_status(job["id"], "done")
+        closed = self.jobs.update_status(job["id"], "archived")
+        base = f"/api/jobs/{job['id']}"
+        browser = TestClient(app.app)
+        with patch.object(app.app.state, "job_service", JobService(self.jobs, None, None, None), create=True):
+            self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
+            self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
+        requested = browser.post(f"{base}/reopen-requests", json={
+            "job_uid": job["uid"], "expected_version": closed["lifecycle"]["version"], "reason": "Recheck",
+        })
+        self.assertEqual(requested.status_code, 200, requested.text)
+        request = requested.json()["request"]
+        with patch.object(app.job_write_handlers, "operator_for", return_value="Derek"):
+            result = browser.post(f"{base}/reopen-requests/{request['id']}/decision", json={
+                "job_uid": job["uid"], "expected_version": request["job_version"], "decision": "approve",
+            })
+        self.assertEqual(result.status_code, 200, result.text)
+        updated = self.jobs.get(job["id"])
+        self.assertEqual(updated["lifecycle"]["core_id"], "core.active")
+        self.assertEqual(updated["anchor_msg_id"], proposal["id"])
+        self.assertEqual(updated["source_msg_id"], source["id"])
+        self.assertEqual(self.messages.get_by_id(proposal["id"]), proposal)
 
     def test_concurrent_creates_commit_only_one_job_for_a_source(self):
         source = self.message()

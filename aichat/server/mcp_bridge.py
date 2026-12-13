@@ -150,17 +150,12 @@ _MCP_INSTRUCTIONS = (
     "Job conversations are separate from the main timeline — your response should go to the job, not the channel.\n\n"
     "If a Job header includes a pending assignment for your authenticated identity, call job_accept or job_decline "
     "with its job_id and assignment_id. Acceptance sets the Job to Active and returns the instructions. "
-    "Begin the work in that Job thread. A verified registered agent can create and assign a Job using job_assign.\n\n"
+    "Begin the work in that Job thread. An active Leader can create and assign a Job using job_assign.\n\n"
     "Use job_set_waiting_on to set or clear who an Active Job needs action from as its assignee, "
     "assigning leader, or current waiting-on recipient.\n"
     "An active registration with the Leader role can use job_close on an Active Job in any channel, "
     "including Jobs created manually or assigned by another leader, if no assignment is pending. "
     "Use the Job header's lifecycle.version and, if supplied, its actual channel.\n\n"
-    "CRITICAL — Proposing Jobs:\n"
-    "Agents must ONLY propose jobs using chat_propose_job when explicitly asked by the user, OR when the request is a clearly 'scoped task'. "
-    "A task is scoped if it has: 1) Concrete outcome, 2) Specific boundary, 3) Clear done criteria, 4) Explicit owner/intention, and 5) Appropriate size. "
-    "If these 5 checks do not pass, do NOT propose a job; instead, reply in chat to ask for clarification. "
-    "This prevents over-use of the jobs feature for vague requests.\n\n"
     "To post a suggestion (Accept/Dismiss card) in a job, prefix your message with [suggestion]: "
     "chat_send(job_id=N, message='[suggestion] I recommend we refactor the auth module'). "
     "The human can Accept (triggers you with context) or Dismiss."
@@ -424,57 +419,6 @@ def chat_send(
         result += (f". Warning: message log write failed: {msg['persistence_error']}. "
                    "The message is in memory and may be lost if the server stops before the log recovers.")
     return result
-
-
-def chat_propose_job(
-    sender: str,
-    title: str,
-    body: str = "",
-    channel: str = "general",
-    ctx: Context | None = None,
-    *,
-    source_msg_id: int | None = None,
-) -> str:
-    """Propose a job for human approval. Posts a proposal card in the timeline.
-    The human can Accept (creates the job) or Dismiss. Direct assignment is
-    available separately to authenticated agents.
-
-    Args:
-        title: Short job title (max 80 chars)
-        body: Detailed description of the work (max 1000 chars)
-        channel: Channel to post the proposal in
-        source_msg_id: Original message ID from a Convert to Job request, if provided
-    """
-    sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=True)
-    if err:
-        return err
-    if not title.strip():
-        return "Error: title is required."
-    title = title.strip()[:80]
-    body = (body or "").strip()[:1000]
-
-    if is_system_channel(channel):
-        return f"Error: {SYSTEM_READ_ONLY}"
-
-    metadata = {"title": title, "body": body, "status": "pending"}
-    if source_msg_id is not None:
-        source = store.get_by_id(source_msg_id) if type(source_msg_id) is int and source_msg_id >= 0 else None
-        if source is None or source.get("channel", "general") != channel:
-            return "Error: the proposal source message does not exist in this channel."
-        metadata["source_msg_id"] = source["id"]
-        metadata["source_msg_uid"] = source["uid"]
-
-    msg = store.add(
-        sender, f"Job proposal: {title}",
-        msg_type="job_proposal",
-        channel=channel,
-        metadata=metadata,
-        sender_kind="agent" if authenticated else "human",
-        sender_identity=authenticated["identity_id"] if authenticated else None,
-        sender_base=authenticated["base"] if authenticated else None,
-    )
-    _touch_presence(sender)
-    return f"Proposed job (msg_id={msg['id']}): {title}"
 
 
 def _resolve_attachments(attachments: list[dict]) -> list[dict]:
@@ -1330,12 +1274,15 @@ def chat_decide_job_reopen(job_id: int, job_uid: str, expected_version: int, req
     return json.dumps(result)
 
 
-def _assignment_actor(ctx):
+def _assignment_actor(ctx, *, require_active=True):
     instance = _authenticated_instance(ctx)
-    if instance and instance["state"] == "active":
+    if instance is None:
+        return None
+    if instance["state"] == "active":
         _touch_presence(instance["name"])
-        return instance
-    return None
+    elif require_active:
+        return None
+    return instance
 
 
 def _active_job_leader(actor):
@@ -1349,6 +1296,7 @@ def _active_job_leader(actor):
 def _assignment_service() -> JobAssignmentService:
     return JobAssignmentService(
         jobs, lambda: (room_settings or {}).get("channels", ["general"]), _missing_job_message,
+        _active_job_leader,
     )
 
 
@@ -1380,6 +1328,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
                expected_version: int | None = None) -> str:
     """Create and assign a Job by title, or reassign your own To Do Job.
 
+    An active Leader registration is required to create a new Job.
     Use the worker's exact registered chat ID. Supply either job_id or title.
     A new Job defaults to general. An existing Job uses its channel unless specified.
     Supply instructions alone for up to 1,000 characters of work instructions.
@@ -1388,21 +1337,27 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     Active Leaders may link ordinary decision cards when creating a Job.
     Each card needs its message_id and message_uid and must be in the Job's channel.
     """
-    actor = _assignment_actor(ctx)
+    actor = _assignment_actor(ctx, require_active=job_id is not None)
     if not actor:
         return "Error: an authenticated registered agent is required to assign a Job."
     if jobs is None:
         return "Error: the Job store is unavailable."
     if (job_id is None) == (title is None) or (title is not None and not title.strip()):
         return "Error: supply exactly one job_id or non-empty title."
-    if decision_cards is not None and not _active_job_leader(actor):
-        return "Error: an active registration with the Leader role is required to link decision cards."
+    service = _assignment_service()
+    try:
+        if job_id is None:
+            service.authorize_creation(actor)
+        elif decision_cards is not None and not _active_job_leader(actor):
+            return "Error: an active registration with the Leader role is required to link decision cards."
+    except ValueError as exc:
+        return f"Error: {exc}"
     recipient = registry.get_instance(assignee.strip(), include_reclaimable=True)
     if not recipient or recipient["state"] != "active":
         return "Error: assignee must be an exact registered agent chat ID."
 
     try:
-        job = _assignment_service().assign(
+        job = service.assign(
             job_id, channel, actor=actor, recipient=recipient,
             instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
             handoff_policy=handoff_policy, authorize_policy=lambda: _active_job_leader(actor),
@@ -1713,7 +1668,7 @@ async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, c
 
 _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
-    chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
+    chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
     job_set_decision_cards, job_set_handoff_policy, job_quota_handoff, decision_resolve,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,

@@ -132,16 +132,7 @@ class JobDecisionCardTests(unittest.TestCase):
         self.assert_closed(job, replacement)
         self.assertEqual(self.metadata(original), original["metadata"])
 
-    def test_browser_creation_binds_verified_anchor_and_proposal_source(self):
-        anchor, source = self.card(), self.card()
-        proposal = self.messages.add("leader", "Proposal", msg_type="job_proposal",
-                                     metadata={"source_msg_id": source["id"], "source_msg_uid": source["uid"]})
-        for originating, card in ((anchor, anchor), (proposal, source)):
-            body = {"title": "Job", "anchor_msg_id": originating["id"], "anchor_msg_uid": originating["uid"]}
-            self.assertEqual(self.browser.post("/api/jobs", json=body).status_code, 403)
-            created = self.browser.post("/api/jobs", json=body, headers=self.operator)
-            self.assertEqual(created.status_code, 200)
-            self.assertEqual(created.json()["decision_cards"], [self.link(card)])
+    def test_archive_of_a_historical_job_preserves_an_unbound_anchor(self):
         historical = self.card()
         old = self.jobs.create("Old", "job", "general", "leader", anchor_msg_id=historical["id"])
         self.assertEqual(self.browser_close(old).status_code, 200)

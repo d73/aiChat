@@ -6,7 +6,6 @@ const SESSION_TOKEN = window.__SESSION_TOKEN__ || "";
 
 let ws = null;
 let composer;
-let _lastMentionedAgent = ''; // track most recent mention for auto-assignment
 const pendingAppearanceSettings = new Map();
 let systemTheme;
 let themeMode = document.documentElement.dataset.themeMode || 'dark';
@@ -151,10 +150,6 @@ Object.defineProperty(window, 'ws', { get() { return ws; } });
 Object.defineProperty(window, 'soundEnabled', { get() { return soundEnabled; } });
 Object.defineProperty(window, 'rules', { get() { return rules; }, set(v) { rules = v; } });
 Object.defineProperty(window, 'autoScroll', { get() { return autoScroll; } });
-Object.defineProperty(window, '_lastMentionedAgent', {
-    get() { return _lastMentionedAgent; },
-    set(v) { _lastMentionedAgent = v; },
-});
 
 // --- Synced UI prefs: server-owned (room settings "ui_prefs"), localStorage is a cache. ---
 // Absent on the server = never initialized, so a client seeds it once; present = authoritative.
@@ -1086,7 +1081,6 @@ const {
         get activeChannel() { return activeChannel; },
         get username() { return username; },
         get agentConfig() { return agentConfig; },
-        set lastMentionedAgent(value) { _lastMentionedAgent = value; },
         get todos() { return todos; },
         get agentRoles() { return _agentRoles; },
         get agentHats() { return agentHats; },
@@ -2701,8 +2695,6 @@ function setupKeyboardShortcuts() {
             if (e.defaultPrevented || e.isComposing || e.repeat || _helpOpen) return;
             const nameModal = document.getElementById('agent-name-modal');
             if (nameModal && !nameModal.classList.contains('hidden')) { _closeAgentNameModal(); return; }
-            const convertModal = document.getElementById('convert-job-modal');
-            if (convertModal && !convertModal.classList.contains('hidden')) { closeConvertJobModal(); return; }
             const deleteJobModal = document.getElementById('delete-job-modal');
             if (deleteJobModal && !deleteJobModal.classList.contains('hidden')) { closeDeleteJobModal(); return; }
             if (modalOpen) { closeImageModal(); return; }
@@ -2801,7 +2793,6 @@ const MESSAGE_ACTION_ICONS = {
     pin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7"/>',
     done: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M16 16l2 2 4-5"/>',
     unpin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M4 3l17 17"/>',
-    job: '<rect x="6" y="4" width="12" height="16" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/>',
     delete: '<path d="M5 6h14M9 3h6M7 6l1 12h8l1-12M10 9v6M14 9v6"/>'
 };
 function messageActionIcon(name) {
@@ -3897,11 +3888,10 @@ function _helpCardDefs() {
             row: 'top',
             html:
             '<div class="hg-module-title">Jobs <span class="hg-loc">Jobs button</span></div>' +
-            '<p class="hg-module-desc">Track a piece of work in its own thread. Hover a message and choose <strong>convert to job</strong>, or press <strong>+</strong> in the Jobs panel.</p>' +
+            '<p class="hg-module-desc">Track a piece of work in its own thread. Ask a Leader agent to create and assign a Job.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Jobs sidebar</span>' +
-                    '<span class="hg-mock-panel-add">+</span>' +
                 '</div>' +
                 '<div class="hg-mock-job-card">' +
                     '<span class="hg-mock-job-dot" style="background:#6a6a80"></span>' +
@@ -4430,7 +4420,6 @@ function initComposer() {
         },
         escapeHtml, orderedAgentEntries: presenceUi.orderedAgentEntries, updateSchedulePopoverState, renderedSender, senderAppearance,
         uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, scrollToBottom,
-        rememberMention: (name) => { _lastMentionedAgent = name; },
     });
     Object.assign(window, {
         _onChannelSwitchMentions: composer.mentions.switchChannel,
