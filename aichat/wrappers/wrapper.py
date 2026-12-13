@@ -448,10 +448,13 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 accepted = False
                 try:
                     delivered = inject_fn(prompt.replace("\n", " "))
-                except Exception:
-                    # Do not log prompt contents or claim non-delivery: a
-                    # lost acknowledgement can follow a successful paste.
-                    print("  [wrapper] Prompt delivery was not confirmed; check the agent before resending.", flush=True)
+                except Exception as exc:
+                    from aichat.common.pty_bridge import prompt_delivery_diagnostic
+
+                    # A lost acknowledgement can follow a successful paste.
+                    stage, reason, exception_type = prompt_delivery_diagnostic(exc)
+                    print("  [wrapper] Prompt delivery was not confirmed; check the agent before resending. "
+                          f"(stage={stage}, reason={reason}, exception={exception_type})", flush=True)
                 else:
                     accepted = delivered is not False
                     # tmux reports unconfirmed delivery with False instead of raising.

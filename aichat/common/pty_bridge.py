@@ -8,6 +8,41 @@ import time
 
 MAX_FRAME = 1024 * 1024
 
+_FAILURE_STAGES = {
+    'composer_readiness_timeout': 'composer',
+    'paste_readiness_timeout': 'paste',
+    'interactive_cancel': 'interactive',
+    'bridge_no_ack': 'acknowledgement',
+    'unknown': 'injection',
+}
+_SAFE_EXCEPTION_TYPES = (RuntimeError, ValueError, TypeError, TimeoutError, OSError, ConnectionError, BrokenPipeError)
+_SAFE_EXCEPTION_NAMES = tuple(kind.__name__ for kind in _SAFE_EXCEPTION_TYPES)
+
+
+class PromptDeliveryUnconfirmed(TimeoutError):
+    def __init__(self, reason='bridge_no_ack', exception_type='TimeoutError'):
+        super().__init__('PTY prompt delivery was not confirmed; check the agent before resending')
+        self.reason = reason if type(reason) is str and reason in _FAILURE_STAGES else 'unknown'
+        self.exception_type = exception_type if type(exception_type) is str and exception_type in _SAFE_EXCEPTION_NAMES else 'Exception'
+
+
+def prompt_delivery_diagnostic(exc):
+    # Keep exception messages out of the wrapper output.
+    if type(exc) is PromptDeliveryUnconfirmed:
+        return _FAILURE_STAGES[exc.reason], exc.reason, exc.exception_type
+    kind = type(exc)
+    return 'injection', 'unknown', kind.__name__ if kind in _SAFE_EXCEPTION_TYPES else 'Exception'
+
+
+def _bridge_failure(frame, request_id):
+    if frame.get('type') != 'unconfirmed' or frame.get('id') != request_id:
+        return None
+    reason = frame.get('reason')
+    if type(reason) is str and reason in _FAILURE_STAGES and reason != 'bridge_no_ack':
+        if frame.get('stage') == _FAILURE_STAGES[reason]:
+            return PromptDeliveryUnconfirmed(reason, frame.get('exception_type'))
+    return PromptDeliveryUnconfirmed('unknown', 'Exception')
+
 
 def _recv_exact(sock, size, deadline=None):
     result = bytearray()
@@ -76,14 +111,19 @@ class BridgeClient:
         request_id = secrets.token_hex(16)
         with self.lock:
             deadline = time.monotonic() + self.retry_timeout
+            failure = PromptDeliveryUnconfirmed()
             while time.monotonic() < deadline:
                 try:
                     remaining = max(.01, min(5, deadline - time.monotonic()))
                     if self.socket is None:
                         self._connect(timeout=remaining)
                     self.socket.settimeout(remaining)
-                    send_frame(self.socket, {'type': 'inject', 'id': request_id, 'text': text})
-                    if receive_frame(self.socket) != {'type': 'accepted', 'id': request_id}:
+                    send_frame(self.socket, {
+                        'type': 'inject', 'id': request_id, 'text': text, 'failure_details': True,
+                    })
+                    acknowledgement = receive_frame(self.socket)
+                    if acknowledgement != {'type': 'accepted', 'id': request_id}:
+                        failure = _bridge_failure(acknowledgement, request_id) or failure
                         raise ConnectionError('invalid bridge acknowledgement')
                     return
                 except (OSError, ConnectionError, ValueError):
@@ -93,7 +133,7 @@ class BridgeClient:
                     remaining = deadline - time.monotonic()
                     if remaining > 0:
                         time.sleep(min(1, remaining))
-            raise TimeoutError('PTY prompt delivery was not confirmed; check the agent before resending')
+            raise failure
 
     def screen(self):
         """Fetch a bounded snapshot over a dedicated connection, or return unknown."""
