@@ -1730,10 +1730,27 @@ async def websocket_endpoint(websocket: WebSocket):
                     await _record_operator_activity(revision)
                 continue
 
+            if event_type in (
+                "decision_approve", "rule_activate", "decision_unapprove", "rule_deactivate",
+                "rule_make_draft", "decision_edit", "rule_edit", "decision_delete", "rule_delete",
+                "rule_remind",
+            ) and not is_operator():
+                await _send_ws_frame(websocket, json.dumps({
+                    "type": "rule_error", "error": "Operator authorization required.",
+                }))
+                continue
+
             if event.get("type") == "message":
+                verified_operator = is_operator()
+                agent = None if verified_operator else _resolve_authenticated_agent(websocket)
+                if not verified_operator and agent is None:
+                    await _send_ws_frame(websocket, json.dumps({
+                        "type": "message_error", "error": "Operator or registered agent authorization required.",
+                    }))
+                    continue
+
                 text = event.get("text", "").strip()
                 attachments = event.get("attachments", [])
-                sender = event.get("sender") or room_settings.get("username", "user")
                 channel = event.get("channel", "general")
                 channel = match_channel_name(channel, room_settings["channels"]) or channel
 
@@ -1747,14 +1764,17 @@ async def websocket_endpoint(websocket: WebSocket):
                         await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
                         continue
 
-                if await message_dispatcher.handle_browser_command(text, channel):
+                if verified_operator and await message_dispatcher.handle_browser_command(text, channel):
                     continue
 
                 # Store message — the on_message callback handles broadcast + triggers
-                verified_operator = is_operator()
-                store.add(sender, text, attachments=attachments, reply_to=reply_to,
-                          channel=channel, sender_kind="human", _verified_operator=verified_operator)
-                if verified_operator:
+                if agent is not None:
+                    store.add(agent["name"], text, attachments=attachments, reply_to=reply_to,
+                              channel=channel, sender_kind="agent", sender_identity=agent["identity_id"],
+                              sender_base=agent["base"])
+                else:
+                    store.add(_watchdog_operator(), text, attachments=attachments, reply_to=reply_to,
+                              channel=channel, sender_kind="human", _verified_operator=True)
                     await _record_operator_activity(_away_state.revision)
 
             elif event.get("type") == "delete":
@@ -1802,20 +1822,25 @@ async def websocket_endpoint(websocket: WebSocket):
                     continue
                 text = event.get("text") or event.get("decision", "")
                 text = text.strip()
-                author = event.get("author") or event.get("owner") or room_settings.get("username", "user")
-                reason = event.get("reason", "")
-                is_human = author.lower() == room_settings.get("username", "user").lower()
-                if initial_status == "active" and not is_human:
+                verified_operator = is_operator()
+                if initial_status == "active" and not verified_operator:
                     await _send_ws_frame(websocket, json.dumps({
                         "type": "rule_error", "error": "Only the room user can create an active rule.",
                     }))
                     continue
+                agent = None if verified_operator else _resolve_authenticated_agent(websocket)
+                if not verified_operator and agent is None:
+                    await _send_ws_frame(websocket, json.dumps({
+                        "type": "rule_error", "error": "Operator or registered agent authorization required.",
+                    }))
+                    continue
                 if not text:
                     continue
+                author = agent["name"] if agent is not None else _watchdog_operator()
                 try:
                     rule = rules.propose(
-                        text, author, reason,
-                        initial_status=initial_status if is_human else "pending",
+                        text, author, event.get("reason", ""),
+                        initial_status="pending" if agent is not None else initial_status,
                         **({"roles": event["roles"]} if "roles" in event else {}),
                     )
                 except ValueError as exc:
@@ -1829,14 +1854,16 @@ async def websocket_endpoint(websocket: WebSocket):
                         "type": "rule_error", "error": "Could not save the new rule.",
                     }))
                     continue
-                if not is_human:
+                if agent is not None:
                     # The message store callback broadcasts the proposal card.
                     store.add(
                         author, f"Rule proposal: {text}",
                         msg_type="rule_proposal",
                         channel=event.get("channel", "general"),
                         metadata={"rule_id": rule["id"], "text": text, "status": "pending"},
-                        sender_kind="human",
+                        sender_kind="agent",
+                        sender_identity=agent["identity_id"],
+                        sender_base=agent["base"],
                     )
                 continue
 

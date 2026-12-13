@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from dchatroom.server import app
 from dchatroom.server import mcp_bridge
+from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.rules import RuleStore
 from dchatroom.server.store import MessageStore
 from dchatroom.server.web_routes import sessions
@@ -113,7 +114,9 @@ class RuleProposalTests(unittest.TestCase):
         api = FastAPI()
         api.add_api_websocket_route("/ws", app.websocket_endpoint)
         self.stack.enter_context(patch.multiple(
-            app, session_token="browser-fixture", room_settings={"username": "Derek"},
+            app, session_token="browser-fixture", config={},
+            room_settings={"username": "Derek", "channels": ["general", "review"]},
+            registry=None,
             _initialize_websocket=AsyncMock(),
         ))
         return self.stack.enter_context(TestClient(api, base_url="http://127.0.0.1:8338", client=(host, 50000)))
@@ -124,10 +127,11 @@ class RuleProposalTests(unittest.TestCase):
         rules.on_change(on_change)
         with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
             for payload in (
-                {"type": "rule_propose", "text": "  Immediate  ", "initial_status": "active"},
+                {"type": "rule_propose", "text": "  Immediate  ", "initial_status": "active",
+                 "author": "claimed-author"},
                 {"type": "rule_propose", "text": "Explicit draft", "initial_status": "draft"},
                 {"type": "rule_propose", "text": "Default draft"},
-                {"type": "decision_propose", "decision": "Legacy draft"},
+                {"type": "decision_propose", "decision": "Legacy draft", "owner": "claimed-owner"},
             ):
                 socket.send_json(payload)
             for invalid_status in (None, "pending", "", {}, []):
@@ -139,6 +143,7 @@ class RuleProposalTests(unittest.TestCase):
         expected = [("Immediate", "active"), ("Explicit draft", "draft"),
                     ("Default draft", "draft"), ("Legacy draft", "draft")]
         self.assertEqual(expected, [(rule["text"], rule["status"]) for rule in saved.list_all()])
+        self.assertEqual(["Derek"] * len(expected), [rule["author"] for rule in saved.list_all()])
         self.assertEqual({"epoch": 1, "rules": ["Immediate"]}, saved.active_list())
         self.assertEqual(saved.active_list(), rules.active_list())
         self.assertEqual(
@@ -147,21 +152,71 @@ class RuleProposalTests(unittest.TestCase):
         )
         self.assertEqual([], messages.get_recent(10, channel="general"))
 
-    def test_browser_agent_proposal_keeps_pending_card_and_cannot_activate(self):
+    def test_registered_connection_uses_agent_identity_and_cannot_manage_rules(self):
         rules, messages = self.stores
-        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
-            socket.send_json({"type": "rule_propose", "text": "Consider this", "author": "claude",
+        client = self.browser_client()
+        registry = RuntimeRegistry(str(self.tmp_path))
+        registry.seed({"claude": {"label": "Claude"}})
+        agent = registry.register("claude", requested_name="fixture-worker")
+        self.stack.enter_context(patch.object(app, "registry", registry))
+        self.stack.enter_context(patch.object(app.message_dispatcher, "handle_browser_command", AsyncMock()))
+        with client.websocket_connect(
+            "ws://127.0.0.1:8338/ws?token=browser-fixture",
+            headers={"Authorization": f"Bearer {agent['token']}"},
+        ) as socket:
+            socket.send_json({"type": "message", "text": "An agent message", "sender": "Derek"})
+            socket.send_json({"type": "decision_propose", "decision": "Consider this", "owner": "Derek",
                               "channel": "review"})
-            socket.send_json({"type": "rule_propose", "text": "Activate this", "author": "claude",
+            socket.send_json({"type": "rule_propose", "text": "Active request", "author": "Derek",
                               "initial_status": "active"})
             self.assertEqual("rule_error", socket.receive_json()["type"])
-        rule, = rules.list_all()
+            rule, = rules.list_all()
+            for kind in ("decision_approve", "rule_activate", "rule_edit", "rule_delete", "rule_remind"):
+                socket.send_json({"type": kind, "id": rule["id"], "author": "Derek", "text": "Edited"})
+                self.assertEqual("rule_error", socket.receive_json()["type"])
+
+        self.assertEqual([rule], rules.list_all())
+        self.assertEqual(("fixture-worker", "pending"), (rule["author"], rule["status"]))
         card, = messages.get_recent(10, channel="review")
-        self.assertEqual("pending", rule["status"])
         self.assertEqual("rule_proposal", card["type"])
         self.assertEqual({"rule_id": rule["id"], "text": "Consider this", "status": "pending"},
                          card["metadata"])
+        message, = messages.get_recent(10, channel="general")
+        for row in (message, card):
+            self.assertEqual(("fixture-worker", "agent", agent["identity_id"], "claude"),
+                             (row["sender"], row["sender_kind"], row["sender_identity"], row["sender_base"]))
         self.assertEqual(0, rules.epoch)
+        app.message_dispatcher.handle_browser_command.assert_not_awaited()
+
+    def test_connection_without_operator_or_registered_agent_cannot_write(self):
+        rules, messages = self.stores
+        client = self.browser_client()
+        self.stack.enter_context(patch.object(app.message_dispatcher, "handle_browser_command", AsyncMock()))
+        with client.websocket_connect(
+            "ws://127.0.0.1:8338/ws?token=browser-fixture",
+            headers={"X-Agent-Token": "unregistered-fixture"},
+        ) as socket:
+            socket.send_json({"type": "message", "text": "Unattributed message", "sender": "Derek"})
+            self.assertEqual("message_error", socket.receive_json()["type"])
+            socket.send_json({"type": "rule_propose", "text": "Unattributed rule", "author": "Derek"})
+            self.assertEqual("rule_error", socket.receive_json()["type"])
+        self.assertEqual([], rules.list_all())
+        self.assertEqual([], messages.get_recent(10, channel="general"))
+        app.message_dispatcher.handle_browser_command.assert_not_awaited()
+
+    def test_operator_message_uses_room_username(self):
+        _, messages = self.stores
+        self.stack.enter_context(patch.object(
+            app.message_dispatcher, "handle_browser_command", AsyncMock(return_value=False),
+        ))
+        self.stack.enter_context(patch.object(app, "_record_operator_activity", AsyncMock()))
+        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
+            socket.send_json({"type": "message", "text": "Browser message", "sender": "fixture-worker"})
+            socket.send_json({"type": "rule_propose", "text": "Invalid", "initial_status": "invalid"})
+            self.assertEqual("rule_error", socket.receive_json()["type"])
+        message, = messages.get_recent(10, channel="general")
+        self.assertEqual(("Derek", "human"), (message["sender"], message["sender_kind"]))
+        app._record_operator_activity.assert_awaited_once()
 
     def test_browser_rule_roles_persist_and_follow_status_changes(self):
         rules_path = self.tmp_path / "rules.json"

@@ -738,8 +738,10 @@ class DecisionMailWebTests(LocalServerTestCase):
                 "type": "message", "sender": "Derek", "text": "Spoofed reply",
                 "reply_to": card["id"], "verified_operator": True,
             }))
-            forged = self.event(spoof, "message", lambda e: e["data"].get("text") == "Spoofed reply")["data"]
-            self.assertNotIn("verified_operator", forged)
+            denied = self.event(spoof, "message_error")
+            self.assertEqual("Operator or registered agent authorization required.", denied["error"])
+        messages = self.client.get(self.origin + "/api/messages", headers=self.headers).json()
+        self.assertFalse(any(row["text"] == "Spoofed reply" for row in messages))
         card_url = f"{self.origin}/api/messages/{card['id']}"
         self.assertFalse(self.client.get(card_url, headers=self.headers).json()["metadata"]["resolved"])
         with connect(address) as operator:
