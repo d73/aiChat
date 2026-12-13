@@ -632,8 +632,14 @@ class DecisionMailWebTests(LocalServerTestCase):
             with connect(ws_address, additional_headers=auth) as agent_ws:
                 self.event(agent_ws, "settings")
                 agent_ws.send(json.dumps({"type": "operator_activity", "revision": state["revision"]}))
-                rejected = self.update_settings(agent_ws, {"away": {"on": False}, "idle_away_minutes": 0})
-                self.assertEqual((rejected["away"], rejected["idle_away_minutes"]), (state, 5))
+                agent_ws.send(json.dumps({
+                    "type": "update_settings", "data": {"away": {"on": False}, "idle_away_minutes": 0},
+                }))
+                self.assertEqual(self.event(agent_ws, "error"), {
+                    "type": "error", "action": "update_settings", "error": "Operator authorization required.",
+                })
+                saved = self.settings()
+                self.assertEqual((saved["away"], saved["idle_away_minutes"]), (state, 5))
 
             ws.send(json.dumps({"type": "operator_activity", "revision": off["revision"]}))
             self.assertEqual(self.update_settings(ws, {})["away"], state)

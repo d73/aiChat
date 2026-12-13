@@ -63,7 +63,11 @@ class SettingsLoadTests(unittest.TestCase):
 
         with mock.patch.object(app, "_away_operator", return_value=False):
             rejected = self.exchange_settings_frames([edit(["jobs-toggle"], "reject")])
-        self.assertEqual(rejected[-1]["data"]["hidden_controls"], ["mic"])
+        self.assertEqual(rejected[-1], {
+            "type": "error", "action": "update_settings", "error": "Operator authorization required.",
+        })
+        self.assertEqual(app.room_settings["hidden_controls"], ["mic"])
+        self.assertFalse(self.path.exists())
 
         with mock.patch.object(app, "_away_operator", return_value=True):
             frames = self.exchange_settings_frames([
