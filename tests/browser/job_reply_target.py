@@ -831,14 +831,27 @@ def check_job_message_toolbar(page, url, screenshots):
     expect(preview).to_have_text("Replying to claude: First message×")
     expect(page.locator("#reply-preview")).to_be_hidden()
     capture("reply-preview")
-    back.click()
-    second.click()
+    page.evaluate("() => openJobConversation(43)")
+    expect(row).to_contain_text("Second message")
     expect(preview).to_be_hidden()
     back.click()
     first.click()
-    expect(preview).to_contain_text("First message")
+    expect(preview).to_be_hidden()
+    row.hover()
+    reply.click()
     preview.get_by_role("button", name="Cancel reply").click()
     expect(preview).to_be_hidden()
+
+    row.hover()
+    reply.click()
+    composer.fill("Sent from this Job")
+    with page.expect_request(lambda request:
+            request.method == "POST" and request.url.endswith("/api/jobs/42/messages")) as sent:
+        panel.locator("#job-send").click()
+    assert sent.value.post_data_json["text"] == "Sent from this Job"
+    assert "reply_to" not in sent.value.post_data_json
+    expect(preview).to_be_hidden()
+    expect(composer).to_have_value("")
 
     row.hover()
     delete.click()
