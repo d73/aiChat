@@ -540,9 +540,116 @@ def check_job_voice_typing(page, url):
     assert not errors, errors
 
 
+def check_recipient_colors(page, url, screenshot_dir):
+    agents = {
+        "agy": {"label": "Agy", "color": "#00bfa5"},
+        "claude": {"label": "Claude", "color": "#da7756"},
+        "codex": {"label": "Codex", "color": "#10a37f"},
+        "a1": {"label": "a1", "color": "#129dba"},
+        "a5": {"label": "a5", "color": "#1312ba"},
+        "a7": {"label": "a7", "color": "#5912ba"},
+        "uncolored": {"label": "No color"},
+    }
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    page.route("https://cdn.jsdelivr.net/**",
+               lambda route: route.fulfill(body="window.marked = {setOptions() {}, parse: text => text};"))
+    page.route_web_socket(re.compile(r"/ws\\?"), lambda _: None)
+    page.route("**/api/**", lambda route: route.fulfill(
+        json=[] if route.request.url.endswith(("/messages", "/roles")) else {},
+    ))
+    page.goto(url)
+    page.evaluate("""agents => {
+        agentConfig = agents;
+        Hub.emit('jobs', {data: [
+            {id: 42, title: 'Colors', status: 'open', messages: []},
+            {id: 43, title: 'No recipient', status: 'open', messages: []}
+        ]});
+    }""", agents)
+    page.locator("#jobs-toggle").click()
+    page.get_by_role("button", name="Job #42: Colors", exact=True).click()
+
+    composer = page.locator(".job-message-box")
+    pill = composer.locator("#job-reply-target-btn")
+    dot = pill.locator(".job-reply-target-dot")
+    prefix = pill.locator(".job-reply-target-prefix")
+    menu = page.locator("#job-mention-menu")
+    if screenshot_dir:
+        screenshot_dir.mkdir(parents=True, exist_ok=True)
+
+    def assert_css(element, property_name, value):
+        expected = element.evaluate("""(element, [propertyName, value]) => {
+            const probe = document.createElement('span');
+            element.append(probe);
+            probe.style.setProperty(propertyName, value);
+            const expected = getComputedStyle(probe).getPropertyValue(propertyName);
+            probe.remove();
+            return expected;
+        }""", [property_name, value])
+        expect(element).to_have_css(property_name, expected)
+
+    for name, agent in [*agents.items(), ("none", {"label": "none"})]:
+        label = agent["label"]
+        if name == "none":
+            page.get_by_role("button", name="Back to Jobs").click()
+            page.get_by_role("button", name="Job #43: No recipient", exact=True).click()
+        else:
+            pill.click()
+            menu.get_by_role("option", name=label, exact=True).click()
+        expect(pill.locator(".job-reply-target-name")).to_have_text(label)
+        expect(pill).to_have_attribute("aria-expanded", "false")
+        tooltip = "Choose reply target" if name == "none" else f"Choose reply target (currently {label})"
+        expect(pill).to_have_attribute("title", tooltip)
+        color = agent.get("color", "var(--accent)")
+        assert pill.evaluate("(element) => element.style.getPropertyValue('--agent-color')") == agent.get("color", "")
+        assert_css(pill, "color", "var(--text)")
+        assert_css(prefix, "color", "color-mix(in srgb, var(--text) 72%, var(--text-dim))")
+        if name == "none":
+            expect(dot).to_be_hidden()
+        else:
+            assert_css(dot, "background-color", color)
+
+        page.mouse.move(0, 0)
+        for state in ("rest", "hover", "focus"):
+            if state == "hover":
+                pill.hover()
+            elif state == "focus":
+                page.mouse.move(0, 0)
+                pill.press("ArrowDown")
+                expect(menu).to_be_visible()
+                menu.press("Escape")
+                expect(menu).to_be_hidden()
+                expect(pill).to_be_focused()
+                assert_css(pill, "outline-color", f"color-mix(in srgb, {color} 85%, #fff)")
+                expect(pill).to_have_css("outline-width", "2px")
+                expect(pill).to_have_css("outline-offset", "2px")
+
+            if name == "none":
+                border = "color-mix(in srgb, var(--text-dim) 40%, var(--border))"
+                fill = "color-mix(in srgb, var(--text-dim) 8%, var(--white-02))"
+            else:
+                border_amount, fill_amount = (72, 26) if state == "hover" else (55, 18)
+                border = f"color-mix(in srgb, {color} {border_amount}%, var(--border))"
+                fill = f"color-mix(in srgb, {color} {fill_amount}%, var(--bg-input))"
+            assert_css(pill, "border-top-color", border)
+            assert_css(pill, "background-color", fill)
+            if screenshot_dir:
+                bounds = composer.bounding_box()
+                bounds["width"] = min(bounds["width"], 205)
+                page.screenshot(path=screenshot_dir / f"{name}-{state}.png", clip=bounds)
+
+    composer.get_by_role("textbox").press("Tab")
+    expected = page.evaluate("() => getJobRecipientOptions()[0]")
+    expect(pill.locator(".job-reply-target-name")).to_have_text(expected["label"])
+    assert_css(dot, "background-color", expected["color"])
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshot")
+    parser.add_argument("--color-screenshots", type=Path)
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     server = JobBrowserServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=str(root)))
@@ -558,11 +665,16 @@ def main():
             check_assignment_pills(browser.new_page(viewport={"width": 1280, "height": 760}), url)
             check_thread_actions(browser.new_page(viewport={"width": 1280, "height": 760}), url)
             check_job_voice_typing(browser.new_page(viewport={"width": 1280, "height": 900}), url)
+            check_recipient_colors(
+                browser.new_page(viewport={"width": 1280, "height": 760}, reduced_motion="reduce"),
+                url, args.color_screenshots,
+            )
             browser.close()
         print("PASS: Job recipient picker, reply routing, Escape navigation, drafts and focus")
         print("PASS: Job assignment pills, keyboard and pointer activation, attachments and outgoing mentions")
         print("PASS: Job history/live reconciliation, watchdog and status actions, and reconnect snapshot")
         print("PASS: Job voice typing, draft isolation, stale events, and channel dictation")
+        print("PASS: Job recipient colors, hover and focus, neutral and accent fallbacks, and keyboard updates")
     finally:
         server.shutdown()
         server.server_close()
