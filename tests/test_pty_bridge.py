@@ -1,4 +1,6 @@
-from contextlib import nullcontext
+from contextlib import nullcontext, redirect_stdout
+from io import StringIO
+from pathlib import Path
 import socket
 import struct
 import os
@@ -9,8 +11,10 @@ import time
 import unittest
 from unittest.mock import patch, Mock
 
-from aichat.common.pty_bridge import MAX_FRAME, BridgeClient, receive_frame, send_frame
-from aichat.wrappers import wrapper_pty
+from aichat.common.pty_bridge import (
+    MAX_FRAME, BridgeClient, PromptDeliveryUnconfirmed, prompt_delivery_diagnostic, receive_frame, send_frame,
+)
+from aichat.wrappers import wrapper, wrapper_pty
 
 
 class FramingTests(unittest.TestCase):
@@ -216,6 +220,94 @@ class FramingTests(unittest.TestCase):
         self.assertEqual(connection.recv.call_count, 3)
         self.assertIsNone(client.socket)
         connection.close.assert_called_once()
+
+    def test_injection_accepts_the_legacy_acknowledgement(self):
+        client = BridgeClient(1234, 'fixture', connect=False)
+        client.socket = Mock()
+        sent = []
+
+        def record(_socket, frame):
+            sent.append(frame)
+
+        with (
+            patch('aichat.common.pty_bridge.send_frame', side_effect=record),
+            patch('aichat.common.pty_bridge.receive_frame',
+                  side_effect=lambda _socket: {'type': 'accepted', 'id': sent[-1]['id']}),
+        ):
+            client.inject('fixture')
+        self.assertIs(sent[0]['failure_details'], True)
+        self.assertEqual(len(sent), 1)
+
+    def test_failure_details_and_legacy_eof_preserve_retry_window_and_id(self):
+        cases = (
+            ('composer', 'composer_readiness_timeout', 'RuntimeError'),
+            ('paste', 'paste_readiness_timeout', 'RuntimeError'),
+            ('interactive', 'interactive_cancel', 'RuntimeError'),
+            ('injection', 'unknown', 'ValueError'),
+            ('acknowledgement', 'bridge_no_ack', 'TimeoutError'),
+        )
+        for stage, reason, exception in cases:
+            with self.subTest(reason=reason):
+                client = BridgeClient(1234, 'fixture', retry_timeout=3, connect=False)
+                now = [0.0]
+                sent = []
+
+                def connect(**_kwargs):
+                    client.socket = Mock()
+
+                def record(_socket, frame):
+                    sent.append(frame)
+
+                def reply(_socket):
+                    if reason == 'bridge_no_ack' or len(sent) > 1:
+                        raise ConnectionError('legacy EOF')
+                    return {'type': 'unconfirmed', 'id': sent[-1]['id'], 'stage': stage,
+                            'reason': reason, 'exception_type': exception}
+
+                with (
+                    patch.object(client, '_connect', side_effect=connect),
+                    patch('aichat.common.pty_bridge.send_frame', side_effect=record),
+                    patch('aichat.common.pty_bridge.receive_frame', side_effect=reply),
+                    patch('aichat.common.pty_bridge.time.monotonic', side_effect=lambda: now[0]),
+                    patch('aichat.common.pty_bridge.time.sleep', side_effect=lambda delay: now.__setitem__(0, now[0] + delay)),
+                    self.assertRaises(PromptDeliveryUnconfirmed) as raised,
+                ):
+                    client.inject('fixture')
+                self.assertEqual(prompt_delivery_diagnostic(raised.exception), (stage, reason, exception))
+                self.assertEqual(now[0], 3)
+                self.assertEqual(len(sent), 3)
+                self.assertEqual({frame['id'] for frame in sent}, {sent[0]['id']})
+
+    def test_banner_uses_fixed_diagnostics_without_prompt_or_exception_text(self):
+        class StopWatcher(BaseException):
+            pass
+
+        private = 'private fixture prompt and message'
+        cases = (
+            (PromptDeliveryUnconfirmed('paste_readiness_timeout', 'RuntimeError'),
+             'stage=paste, reason=paste_readiness_timeout, exception=RuntimeError'),
+            (PromptDeliveryUnconfirmed(),
+             'stage=acknowledgement, reason=bridge_no_ack, exception=TimeoutError'),
+            (PromptDeliveryUnconfirmed(private, private),
+             'stage=injection, reason=unknown, exception=Exception'),
+            (RuntimeError(private), 'stage=injection, reason=unknown, exception=RuntimeError'),
+        )
+        for exc, expected in cases:
+            with self.subTest(expected=expected):
+                output = StringIO()
+                with (
+                    patch.object(wrapper, 'take_trigger', side_effect=[{'prompt': private}, StopWatcher()]),
+                    patch.object(wrapper, '_fetch_role', return_value=''),
+                    patch.object(wrapper, '_fetch_active_rules', return_value=None),
+                    patch.object(wrapper.time, 'sleep'),
+                    redirect_stdout(output),
+                    self.assertRaises(StopWatcher),
+                ):
+                    wrapper._queue_watcher(lambda: ('fixture', Path('unused.jsonl')), Mock(side_effect=exc),
+                                           server_port=1234)
+                self.assertIn('Prompt delivery was not confirmed', output.getvalue())
+                self.assertIn(expected, output.getvalue())
+                self.assertNotIn(private, output.getvalue())
 
     def test_disconnected_bridge_retry_is_bounded(self):
         with patch.object(BridgeClient, '_connect'):
