@@ -737,6 +737,26 @@ def check_job_message_toolbar(page, url, screenshots):
     channel = page.locator('.message[data-id="0"]')
     channel_decision = page.locator('.message[data-id="1"] .decision-choice')
     composer = panel.locator("#jobs-conv-input-text")
+    strip = row.locator(".todo-strip")
+    resize_grip = panel.locator(".side-panel-grip")
+    sender = row.locator(".job-msg-sender")
+
+    def check_pin_strip(token):
+        bounds = strip.bounding_box()
+        grip = resize_grip.bounding_box()
+        assert bounds["width"] == 3
+        assert bounds["x"] >= grip["x"] + grip["width"]
+        assert bounds["x"] + bounds["width"] < sender.bounding_box()["x"]
+        expected = strip.evaluate("""(element, token) => {
+            const probe = document.createElement('span');
+            probe.style.color = token;
+            element.appendChild(probe);
+            const color = getComputedStyle(probe).color;
+            probe.remove();
+            return color;
+        }""", token)
+        expect(strip).to_have_css("background-color", expected)
+
     actions = row.get_by_role("group", name="Message actions")
     copy = actions.get_by_role("button", name="Copy message")
     pin = actions.locator(".todo-hint")
@@ -772,10 +792,12 @@ def check_job_message_toolbar(page, url, screenshots):
     page.keyboard.press("Tab")
     page.keyboard.press("Shift+Tab")
     expect(pin).to_have_css("outline-width", "2px")
+    check_pin_strip("var(--accent)")
     capture("pinned-focus")
     pin.click()
     expect(pin).to_have_attribute("title", "Unpin message")
     expect(row).to_have_css("opacity", "0.6")
+    check_pin_strip("var(--online)")
     capture("pinned-done")
     back.click()
     second.click()
