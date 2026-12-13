@@ -160,7 +160,13 @@ def check_popover(page, url, mode, screenshots):
     dialog.get_by_role("button", name="Close", exact=True).click()
     expect(trigger).to_be_focused()
     open_editor()
-    page.locator("#timeline").click(position={"x": 16, "y": 250})
+    timeline = page.locator("#timeline").bounding_box()
+    popover = dialog.bounding_box()
+    assert timeline and popover
+    x = timeline["x"] + timeline["width"] - 16
+    y = timeline["y"] + timeline["height"] - 16
+    assert x >= popover["x"] + popover["width"] or y >= popover["y"] + popover["height"]
+    page.mouse.click(x, y)
     expect(dialog).to_have_count(0)
     expect(trigger).to_be_focused()
 
