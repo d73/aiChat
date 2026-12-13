@@ -1231,6 +1231,19 @@ def chat_channels() -> str:
     return json.dumps(channels)
 
 
+def chat_channel_work_folder(channel: str, ctx: Context | None = None) -> str:
+    """Read the saved local work folder for one channel using your authenticated agent session."""
+    if not _authenticated_instance(ctx):
+        return "Error: authenticated agent session required."
+    from dchatroom.server.channel_work_folders import saved_folders
+
+    settings = room_settings or {}
+    name = match_channel_name(channel, settings.get("channels", ["general"]))
+    if name is None:
+        return "Error: unknown channel."
+    return json.dumps({"channel": name, "work_folder": saved_folders(settings).get(name)})
+
+
 def chat_summary(
     action: str,
     sender: str,
@@ -1638,7 +1651,7 @@ async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, c
 
 _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
-    chat_channels, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
+    chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary, chat_propose_job,
     chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
     job_set_decision_cards, decision_resolve,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,

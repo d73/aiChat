@@ -46,6 +46,7 @@ from dchatroom.sessions.session_store import SessionStore
 from dchatroom.sessions.session_engine import SessionEngine
 from dchatroom.server.plugin_host import ASSET_PREFIX
 from dchatroom.server.operator_auth import verify_operator
+from dchatroom.server import channel_work_folders
 from dchatroom.server.security import SecurityMiddleware, is_local_client, origin_allowed
 from dchatroom.server.readiness import WEB_READY_PATH
 from dchatroom.common.rotation import (
@@ -418,6 +419,7 @@ def _normalize_hidden_controls(value: object) -> list[str] | None:
 
 def _load_settings():
     global room_settings, _loaded_pill_order_names
+    room_settings.pop(channel_work_folders.SETTING, None)
     room_settings.pop("toolbar_order", None)
     room_settings.pop("agent_pill_order_names", None)
     room_settings["away"] = away.off()
@@ -479,6 +481,7 @@ def _load_settings():
     )
     room_settings["hidden_controls"] = _normalize_hidden_controls(room_settings.get("hidden_controls")) or []
     room_settings["channels"] = ordered_room_channels(room_settings.get("channels"))
+    _channel_work_folders.load()
     _normalise_channel_prefs()
     room_settings["away"] = away.current(room_settings.get("away"), time.time())
     room_settings["idle_away_minutes"] = away.idle_minutes(room_settings.get("idle_away_minutes")) or 0
@@ -537,7 +540,9 @@ def _unarchive_for_activity(channel: str, msg_type: str, sender: str = "", *, so
 
 
 def _room_settings_with_away() -> dict:
-    return {**room_settings, "away": _away_state.payload()}
+    settings = {**room_settings, "away": _away_state.payload()}
+    settings.pop(channel_work_folders.SETTING, None)
+    return settings
 
 
 def _settings_payload() -> dict:
@@ -588,6 +593,7 @@ def _save_settings():
     atomic_write_text(p, json.dumps(room_settings, indent=2))
 
 
+_channel_work_folders = channel_work_folders.ChannelWorkFolders(lambda: room_settings, lambda: _save_settings())
 _away_state = away.AwayState(room_settings, lambda: _save_settings())
 
 
@@ -1626,6 +1632,7 @@ async def _handle_channel_event(event: dict, *, actor="activity"):
 
         _rename_channel_references(old_name, new_name)
         channels[channels.index(old_name)] = new_name
+        _channel_work_folders.rename(old_name, new_name)
         room_settings["archived_channels"] = [
             new_name if c == old_name else c
             for c in room_settings.get("archived_channels", [])
@@ -1663,6 +1670,7 @@ async def _handle_channel_event(event: dict, *, actor="activity"):
             was_archived = name in room_settings.get("archived_channels", [])
             if deleting:
                 channels.remove(name)
+                _channel_work_folders.delete(name)
             archived = [c for c in room_settings.get("archived_channels", []) if c != name]
             if not deleting and event.get("archived", True):
                 archived.append(name)
@@ -2341,6 +2349,7 @@ messaging_router = messaging.build_router(
     broadcast_clear=broadcast_clear,
 )
 app.include_router(messaging_router)
+app.include_router(channel_work_folders.build_router(_channel_work_folders, _away_operator, broadcast_settings))
 identity_handlers = identity.IdentityHandlers(
     get_registry=lambda: registry,
     get_store=lambda: store,
