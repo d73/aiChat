@@ -115,7 +115,7 @@ footer {
     color: var(--text-dim);
 }
 
-#mic {
+.voice-mic-btn {
     background: none;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -130,16 +130,24 @@ footer {
     transition: color 0.2s, border-color 0.2s, background 0.2s;
 }
 
-#mic:hover {
+.voice-mic-btn:hover {
     color: var(--text);
     border-color: var(--accent);
 }
 
-#mic.recording {
+.voice-mic-btn:focus-visible {
+    outline: 2px solid var(--accent);
+}
+
+.voice-mic-btn.recording {
     color: var(--error-color);
     border-color: var(--error-color);
     background: rgba(248, 113, 113, 0.1);
     animation: mic-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .voice-mic-btn.recording { animation: none; }
 }
 
 @keyframes mic-pulse {

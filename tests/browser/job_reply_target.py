@@ -10,6 +10,8 @@ from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from voice_typing import SPEECH_API, speech
+
 
 class JobBrowserServer(ThreadingHTTPServer):
     # Chromium fetches the page's classic scripts and modules concurrently.
@@ -445,6 +447,99 @@ def check_thread_actions(page, url):
     assert not errors, errors
 
 
+def check_job_voice_typing(page, url):
+    errors = []
+    sent = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(SPEECH_API)
+    page.route("https://cdn.jsdelivr.net/**", lambda route: route.fulfill(
+        body="window.marked = {setOptions() {}, parse: text => text};",
+    ))
+    page.route_web_socket(re.compile(r"/ws\?"), lambda _: None)
+
+    def api(route):
+        request = route.request
+        job_messages = re.search(r"/api/jobs/(\d+)/messages$", request.url)
+        if job_messages and request.method == "POST":
+            sent.append((int(job_messages[1]), request.post_data_json["text"]))
+        route.fulfill(json=[] if request.method == "GET" and
+                      request.url.endswith(("/messages", "/roles")) else {})
+
+    page.route("**/api/**", api)
+    page.goto(url)
+    page.evaluate("""() => {
+        agentConfig = {};
+        Hub.emit('jobs', {data: [
+            {id: 42, title: 'First voice Job', status: 'open', messages: []},
+            {id: 43, title: 'Second voice Job', status: 'open', messages: []}
+        ]});
+    }""")
+    panel_toggle = page.locator("#jobs-toggle")
+    conversation = page.locator("#jobs-conversation-view")
+    channel_draft = page.locator("#input")
+    channel_mic = page.locator("#mic")
+    draft = conversation.get_by_role("textbox", name="Job message")
+    job_mic = conversation.get_by_role("button", name=re.compile("Voice typing", re.I))
+    back = conversation.get_by_role("button", name="Back to Jobs")
+    first_job = page.get_by_role("button", name="Job #42: First voice Job", exact=True)
+    second_job = page.get_by_role("button", name="Job #43: Second voice Job", exact=True)
+
+    channel_draft.fill("Channel draft")
+    channel_mic.click()
+    speech(page, "channel speech")
+    expect(channel_draft).to_have_value("Channel draft channel speech")
+
+    panel_toggle.click()
+    first_job.click()
+    draft.fill("First draft")
+    expect(job_mic).to_be_visible(timeout=3000)
+    expect(job_mic).to_have_attribute("title", "Voice typing (local speech-to-text)")
+    job_mic.click()
+    expect(job_mic).to_have_attribute("title", "Stop voice typing")
+    expect(draft).to_be_focused()
+    expect(channel_mic).to_have_attribute("aria-pressed", "false")
+    expect(job_mic).to_have_attribute("aria-pressed", "true")
+    first_run = page.evaluate("speech.runs.length - 1")
+    speech(page, "first speech")
+    expect(draft).to_have_value("First draft first speech")
+    expect(channel_draft).to_have_value("Channel draft channel speech")
+
+    back.click()
+    second_job.click()
+    draft.fill("Second draft")
+    expect(job_mic).to_have_attribute("aria-pressed", "false")
+    job_mic.click()
+    expect(job_mic).to_have_attribute("aria-pressed", "true")
+    run_count = page.evaluate("speech.runs.length")
+    speech(page, "late from first Job", index=first_run)
+    page.evaluate("index => speech.runs[index].end()", first_run)
+    expect(draft).to_have_value("Second draft")
+    expect(channel_draft).to_have_value("Channel draft channel speech")
+    expect(job_mic).to_have_attribute("aria-pressed", "true")
+    assert page.evaluate("speech.runs.length") == run_count
+    speech(page, "second speech")
+    expect(draft).to_have_value("Second draft second speech")
+
+    panel_toggle.click()
+    speech(page, "late while hidden")
+    panel_toggle.click()
+    second_job.click()
+    expect(job_mic).to_have_attribute("aria-pressed", "false")
+    expect(draft).to_have_value("Second draft second speech")
+    back.click()
+    first_job.click()
+    expect(draft).to_have_value("First draft first speech")
+    draft.press("Enter")
+    expect(draft).to_have_value("")
+    assert sent == [(42, "First draft first speech")]
+
+    channel_mic.click()
+    speech(page, "more channel speech")
+    expect(channel_draft).to_have_value("Channel draft channel speech more channel speech")
+    expect(draft).to_have_value("")
+    assert not errors, errors
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshot")
@@ -462,10 +557,12 @@ def main():
             check_reply_target(page, url, args.screenshot)
             check_assignment_pills(browser.new_page(viewport={"width": 1280, "height": 760}), url)
             check_thread_actions(browser.new_page(viewport={"width": 1280, "height": 760}), url)
+            check_job_voice_typing(browser.new_page(viewport={"width": 1280, "height": 900}), url)
             browser.close()
         print("PASS: Job recipient picker, reply routing, Escape navigation, drafts and focus")
         print("PASS: Job assignment pills, keyboard and pointer activation, attachments and outgoing mentions")
         print("PASS: Job history/live reconciliation, watchdog and status actions, and reconnect snapshot")
+        print("PASS: Job voice typing, draft isolation, stale events, and channel dictation")
     finally:
         server.shutdown()
         server.server_close()

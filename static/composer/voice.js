@@ -1,4 +1,6 @@
-export function createVoiceInput() {
+let stopActiveVoice = null;
+
+export function createVoiceInput({ inputId, buttonId }) {
     let recognition = null;
     let isListening = false;
     let voiceText = '';
@@ -6,7 +8,7 @@ export function createVoiceInput() {
     let voiceRestartTimer = null;
 
     function focusComposerInput() {
-        const input = document.getElementById('input');
+        const input = document.getElementById(inputId);
         if (!input) return null;
         try {
             input.focus({ preventScroll: true });
@@ -25,13 +27,17 @@ export function createVoiceInput() {
             alert('Speech recognition not supported — use Chrome or Edge.');
             return;
         }
-        if (!focusComposerInput()) return;
+        const micButton = document.getElementById(buttonId);
+        if (!micButton || !focusComposerInput()) return;
 
+        // Transfer the microphone before starting another composer, without moving focus back.
+        stopActiveVoice?.(false);
+        stopActiveVoice = stopVoice;
         // Reserve the recording immediately, including while start/permission is pending.
         isListening = true;
-        const micButton = document.getElementById('mic');
         micButton.classList.add('recording');
         micButton.setAttribute('aria-pressed', 'true');
+        micButton.title = 'Stop voice typing';
         startVoiceRecognition();
     }
 
@@ -42,7 +48,7 @@ export function createVoiceInput() {
     }
 
     function restartVoiceAfterEdit() {
-        const input = document.getElementById('input');
+        const input = document.getElementById(inputId);
         if (!isListening || !input || input.value === voiceText) return;
         voiceText = input.value;
         if (!recognition) {
@@ -57,7 +63,11 @@ export function createVoiceInput() {
         clearTimeout(voiceRestartTimer);
         voiceRestartTimer = null;
         if (!isListening || recognition) return;
-        const input = document.getElementById('input');
+        const input = document.getElementById(inputId);
+        if (!input) {
+            stopVoice(false);
+            return;
+        }
         const baseText = input.value;
         voiceText = baseText;
         voiceRestartPending = false;
@@ -110,16 +120,18 @@ export function createVoiceInput() {
     }
 
     function stopVoice(focus = true) {
+        if (stopActiveVoice === stopVoice) stopActiveVoice = null;
         isListening = false;
         clearTimeout(voiceRestartTimer);
         voiceRestartTimer = null;
         voiceRestartPending = false;
         const current = recognition;
         recognition = null;
-        const micButton = document.getElementById('mic');
+        const micButton = document.getElementById(buttonId);
         if (micButton) {
             micButton.classList.remove('recording');
             micButton.setAttribute('aria-pressed', 'false');
+            micButton.title = 'Voice typing (local speech-to-text)';
         }
         // Invalidate this run before abort: its late events must not touch a new run.
         if (current) {
