@@ -240,6 +240,18 @@ def test_regex_repair(browser, scratch, wheels, *, quiet):
         assert package.resolve(strict=True).parent == site, package
         shutil.rmtree(package)
     fixture.env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(wheels), PIP_NO_INPUT="1")
+    if not quiet:
+        ready_to_check = fixture.root / "allow-dependency-check"
+        runner = fixture.root / "dchatroom" / "server" / "run.py"
+        source = runner.read_text("utf-8")
+        before_check = "            check_interactive_dependencies()"
+        assert source.count(before_check) == 1, "Interactive dependency check is missing"
+        runner.write_text(source.replace(before_check, '''            until = time.monotonic() + 20
+            while not (ROOT / "allow-dependency-check").exists():
+                if time.monotonic() >= until:
+                    raise TimeoutError("Startup tab did not paint before dependency verification")
+                time.sleep(0.025)
+            check_interactive_dependencies()'''), "utf-8")
     python = fixture.root / ".venv" / "Scripts" / "python.exe"
 
     def import_regex():
@@ -264,6 +276,10 @@ def test_regex_repair(browser, scratch, wheels, *, quiet):
             page = browser.new_page()
             try:
                 page.goto(fixture.activation_urls()[0])
+                expect(page.get_by_role("heading", name="Starting dChatroom")).to_be_visible()
+                assert import_regex().returncode != 0
+                assert fixture.request_status().get("state") == "starting"
+                ready_to_check.touch()
                 page.wait_for_url(fixture.origin + "/")
                 fixture.finish(child)
             finally:

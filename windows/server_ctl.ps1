@@ -267,7 +267,9 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
         $failure.Data['PortResult'] = 'port_in_use'
         throw $failure
     }
-    Initialize-Venv
+    # Interactive starts with an existing interpreter check dependencies
+    # after the early listener binds, while the launcher verifies that listener.
+    if (-not $ShowStartup -or -not (Test-Path -LiteralPath $venvPy)) { Initialize-Venv }
     $stderrPath = Join-Path $Launch.data_dir 'server-startup.stderr.log'
     $cursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'

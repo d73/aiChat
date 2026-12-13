@@ -167,6 +167,8 @@ def main():
     if args.interactive_start:
         startup.bind()
     try:
+        if args.interactive_start:
+            check_interactive_dependencies()
         serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup)
     except Exception:
         if args.interactive_start:
@@ -175,6 +177,26 @@ def main():
     finally:
         if startup is not None:
             startup.close()
+
+
+def check_interactive_dependencies():
+    from dchatroom.common.subprocess_helpers import run_hidden
+
+    deadline = time.monotonic() + 20
+    options = dict(cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    probe = [sys.executable, "-c", "import fastapi, uvicorn, mcp, regex"]
+
+    def run(command):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Dependency verification timed out.")
+        return run_hidden(command, timeout=remaining, **options).returncode
+
+    if run(probe) == 0:
+        return
+    repair = [sys.executable, "-m", "pip", "install", "--no-input", "-r", str(ROOT / "requirements.txt")]
+    if run(repair) != 0 or run(probe) != 0:
+        raise RuntimeError("Could not repair the dChatroom Python dependencies.")
 
 
 def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup):
