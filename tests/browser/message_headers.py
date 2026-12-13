@@ -20,6 +20,8 @@ AGENTS = {
     "agy": {"color": "#2dd4bf"},
     "a7": {"color": "#c4b5fd"},
     "a1": {"color": "#111111"},
+    "boundary": {"color": "#818181"},
+    "passing": {"color": "#f0abfc"},
 }
 
 
@@ -52,6 +54,8 @@ def run(page, screenshots):
         message(3, "@a7 @Agy @Claude @a1 Live checks passed.", sender="codex"),
         message(4, "Ask @Agy to review.", sender="codex"),
         message(5, "    @Agy is part of this code example.", sender="codex"),
+        message(6, "@passing Channel contrast.", sender="boundary"),
+        message(7, "Channel contrast after recolor.", sender="passing"),
     ]
     job_messages = [
         message(11, "@Derek Please review.", sender="agy", recipient="derek"),
@@ -59,6 +63,8 @@ def run(page, screenshots):
         message(13, "@a7 @Agy @Claude @a1 Live checks passed.", sender="a1"),
         message(14, "Ask @Agy to review.", sender="codex"),
         message(15, "@Agy @Claude Routed the request.", sender="codex"),
+        message(17, "@user @passing Job contrast.", sender="boundary"),
+        message(18, "Job contrast after recolor.", sender="passing", recipient="user"),
     ]
     sockets = []
 
@@ -115,7 +121,15 @@ def run(page, screenshots):
     expect(two.locator(".message-header-recipients .message-header-name").last).to_have_css("color", "rgb(240, 171, 252)")
     expect(row(2).locator(".msg-text")).to_have_text("Routed the request. Ask @a7 for QA.")
     assert row(2).get_attribute("data-raw-text") == channel_messages[1]["text"]
+    channel_boundary = check_header(row(6), ".msg-text", "Channel contrast.", ["passing"])
+    expect(channel_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(226, 232, 240)")
+    expect(channel_boundary.locator(".message-header-recipients .message-header-name")).to_have_css(
+        "color", "rgb(240, 171, 252)"
+    )
+    channel_passing = check_header(row(7), ".msg-text", "Channel contrast after recolor.", [])
+    expect(channel_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(240, 171, 252)")
 
+    page.evaluate("document.documentElement.dataset.mentionAlerts = 'highlight'")
     page.locator("#jobs-toggle").click()
     page.get_by_role("button", name="Job #42: Message headers", exact=True).click()
     def job_row(index):
@@ -136,6 +150,26 @@ def run(page, screenshots):
         page.locator("#jobs-conversation-view").screenshot(
             path=screenshots / "job-headers.png", animations="disabled", scale="css"
         )
+    job_boundary = check_header(job_row(17), ".job-msg-text", "Job contrast.", ["user", "passing"])
+    expect(job_row(17)).to_have_class(re.compile("direct-mention"))
+    expect(job_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(226, 232, 240)")
+    job_passing = check_header(job_row(18), ".job-msg-text", "Job contrast after recolor.", ["user"])
+    expect(job_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(240, 171, 252)")
+    highlighted_recipient = job_boundary.locator(".message-header-recipients .message-header-name").last
+    expect(highlighted_recipient).to_have_css("color", "rgb(240, 171, 252)")
+
+    sockets[-1].send(json.dumps({"type": "agents", "data": {
+        **AGENTS, "agy": {"color": "#f0abfc"}, "boundary": {"color": "#8fddf0"}, "passing": {"color": "#818181"},
+    }}))
+    expect(channel_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(143, 221, 240)")
+    expect(channel_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(226, 232, 240)")
+    expect(job_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(143, 221, 240)")
+    expect(highlighted_recipient).to_have_css("color", "rgb(226, 232, 240)")
+    # The unhighlighted Job header uses the darker panel background, so gray still passes.
+    expect(job_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(129, 129, 129)")
+    expect(row(6).locator(".msg-text")).to_have_text("Channel contrast.")
+    expect(job_row(17).locator(".job-msg-text")).to_have_text("Job contrast.")
+
     page.locator("#jobs-panel").get_by_role("separator").press("Home")
     expect(page.locator("#jobs-panel")).to_have_css("width", "260px")
     sockets[-1].send(json.dumps({

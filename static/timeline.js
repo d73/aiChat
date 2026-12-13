@@ -28,13 +28,20 @@ window.MessageHeaders = (() => {
         return { recipients: [...recipients.values()], body };
     }
 
-    function luminance(color) {
-        pixel.clearRect(0, 0, 1, 1);
-        pixel.fillStyle = 'transparent';
-        pixel.fillStyle = color;
-        pixel.fillRect(0, 0, 1, 1);
-        const [r, g, b, alpha] = pixel.getImageData(0, 0, 1, 1).data;
-        if (alpha !== 255) return NaN;
+    const colors = new Map();
+    function rgba(color) {
+        if (!colors.has(color)) {
+            if (colors.size >= 256) colors.clear();
+            pixel.clearRect(0, 0, 1, 1);
+            pixel.fillStyle = 'transparent';
+            pixel.fillStyle = color;
+            pixel.fillRect(0, 0, 1, 1);
+            colors.set(color, pixel.getImageData(0, 0, 1, 1).data);
+        }
+        return colors.get(color);
+    }
+
+    function luminance([r, g, b]) {
         const linear = value => {
             const channel = value / 255;
             return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
@@ -42,26 +49,58 @@ window.MessageHeaders = (() => {
         return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
     }
 
-    const luminances = new Map();
-    function colorLuminance(color) {
-        if (!luminances.has(color)) {
-            if (luminances.size >= 256) luminances.clear();
-            luminances.set(color, luminance(color));
+    function surfaceLuminance(header) {
+        const layers = [];
+        const highlightedJob = header.closest('.job-msg.direct-mention');
+        if (highlightedJob) {
+            const highlight = getComputedStyle(highlightedJob, '::before');
+            if (highlight.content !== 'none') layers.push(rgba(highlight.backgroundColor));
         }
-        return luminances.get(color);
+        // Channel bubbles paint their own tint. Ordinary Job rows show the panel behind them.
+        for (let element = header; element && layers.at(-1)?.[3] !== 255; element = element.parentElement) {
+            const background = rgba(getComputedStyle(element).backgroundColor);
+            if (background[3]) layers.push(background);
+        }
+        let surface = [255, 255, 255];
+        for (const [r, g, b, opacity] of layers.reverse()) {
+            const alpha = opacity / 255;
+            surface = [r, g, b].map((value, index) => value * alpha + surface[index] * (1 - alpha));
+        }
+        return luminance(surface);
     }
 
-    function refreshColors(root = document) {
+    function paintColors(headers) {
         const palette = getComputedStyle(document.documentElement);
-        const background = colorLuminance(palette.getPropertyValue('--bg-msg').trim());
-        for (const name of root.querySelectorAll('.message-header-name')) {
-            const source = sources.get(name);
-            if (!source) continue;
-            const candidate = window.getColor(source);
-            const variable = candidate.match(/^var\((--[\w-]+)\)$/)?.[1];
-            const foreground = colorLuminance(variable ? palette.getPropertyValue(variable).trim() : candidate);
-            const ratio = (Math.max(background, foreground) + 0.05) / (Math.min(background, foreground) + 0.05);
-            name.style.color = ratio >= 4.5 ? candidate : 'var(--text)';
+        const updates = [];
+        for (const header of headers) {
+            if (!header.isConnected) continue;
+            const background = surfaceLuminance(header);
+            for (const name of header.querySelectorAll('.message-header-name')) {
+                const candidate = window.getColor(sources.get(name));
+                const variable = candidate.match(/^var\((--[\w-]+)\)$/)?.[1];
+                const foreground = rgba(variable ? palette.getPropertyValue(variable).trim() : candidate);
+                const light = luminance(foreground);
+                const ratio = (Math.max(background, light) + 0.05) / (Math.min(background, light) + 0.05);
+                updates.push([name, foreground[3] === 255 && ratio >= 4.5 ? candidate : 'var(--text)']);
+            }
+        }
+        for (const [name, color] of updates) name.style.color = color;
+    }
+
+    function refreshColors() {
+        paintColors(document.querySelectorAll('.message-header'));
+    }
+
+    // History and Job rows are assembled before they join the document. Read styles before the next paint.
+    const pending = new Set();
+    function queueColors(header) {
+        if (!header || pending.has(header)) return;
+        pending.add(header);
+        if (pending.size === 1) {
+            requestAnimationFrame(() => {
+                paintColors(pending);
+                pending.clear();
+            });
         }
     }
 
@@ -97,11 +136,18 @@ window.MessageHeaders = (() => {
         const names = header.querySelectorAll('.message-header-name');
         sources.set(names[0], message);
         recipients.slice(0, 2).forEach((recipient, index) => sources.set(names[index + 1], recipient));
-        refreshColors(header);
+        queueColors(header);
     }
 
-    new MutationObserver(() => refreshColors()).observe(document.documentElement, {
-        attributeFilter: ['data-theme'],
+    function refreshHoveredBubble(event) {
+        const row = event.target.closest('.message');
+        if (row && !row.contains(event.relatedTarget)) queueColors(row.querySelector('.bubble-header.message-header'));
+    }
+
+    document.addEventListener('pointerover', refreshHoveredBubble);
+    document.addEventListener('pointerout', refreshHoveredBubble);
+    new MutationObserver(refreshColors).observe(document.documentElement, {
+        attributeFilter: ['data-theme', 'data-mention-alerts'],
     });
     return { split, recipientsMarkup, metadataMarkup, attach, refreshColors };
 })();
