@@ -1,4 +1,5 @@
 import { comparePersonOptions } from '../composer/menus.js';
+import { createVoiceInput } from '../composer/voice.js?v=3';
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js?v=1';
 import { jobWaitingOnChip } from './presentation.js?v=1';
@@ -24,6 +25,8 @@ export function createJobDetail({
     let jobMentionStart = -1;
     let jobRecipientOffset = null;
     let waitingPicker;
+    const voice = createVoiceInput({ inputId: 'jobs-conv-input-text', buttonId: 'job-mic' });
+    const stopVoice = () => voice.stopVoice(false);
     const scroll = createJobScroll();
     const thread = createJobThread({ getActiveJobId: () => activeJobId, getJob, scroll, attachmentMarkup });
 
@@ -42,11 +45,15 @@ export function createJobDetail({
                 cycleJobReplyTarget(e.shiftKey ? -1 : 1);
             }
         });
+        const mic = document.getElementById('job-mic');
+        mic.addEventListener('mousedown', event => event.preventDefault());
+        mic.addEventListener('click', voice.toggleVoice);
         let beforeEdit;
         input.addEventListener('beforeinput', () => { beforeEdit = input.value; });
         input.addEventListener('input', () => {
             trackJobDraftMention(beforeEdit, input.value);
             beforeEdit = undefined;
+            voice.restartVoiceAfterEdit();
             resizeJobInput(input);
         });
         const clearStarter = () => {
@@ -192,6 +199,7 @@ export function createJobDetail({
         const job = getJob(jobId);
         if (!job) return;
         const request = ++jobOpenRequest;
+        stopVoice();
         saveJobDraft();
         scroll.save(activeJobId);
         closeJobMentionMenu();
@@ -318,7 +326,10 @@ export function createJobDetail({
                 if (currentDraft === draft) {
                     jobDrafts.delete(jobId);
                     jobDraftMentions.delete(jobId);
-                    if (activeJobId === jobId) setJobInput(input, '');
+                    if (activeJobId === jobId) {
+                        setJobInput(input, '');
+                        voice.restartVoiceAfterEdit();
+                    }
                 }
                 const remaining = jobAttachmentDrafts.get(jobId)?.filter(att => !attachments.includes(att));
                 if (remaining?.length) jobAttachmentDrafts.set(jobId, remaining);
@@ -748,6 +759,7 @@ export function createJobDetail({
     }
 
     function showJobsListView() {
+        stopVoice();
         saveJobDraft();
         scroll.save(activeJobId);
         activeJobId = null;
@@ -845,7 +857,7 @@ export function createJobDetail({
     }
 
     return {
-        init, showJobsListView, openJobConversation, jobsBack, handleJobEscape,
+        init, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
         saveJobScroll: () => scroll.save(activeJobId),
         updateJobReplyTargetUI, refreshMentionOrder, cycleJobReplyTarget, toggleJobStatus,
         sendJobMessage, uploadJobImage, removeJobAttachment,

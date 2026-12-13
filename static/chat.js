@@ -2280,6 +2280,7 @@ function setSidePanelOpen(name, opening, { remember = false } = {}) {
     const wasOpen = !panel.classList.contains('hidden');
     if (opening) closeSidePanels(name);
     if (!opening && name === 'jobs' && wasOpen) {
+        window.Jobs?.stopVoice?.();
         window.Jobs?.saveScroll?.();
         window.closeJobMentionMenu?.();
     }

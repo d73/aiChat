@@ -81,7 +81,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=5').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=6').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -1035,5 +1035,6 @@ window.Jobs = {
     init: _jobsInit,
     handleEscape: () => jobDetail?.handleJobEscape() ?? false,
     saveScroll: () => jobDetail?.saveJobScroll(),
+    stopVoice: () => jobDetail?.stopVoice(),
     refreshAgentOrder: rosterChanged => jobDetail?.refreshMentionOrder(rosterChanged),
 };
