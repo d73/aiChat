@@ -223,7 +223,7 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 900, "height": 740})
             check_rule_roles(page, f"http://127.0.0.1:{assets.server_port}/static/index.html")

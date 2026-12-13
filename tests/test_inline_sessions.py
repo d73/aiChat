@@ -7,12 +7,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from dchatroom.server.web_routes.sessions import SessionHandlers
-from dchatroom.common.atomic_io import atomic_write_text
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.sessions.session_engine import SessionEngine
-from dchatroom.sessions.session_store import SessionStore
-from dchatroom.server.store import MessageStore
+from aichat.server.web_routes.sessions import SessionHandlers
+from aichat.common.atomic_io import atomic_write_text
+from aichat.server.registry import RuntimeRegistry
+from aichat.sessions.session_engine import SessionEngine
+from aichat.sessions.session_store import SessionStore
+from aichat.server.store import MessageStore
 
 
 TEMPLATE = {
@@ -73,7 +73,7 @@ class InlineSessionTests(unittest.TestCase):
             return atomic_write_text(path, body, encoding)
 
         self.trigger.trigger_sync.side_effect = verify_before_wake
-        with patch("dchatroom.sessions.session_store.atomic_write_text", side_effect=capture_write):
+        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=capture_write):
             response = self.start(draft_message_id=self.draft["id"])
         self.assertEqual(response.status_code, 200)
         initial_run, = first_writes[0]
@@ -92,7 +92,7 @@ class InlineSessionTests(unittest.TestCase):
 
     def test_restart_recovers_pending_wake_and_completes_after_draft_deletion(self):
         self.trigger.trigger_sync.side_effect = OSError("fixture wake queue is blocked")
-        with self.assertLogs("dchatroom.sessions.session_engine", "ERROR"):
+        with self.assertLogs("aichat.sessions.session_engine", "ERROR"):
             response = self.start(draft_message_id=self.draft["id"])
         self.assertEqual(response.status_code, 200)
         run_id = json.loads(response.body)["id"]
@@ -121,7 +121,7 @@ class InlineSessionTests(unittest.TestCase):
         def immediate_timer(delay, callback, args):
             return Mock(start=lambda: callback(*args))
 
-        with patch("dchatroom.sessions.session_engine.threading.Timer", side_effect=immediate_timer):
+        with patch("aichat.sessions.session_engine.threading.Timer", side_effect=immediate_timer):
             reply = messages.add(
                 "worker", "Fixture output", sender_kind="agent", sender_identity=identity,
             )
@@ -131,7 +131,7 @@ class InlineSessionTests(unittest.TestCase):
     def test_first_write_failure_leaves_no_run_callback_or_wake_and_retry_can_start(self):
         changed = Mock()
         self.runs.on_change(changed)
-        with patch("dchatroom.sessions.session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
+        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
             with self.assertRaisesRegex(OSError, "fixture disk busy"):
                 self.start(draft_message_id=self.draft["id"])
         self.assertEqual(self.runs.list_all(), [])
@@ -214,7 +214,7 @@ class InlineSessionTests(unittest.TestCase):
         self.write_legacy_run(template_id=older["id"], state="active")
         runs, messages, engine = self.recreate_engine()
 
-        with self.assertLogs("dchatroom.sessions.session_store", "WARNING") as logs:
+        with self.assertLogs("aichat.sessions.session_store", "WARNING") as logs:
             engine.resume_active_sessions()
 
         self.assertIn("outside current draft validation", logs.output[0])
@@ -228,8 +228,8 @@ class InlineSessionTests(unittest.TestCase):
         legacy = self.write_legacy_run()
         durable = self.run_path.read_bytes()
         runs, messages, engine = self.recreate_engine()
-        with patch("dchatroom.sessions.session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
-            with self.assertLogs("dchatroom.sessions.session_engine", "ERROR") as logs:
+        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
+            with self.assertLogs("aichat.sessions.session_engine", "ERROR") as logs:
                 engine.resume_active_sessions()
         self.assertIn("could not persist end", logs.output[0])
         self.assertEqual(self.run_path.read_bytes(), durable)
@@ -245,7 +245,7 @@ class InlineSessionTests(unittest.TestCase):
         self.write_legacy_run()
         runs, messages, engine = self.recreate_engine()
         with patch.object(messages, "_persist_added_message", side_effect=OSError("fixture log busy")):
-            with self.assertLogs("dchatroom.sessions.session_engine", "ERROR"):
+            with self.assertLogs("aichat.sessions.session_engine", "ERROR"):
                 engine.resume_active_sessions()
         self.assertEqual(runs.get(1)["state"], "interrupted")
         pending, = runs.pending_template_end_notices()
@@ -253,7 +253,7 @@ class InlineSessionTests(unittest.TestCase):
 
         runs, messages, engine = self.recreate_engine()
         with patch.object(runs, "mark_template_end_notice_sent", side_effect=OSError("fixture ack busy")):
-            with self.assertLogs("dchatroom.sessions.session_engine", "ERROR"):
+            with self.assertLogs("aichat.sessions.session_engine", "ERROR"):
                 engine.resume_active_sessions()
         notice, = [m for m in messages.get_recent() if m["type"] == "session_end"]
         self.assertEqual(notice["uid"], pending[2])

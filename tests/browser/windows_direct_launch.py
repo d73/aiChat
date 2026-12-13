@@ -24,8 +24,8 @@ import sys
 import time
 
 def record(url):
-    Path(os.environ["DCHATROOM_TEST_DISPATCH"]).write_text(str(time.time_ns()), "ascii")
-    with Path(os.environ["DCHATROOM_TEST_ACTIVATIONS"]).open("a", encoding="ascii") as stream:
+    Path(os.environ["AICHAT_TEST_DISPATCH"]).write_text(str(time.time_ns()), "ascii")
+    with Path(os.environ["AICHAT_TEST_ACTIVATIONS"]).open("a", encoding="ascii") as stream:
         stream.write(url + "\\n")
 
 class ErrorRecorder:
@@ -34,7 +34,7 @@ class ErrorRecorder:
     def __getattr__(self, attr):
         return getattr(self.original, attr)
     def write(self, text):
-        with Path(os.environ["DCHATROOM_TEST_CONSOLE"]).open("a", encoding="utf-8") as stream:
+        with Path(os.environ["AICHAT_TEST_CONSOLE"]).open("a", encoding="utf-8") as stream:
             stream.write(text)
         return self.original.write(text)
 
@@ -69,9 +69,9 @@ class DirectFixture(common.LaunchFixture):
         diagnostic = self.root / f"console-{self.launches}.txt"
         env = self.env | {
             "PYTHONPATH": str(self.instrumentation),
-            "DCHATROOM_TEST_ACTIVATIONS": str(self.activations),
-            "DCHATROOM_TEST_CONSOLE": str(diagnostic),
-            "DCHATROOM_TEST_DISPATCH": str(self.dispatch),
+            "AICHAT_TEST_ACTIVATIONS": str(self.activations),
+            "AICHAT_TEST_CONSOLE": str(diagnostic),
+            "AICHAT_TEST_DISPATCH": str(self.dispatch),
         }
         info = subprocess.STARTUPINFO()
         info.dwFlags = subprocess.STARTF_USESHOWWINDOW
@@ -230,7 +230,7 @@ def main():
         parser.error(f"--acceptance requires {COLD_RUNS} cold runs")
     maximum = None
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         try:
             if args.runs:
                 maximum = benchmark(browser, args.scratch, args.runs, warm_document=not args.blank_browser)

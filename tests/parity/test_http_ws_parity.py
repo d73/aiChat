@@ -1,6 +1,6 @@
 """Characterize browser and agent traffic against the current web server.
 
-Set DCHATROOM_PARITY_TEMP to an existing scratch directory and run
+Set AICHAT_PARITY_TEMP to an existing scratch directory and run
 python -m unittest discover -s tests/parity -p test_http_ws_parity.py -v.
 """
 
@@ -14,10 +14,10 @@ import zipfile
 from pathlib import Path
 
 from http_ws_fixtures import web_server, web_socket
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.server.store import MessageStore
+from aichat.jobs.jobs import JobStore
+from aichat.server.store import MessageStore
 
-SCRATCH = os.environ.get("DCHATROOM_PARITY_TEMP")
+SCRATCH = os.environ.get("AICHAT_PARITY_TEMP")
 SNAPSHOT = (
     "log_status",
     "settings",
@@ -31,7 +31,7 @@ SNAPSHOT = (
 )
 
 
-@unittest.skipUnless(SCRATCH, "set DCHATROOM_PARITY_TEMP to opt in to child-process parity tests")
+@unittest.skipUnless(SCRATCH, "set AICHAT_PARITY_TEMP to opt in to child-process parity tests")
 class HttpWebSocketParityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir=SCRATCH))).resolve()

@@ -3,9 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from dchatroom.common.email_client import MailAttachment, SmtpClient, build_email
-from dchatroom.mail.attachments import PNG_SIGNATURE
-from dchatroom.mail.templates import render_decision_email, validate_decision_html
+from aichat.common.email_client import MailAttachment, SmtpClient, build_email
+from aichat.mail.attachments import PNG_SIGNATURE
+from aichat.mail.templates import render_decision_email, validate_decision_html
 
 
 class EmailClientTests(unittest.TestCase):
@@ -37,16 +37,16 @@ class EmailClientTests(unittest.TestCase):
                 validate_decision_html("{{question}}")
             with self.assertRaisesRegex(ValueError, "placeholders"):
                 validate_decision_html("{{question}}{{choices}}{{reference}}{{refrence}}")
-            with self.assertLogs("dchatroom.mail.templates", "WARNING"):
+            with self.assertLogs("aichat.mail.templates", "WARNING"):
                 self.assertEqual(render_decision_email(context, template_path=path)[2], html)
-            from dchatroom.mail.templates import _open_override
+            from aichat.mail.templates import _open_override
 
             def unreadable(target, flags):
                 if target == path:
                     raise PermissionError("fixture")
                 return _open_override(target, flags)
 
-            with patch("dchatroom.mail.templates._open_override", unreadable):
+            with patch("aichat.mail.templates._open_override", unreadable):
                 self.assertEqual(render_decision_email(context, template_path=path)[2], html)
 
     def test_agent_template_and_exact_attachment_over_smtp(self):
@@ -68,7 +68,7 @@ class EmailClientTests(unittest.TestCase):
         self.assertEqual(attachment.get_content_disposition(), "attachment")
         self.assertEqual(attachment.get_content(), content)
         smtp = Mock()
-        with patch("dchatroom.common.email_client.smtplib.SMTP") as connect:
+        with patch("aichat.common.email_client.smtplib.SMTP") as connect:
             connect.return_value.__enter__.return_value = smtp
             SmtpClient("mail.example.test", 587).send(message, credentials=("user", "fixture"))
         self.assertEqual([call[0] for call in smtp.method_calls], ["starttls", "login", "send_message"])

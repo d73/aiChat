@@ -1,6 +1,6 @@
 """Baseline contracts through the hidden loopback server and real MCP client.
 
-Run explicitly with DCHATROOM_RUN_PARITY=1:
+Run explicitly with AICHAT_RUN_PARITY=1:
     python -m unittest tests.parity.test_mcp_wake_parity
 """
 
@@ -19,13 +19,13 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from websockets.sync.client import connect
 
-from dchatroom.wrappers import wrapper
-from dchatroom.server.agents import take_identity_trigger
+from aichat.wrappers import wrapper
+from aichat.server.agents import take_identity_trigger
 from tests.test_readiness import ROOT, LocalServerTestCase, base_url, reserve_ports
 
 _LOOPBACK_CONFIG = """
 from pathlib import Path
-from dchatroom.common import config_loader
+from aichat.common import config_loader
 
 load_config = config_loader.load_config
 
@@ -48,7 +48,7 @@ class _StopWatcher(BaseException):
     """Exit the real watcher at the end of one poll."""
 
 
-@unittest.skipUnless(os.environ.get("DCHATROOM_RUN_PARITY") == "1", "opt-in loopback parity")
+@unittest.skipUnless(os.environ.get("AICHAT_RUN_PARITY") == "1", "opt-in loopback parity")
 class McpWakeParityTests(LocalServerTestCase):
     def setUp(self):
         super().setUp()

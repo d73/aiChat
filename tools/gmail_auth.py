@@ -1,4 +1,4 @@
-"""Authorize a local Gmail account for dChatroom decision mail."""
+"""Authorize a local Gmail account for aiChat decision mail."""
 
 import base64
 import hashlib
@@ -17,15 +17,15 @@ if not __package__:
 
 import httpx
 
-from dchatroom.common.config_file_access import (
+from aichat.common.config_file_access import (
     credential_snapshot, installation_control_lock, replace_credential,
 )
-from dchatroom.common.config_loader import GMAIL_CREDENTIALS, uses_new_config_layout
-from dchatroom.mail.gmail import (
+from aichat.common.config_loader import GMAIL_CREDENTIALS, uses_new_config_layout
+from aichat.mail.gmail import (
     CREDENTIAL_KEYS, GMAIL_API, GMAIL_SCOPE, TOKEN_URL, credential_path, parse_credentials,
 )
 
-from dchatroom.paths import INSTALL_ROOT
+from aichat.paths import INSTALL_ROOT
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 CALLBACK_PATH = "/oauth2callback"

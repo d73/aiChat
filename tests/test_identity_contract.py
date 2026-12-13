@@ -19,17 +19,17 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.server import app
-from dchatroom.server import mcp_bridge
-from dchatroom.wrappers import mcp_proxy
-from dchatroom.wrappers import wrapper
-from dchatroom.wrappers import wrapper_unix
+from aichat.server import app
+from aichat.server import mcp_bridge
+from aichat.wrappers import mcp_proxy
+from aichat.wrappers import wrapper
+from aichat.wrappers import wrapper_unix
 if sys.platform == "win32":
-    from dchatroom.wrappers import wrapper_windows
+    from aichat.wrappers import wrapper_windows
 from mcp.server.fastmcp import Context
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.router import Router
-from dchatroom.server.store import MessageStore
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.router import Router
+from aichat.server.store import MessageStore
 
 
 class FakeRequest:
@@ -256,7 +256,7 @@ class AppAuthEndpointTests(unittest.TestCase):
             return deregister(*args, **kwargs)
 
         with (
-            mock.patch("dchatroom.server.registry.time.monotonic", return_value=now),
+            mock.patch("aichat.server.registry.time.monotonic", return_value=now),
             mock.patch.object(self.registry, "deregister", side_effect=heartbeat_then_remove),
         ):
             self.assertEqual(app._expire_crashed_agents(now), set())
@@ -279,8 +279,8 @@ class AppAuthEndpointTests(unittest.TestCase):
             return purge(*args, **kwargs)
 
         with (
-            mock.patch("dchatroom.server.registry.time.time", return_value=now),
-            mock.patch("dchatroom.server.registry.time.monotonic", return_value=now),
+            mock.patch("aichat.server.registry.time.time", return_value=now),
+            mock.patch("aichat.server.registry.time.monotonic", return_value=now),
             mock.patch.object(app, "session_engine", None),
             mock.patch.object(mcp_bridge, "purge_identity", side_effect=heartbeat_then_purge),
         ):
@@ -304,18 +304,18 @@ class AppAuthEndpointTests(unittest.TestCase):
 
     def test_presence_expires_on_elapsed_time_even_when_wall_clock_moves(self):
         with (
-            mock.patch("dchatroom.server.mcp_bridge.time.monotonic", return_value=100),
-            mock.patch("dchatroom.server.mcp_bridge.time.time", return_value=1_000),
+            mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=100),
+            mock.patch("aichat.server.mcp_bridge.time.time", return_value=1_000),
         ):
             mcp_bridge._touch_presence("claude")
         with (
-            mock.patch("dchatroom.server.mcp_bridge.time.monotonic", return_value=101),
-            mock.patch("dchatroom.server.mcp_bridge.time.time", return_value=2_000),
+            mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=101),
+            mock.patch("aichat.server.mcp_bridge.time.time", return_value=2_000),
         ):
             self.assertTrue(mcp_bridge.is_online("claude"))
         with (
-            mock.patch("dchatroom.server.mcp_bridge.time.monotonic", return_value=100 + mcp_bridge.PRESENCE_TIMEOUT),
-            mock.patch("dchatroom.server.mcp_bridge.time.time", return_value=500),
+            mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=100 + mcp_bridge.PRESENCE_TIMEOUT),
+            mock.patch("aichat.server.mcp_bridge.time.time", return_value=500),
         ):
             self.assertFalse(mcp_bridge.is_online("claude"))
 
@@ -341,9 +341,9 @@ class AppAuthEndpointTests(unittest.TestCase):
         self.registry.on_change(changed)
 
         with (
-            mock.patch("dchatroom.server.registry.atomic_write_text", side_effect=OSError("fixture disk error")),
+            mock.patch("aichat.server.registry.atomic_write_text", side_effect=OSError("fixture disk error")),
             mock.patch.object(mcp_bridge, "purge_identity") as purge,
-            self.assertLogs("dchatroom.server.app", level="ERROR"),
+            self.assertLogs("aichat.server.app", level="ERROR"),
         ):
             response = asyncio.run(app.deregister_agent("claude", request))
             self.assertEqual(response.status_code, 503)
@@ -380,7 +380,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         since = self.registry._instances["claude"].last_seen
         with ThreadPoolExecutor(max_workers=1) as pool:
             def retire_after_replacement(token):
-                with mock.patch("dchatroom.server.registry.time.monotonic", return_value=since + 16):
+                with mock.patch("aichat.server.registry.time.monotonic", return_value=since + 16):
                     replacement = pool.submit(self.registry.register, "claude").result(timeout=5)
                 self.assertNotEqual(replacement["identity_id"], inst["identity_id"])
                 return original_retire(token)
@@ -411,7 +411,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         inst = self.registry.register("claude")
         mcp_bridge._activity["claude"] = True
         since = self.registry._instances[inst["name"]].last_seen
-        with mock.patch("dchatroom.server.registry.time.monotonic", return_value=since + 16):
+        with mock.patch("aichat.server.registry.time.monotonic", return_value=since + 16):
             response = asyncio.run(app.register_agent(FakeRequest(body={"base": "claude"})))
         fresh = json.loads(response.body)
         self.assertEqual(fresh["name"], "claude")
@@ -444,7 +444,7 @@ class WrapperLaunchTests(unittest.TestCase):
             self.assertEqual(inject_env, {})
             payload = json.loads(Path(settings_path).read_text("utf-8"))
             self.assertEqual(
-                payload["mcpServers"]["dchatroom"]["headers"]["Authorization"],
+                payload["mcpServers"]["aichat"]["headers"]["Authorization"],
                 "Bearer named_claude_token",
             )
 
@@ -460,7 +460,7 @@ class WrapperLaunchTests(unittest.TestCase):
         )
 
         self.assertEqual(args[0], "-c")
-        self.assertIn('mcp_servers.dchatroom.url="http://127.0.0.1:7777/mcp"', args[1])
+        self.assertIn('mcp_servers.aichat.url="http://127.0.0.1:7777/mcp"', args[1])
         self.assertEqual(inject_env, {})
         self.assertIsNone(settings_path)
 
@@ -480,7 +480,7 @@ class WrapperLaunchTests(unittest.TestCase):
                     mock.patch.object(wrapper, "ROOT", root),
                     mock.patch.object(sys, "argv", ["wrapper.py", "codex", "--name", chat_id]),
                     mock.patch.dict(os.environ, {}, clear=True),
-                    mock.patch("dchatroom.common.config_loader.load_config", return_value=config),
+                    mock.patch("aichat.common.config_loader.load_config", return_value=config),
                     mock.patch.object(wrapper, "_register_at_startup", return_value={
                         "name": chat_id, "token": "test-token", "base": "codex", "slot": 1,
                     }),
@@ -552,7 +552,7 @@ class WrapperLaunchTests(unittest.TestCase):
             (project_dir / ".mcp.json").write_text(json.dumps({
                 "mcpServers": {
                     "unity-mcp": {"type": "http", "url": "http://127.0.0.1:8090/mcp"},
-                    "dchatroom": {"type": "http", "url": "http://127.0.0.1:8200/mcp"},
+                    "aichat": {"type": "http", "url": "http://127.0.0.1:8200/mcp"},
                 }
             }))
 
@@ -575,12 +575,12 @@ class WrapperLaunchTests(unittest.TestCase):
             payload = json.loads(config_path.read_text("utf-8"))
             # Points at real server, not proxy
             self.assertEqual(
-                payload["mcpServers"]["dchatroom"]["url"],
+                payload["mcpServers"]["aichat"]["url"],
                 "http://127.0.0.1:8200/mcp",
             )
             # Bearer token in headers
             self.assertEqual(
-                payload["mcpServers"]["dchatroom"]["headers"]["Authorization"],
+                payload["mcpServers"]["aichat"]["headers"]["Authorization"],
                 "Bearer test_token_abc",
             )
             # Project servers preserved (minus unauthenticated dchatroom)
@@ -613,16 +613,16 @@ class WrapperLaunchTests(unittest.TestCase):
             settings_path = Path(inject_env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"])
             self.assertTrue(settings_path.exists())
             payload = json.loads(settings_path.read_text("utf-8"))
-            self.assertEqual(payload["mcpServers"]["dchatroom"]["type"], "http")
+            self.assertEqual(payload["mcpServers"]["aichat"]["type"], "http")
             # Points at the real streamable-http server, not the proxy. Gemini
             # expects the URL under "httpUrl" (not "url") for http transport.
             self.assertEqual(
-                payload["mcpServers"]["dchatroom"]["httpUrl"],
+                payload["mcpServers"]["aichat"]["httpUrl"],
                 "http://127.0.0.1:8200/mcp",
             )
             # Bearer token in headers
             self.assertEqual(
-                payload["mcpServers"]["dchatroom"]["headers"]["Authorization"],
+                payload["mcpServers"]["aichat"]["headers"]["Authorization"],
                 "Bearer gemini_token_xyz",
             )
 
@@ -638,7 +638,7 @@ class WrapperLaunchTests(unittest.TestCase):
         )
 
         self.assertEqual(args[0], "-c")
-        self.assertIn('mcp_servers.dchatroom.url="http://127.0.0.1:7777/mcp"', args[1])
+        self.assertIn('mcp_servers.aichat.url="http://127.0.0.1:7777/mcp"', args[1])
         self.assertEqual(args[2], "--no-alt-screen")
         self.assertIn("PATH", env)
 

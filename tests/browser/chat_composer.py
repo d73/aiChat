@@ -197,7 +197,7 @@ def verify(page, url, marked):
         sender="system", reply_to=12, metadata={"agent_status": True},
     ))
     card = page.locator("#message-13 .status-snapshot")
-    expect(card.get_by_text("dChatroom")).to_be_visible()
+    expect(card.get_by_text("aiChat")).to_be_visible()
     expect(card.get_by_role("button", name="/status @all")).to_be_visible()
     expect(card.locator(".msg-text")).to_have_css("white-space", "pre-line")
     assert card.locator(".msg-text").text_content().splitlines() == [

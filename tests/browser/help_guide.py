@@ -1,4 +1,4 @@
-"""Check Help placement and copy in Chromium against an isolated dChatroom server."""
+"""Check Help placement and copy in Chromium against an isolated aiChat server."""
 
 import argparse
 import os
@@ -24,7 +24,7 @@ COPY = {
               "Active rules are followed automatically. Draft rules wait for your approval."),
     "away": ("Away & Decision email", "moon button",
              "Going out? Turn on Away and new decisions are emailed to you. Set Auto-away in Settings to turn it on after you've been idle.",
-             "In Gmail, press Reply and type the choice number. Away ends when you use dChatroom or click the moon."),
+             "In Gmail, press Reply and type the choice number. Away ends when you use aiChat or click the moon."),
     "channels": ("Channels", "channel bar",
                  "Keep topics apart. Each channel has its own history.",
                  "Press + to add a channel. You can mention any agent in any channel."),
@@ -270,7 +270,7 @@ def main():
     parser.add_argument("--screenshots", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="help-guide-", dir=args.work_dir) as scratch, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         page = browser.new_page(viewport={"width": 1280, "height": 800}, reduced_motion="reduce")
         check_guide(page, Path(scratch), args.screenshots)
         browser.close()

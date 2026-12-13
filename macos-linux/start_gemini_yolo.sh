@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# dChatroom - starts server (if not running) + Gemini wrapper (auto-approve mode)
+# aiChat - starts server (if not running) + Gemini wrapper (auto-approve mode)
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""

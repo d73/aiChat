@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM dChatroom — starts server (if not running) + Claude wrapper
+REM aiChat — starts server (if not running) + Claude wrapper
 REM Optional chat identity: --name NAME (for example: start_codex.bat --name c2)
 cd /d "%~dp0.."
 

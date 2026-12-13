@@ -44,18 +44,18 @@ class BuildReleaseTests(unittest.TestCase):
             extra.parent.mkdir(parents=True, exist_ok=True)
             extra.touch()
 
-        output = self.root / "dchatroom-1.2.3.zip"
+        output = self.root / "aiChat-1.2.3.zip"
         self.assertEqual(Path(build_release.build()), output)
         with zipfile.ZipFile(output) as archive:
             self.assertEqual(
                 {item.filename for item in archive.infolist() if not item.is_dir()},
-                {"dchatroom-1.2.3/VERSION", "dchatroom-1.2.3/static/index.html"},
+                {"aiChat-1.2.3/VERSION", "aiChat-1.2.3/static/index.html"},
             )
-            self.assertEqual(archive.read("dchatroom-1.2.3/static/index.html"), b"<main>Chat</main>")
+            self.assertEqual(archive.read("aiChat-1.2.3/static/index.html"), b"<main>Chat</main>")
         self.assertEqual(list(self.root.glob(".release-*")), [])
 
     def test_missing_file_names_the_entry_and_keeps_previous_archive(self):
-        output = self.root / "dchatroom-1.2.3.zip"
+        output = self.root / "aiChat-1.2.3.zip"
         output.write_bytes(b"previous archive")
         (self.root / "static/index.html").unlink()
 
@@ -81,9 +81,9 @@ class DistributionTests(unittest.TestCase):
 
     def test_standalone_loop_guard_modules_are_release_entries(self):
         modules = {
-            "dchatroom/common/atomic_io.py",
-            "dchatroom/common/loop_guard_state.py",
-            "dchatroom/server/loop_trip_journal.py",
+            "aichat/common/atomic_io.py",
+            "aichat/common/loop_guard_state.py",
+            "aichat/server/loop_trip_journal.py",
         }
         self.assertFalse(modules.difference(build_release.DISTRIBUTION))
 

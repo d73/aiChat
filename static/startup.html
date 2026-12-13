@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="dchatroom-startup-generation" content="__STARTUP_GENERATION__">
-  <title>Starting dChatroom…</title>
+  <title>Starting aiChat…</title>
   <style>
     :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; color: #f4f7ff; background: #111827; }
     body { min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; display: grid; place-items: center;
@@ -65,7 +65,7 @@
   <circle cx="33.5" cy="40" r="7.4" fill="#111827"/>
   <circle cx="33.5" cy="40" r="4.1" fill="url(#dc-green)"/>
 </svg></div>
-      <h1>Starting dChatroom…</h1>
+      <h1>Starting aiChat…</h1>
       <p class="status" id="status" role="status">Waiting for local server</p>
       <div class="progress" aria-hidden="true"></div>
       <p class="hint">This tab will open the room automatically when ready.</p>
@@ -77,7 +77,7 @@
             <path d="M12 3 2.5 20h19L12 3Z" stroke-linejoin="round"/><path d="M12 9v5m0 2v1"/>
           </svg>
         </div>
-        <h1>Couldn't start dChatroom</h1>
+        <h1>Couldn't start aiChat</h1>
         <p class="error" id="reason"></p>
       </div>
       <button id="check" type="button">Check again</button>
@@ -103,7 +103,7 @@
       reason.textContent = reasons.get(code) || reasons.get('startup');
       loading.hidden = true;
       failure.hidden = false;
-      document.title = "Couldn't start dChatroom";
+      document.title = "Couldn't start aiChat";
     }
 
     async function poll() {

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dchatroom.server.loop_trip_journal import RECORD_LIMIT, RETENTION_SECONDS, TripJournal, TripRecord
+from aichat.server.loop_trip_journal import RECORD_LIMIT, RETENTION_SECONDS, TripJournal, TripRecord
 
 
 class TripJournalTests(unittest.TestCase):
@@ -121,7 +121,7 @@ class TripJournalTests(unittest.TestCase):
             None,
         ], metadata=forbidden)
 
-        with self.assertLogs("dchatroom.server.loop_trip_journal", level="WARNING") as logs:
+        with self.assertLogs("aichat.server.loop_trip_journal", level="WARNING") as logs:
             restarted = self.open_journal()
         self.assertIn("Skipped 5 invalid", logs.output[0])
         self.assertNotIn(forbidden, self.path.read_text(encoding="utf-8"))
@@ -139,8 +139,8 @@ class TripJournalTests(unittest.TestCase):
         for raw, size_limit in bad_files:
             with self.subTest(raw=raw):
                 self.path.write_bytes(raw)
-                with patch("dchatroom.server.loop_trip_journal._FILE_LIMIT", size_limit):
-                    with self.assertLogs("dchatroom.server.loop_trip_journal", level="WARNING"):
+                with patch("aichat.server.loop_trip_journal._FILE_LIMIT", size_limit):
+                    with self.assertLogs("aichat.server.loop_trip_journal", level="WARNING"):
                         restarted = self.open_journal()
                 self.assertIsNone(restarted.get_trip(self.trip().trip_id))
                 self.assertFalse(self.path.exists())
@@ -156,8 +156,8 @@ class TripJournalTests(unittest.TestCase):
         corrupt = b'{"version":'
         self.path.write_bytes(corrupt)
         trip = self.trip()
-        with patch("dchatroom.server.loop_trip_journal.Path.replace", side_effect=OSError("injected failure")):
-            with self.assertLogs("dchatroom.server.loop_trip_journal", level="WARNING"):
+        with patch("aichat.server.loop_trip_journal.Path.replace", side_effect=OSError("injected failure")):
+            with self.assertLogs("aichat.server.loop_trip_journal", level="WARNING"):
                 restarted = self.open_journal()
             self.assertIsNone(restarted.get_trip(trip.trip_id))
             with self.assertRaises(OSError):
@@ -173,7 +173,7 @@ class TripJournalTests(unittest.TestCase):
         self.journal.record_trip(trip)
         before = self.path.read_bytes()
 
-        with patch("dchatroom.common.atomic_io.os.replace", side_effect=OSError("injected failure")):
+        with patch("aichat.common.atomic_io.os.replace", side_effect=OSError("injected failure")):
             with self.assertRaises(OSError):
                 self.journal.link_debug_job(trip.trip_id, 17)
             with self.assertRaises(OSError):
@@ -194,11 +194,11 @@ class TripJournalTests(unittest.TestCase):
         self.journal.record_trip(live)
         before = self.path.read_bytes()
         self.now += RETENTION_SECONDS
-        with patch("dchatroom.server.loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")) as write:
+        with patch("aichat.server.loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")) as write:
             self.assertIsNone(self.journal.get_trip(expired.trip_id))
             self.assertEqual(self.journal.get_trip(live.trip_id), live)
             write.assert_not_called()
-            with self.assertLogs("dchatroom.server.loop_trip_journal", level="ERROR") as logs:
+            with self.assertLogs("aichat.server.loop_trip_journal", level="ERROR") as logs:
                 self.journal.rotate()
             self.assertIn("Could not rotate", logs.output[0])
             self.assertEqual(self.path.read_bytes(), before)
@@ -214,8 +214,8 @@ class TripJournalTests(unittest.TestCase):
         old = self.trip(0, timestamp=self.now - 1)
         recent = [self.trip(index) for index in range(1, RECORD_LIMIT + 1)]
         self.seed([asdict(old), *(asdict(record) for record in recent)])
-        with patch("dchatroom.server.loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")):
-            with self.assertLogs("dchatroom.server.loop_trip_journal", level="ERROR"):
+        with patch("aichat.server.loop_trip_journal.atomic_write_text", side_effect=OSError("injected failure")):
+            with self.assertLogs("aichat.server.loop_trip_journal", level="ERROR"):
                 restarted = self.open_journal()
             self.assertIsNone(restarted.get_trip(old.trip_id))
             self.assertEqual(restarted.get_trip(recent[0].trip_id), recent[0])

@@ -8,12 +8,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from dchatroom.server.agents import AgentTrigger, take_trigger
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.common.loop_guard_state import BurstLimit, GuardScope, LoopGuardStore, WakeResult
-from dchatroom.common.rotation import RotationLimits
-from dchatroom.server.store import MessageStore
-from dchatroom.server.wake_delivery import WakeDelivery, WakeRecipient, WakeSource
+from aichat.server.agents import AgentTrigger, take_trigger
+from aichat.jobs.jobs import JobStore
+from aichat.common.loop_guard_state import BurstLimit, GuardScope, LoopGuardStore, WakeResult
+from aichat.common.rotation import RotationLimits
+from aichat.server.store import MessageStore
+from aichat.server.wake_delivery import WakeDelivery, WakeRecipient, WakeSource
 
 FIRST = "1" * 32
 SECOND = "2" * 32
@@ -330,7 +330,7 @@ class WakeDeliveryTests(unittest.TestCase):
         raw = json.dumps(data).encode("utf-8")
         path.write_bytes(raw)
         high = self.source()
-        with self.assertLogs("dchatroom.server.wake_delivery") as logs:
+        with self.assertLogs("aichat.server.wake_delivery") as logs:
             self.fresh_delivery().maintain()
         self.assertTrue(any("discarded pending events: 1" in row for row in logs.output))
         self.assertEqual(path.with_suffix(".corrupt").read_bytes(), raw)
@@ -392,7 +392,7 @@ class WakeDeliveryTests(unittest.TestCase):
         path.write_bytes(b"unreadable fixture")
         self.chat.add("fixture", "bulk not persisted", _bulk=True)
         delivery = self.fresh_delivery()
-        with self.assertLogs("dchatroom.server.wake_delivery") as logs:
+        with self.assertLogs("aichat.server.wake_delivery") as logs:
             delivery.maintain()
         self.assertTrue(any("recovery deferred" in row for row in logs.output))
         self.assertFalse(path.exists())
@@ -413,7 +413,7 @@ class WakeDeliveryTests(unittest.TestCase):
         guard.record_wake(occupied, "first", 0)
         self.assertEqual(guard.record_wake(occupied, "trip", 1).result, WakeResult.TRIPPED)
         first, second = self.source(), self.source()
-        with patch("dchatroom.common.loop_guard_state._SCOPE_LIMIT", 1), self.assertLogs("dchatroom.server.wake_delivery") as logs:
+        with patch("aichat.common.loop_guard_state._SCOPE_LIMIT", 1), self.assertLogs("aichat.server.wake_delivery") as logs:
             for source in (first, second):
                 result = self.delivery.deliver(source, [self.first], guard)
                 self.assertEqual((result.status, result.decision.result), ("accepted", WakeResult.CAPACITY))

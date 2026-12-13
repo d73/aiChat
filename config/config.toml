@@ -4,7 +4,7 @@ host = "127.0.0.1"
 # Listen on all interfaces so the UI works at localhost, 127.0.0.1 and the PC's LAN IP.
 # Only this PC gets the session token; other LAN devices are refused.
 allow_lan = true
-# Use DCHATROOM_DATA_DIR to select a different data directory at launch.
+# Use AICHAT_DATA_DIR to select a different data directory at launch.
 data_dir = "./data"
 # Stop the server once the browser tab is closed and no agents are connected
 # (waits idle_shutdown_seconds so a page refresh doesn't trigger it).
@@ -25,7 +25,7 @@ enabled = false
 # Each dispatched claim still belongs to one active, authorized registration.
 # An active relay keeps the server running to dispatch requests and check replies.
 # Each check reads up to 80 recent Gmail messages per tracked thread or reference.
-# Replies outside that window may need to be entered in dChatroom.
+# Replies outside that window may need to be entered in aiChat.
 
 # Optional operational retention overrides. Defaults are defined in rotation.py.
 [rotation]

@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.common.loop_guard_state import GuardScope, JobResetHistory, LoopGuardStore
+from aichat.jobs.jobs import JobStore
+from aichat.common.loop_guard_state import GuardScope, JobResetHistory, LoopGuardStore
 
 
 class JobGuardHistoryTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class JobGuardHistoryTests(unittest.TestCase):
         ):
             with self.subTest(raw=raw):
                 original = self.corrupt_history(raw)
-                with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
+                with self.assertLogs("aichat.jobs.jobs", "WARNING") as logs:
                     first = self.store.get_guard_context(job["id"])
                     self.assertEqual(self.store.get_guard_context(job["id"]), first)
                 self.assertEqual(len(logs.output), 1)
@@ -97,7 +97,7 @@ class JobGuardHistoryTests(unittest.TestCase):
         job = self.store.create("Work", "job", "general", "operator")
         active = self.transition(job, "start")
         original = self.corrupt_history(None)
-        with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
+        with self.assertLogs("aichat.jobs.jobs", "WARNING") as logs:
             with (
                 patch.object(self.store, "_save", side_effect=OSError("write failed")),
                 self.assertRaisesRegex(OSError, "write failed"),
@@ -106,7 +106,7 @@ class JobGuardHistoryTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), original)
             self.transition(active, "complete")
         self.assertEqual(len(logs.output), 1)
-        with self.assertNoLogs("dchatroom.jobs.jobs", "WARNING"):
+        with self.assertNoLogs("aichat.jobs.jobs", "WARNING"):
             context = JobStore(self.path).get_guard_context(job["id"])
         self.assertFalse(context.is_open)
         self.assertTrue(context.history.activated)
@@ -119,7 +119,7 @@ class JobGuardHistoryTests(unittest.TestCase):
         original = self.corrupt_history(
             {"activated": "yes", "closed": False, "reviews": []}
         )
-        with self.assertLogs("dchatroom.jobs.jobs", "WARNING") as logs:
+        with self.assertLogs("aichat.jobs.jobs", "WARNING") as logs:
             self.assertIsNone(self.review(active, "new-review"))
             self.assertIsNone(self.review(active, "another-review"))
         self.assertEqual(len(logs.output), 1)
@@ -127,7 +127,7 @@ class JobGuardHistoryTests(unittest.TestCase):
 
         updated = self.transition(active, "set_flags", flags=["attention"])
         self.store = JobStore(self.path)
-        with self.assertNoLogs("dchatroom.jobs.jobs", "WARNING"):
+        with self.assertNoLogs("aichat.jobs.jobs", "WARNING"):
             self.assertIsNone(self.review(updated, "new-review"))
         context = self.store.get_guard_context(job["id"])
         self.assertTrue(context.history.activated)

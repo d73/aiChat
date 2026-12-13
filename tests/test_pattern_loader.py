@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dchatroom.wrappers import pattern_loader
-from dchatroom.wrappers.pattern_loader import ROOT, PatternStore, compile_rule, parse_file, preview, validate_files
+from aichat.wrappers import pattern_loader
+from aichat.wrappers.pattern_loader import ROOT, PatternStore, compile_rule, parse_file, preview, validate_files
 
 
 class PatternLoaderTests(unittest.TestCase):
@@ -90,8 +90,8 @@ A literal \* star
         self.write('_shared', 'working', 'NEW WORKING\n')
         stable = pattern_loader._signature(self.store._files())
         self.advance()
-        with patch('dchatroom.wrappers.pattern_loader._signature', side_effect=[stable, stable[:-1]]):
-            with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING') as log:
+        with patch('aichat.wrappers.pattern_loader._signature', side_effect=[stable, stable[:-1]]):
+            with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING') as log:
                 self.store.refresh()
         self.assertIn('files changed during reload', log.output[0])
         self.assertEqual(self.store.classify('WORKING')[0], 'working')
@@ -102,8 +102,8 @@ A literal \* star
     def test_runtime_pattern_limit_counts_across_files(self):
         self.write('codex', 'needs_input', 'APPROVE\nEXTRA PROMPT\n')
         self.advance()
-        with patch('dchatroom.wrappers.pattern_loader.MAX_PATTERNS', 3):
-            with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING') as log:
+        with patch('aichat.wrappers.pattern_loader.MAX_PATTERNS', 3):
+            with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING') as log:
                 self.store.refresh()
         self.assertIn('needs_input.txt:2: too many patterns', log.output[0])
         self.assertEqual(self.store.classify('APPROVE')[0], 'needs_input')
@@ -113,13 +113,13 @@ A literal \* star
         self.write('codex', 'needs_input', 're: [broken\n')
         self.write('_shared', 'working', 'CHANGED\n')
         self.advance()
-        with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING') as log:
+        with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING') as log:
             self.assertEqual(self.store.classify('APPROVE')[0], 'needs_input')
         self.assertIn('needs_input.txt:1', log.output[0])
         self.assertEqual(self.store.classify('WORKING')[0], 'working')
         (self.root / 'codex' / 'needs_input.txt').unlink()
         self.advance()
-        with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING'):
+        with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING'):
             self.assertEqual(self.store.classify('APPROVE')[0], 'needs_input')
 
     def test_row_window_and_multi_line_question_pairing(self):
@@ -130,14 +130,14 @@ A literal \* star
     def test_pathological_expression_has_enforced_timeout(self):
         self.write('codex', 'needs_input', 're: (a+)+$\n')
         self.advance()
-        with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING'):
+        with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING'):
             self.assertEqual(self.store.classify('a' * 1900 + '!')[0], 'unavailable')
             self.assertEqual(self.store.classify('a' * 1900 + '!')[0], 'unavailable')
             state, match = self.store.classify('a' * 1900 + '!')
         self.assertEqual(state, 'needs_input')
         self.assertEqual(match[0], '<repeated timeout>')
         self.assertEqual(self.store.classify('DONE')[0], 'idle')
-        with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING'):
+        with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING'):
             self.assertEqual(self.store.classify('a' * 1900 + '!')[0], 'unavailable')
 
     def test_numbered_profiles_use_the_exact_directory(self):
@@ -163,7 +163,7 @@ A literal \* star
         self.assertIn(expected_error, validate_files(self.root)[0])
 
         self.advance()
-        with self.assertLogs('dchatroom.wrappers.pattern_loader', level='WARNING') as log:
+        with self.assertLogs('aichat.wrappers.pattern_loader', level='WARNING') as log:
             self.assertEqual(self.store.classify('APPROVE')[0], 'needs_input')
         self.assertIn(expected_error, log.output[0])
         self.assertEqual(self.store.classify('WORKING')[0], 'working')
@@ -192,7 +192,7 @@ A literal \* star
         self.assertEqual(store.classify(footer + 'I am idle')[0], 'idle')
         self.assertEqual(store.classify(footer + 'I am idle\n• Working (3s • esc to interrupt)')[0], 'working')
         for prose in ('Do not claim I am idle while working', 'The agent said: I am idle', '> I am idle',
-                      footer + 'I am idle again soon', footer + 'dChatroom status investigation'):
+                      footer + 'I am idle again soon', footer + 'aiChat status investigation'):
             self.assertIsNone(store.classify(prose)[0], prose)
 
     def test_isolated_claude_fixtures_cover_permission_plan_form_and_status_screens(self):

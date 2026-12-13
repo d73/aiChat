@@ -28,14 +28,14 @@ from pathlib import Path
 import sys
 from unittest.mock import patch
 
-from dchatroom.common import config_loader
-from dchatroom.wrappers import wrapper
+from aichat.common import config_loader
+from aichat.wrappers import wrapper
 
 capture = Path(sys.argv.pop(1))
 if sys.platform == "win32":
-    from dchatroom.wrappers import wrapper_windows as platform
+    from aichat.wrappers import wrapper_windows as platform
 else:
-    from dchatroom.wrappers import wrapper_unix as platform
+    from aichat.wrappers import wrapper_unix as platform
 load_config = config_loader.load_config
 
 

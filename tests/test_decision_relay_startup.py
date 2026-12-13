@@ -1,4 +1,4 @@
-"""Start isolated dChatroom servers without contacting Gmail."""
+"""Start isolated aiChat servers without contacting Gmail."""
 
 import re
 import time
@@ -12,9 +12,9 @@ import sys
 import threading
 from pathlib import Path
 from unittest.mock import patch
-from dchatroom.common import config_loader
-from dchatroom.mail import leader_relay
-from dchatroom.server import app as room, mcp_bridge
+from aichat.common import config_loader
+from aichat.mail import leader_relay
+from aichat.server import app as room, mcp_bridge
 
 mode = {mode!r}
 mailbox = "owner@example.test"
@@ -97,7 +97,7 @@ def configure(config, session_token=""):
         warning.assert_called_once_with(f"Decision email disabled. {{key}} must be a positive integer")
     else:
         original_configure(config, session_token)
-    assert "dchatroom.mail.gmail" not in sys.modules
+    assert "aichat.mail.gmail" not in sys.modules
     room.room_settings["username"] = "Derek"
     if mode == "fake":
         assert coordinator.reply_check_seconds == 60

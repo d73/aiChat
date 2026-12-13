@@ -10,7 +10,7 @@ from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError
 
-from dchatroom.server import app
+from aichat.server import app
 from windows import start_team as team
 
 COMMANDS = {"codex": "C:/bin/codex.exe", "claude": "C:/bin/claude.exe",
@@ -21,7 +21,7 @@ class TeamLauncherTests(unittest.TestCase):
     def test_process_detection_covers_wrappers_native_and_node_shims(self):
         processes = [
             {"Name": "python.exe", "CommandLine": 'python "C:/a path/wrapper.py" codex'},
-            {"Name": "node.exe", "CommandLine": 'node "C:/npm/@anthropic-ai/claude-code/cli.js" --mcp-config "C:/dchatroom/data/provider-config/claude-mcp.json"'},
+            {"Name": "node.exe", "CommandLine": 'node "C:/npm/@anthropic-ai/claude-code/cli.js" --mcp-config "C:/aichat/data/provider-config/claude-mcp.json"'},
             {"Name": "python.exe", "CommandLine": 'python wrapper.py antigravity'},
         ]
         self.assertEqual(team.running_agents(processes, COMMANDS), set(COMMANDS))
@@ -29,8 +29,8 @@ class TeamLauncherTests(unittest.TestCase):
         self.assertEqual(team.running_agents(processes, COMMANDS), set(COMMANDS))
 
     def test_node_codex_and_claude_entry_points(self):
-        processes = [{"Name": "node.exe", "CommandLine": 'node C:/npm/@openai/codex/bin/codex.js -c mcp_servers.dchatroom.url="http://localhost:8200/mcp"'},
-                     {"Name": "node.exe", "CommandLine": 'node C:/npm/claude.js --mcp-config C:/dchatroom/data/claude.json'}]
+        processes = [{"Name": "node.exe", "CommandLine": 'node C:/npm/@openai/codex/bin/codex.js -c mcp_servers.aichat.url="http://localhost:8200/mcp"'},
+                     {"Name": "node.exe", "CommandLine": 'node C:/npm/claude.js --mcp-config C:/aichat/data/claude.json'}]
         self.assertEqual(team.running_agents(processes, COMMANDS), {"codex", "claude"})
 
     def test_desktop_ide_and_unrelated_clis_do_not_block_team(self):
@@ -39,7 +39,7 @@ class TeamLauncherTests(unittest.TestCase):
             {"Name": "claude.exe", "CommandLine": 'claude.exe --ide --mcp-config C:/other/mcp.json'},
             {"Name": "codex.exe", "CommandLine": 'C:/Programs/OpenAI/Codex/bin/codex.exe'},
             {"Name": "codex.exe", "CommandLine": 'codex.exe -c mcp_servers.other.url=http://localhost:1234'},
-            {"Name": "codex.exe", "CommandLine": 'codex.exe -c other.mcp_servers.dchatroom.url=http://localhost:1234'},
+            {"Name": "codex.exe", "CommandLine": 'codex.exe -c other.mcp_servers.aichat.url=http://localhost:1234'},
             {"Name": "agy.exe", "CommandLine": None},
             {"Name": "node.exe", "CommandLine": 'node C:/npm/@anthropic-ai/claude-code/cli.js'},
             {"Name": "node.exe", "CommandLine": 'node C:/npm/@openai/codex/bin/codex.js'},
@@ -51,7 +51,7 @@ class TeamLauncherTests(unittest.TestCase):
     def test_native_clis_require_explicit_chat_mcp_arguments(self):
         processes = [
             {"Name": "claude.exe", "CommandLine": 'claude.exe --mcp-config "C:\\a path\\dchatroom\\data\\provider-config\\claude-mcp.json"'},
-            {"Name": "codex.exe", "CommandLine": 'codex.exe -c mcp_servers.dchatroom.url="http://127.0.0.1:1234/mcp"'},
+            {"Name": "codex.exe", "CommandLine": 'codex.exe -c mcp_servers.aichat.url="http://127.0.0.1:1234/mcp"'},
             {"Name": "agy.exe", "CommandLine": 'agy.exe'},
         ]
         self.assertEqual(team.running_agents(processes, COMMANDS), {"claude", "codex"})
@@ -333,7 +333,7 @@ class TeamLauncherTests(unittest.TestCase):
         ):
             with (
                 self.subTest(degraded=degraded, interactive=interactive, explorer=explorer, opt_out=opt_out),
-                patch.dict(team.os.environ, {"DCHATROOM_NO_PAUSE": str(int(opt_out))}),
+                patch.dict(team.os.environ, {"AICHAT_NO_PAUSE": str(int(opt_out))}),
                 patch.object(team.sys, "stdin", Mock(isatty=Mock(return_value=interactive))),
                 patch.object(team.sys, "stdout", Mock(isatty=lambda: True)),
                 patch.object(team.sys, "stderr", Mock(isatty=lambda: True)),
@@ -380,7 +380,7 @@ class TeamLauncherTests(unittest.TestCase):
     def test_wrapper_server_waits_for_ready_after_control_returns_success(self):
         url = "http://127.0.0.1:18401"
         with (
-            patch.dict(team.os.environ, {"DCHATROOM_PORT": "18400"}),
+            patch.dict(team.os.environ, {"AICHAT_PORT": "18400"}),
             patch.object(team, "_server_ready", side_effect=[False, False, True]) as ready,
             patch.object(team, "_server_listening", return_value=False) as listening,
             patch.object(team, "run_hidden", return_value=Mock(returncode=0)) as control,
@@ -388,7 +388,7 @@ class TeamLauncherTests(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(team._ensure_wrapper_server(["--port", "18401", "--", "--port", "18402"]), 0)
-            self.assertEqual(team.os.environ["DCHATROOM_PORT"], "18401")
+            self.assertEqual(team.os.environ["AICHAT_PORT"], "18401")
         warning = ready.call_args.args[1]
         self.assertEqual(ready.call_args_list, [call(url, warning)] * 3)
         listening.assert_called_once_with(url)

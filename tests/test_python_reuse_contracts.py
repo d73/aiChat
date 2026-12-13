@@ -5,10 +5,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
-from dchatroom.server import app
-from dchatroom.server import mcp_bridge
-from dchatroom.server import server_runtime
-from dchatroom.wrappers import wrapper_unix
+from aichat.server import app
+from aichat.server import mcp_bridge
+from aichat.server import server_runtime
+from aichat.wrappers import wrapper_unix
 
 
 class OpenPathTests(unittest.IsolatedAsyncioTestCase):
@@ -88,7 +88,7 @@ class BackgroundLoopTests(unittest.TestCase):
             patch.object(app, "_install_security_middleware"),
             patch.object(app, "_load_settings"),
             patch.object(app, "_load_hats"),
-            patch("dchatroom.server.idle_shutdown.from_config", return_value=Mock(grace_seconds=30)) as idle_factory,
+            patch("aichat.server.idle_shutdown.from_config", return_value=Mock(grace_seconds=30)) as idle_factory,
             patch.object(server_runtime.threading, "Thread") as thread,
         ):
             app.configure({"server": {"data_dir": str(self.root)}})

@@ -9,9 +9,9 @@ from zipfile import ZipFile
 
 from parity.http_ws_fixtures import web_server
 
-from dchatroom.server import mcp_bridge
-from dchatroom.server.store import MessageStore
-from dchatroom.server.summaries import MAX_CHARS, SummaryStore
+from aichat.server import mcp_bridge
+from aichat.server.store import MessageStore
+from aichat.server.summaries import MAX_CHARS, SummaryStore
 
 
 class SummaryStoreTests(unittest.TestCase):
@@ -86,7 +86,7 @@ class SummaryStoreTests(unittest.TestCase):
         self.store.write("general", "saved", "worker")
         before = self.path.read_bytes()
         with patch(
-            "dchatroom.server.summaries.atomic_write_text", side_effect=PermissionError("locked")
+            "aichat.server.summaries.atomic_write_text", side_effect=PermissionError("locked")
         ):
             with self.assertRaisesRegex(PermissionError, "locked"):
                 self.store.write("general", "updated", "worker")

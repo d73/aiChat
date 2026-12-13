@@ -9,9 +9,9 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
-from dchatroom.jobs.job_lifecycle import ACTIVE, CLOSED
-from dchatroom.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError
-from dchatroom.server.agents import take_identity_trigger
+from aichat.jobs.job_lifecycle import ACTIVE, CLOSED
+from aichat.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError
+from aichat.server.agents import take_identity_trigger
 from tests.test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
@@ -157,7 +157,7 @@ from uvicorn import Server
 original_startup = Server.startup
 
 async def fail_web_bind(server, sockets=None):
-    if getattr(server.config.app, "title", None) == "dChatroom":
+    if getattr(server.config.app, "title", None) == "aiChat":
         await server.lifespan.startup()
         await asyncio.sleep(0.75)
         raise RuntimeError("test-only failure before web bind")

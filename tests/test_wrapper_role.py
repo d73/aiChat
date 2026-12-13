@@ -4,7 +4,7 @@ from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from dchatroom.wrappers import wrapper
+from aichat.wrappers import wrapper
 
 
 class StopWatcher(BaseException):

@@ -67,7 +67,7 @@ def check_board(page, url, mode, width, screenshots):
         ],
     }
     closed = {
-        "id": 6, "uid": "job-6", "title": "Expand dChatroom channel names", "channel": "dchatroom",
+        "id": 6, "uid": "job-6", "title": "Expand aiChat channel names", "channel": "dchatroom",
         "status": "archived", "created_at": NOW - 3600, "messages": [],
     }
     todo = {
@@ -240,7 +240,7 @@ def main():
     Thread(target=server.serve_forever, daemon=True).start()
     try:
         with sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
             url = f"http://127.0.0.1:{server.server_port}/static/index.html"
             for mode in ("manual", "workflow"):
                 for width in (420, 260):

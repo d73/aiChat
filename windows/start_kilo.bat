@@ -1,6 +1,6 @@
 @echo off
 setlocal
-REM dChatroom — starts server (if not running) + Kilo wrapper
+REM aiChat — starts server (if not running) + Kilo wrapper
 REM Usage: start_kilo.bat [provider/model] [--name CHAT_NAME]
 REM   e.g. start_kilo.bat anthropic/claude-sonnet-4-20250514
 REM   Omit the model to use Kilo's configured default.

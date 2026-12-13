@@ -9,10 +9,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dchatroom.server import run
-from dchatroom.server.rules import RuleStore
-from dchatroom.server.startup_rules_import import MAX_RULE_BYTES, apply_rules_file
-from dchatroom.server.store import MessageStore
+from aichat.server import run
+from aichat.server.rules import RuleStore
+from aichat.server.startup_rules_import import MAX_RULE_BYTES, apply_rules_file
+from aichat.server.store import MessageStore
 
 
 FIXTURE = Path(__file__).with_name("fixtures") / "startup-rules-v1.txt"
@@ -63,7 +63,7 @@ class RuleStartupTests(unittest.TestCase):
             self.source.write_bytes(payload)
             with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
                 apply_rules_file(self.source, self.rules, self.messages)
-        with patch("dchatroom.server.startup_rules_import.os.open", side_effect=PermissionError):
+        with patch("aichat.server.startup_rules_import.os.open", side_effect=PermissionError):
             with self.assertRaisesRegex(RuntimeError, "missing or could not be read"):
                 apply_rules_file(self.source, self.rules, self.messages)
         self.assertEqual(previous, self.saved_path.read_bytes())

@@ -11,8 +11,8 @@ from playwright.sync_api import expect, sync_playwright
 from agent_pill_order import ROOT, free_ports, heartbeat, post, register, server
 
 sys.path.insert(0, str(ROOT))
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.server.schedules import ScheduleStore
+from aichat.jobs.jobs import JobStore
+from aichat.server.schedules import ScheduleStore
 
 
 def open_room(browser, url):
@@ -213,7 +213,7 @@ def main():
     parser.add_argument("--fallback-screenshot", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="agent-list-order-", dir=args.work_dir) as scratch, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         check_lists(browser, Path(scratch), args.screenshot, args.fallback_screenshot)
         browser.close()
     print("PASS: filtered agent ordering, focused menus, fallback, identity rename, reload, and cross-profile sync")

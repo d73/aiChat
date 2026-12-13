@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from dchatroom.server.store import MessageStore
+from aichat.server.store import MessageStore
 
 
 class HistoryReadTests(unittest.TestCase):

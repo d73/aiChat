@@ -480,14 +480,14 @@ def main():
     root = Path(__file__).resolve().parents[2]
     assets = FolderTestServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
     Thread(target=assets.serve_forever, daemon=True).start()
-    output = os.environ.get("DCHATROOM_CHANNEL_TEST_SCREENSHOTS")
+    output = os.environ.get("AICHAT_CHANNEL_TEST_SCREENSHOTS")
     screenshots = Path(output) if output else None
     if screenshots:
         screenshots.mkdir(parents=True, exist_ok=True)
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
             for mode, width in (("top", 780), ("sidebar", 1100)):
                 page = browser.new_page(viewport={"width": width, "height": 740})

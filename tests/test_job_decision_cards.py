@@ -9,15 +9,15 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
-from dchatroom.jobs.job_lifecycle import ACTIVE, CLOSED
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.mail.replies import ReplyHandler
-from dchatroom.mail.request_cleanup import DecisionRequestCleanup
-from dchatroom.mail.store import CleanupRequest, DecisionMailStore
-from dchatroom.mail.transport import InboundMessage
-from dchatroom.server import mcp_bridge
-from dchatroom.server.store import MessageStore
-from dchatroom.server.web_routes.jobs import JobWriteHandlers, build_router
+from aichat.jobs.job_lifecycle import ACTIVE, CLOSED
+from aichat.jobs.jobs import JobStore
+from aichat.mail.replies import ReplyHandler
+from aichat.mail.request_cleanup import DecisionRequestCleanup
+from aichat.mail.store import CleanupRequest, DecisionMailStore
+from aichat.mail.transport import InboundMessage
+from aichat.server import mcp_bridge
+from aichat.server.store import MessageStore
+from aichat.server.web_routes.jobs import JobWriteHandlers, build_router
 
 
 class JobDecisionCardTests(unittest.TestCase):
@@ -158,7 +158,7 @@ class JobDecisionCardTests(unittest.TestCase):
         first, second = self.card(), self.card()
         job = self.create(first, second)
         with (patch.object(self.messages, "_rewrite", side_effect=OSError("Card write failed")),
-              self.assertLogs("dchatroom.jobs.jobs", level="ERROR")):
+              self.assertLogs("aichat.jobs.jobs", level="ERROR")):
             self.assertEqual(self.browser_close(job).json()["lifecycle"]["core_id"], CLOSED)
             self.assertEqual(self.metadata(first), first["metadata"])
             self.assertEqual(self.metadata(second), second["metadata"])
@@ -178,7 +178,7 @@ class JobDecisionCardTests(unittest.TestCase):
         job = self.create(card)
         self.jobs.update_status(job["id"], ACTIVE)
         with (patch.object(self.messages, "_rewrite", side_effect=OSError("Card write failed")),
-              self.assertLogs("dchatroom.jobs.jobs", level="ERROR")):
+              self.assertLogs("aichat.jobs.jobs", level="ERROR")):
             closed = self.browser_close(job).json()
             deletion = self.browser.delete(f"/api/jobs/{job['id']}?permanent=true")
             self.assertEqual(deletion.status_code, 503)
@@ -209,7 +209,7 @@ class JobDecisionCardTests(unittest.TestCase):
         )
         incoming = InboundMessage("inbound", "thread", "owner@example.test", "Re: Decision", "Yes")
         entry = Mock(msg_id=card["id"], message_uid=card["uid"])
-        with patch("dchatroom.mail.replies.matches_reply", return_value=True):
+        with patch("aichat.mail.replies.matches_reply", return_value=True):
             self.assertFalse(handler.handle_reply(entry, incoming))
         resolve_choice.assert_not_called()
         transport.send.assert_not_called()

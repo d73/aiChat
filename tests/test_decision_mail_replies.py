@@ -10,18 +10,18 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.responses import JSONResponse
 
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.mail.gmail import DECISION_PENDING, DECISION_RESOLVED
-from dchatroom.mail.replies import (
+from aichat.jobs.jobs import JobStore
+from aichat.mail.gmail import DECISION_PENDING, DECISION_RESOLVED
+from aichat.mail.replies import (
     Choice, ChoiceWithNote, FreeText, ReplyHandler, bind_decision_resolver, matches_reply, parse_reply,
 )
-from dchatroom.server import app as chat_app, mcp_bridge
-from dchatroom.server.router import Router
-from dchatroom.server.store import MessageStore
-from dchatroom.server.web_routes.jobs import JobWriteHandlers
+from aichat.server import app as chat_app, mcp_bridge
+from aichat.server.router import Router
+from aichat.server.store import MessageStore
+from aichat.server.web_routes.jobs import JobWriteHandlers
 
 
-HAS_COORDINATOR = find_spec("dchatroom.mail.coordinator") is not None
+HAS_COORDINATOR = find_spec("aichat.mail.coordinator") is not None
 CHOICES = ["Keep", "Change"]
 OWNER = "owner@example.test"
 NOW = 10_000
@@ -76,9 +76,9 @@ class ReplyParserTests(unittest.TestCase):
 @unittest.skipUnless(HAS_COORDINATOR, "Job #37 coordinator contract is required")
 class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        from dchatroom.mail.coordinator import DecisionMailCoordinator
-        from dchatroom.mail.store import DecisionMailStore
-        from dchatroom.mail.transport import FakeTransport
+        from aichat.mail.coordinator import DecisionMailCoordinator
+        from aichat.mail.store import DecisionMailStore
+        from aichat.mail.transport import FakeTransport
 
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.messages = MessageStore(root / "messages.jsonl")
@@ -113,10 +113,10 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(DECISION_PENDING, self.transport.labels[self.entry.thread_id])
 
     def reply(self, *, message_id="inbound", thread_id=None, text="", html=None, sender=OWNER):
-        from dchatroom.mail.transport import InboundMessage
+        from aichat.mail.transport import InboundMessage
 
         return InboundMessage(
-            message_id, thread_id or self.entry.thread_id, sender, "Re: dChatroom decision",
+            message_id, thread_id or self.entry.thread_id, sender, "Re: aiChat decision",
             text, "<reply@example.test>", html,
         )
 
@@ -241,7 +241,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             coroutine.close()
             return Mock(result=Mock(side_effect=TimeoutError))
 
-        with patch("dchatroom.mail.replies.asyncio.run_coroutine_threadsafe", side_effect=time_out):
+        with patch("aichat.mail.replies.asyncio.run_coroutine_threadsafe", side_effect=time_out):
             with self.assertRaises(TimeoutError):
                 await asyncio.to_thread(
                     self.handler.resolve_choice, self.card["id"], "Change",

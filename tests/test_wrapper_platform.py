@@ -12,7 +12,7 @@ import unittest
 import urllib.error
 from unittest.mock import Mock, patch
 
-from dchatroom.wrappers import wrapper
+from aichat.wrappers import wrapper
 
 
 class WrapperPlatformTests(unittest.TestCase):
@@ -43,10 +43,10 @@ class WrapperPlatformTests(unittest.TestCase):
                 patch.object(wrapper, "ROOT", root),
                 patch.object(wrapper, "sys", SimpleNamespace(platform=platform, argv=argv, exit=sys.exit)),
                 patch.dict(sys.modules, {
-                    f"dchatroom.wrappers.{name}": backend for name, backend in backends.items()
+                    f"aichat.wrappers.{name}": backend for name, backend in backends.items()
                 }),
                 patch.dict(os.environ, {"STRIP_FIXTURE": "value", **bridge_env}, clear=True),
-                patch("dchatroom.common.config_loader.load_config", return_value=config),
+                patch("aichat.common.config_loader.load_config", return_value=config),
                 patch.object(wrapper, "_register_at_startup", return_value=assignment) as register,
                 patch.object(wrapper.shutil, "which", return_value="fake-cli"),
                 patch.object(wrapper.threading, "Thread"),
@@ -144,7 +144,7 @@ class WrapperPlatformTests(unittest.TestCase):
                         (project / ".mcp.json").write_text(json.dumps({
                             "mcpServers": {
                                 name: {"command": "fixture-mcp"},
-                                "dchatroom": {"url": "https://fixture.invalid"},
+                                "aichat": {"url": "https://fixture.invalid"},
                             },
                         }), encoding="utf-8")
                         register.return_value = {
@@ -162,8 +162,8 @@ class WrapperPlatformTests(unittest.TestCase):
                         config_path = root / "data" / "provider-config" / f"{name}-mcp.json"
                         self.assertEqual(launch["extra_args"], ["--mcp-config", str(config_path), "--fixture"])
                         servers = json.loads(config_path.read_text("utf-8"))["mcpServers"]
-                        self.assertEqual(set(servers), {name, "dchatroom"})
-                        self.assertEqual(servers["dchatroom"]["headers"], {
+                        self.assertEqual(set(servers), {name, "aichat"})
+                        self.assertEqual(servers["aichat"]["headers"], {
                             "Authorization": f"Bearer fixture-{name}",
                         })
 
@@ -208,7 +208,7 @@ class WrapperPlatformTests(unittest.TestCase):
             self.assertFalse((root / ".fixture").exists())
             self.assertEqual(json.loads(trust_path.read_text("utf-8")), {str(project.resolve()): "TRUST_FOLDER"})
             servers = json.loads(settings_path.read_text("utf-8"))["mcpServers"]
-            self.assertEqual(servers["dchatroom"]["headers"], {
+            self.assertEqual(servers["aichat"]["headers"], {
                 "Authorization": "Bearer fixture-replacement",
             })
 
@@ -252,7 +252,7 @@ class WrapperPlatformTests(unittest.TestCase):
             self.launch_fixture("win32", {}, tuning={"mcp_inject": "proxy_flag"}) as (
                 _, backends, register, urlopen,
             ),
-            patch("dchatroom.wrappers.mcp_proxy.McpIdentityProxy", return_value=proxy),
+            patch("aichat.wrappers.mcp_proxy.McpIdentityProxy", return_value=proxy),
             self.assertRaises(SystemExit) as raised,
         ):
             wrapper.main()
@@ -271,7 +271,7 @@ class WrapperPlatformTests(unittest.TestCase):
             self.launch_fixture("win32", {}, tuning={"mcp_inject": "proxy_flag"}) as (
                 _, _, _, urlopen,
             ),
-            patch("dchatroom.wrappers.mcp_proxy.McpIdentityProxy", return_value=proxy),
+            patch("aichat.wrappers.mcp_proxy.McpIdentityProxy", return_value=proxy),
         ):
             def unavailable(*_args, **_kwargs):
                 proxy.stop.assert_not_called()
@@ -293,7 +293,7 @@ class WrapperPlatformTests(unittest.TestCase):
                     self.launch_fixture("win32", env, tuning={"mcp_inject": "proxy_flag"}) as (
                         _, backends, register, urlopen,
                     ),
-                    patch("dchatroom.wrappers.mcp_proxy.McpIdentityProxy", return_value=proxy),
+                    patch("aichat.wrappers.mcp_proxy.McpIdentityProxy", return_value=proxy),
                     patch.object(wrapper, "_prepare_platform_launch", wraps=wrapper._prepare_platform_launch) as prepare,
                 ):
                     if stage == "prepare":

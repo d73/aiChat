@@ -11,9 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from dchatroom.server import app
+from aichat.server import app
 from fastapi import WebSocketDisconnect
-from dchatroom.server.store import MessageStore
+from aichat.server.store import MessageStore
 
 
 class HistoryDeliveryTests(unittest.TestCase):
@@ -103,7 +103,7 @@ class HistoryDeliveryTests(unittest.TestCase):
         original = self.messages.add('Ben', 'Keep this message', channel='work')
         reply = self.messages.add('Jo', 'Keep this reply', channel='work', reply_to=original['id'])
         self.stack.enter_context(patch.object(app, '_save_settings'))
-        self.stack.enter_context(patch('dchatroom.server.mcp_bridge.migrate_cursors_rename'))
+        self.stack.enter_context(patch('aichat.server.mcp_bridge.migrate_cursors_rename'))
 
         frames = self.read_connection(events=[
             {'type': 'channel_rename', 'old_name': 'work', 'new_name': 'renamed'},
@@ -124,7 +124,7 @@ class HistoryDeliveryTests(unittest.TestCase):
             'release.GIT', 'release.WiKi', 'bad name', 'K', 'line\n', 42,
         ]
         self.stack.enter_context(patch.object(app, '_save_settings'))
-        self.stack.enter_context(patch('dchatroom.server.mcp_bridge.migrate_cursors_rename'))
+        self.stack.enter_context(patch('aichat.server.mcp_bridge.migrate_cursors_rename'))
         events = [{'type': 'channel_create', 'name': name} for name in valid + invalid]
         events += [{'type': 'channel_create', 'name': '.CONFIG'}]
         events += [
@@ -148,7 +148,7 @@ class HistoryDeliveryTests(unittest.TestCase):
         keep = self.messages.add('Ben', 'Keep general history', channel='general')
         self.messages.add('Ben', 'Remove only this channel', channel='work')
         save = self.stack.enter_context(patch.object(app, '_save_settings'))
-        cursor = self.stack.enter_context(patch('dchatroom.server.mcp_bridge.migrate_cursors_delete'))
+        cursor = self.stack.enter_context(patch('aichat.server.mcp_bridge.migrate_cursors_delete'))
         archive = {'type': 'channel_archive', 'name': ' Work '}
 
         frames = self.read_connection(events=[
@@ -185,7 +185,7 @@ class HistoryDeliveryTests(unittest.TestCase):
         steps.mentions.side_effect = OSError('mention state write failed')
         self.messages.add('Ben', 'To delete', channel='work')
         self.stack.enter_context(patch.object(app.agents.mentions, 'delete_channel', steps.mentions))
-        self.stack.enter_context(patch('dchatroom.server.mcp_bridge.migrate_cursors_delete', steps.cursor))
+        self.stack.enter_context(patch('aichat.server.mcp_bridge.migrate_cursors_delete', steps.cursor))
         self.stack.enter_context(patch.object(app, '_save_settings', steps.save))
         with self.assertLogs(app.log, level='ERROR'):
             frames = self.read_connection(events=[{'type': 'channel_delete', 'name': 'work'}])

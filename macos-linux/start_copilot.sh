@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# dChatroom - starts server (if not running) + GitHub Copilot CLI wrapper
+# aiChat - starts server (if not running) + GitHub Copilot CLI wrapper
 # Usage: sh start_copilot.sh
 # Requires the copilot CLI on PATH. First launch prompts GitHub login.
 cd "$(dirname "$0")/.."

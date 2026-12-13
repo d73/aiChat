@@ -7,13 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from dchatroom.mail.coordinator import PENDING_LABEL, RESOLVED_LABEL
-from dchatroom.mail.leader_relay import LeaderRelay, claim_instructions, validate_report
-from dchatroom.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
-from dchatroom.mail.store import DecisionMailStore, RETENTION_SECONDS
-from dchatroom.server import mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.store import MessageStore
+from aichat.mail.coordinator import PENDING_LABEL, RESOLVED_LABEL
+from aichat.mail.leader_relay import LeaderRelay, claim_instructions, validate_report
+from aichat.mail.relay import DecisionMailRelayCoordinator, LEASE_SECONDS
+from aichat.mail.store import DecisionMailStore, RETENTION_SECONDS
+from aichat.server import mcp_bridge
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.store import MessageStore
 
 OWNER = "owner@example.test"
 
@@ -242,7 +242,7 @@ class CleanupTests(unittest.TestCase):
         self.assertTrue(self.report(
             reconciled, "found_sent", message_id="confirmation", thread_id="shared",
             subject=confirmation["subject"], sender=OWNER,
-            label_ids=["SENT"], plaintext=f"{reconciled['sent_marker']}\ndChatroom-Confirm: D{card['id']}",
+            label_ids=["SENT"], plaintext=f"{reconciled['sent_marker']}\naiChat-Confirm: D{card['id']}",
         )["ok"])
         self.tick()
         archive = self.claim("archive_request")

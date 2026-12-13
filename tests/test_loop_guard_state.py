@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from dchatroom.common.loop_guard_state import BurstLimit, GuardScope, GuardSnapshot, JobResetHistory, LoopGuardStore, WakeResult
+from aichat.common.loop_guard_state import BurstLimit, GuardScope, GuardSnapshot, JobResetHistory, LoopGuardStore, WakeResult
 
 
 class LoopGuardStateTests(unittest.TestCase):
@@ -132,8 +132,8 @@ class LoopGuardStateTests(unittest.TestCase):
         self.guard.reset_for_activation(self.job)
         self.pause(self.job)
         history = self.guard.job_history_for_close(self.job)
-        with patch("dchatroom.common.loop_guard_state.atomic_write_text", side_effect=OSError("disk busy")):
-            with self.assertLogs("dchatroom.common.loop_guard_state", "ERROR"):
+        with patch("aichat.common.loop_guard_state.atomic_write_text", side_effect=OSError("disk busy")):
+            with self.assertLogs("aichat.common.loop_guard_state", "ERROR"):
                 self.assertTrue(self.guard.close_job(self.job, history))
         self.guard = self.reopen()
         self.assertTrue(self.guard.snapshot(self.job).paused)
@@ -145,8 +145,8 @@ class LoopGuardStateTests(unittest.TestCase):
     def test_resume_write_failure_keeps_memory_state_and_retries_without_corrupting_disk(self):
         self.pause(self.job)
         durable = self.path.read_bytes()
-        with patch("dchatroom.common.loop_guard_state.atomic_write_text", side_effect=OSError("disk busy")):
-            with self.assertLogs("dchatroom.common.loop_guard_state", "ERROR"):
+        with patch("aichat.common.loop_guard_state.atomic_write_text", side_effect=OSError("disk busy")):
+            with self.assertLogs("aichat.common.loop_guard_state", "ERROR"):
                 self.assertTrue(self.guard.reset_from_human(self.job, "resume:1", paused_only=True))
         self.assertEqual(self.guard.snapshot(self.job), GuardSnapshot())
         self.assertEqual(self.path.read_bytes(), durable)
@@ -159,8 +159,8 @@ class LoopGuardStateTests(unittest.TestCase):
         for index in range(20):
             self.guard.record_wake(self.job, f"wake:{index}", index)
         self.guard.flush(force=True)
-        with patch("dchatroom.common.loop_guard_state.atomic_write_text", side_effect=OSError("disk busy")):
-            with self.assertLogs("dchatroom.common.loop_guard_state", "ERROR"):
+        with patch("aichat.common.loop_guard_state.atomic_write_text", side_effect=OSError("disk busy")):
+            with self.assertLogs("aichat.common.loop_guard_state", "ERROR"):
                 self.assertIs(self.guard.record_wake(self.job, "trip", 20).result, WakeResult.TRIPPED)
         self.assertTrue(self.guard.snapshot(self.job).paused)
         self.assertFalse(self.reopen().snapshot(self.job).paused)
@@ -187,9 +187,9 @@ class LoopGuardStateTests(unittest.TestCase):
         backup = self.path.with_suffix(".json.corrupt")
         for content in (b"not-json", b'{"version":1,"scopes":[{}]}',
                         b'{"version":true,"scopes":[]}', b" " * 129):
-            with self.subTest(content=content), patch("dchatroom.common.loop_guard_state._FILE_LIMIT", 128):
+            with self.subTest(content=content), patch("aichat.common.loop_guard_state._FILE_LIMIT", 128):
                 self.path.write_bytes(content)
-                with self.assertLogs("dchatroom.common.loop_guard_state", "ERROR"):
+                with self.assertLogs("aichat.common.loop_guard_state", "ERROR"):
                     self.assertEqual(self.reopen().snapshot(self.job), GuardSnapshot())
                 self.assertFalse(self.path.exists())
                 self.assertEqual(backup.read_bytes(), content)
@@ -197,8 +197,8 @@ class LoopGuardStateTests(unittest.TestCase):
         self.guard.flush(force=True)
         self.assertEqual(self.reopen().snapshot(self.job).message_ids, (1,))
         self.assertEqual(backup.read_bytes(), b" " * 129)
-        with patch("dchatroom.common.loop_guard_state.Path.open", side_effect=PermissionError("unreadable")):
-            with self.assertLogs("dchatroom.common.loop_guard_state", "ERROR"):
+        with patch("aichat.common.loop_guard_state.Path.open", side_effect=PermissionError("unreadable")):
+            with self.assertLogs("aichat.common.loop_guard_state", "ERROR"):
                 self.assertEqual(self.reopen().snapshot(self.job), GuardSnapshot())
 
     def test_persisted_data_uses_ids_only_and_stays_bounded(self):
@@ -273,7 +273,7 @@ class LoopGuardStateTests(unittest.TestCase):
         self.guard.record_wake(newer, "first", 1)
         self.guard.flush(force=True)
         self.guard = self.reopen()
-        with patch("dchatroom.common.loop_guard_state._SCOPE_LIMIT", 3), self.assertLogs("dchatroom.common.loop_guard_state", "WARNING") as logs:
+        with patch("aichat.common.loop_guard_state._SCOPE_LIMIT", 3), self.assertLogs("aichat.common.loop_guard_state", "WARNING") as logs:
             self.assertIs(self.guard.record_wake(self.job, "first", 1).result, WakeResult.ALLOW)
         self.assertIn("Evicted idle loop guard scope channel oldest", logs.output[0])
         self.guard.flush(force=True)
@@ -286,7 +286,7 @@ class LoopGuardStateTests(unittest.TestCase):
         self.pause(self.job)
         self.pause(self.channel)
         other = GuardScope("job", "other")
-        with patch("dchatroom.common.loop_guard_state._SCOPE_LIMIT", 2), self.assertLogs("dchatroom.common.loop_guard_state", "WARNING"):
+        with patch("aichat.common.loop_guard_state._SCOPE_LIMIT", 2), self.assertLogs("aichat.common.loop_guard_state", "WARNING"):
             result = self.guard.record_wake(other, "wake", 1)
             self.assertIs(result.result, WakeResult.CAPACITY)
             self.assertFalse(self.guard.reset_from_human(other, "human"))
@@ -298,15 +298,15 @@ class LoopGuardStateTests(unittest.TestCase):
 
     def test_capacity_retains_unhanded_job_milestones(self):
         self.guard.reset_for_activation(self.job)
-        with patch("dchatroom.common.loop_guard_state._SCOPE_LIMIT", 1), self.assertLogs("dchatroom.common.loop_guard_state", "WARNING"):
+        with patch("aichat.common.loop_guard_state._SCOPE_LIMIT", 1), self.assertLogs("aichat.common.loop_guard_state", "WARNING"):
             self.assertIs(self.guard.record_wake(self.channel, "first", 1).result, WakeResult.CAPACITY)
         self.assertFalse(self.guard.reset_for_activation(self.job))
 
     def test_quarantine_failure_cannot_overwrite_original_and_is_retried(self):
         content = b"invalid data"
         self.path.write_bytes(content)
-        with patch("dchatroom.common.loop_guard_state.Path.replace", side_effect=PermissionError("file busy")):
-            with self.assertLogs("dchatroom.common.loop_guard_state", "ERROR"):
+        with patch("aichat.common.loop_guard_state.Path.replace", side_effect=PermissionError("file busy")):
+            with self.assertLogs("aichat.common.loop_guard_state", "ERROR"):
                 restarted = self.reopen()
                 self.assertTrue(restarted.reset_from_human(self.channel, "reset"))
         self.assertEqual(self.path.read_bytes(), content)

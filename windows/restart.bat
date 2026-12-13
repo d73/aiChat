@@ -1,6 +1,6 @@
 @echo off
 setlocal DisableDelayedExpansion
-REM dChatroom - restarts the server and waits until it is listening.
+REM aiChat - restarts the server and waits until it is listening.
 set "PAUSE_ON_FAILURE=1"
 if /i "%~1"=="--no-pause" (
     set "PAUSE_ON_FAILURE="

@@ -8,13 +8,13 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from dchatroom.jobs.job_lifecycle import ACTIVE, CLOSED
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.mail.away import AwayState
-from dchatroom.server import app
-from dchatroom.server.registry import RuntimeRegistry
-from dchatroom.server.store import MessageStore
-from dchatroom.server.system_event_producers import BootEvents, RECONNECT_WINDOW, record_system_event
+from aichat.jobs.job_lifecycle import ACTIVE, CLOSED
+from aichat.jobs.jobs import JobStore
+from aichat.mail.away import AwayState
+from aichat.server import app
+from aichat.server.registry import RuntimeRegistry
+from aichat.server.store import MessageStore
+from aichat.server.system_event_producers import BootEvents, RECONNECT_WINDOW, record_system_event
 
 from test_readiness import LocalServerTestCase, reserve_ports
 
@@ -23,7 +23,7 @@ class ProducerTests(unittest.TestCase):
     def test_append_failure_does_not_change_underlying_action(self):
         messages = Mock()
         messages.append_system_event.side_effect = OSError("fixture write error")
-        with self.assertLogs("dchatroom.server.system_event_producers", level="WARNING"):
+        with self.assertLogs("aichat.server.system_event_producers", level="WARNING"):
             self.assertFalse(record_system_event(messages, "test", category="away", action="set_manual"))
         messages.append_system_event.assert_called_once_with("test", category="away", action="set_manual")
 
@@ -144,7 +144,7 @@ class ProducerTests(unittest.TestCase):
         schedules.dispatch_due.return_value = nullcontext(schedule)
         with patch.multiple(app, schedules=schedules, _system_event=Mock(),
                             _post_scheduled_message=Mock(side_effect=OSError("Retry"))):
-            with self.assertLogs("dchatroom.server.app", level="ERROR"):
+            with self.assertLogs("aichat.server.app", level="ERROR"):
                 app._dispatch_due_schedules()
             app._system_event.assert_not_called()
             schedules.mark_run.assert_not_called()
@@ -227,8 +227,8 @@ import sys
 import threading
 import time
 
-from dchatroom.common import config_loader
-from dchatroom.server import app as room
+from aichat.common import config_loader
+from aichat.server import app as room
 
 events = Path({events!r})
 stop = Path({stop!r})

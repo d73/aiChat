@@ -1,6 +1,6 @@
-"""Launch a CLI agent in dChatroom."""
+"""Launch a CLI agent in aiChat."""
 
-from dchatroom.wrappers.wrapper import main
+from aichat.wrappers.wrapper import main
 
 
 if __name__ == "__main__":

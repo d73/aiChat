@@ -11,11 +11,11 @@ from unittest.mock import Mock, patch
 from httpx import ASGITransport, AsyncClient
 from websockets.sync.client import connect
 
-from dchatroom.server.server_runtime import start_background_runners
+from aichat.server.server_runtime import start_background_runners
 from tests.test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 _LOOPBACK_IDLE_CONFIG = """
-from dchatroom.common import config_loader
+from aichat.common import config_loader
 
 load_config = config_loader.load_config
 
@@ -57,9 +57,9 @@ class BackgroundMaintenanceTests(unittest.TestCase):
             return Mock()
 
         with (
-            patch("dchatroom.server.server_runtime.threading.Thread", side_effect=make_thread),
-            patch("dchatroom.server.server_runtime.time.monotonic", side_effect=lambda: now),
-            patch("dchatroom.server.server_runtime.time.sleep", side_effect=sleep),
+            patch("aichat.server.server_runtime.threading.Thread", side_effect=make_thread),
+            patch("aichat.server.server_runtime.time.monotonic", side_effect=lambda: now),
+            patch("aichat.server.server_runtime.time.sleep", side_effect=sleep),
         ):
             start_background_runners(
                 check_room=check_room, dispatch_schedules=Mock(), maintain_data=maintain_data,
@@ -77,7 +77,7 @@ class BackgroundMaintenanceTests(unittest.TestCase):
 
 class RuntimeRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_routes_read_replaced_runtime_state(self):
-        from dchatroom.server import app
+        from aichat.server import app
 
         transport = ASGITransport(app=app.app)
         async with AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:

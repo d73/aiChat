@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 @unittest.skipUnless(os.name == "nt", "Windows native ownership tests")
 class NativeOwnershipTests(unittest.TestCase):
     def test_listener_pid_creation_and_process_image_come_from_windows(self):
-        from dchatroom.server.windows_launch_native import ProcessIdentity, listeners
+        from aichat.server.windows_launch_native import ProcessIdentity, listeners
 
         with closing(socket.socket()) as listener:
             listener.bind(("127.0.0.1", 0))
@@ -26,7 +26,7 @@ class NativeOwnershipTests(unittest.TestCase):
                 self.assertIn(original.image, {Path(sys.executable).resolve(), Path(sys._base_executable).resolve()})
 
     def test_reservation_is_never_opened_after_the_os_owner_changes(self):
-        from dchatroom.server import windows_start
+        from aichat.server import windows_start
 
         generation = {"pid": 121, "generation": "a" * 48, "tab": False}
         process = Mock(pid=121)
@@ -40,22 +40,22 @@ class NativeOwnershipTests(unittest.TestCase):
             activate.assert_not_called()
 
     def test_filter_keeps_config_but_drops_shell_credentials(self):
-        from dchatroom.server.windows_start import child_environment
+        from aichat.server.windows_start import child_environment
 
         with patch.dict(os.environ, {
-            "DCHATROOM_PORT": "8765", "CODEX_API_KEY": "fixture", "PYTHONPATH": "fixture",
+            "AICHAT_PORT": "8765", "CODEX_API_KEY": "fixture", "PYTHONPATH": "fixture",
             "HTTP_PROXY": "https://fixture:fixture@example.invalid", "PIP_NO_INDEX": "1",
         }, clear=True):
-            self.assertEqual(child_environment(), {"DCHATROOM_PORT": "8765", "PIP_NO_INDEX": "1"})
+            self.assertEqual(child_environment(), {"AICHAT_PORT": "8765", "PIP_NO_INDEX": "1"})
 
 
 @unittest.skipUnless(
-    os.name == "nt" and bool(os.environ.get("DCHATROOM_DIRECT_TEST_TEMP")),
-    "Set DCHATROOM_DIRECT_TEST_TEMP to an isolated scratch directory",
+    os.name == "nt" and bool(os.environ.get("AICHAT_DIRECT_TEST_TEMP")),
+    "Set AICHAT_DIRECT_TEST_TEMP to an isolated scratch directory",
 )
 class SharedLockTests(unittest.TestCase):
     def setUp(self):
-        directory = self.enterContext(TemporaryDirectory(dir=os.environ["DCHATROOM_DIRECT_TEST_TEMP"]))
+        directory = self.enterContext(TemporaryDirectory(dir=os.environ["AICHAT_DIRECT_TEST_TEMP"]))
         self.path = Path(directory) / ".dchatroom-server-control.lock"
         self.ready = Path(directory) / "ready"
         self.release = Path(directory) / "release"
@@ -65,14 +65,14 @@ class SharedLockTests(unittest.TestCase):
         script = """
 $ErrorActionPreference = 'Stop'
 try {
-    $lock = [IO.File]::Open($env:DCHATROOM_TEST_LOCK, [IO.FileMode]::OpenOrCreate,
+    $lock = [IO.File]::Open($env:AICHAT_TEST_LOCK, [IO.FileMode]::OpenOrCreate,
         [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 } catch [IO.IOException] { exit 13 }
 try {
-    if ($env:DCHATROOM_TEST_LOCK_HOLD -eq '1') {
-        New-Item -Path $env:DCHATROOM_TEST_LOCK_READY -ItemType File | Out-Null
+    if ($env:AICHAT_TEST_LOCK_HOLD -eq '1') {
+        New-Item -Path $env:AICHAT_TEST_LOCK_READY -ItemType File | Out-Null
         $deadline = [datetime]::UtcNow.AddSeconds(15)
-        while (-not (Test-Path -LiteralPath $env:DCHATROOM_TEST_LOCK_RELEASE)) {
+        while (-not (Test-Path -LiteralPath $env:AICHAT_TEST_LOCK_RELEASE)) {
             if ([datetime]::UtcNow -gt $deadline) { exit 14 }
             Start-Sleep -Milliseconds 25
         }
@@ -82,8 +82,8 @@ try {
         return subprocess.Popen(
             [str(self.powershell), "-NoProfile", "-NonInteractive", "-Command", script],
             env=os.environ | {
-                "DCHATROOM_TEST_LOCK": str(self.path), "DCHATROOM_TEST_LOCK_HOLD": "1" if hold else "0",
-                "DCHATROOM_TEST_LOCK_READY": str(self.ready), "DCHATROOM_TEST_LOCK_RELEASE": str(self.release),
+                "AICHAT_TEST_LOCK": str(self.path), "AICHAT_TEST_LOCK_HOLD": "1" if hold else "0",
+                "AICHAT_TEST_LOCK_READY": str(self.ready), "AICHAT_TEST_LOCK_RELEASE": str(self.release),
             },
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW,
@@ -92,7 +92,7 @@ try {
     def test_python_and_powershell_exclude_each_other(self):
         import time
 
-        from dchatroom.server.windows_launch_native import ControlBusy, checkout_lock
+        from aichat.server.windows_launch_native import ControlBusy, checkout_lock
 
         with checkout_lock(self.path):
             with self.open_from_powershell() as child:
@@ -114,7 +114,7 @@ try {
             pass
 
     def test_lock_is_not_inherited_even_when_inheritance_is_allowed(self):
-        from dchatroom.server.windows_launch_native import checkout_lock
+        from aichat.server.windows_launch_native import checkout_lock
 
         with checkout_lock(self.path):
             child = subprocess.Popen(

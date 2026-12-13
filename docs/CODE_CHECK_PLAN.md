@@ -47,7 +47,7 @@ Run the full parity harness against the upstream baseline identified in the refa
 
 ### 5. Data compatibility
 
-A synthetic check that dChatroom loads the baseline checkout's on-disk formats and that its own output loads back. Each new or changed stored format has a version, a migration path, and a named owner, expiry, updater and remover. This is the quick pass before the real-data rehearsal in Stage 7.
+A synthetic check that aiChat loads the baseline checkout's on-disk formats and that its own output loads back. Each new or changed stored format has a version, a migration path, and a named owner, expiry, updater and remover. This is the quick pass before the real-data rehearsal in Stage 7.
 
 ### 6. Release hygiene
 

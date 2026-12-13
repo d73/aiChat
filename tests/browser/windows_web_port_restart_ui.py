@@ -15,7 +15,7 @@ from web_port_settings import open_port_settings
 TESTS = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(TESTS.parent), str(TESTS)]
 
-from dchatroom.common.web_ports import read_runtime
+from aichat.common.web_ports import read_runtime
 from test_windows_web_port_restart import WindowsWebPortRestartTests
 
 
@@ -23,7 +23,7 @@ class BrowserPortRestart(WindowsWebPortRestartTests):
     def test_browser_stage_switch_and_rollback(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
             first = browser.new_page(viewport={"width": 1240, "height": 850})
             second = browser.new_page(viewport={"width": 360, "height": 800})

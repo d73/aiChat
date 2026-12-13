@@ -13,14 +13,14 @@ from pathlib import Path
 # Support direct invocation from outside the checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from dchatroom.common.atomic_io import atomic_write_text
-from dchatroom.common.config_file_access import copy_access, installation_control_lock, verify_access
-from dchatroom.common.config_loader import (
+from aichat.common.atomic_io import atomic_write_text
+from aichat.common.config_file_access import copy_access, installation_control_lock, verify_access
+from aichat.common.config_loader import (
     CONFIG_FILES, DEFAULT_CONFIG, LAYOUT_MARKER, LAYOUT_ROLLBACK, LAYOUT_VERSION, LOCAL_CONFIG,
     config_file, config_layout_state, load_config,
 )
-from dchatroom.common.web_ports import WebPortError, WebPortStore
-from dchatroom.paths import INSTALL_ROOT
+from aichat.common.web_ports import WebPortError, WebPortStore
+from aichat.paths import INSTALL_ROOT
 
 BACKUP = Path("config/secrets/.layout-rollback")
 INVENTORY = "inventory.json"

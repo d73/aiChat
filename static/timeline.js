@@ -36,10 +36,10 @@ window.DecisionMailIndicators = (() => {
     let liveSinceRequest = null;
 
     function deliveryLabel(state) {
-        if (state.status === 'send_uncertain') return 'Email delivery couldn’t be confirmed. Reply in dChatroom.';
+        if (state.status === 'send_uncertain') return 'Email delivery couldn’t be confirmed. Reply in aiChat.';
         if (state.status === 'attachment_pending') {
             const reason = attachmentReasons.get(state.reason) ?? 'attachment issue';
-            return `Email pending: ${reason}. Reply in dChatroom.`;
+            return `Email pending: ${reason}. Reply in aiChat.`;
         }
         const resolved = state.status === 'resolved_via_email';
         const timestamp = resolved ? state.resolved_at : state.emailed_at;
@@ -330,7 +330,7 @@ window.createChatTimeline = function createChatTimeline({
         if (msg.metadata?.agent_status === true) {
             const card = document.createElement('div');
             card.className = 'status-snapshot';
-            card.innerHTML = '<div class="status-snapshot-heading"><strong>dChatroom</strong> <span>System</span></div>';
+            card.innerHTML = '<div class="status-snapshot-heading"><strong>aiChat</strong> <span>System</span></div>';
             const request = document.getElementById(`message-${msg.reply_to}`);
             if (request) {
                 const quote = document.createElement('button');

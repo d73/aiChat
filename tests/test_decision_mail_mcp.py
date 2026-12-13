@@ -9,16 +9,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from dchatroom.mail.leader_relay import (
+from aichat.mail.leader_relay import (
     LeaderRelay, MAX_GMAIL_CHECK_RESULTS, MAX_MAIL_BYTES, MAX_REPLY_RECORDS,
 )
-from dchatroom.server import mcp_bridge as bridge
-from dchatroom.server.agents import AgentTrigger, take_identity_trigger
-from dchatroom.server.registry import RuntimeRegistry
+from aichat.server import mcp_bridge as bridge
+from aichat.server.agents import AgentTrigger, take_identity_trigger
+from aichat.server.registry import RuntimeRegistry
 
 
 TO = "owner@example.test"
-MARKER = "dChatroom outgoing: relay-request-1"
+MARKER = "aiChat outgoing: relay-request-1"
 REF = "D7-FIXTURE"
 
 
@@ -168,7 +168,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         return instance
 
     def test_leader_resolution_uses_authenticated_identity_and_journals_the_change(self):
-        from dchatroom.server.store import MessageStore
+        from aichat.server.store import MessageStore
 
         messages = MessageStore(self.data / "messages.jsonl")
         self.enterContext(patch.object(bridge, "store", messages))
@@ -368,7 +368,7 @@ class DecisionMailMcpTests(unittest.TestCase):
             self.assertFalse(self.call("report", self.leader, claim["claim_id"], "replies", payload)["ok"])
         self.assertEqual(self.fixture.reports, [])
         with patch.object(self.fixture, "report", side_effect=RuntimeError("private mail body")):
-            with self.assertLogs("dchatroom.server.mcp_bridge", "WARNING") as logs:
+            with self.assertLogs("aichat.server.mcp_bridge", "WARNING") as logs:
                 result = self.call("report", self.leader, claim["claim_id"], "replies", {"replies": [good]})
             self.assertNotIn("private mail body", json.dumps(result) + "".join(logs.output))
 

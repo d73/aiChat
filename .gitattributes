@@ -2,5 +2,5 @@
 *.sh text eol=lf
 
 # Force LF for Unix-specific Python wrapper
-/dchatroom/wrappers/wrapper_unix.py text eol=lf
+/aichat/wrappers/wrapper_unix.py text eol=lf
 tests/fixtures/startup-rules-v1.txt text eol=lf

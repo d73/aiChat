@@ -1,6 +1,6 @@
-"""Start the dChatroom server."""
+"""Start the aiChat server."""
 
-from dchatroom.server.run import cli
+from aichat.server.run import cli
 
 
 if __name__ == "__main__":

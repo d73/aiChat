@@ -110,14 +110,14 @@ def verify(page, url, marked):
 
     page.route_web_socket(re.compile(r"/ws\?"), connect)
     page.goto(url)
-    expect(page).to_have_title("dChatroom")
+    expect(page).to_have_title("aiChat")
     icon = page.locator('link[rel="icon"]')
     expect(icon).to_have_attribute("type", "image/svg+xml")
     icon_url = icon.evaluate("node => node.href")
     response = page.request.get(icon_url)
     assert response.ok and response.headers["content-type"].startswith("image/svg+xml")
-    send(sockets[0], "settings", data={"title": "dChatroom", "subtitle": ""})
-    expect(page).to_have_title("dChatroom")
+    send(sockets[0], "settings", data={"title": "aiChat", "subtitle": ""})
+    expect(page).to_have_title("aiChat")
     send(sockets[0], "settings", data={"title": "Build room", "subtitle": "Stage 4"})
     expect(page).to_have_title("Build room - Stage 4")
     first = page.locator("#message-10")
@@ -203,7 +203,7 @@ def verify(page, url, marked):
     expect(resolved.locator("svg path")).to_be_visible()
     expect(resolved.locator("svg rect")).to_have_count(0)
 
-    uncertain_label = "Email delivery couldn’t be confirmed. Reply in dChatroom."
+    uncertain_label = "Email delivery couldn’t be confirmed. Reply in aiChat."
     uncertain_snapshot = page.locator("#message-17").get_by_role("img", name=uncertain_label)
     expect(uncertain_snapshot).to_have_attribute("title", uncertain_label)
     expect(uncertain_snapshot).to_have_css("color", "rgb(146, 64, 14)")
@@ -211,7 +211,7 @@ def verify(page, url, marked):
 
     held_card = page.locator("#message-18")
     held = held_card.locator(".decision-mail-badge")
-    reason_label = "Email pending: attachment unavailable. Reply in dChatroom."
+    reason_label = "Email pending: attachment unavailable. Reply in aiChat."
     expect(held_card.get_by_role("img", name=reason_label, exact=True)).to_be_visible()
     expect(held).to_have_attribute("title", reason_label)
     expect(held).to_have_css("color", "rgb(146, 64, 14)")
@@ -233,7 +233,7 @@ def verify(page, url, marked):
         ({}, "attachment issue"),
     ):
         send(sockets[0], "decision_mail", data={"msg_id": 18, "status": "attachment_pending", **reason})
-        label = f"Email pending: {description}. Reply in dChatroom."
+        label = f"Email pending: {description}. Reply in aiChat."
         expect(held).to_have_attribute("title", label)
         expect(held).to_have_attribute("aria-label", label)
     send(sockets[0], "decision_mail", data={
@@ -316,13 +316,13 @@ def verify(page, url, marked):
     connection = page.locator("#connection-status[role=status]")
     expect(connection).to_be_empty()
     sockets[0].close(code=1012, reason="fixture reconnect")
-    expect(connection).to_have_text("Reconnecting to dChatroom…")
+    expect(connection).to_have_text("Reconnecting to aiChat…")
     expect(first.locator(".msg-text")).to_have_text("edited offline", timeout=8000)
     expect(first).to_have_count(1)
     expect(page.locator("#message-8, #message-61")).to_have_count(0)
     expect(page.locator("#message-70 .msg-text")).to_have_text("queued live")
     expect(page.locator("#loading-indicator")).to_be_hidden()
-    expect(connection).to_have_text("Reconnected to dChatroom.")
+    expect(connection).to_have_text("Reconnected to aiChat.")
     assert len(sockets) == 2, len(sockets)
     page.set_viewport_size({"width": 320, "height": 700})
     assert away.evaluate("button => button.getBoundingClientRect().right <= window.innerWidth")

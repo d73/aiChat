@@ -22,16 +22,16 @@ import webbrowser
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from dchatroom.common.config_loader import apply_cli_overrides, configured_port, load_config, web_ui_url
-from dchatroom.common.rotation import TEAM_OUTPUT
-from dchatroom.common.subprocess_helpers import run_hidden
+from aichat.common.config_loader import app_env, apply_cli_overrides, configured_port, load_config, web_ui_url
+from aichat.common.rotation import TEAM_OUTPUT
+from aichat.common.subprocess_helpers import run_hidden
 
 AGENTS = ("codex", "claude", "antigravity")
 LABELS = {"codex": "Codex", "claude": "Claude", "antigravity": "Agy"}
 
 
 def read_json(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "dchatroom-team-launcher"})
+    request = urllib.request.Request(url, headers={"User-Agent": "aichat-team-launcher"})
     with urllib.request.urlopen(request, timeout=5) as response:
         return json.load(response)
 
@@ -106,11 +106,11 @@ def running_agents(processes, commands, unrelated=None):
             # Executable names alone also match Desktop, IDE, and unrelated CLI sessions.
             attached = False
             if name == "codex":
-                attached = bool(re.search(r'(?<![\w.])mcp_servers\.dchatroom\.url\s*=', line))
+                attached = bool(re.search(r'(?<![\w.])mcp_servers\.(?:aichat|dchatroom)\.url\s*=', line))
             elif name == "claude":
                 attached = bool(re.search(
-                    r'--mcp-config(?:=|\s+)(?:"[^"\r\n]*dchatroom/[^"\r\n]*\.json"|'
-                    r'[^\s"]*dchatroom/[^\s"]*\.json(?:\s|$))', line))
+                    r'--mcp-config(?:=|\s+)(?:"[^"\r\n]*(?:aichat|dchatroom)/[^"\r\n]*\.json"|'
+                    r'[^\s"]*(?:aichat|dchatroom)/[^\s"]*\.json(?:\s|$))', line))
             # Agy uses a settings file without CLI arguments: only its wrapper proves membership.
             if wrapper or ((native or node_cli) and attached):
                 running.add(name)
@@ -152,7 +152,7 @@ def startup_lock():
 
 def find_conemu(env):
     """Return the ConEmu executable path, or None to fall back to plain consoles."""
-    override = env.get("DCHATROOM_CONEMU")
+    override = app_env("AICHAT_CONEMU", env)
     if override:
         return override if Path(override).is_file() else None
     for base in (env.get("ProgramFiles"), env.get("ProgramFiles(x86)")):
@@ -170,7 +170,7 @@ class MaintenanceWarning:
 
     def show(self):
         if not self.shown:
-            print("dChatroom maintenance error: Log and history cleanup is failing. "
+            print("aiChat maintenance error: Log and history cleanup is failing. "
                   "Check the server log for details.", file=sys.stderr, flush=True)
             self.shown = True
 
@@ -212,7 +212,7 @@ def _ensure_wrapper_server(argv):
     url = f"http://127.0.0.1:{port}"
     warning = MaintenanceWarning()
     if _server_ready(url, warning):
-        print(f"dChatroom is already ready at {url}.")
+        print(f"aiChat is already ready at {url}.")
         return 0
     if _server_listening(url):
         raise RuntimeError(f"The listener at {url} is not ready. Check the selected server.")
@@ -227,7 +227,7 @@ def _ensure_wrapper_server(argv):
         if _server_ready(url, warning):
             return 0
         time.sleep(0.5)
-    raise RuntimeError(f"dChatroom did not become ready at {url}. Check the server output.")
+    raise RuntimeError(f"aiChat did not become ready at {url}. Check the server output.")
 
 
 def server_session_token(url, warning):
@@ -252,16 +252,16 @@ def server_registrations(url, token):
             payload = json.load(response)
     except urllib.error.HTTPError as exc:
         if 500 <= exc.code < 600:
-            raise ConnectionError("dChatroom registration status is temporarily unavailable.") from exc
-        raise RuntimeError("Cannot read registrations from the selected dChatroom server. "
+            raise ConnectionError("aiChat registration status is temporarily unavailable.") from exc
+        raise RuntimeError("Cannot read registrations from the selected aiChat server. "
                            "Update or restart it before starting the team.") from exc
     except OSError as exc:
-        raise ConnectionError("Cannot reach the selected dChatroom server for registration status.") from exc
+        raise ConnectionError("Cannot reach the selected aiChat server for registration status.") from exc
     except ValueError as exc:
-        raise RuntimeError("The selected dChatroom server returned invalid registration status.") from exc
+        raise RuntimeError("The selected aiChat server returned invalid registration status.") from exc
     bases = payload.get("registered_bases") if isinstance(payload, dict) else None
     if not isinstance(bases, list) or not all(isinstance(base, str) for base in bases):
-        raise RuntimeError("The selected dChatroom server returned invalid registration status.")
+        raise RuntimeError("The selected aiChat server returned invalid registration status.")
     return set(bases)
 
 
@@ -353,7 +353,7 @@ $process.CommandLine
 
 
 def _pause_after_team_launch(maintenance_warning):
-    if not maintenance_warning or os.environ.get("DCHATROOM_NO_PAUSE") == "1":
+    if not maintenance_warning or app_env("AICHAT_NO_PAUSE") == "1":
         return
     if not all(stream and stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
         return
@@ -388,7 +388,7 @@ def start_team(url, env, commands, *, data_dir=None):
     if not token:
         if _server_listening(url):
             raise RuntimeError(f"The listener at {url} is not ready for team startup.")
-        print(f"Starting dChatroom at {url}...", flush=True)
+        print(f"Starting aiChat at {url}...", flush=True)
         log_path = (data_dir if data_dir is not None else ROOT / "data") / TEAM_OUTPUT
         server = subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "run.py"), "--capture-server-output", "team",
@@ -401,7 +401,7 @@ def start_team(url, env, commands, *, data_dir=None):
                 raise RuntimeError(f"Server did not become ready. See {log_path}")
             time.sleep(0.5)
             token = server_session_token(url, warning)
-        print(f"dChatroom is ready at {url}.")
+        print(f"aiChat is ready at {url}.")
     else:
         print(f"Reusing the server at {url}")
 

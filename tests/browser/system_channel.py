@@ -182,7 +182,7 @@ def verify(page, url, marked):
     expect(readonly).to_be_visible()
     assert filters.evaluate("el => el.scrollWidth <= el.clientWidth")
     sockets[0].close(code=1012, reason="fixture reconnect")
-    expect(page.get_by_role("status").filter(has_text="Reconnected to dChatroom.")).to_be_visible(timeout=8000)
+    expect(page.get_by_role("status").filter(has_text="Reconnected to aiChat.")).to_be_visible(timeout=8000)
     expect(jobs).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#message-12")).to_contain_text("Watchdog updated the Job")
     expect(page.locator("#message-11")).to_be_hidden()

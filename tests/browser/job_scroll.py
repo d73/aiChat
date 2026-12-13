@@ -137,7 +137,7 @@ def check(page, url):
     badge = jump.locator(".unread-badge")
     status = page.locator("#job-unread-message-status[role=status]")
     panel = page.locator("#jobs-panel")
-    shots = os.environ.get("DCHATROOM_TEST_SCREENSHOTS")
+    shots = os.environ.get("AICHAT_TEST_SCREENSHOTS")
 
     def capture(name):
         if shots:
@@ -379,7 +379,7 @@ def main():
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
-                headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+                headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
             page = browser.new_page(viewport={"width": 1280, "height": 760}, reduced_motion="reduce")
             page.set_default_timeout(8000)

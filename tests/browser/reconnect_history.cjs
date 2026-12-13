@@ -97,11 +97,11 @@ test('connection announcements follow transitions once across failed retries', (
     assert.deepEqual(timeline.announcements, []);
     timeline.reconnect();
     timeline.reconnect();
-    assert.deepEqual(timeline.announcements, ['Reconnecting to dChatroom\u2026']);
+    assert.deepEqual(timeline.announcements, ['Reconnecting to aiChat\u2026']);
     timeline.sockets[0].onopen();
     assert.deepEqual(timeline.deliveryLoads, ['fixture']);
     timeline.sockets.at(-1).onopen();
     assert.deepEqual(timeline.deliveryLoads, ['fixture', 'fixture']);
     timeline.sockets.at(-1).onopen();
-    assert.deepEqual(timeline.announcements, ['Reconnecting to dChatroom\u2026', 'Reconnected to dChatroom.']);
+    assert.deepEqual(timeline.announcements, ['Reconnecting to aiChat\u2026', 'Reconnected to aiChat.']);
 });

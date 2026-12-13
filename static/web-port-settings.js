@@ -57,7 +57,7 @@
         undo.disabled = saving;
         if (!hasPending) return;
         setText(pendingTitle, `Port ${confirmed.pendingPort} takes effect at the next restart.`);
-        setText(active, `dChatroom keeps running on ${confirmed.activePort} until then.`);
+        setText(active, `aiChat keeps running on ${confirmed.activePort} until then.`);
         setText(newUrl, pendingUrl(confirmed.pendingPort));
         setText(undoLabel, `Undo (keep ${confirmed.activePort})`);
     }

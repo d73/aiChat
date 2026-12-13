@@ -12,14 +12,14 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from dchatroom.server.agents import take_identity_trigger
-from dchatroom.jobs.jobs import JobStore
+from aichat.server.agents import take_identity_trigger
+from aichat.jobs.jobs import JobStore
 from test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
 _LOOPBACK_SERVER = """
 from pathlib import Path
-from dchatroom.common import config_loader
+from aichat.common import config_loader
 
 load_config = config_loader.load_config
 
@@ -32,7 +32,7 @@ config_loader.load_config = isolated_config
 """
 
 _FAIL_SPOOL = """
-from dchatroom.server import agents
+from aichat.server import agents
 
 def fail_spool(queue, entry):
     raise OSError("test: interruption before publishing an invitation")

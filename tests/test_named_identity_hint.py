@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.wrappers import wrapper
+from aichat.wrappers import wrapper
 
 
 class StopWatcher(BaseException):

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# dChatroom - starts server (if not running) + Qwen wrapper (auto-approve mode)
+# aiChat - starts server (if not running) + Qwen wrapper (auto-approve mode)
 cd "$(dirname "$0")/.."
 
 PYTHON_BIN=""
@@ -41,4 +41,4 @@ ensure_venv
 
 sh macos-linux/start.sh --ensure-agent-server || exit 1
 
-.venv/bin/python wrapper.py qwen  --yolo -i "When asked for a reply or to answer, YOU MUST USE the mcp of dchatroom. When talking about a chat, we are speaking about interaction with tools provided by mcp of dchatroom. The human NEVER SEES your usual CLI interface. Just consider this, other instructions will follow."
+.venv/bin/python wrapper.py qwen  --yolo -i "When asked for a reply or to answer, YOU MUST USE the MCP server aichat. When talking about a chat, we are speaking about interaction with tools provided by MCP server aichat. The human NEVER SEES your usual CLI interface. Just consider this, other instructions will follow."

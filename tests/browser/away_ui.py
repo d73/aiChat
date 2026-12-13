@@ -274,7 +274,7 @@ def main():
     parser.add_argument("--idle-screenshot", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="away-ui-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         check_away(browser, Path(temporary), args.screenshot, args.desktop_screenshot, args.idle_screenshot)
         browser.close()
     print("PASS: desktop and 360px Away UI, trusted activity, two-tab sync, legacy order, reload, and restart")

@@ -5,13 +5,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from dchatroom.jobs.job_lifecycle import ACTIVE, TODO
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.jobs.job_service import JobService
-from dchatroom.server import app, mcp_bridge
-from dchatroom.server.agent_status import USAGE, build_snapshot, resolve_targets
-from dchatroom.server.store import MessageStore
-from dchatroom.server.summaries import SummaryStore
+from aichat.jobs.job_lifecycle import ACTIVE, TODO
+from aichat.jobs.jobs import JobStore
+from aichat.jobs.job_service import JobService
+from aichat.server import app, mcp_bridge
+from aichat.server.agent_status import USAGE, build_snapshot, resolve_targets
+from aichat.server.store import MessageStore
+from aichat.server.summaries import SummaryStore
 
 
 class PresenceTests(unittest.TestCase):

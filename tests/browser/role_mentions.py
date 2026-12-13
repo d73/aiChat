@@ -18,7 +18,7 @@ from agent_pill_order import free_ports, post, server
 def fixture_install(directory):
     install = directory / "install"
     root = agent_pill_order.ROOT
-    for name in ("dchatroom", "static", "patterns", "session_templates"):
+    for name in ("aichat", "static", "patterns", "session_templates"):
         copytree(root / name, install / name, ignore=ignore_patterns("__pycache__"))
     copy2(root / "run.py", install)
     copy2(root / "config" / "config.toml", install)
@@ -205,7 +205,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="role-mentions-", dir=args.work_dir) as work_dir, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+            headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
         )
         check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
         browser.close()

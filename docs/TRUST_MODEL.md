@@ -1,4 +1,4 @@
-# dChatroom trust model
+# aiChat trust model
 
 The identity and authority behavior below is the Stage 2 baseline. It was reviewed in Job #110 and checked again in #2321. Derek chose to preserve it in Job #128, message 13, superseding #2324. The decision-email relay section was added later and is current as of `bfd5db4`.
 

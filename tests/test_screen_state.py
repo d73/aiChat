@@ -1,7 +1,7 @@
 """Live-screen classifiers: busy markers and needs-input prompts."""
 import unittest
 
-from dchatroom.wrappers.screen_state import agent_idle_by_marker, has_busy_marker, has_done_marker, needs_user_input
+from aichat.wrappers.screen_state import agent_idle_by_marker, has_busy_marker, has_done_marker, needs_user_input
 
 
 class BusyTests(unittest.TestCase):
@@ -174,12 +174,12 @@ class CaptureFailureTests(unittest.TestCase):
     def test_unix_checker_clears_needs_input_on_capture_failure(self):
         import subprocess
         from unittest.mock import patch
-        from dchatroom.wrappers.wrapper_unix import get_activity_checker
+        from aichat.wrappers.wrapper_unix import get_activity_checker
         from pathlib import Path
-        from dchatroom.wrappers.pattern_loader import PatternStore
+        from aichat.wrappers.pattern_loader import PatternStore
         checker = get_activity_checker("t", pattern_store=PatternStore('', Path(__file__).parent / 'fixtures/screen_patterns'))
         ok = subprocess.CompletedProcess([], 0, stdout=b"Apply changes? [y/n]\n")
-        with patch("dchatroom.wrappers.wrapper_unix.subprocess.run", side_effect=[ok, RuntimeError("tmux gone")]):
+        with patch("aichat.wrappers.wrapper_unix.subprocess.run", side_effect=[ok, RuntimeError("tmux gone")]):
             checker()
             self.assertTrue(checker.needs_input())
             checker()

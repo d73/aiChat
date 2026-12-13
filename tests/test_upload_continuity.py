@@ -12,12 +12,12 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from dchatroom.common.rotation import DAY, RotationLimits, archived_attachment_messages
-from dchatroom.common.upload_layout import AUTHORITY_PATH, UploadLayoutError
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.mail.attachments import PNG_SIGNATURE, read_verified_pngs, verify_card_pngs
-from dchatroom.server import app, mcp_bridge
-from dchatroom.server.store import MessageStore
+from aichat.common.rotation import DAY, RotationLimits, archived_attachment_messages
+from aichat.common.upload_layout import AUTHORITY_PATH, UploadLayoutError
+from aichat.jobs.jobs import JobStore
+from aichat.mail.attachments import PNG_SIGNATURE, read_verified_pngs, verify_card_pngs
+from aichat.server import app, mcp_bridge
+from aichat.server.store import MessageStore
 from tools.migrate_upload_layout import BACKUP_PATH, INVENTORY, migrate
 
 
@@ -38,7 +38,7 @@ class UploadContinuityTests(unittest.TestCase):
         self.instances = [{"data_dir": str(self.data), "upload_dir": None, "launch_dir": str(self.root)}]
         api = FastAPI()
         api.include_router(app.messaging_router)
-        stack.enter_context(patch("dchatroom.common.upload_layout.INSTALL_ROOT", self.root))
+        stack.enter_context(patch("aichat.common.upload_layout.INSTALL_ROOT", self.root))
         for module, attrs in (
             (app, {"app": api, "config": self.config, "store": self.messages, "registry": None}),
             (mcp_bridge, {"config": self.config, "store": self.messages, "jobs": self.jobs, "registry": None}),
@@ -86,7 +86,7 @@ class UploadContinuityTests(unittest.TestCase):
         live, archived = self.add_upload("live.png", payload_a), self.add_upload("archived.png", payload_b)
         self.messages.add("tester", "attachment A", attachments=[live])
         now = 1_800_000_000
-        with patch("dchatroom.jobs.jobs.time.time", return_value=now - 8 * DAY):
+        with patch("aichat.jobs.jobs.time.time", return_value=now - 8 * DAY):
             job = self.jobs.create("Fixture", "task", "general", "tester", status="archived")
             self.jobs.add_message(job["id"], "tester", "attachment B", attachments=[archived])
         self.assertIsNotNone(self.jobs.rotate(RotationLimits(), now))
@@ -164,7 +164,7 @@ class UploadContinuityTests(unittest.TestCase):
         payload = PNG_SIGNATURE + b"expiry fixture"
         attachment = self.add_upload("expired.png", payload)
         now = 1_800_000_000
-        with patch("dchatroom.jobs.jobs.time.time", return_value=now - 8 * DAY):
+        with patch("aichat.jobs.jobs.time.time", return_value=now - 8 * DAY):
             job = self.jobs.create("Expiry fixture", "task", "general", "tester", status="archived")
             self.jobs.add_message(job["id"], "tester", "only archived reference", attachments=[attachment])
         archive = self.jobs.rotate(RotationLimits(), now)
@@ -174,7 +174,7 @@ class UploadContinuityTests(unittest.TestCase):
         later = self.add_upload("live.png", PNG_SIGNATURE + b"written after cutover")
         self.read_http(attachment, payload)
 
-        with self.assertLogs("dchatroom.jobs.jobs", "WARNING"):
+        with self.assertLogs("aichat.jobs.jobs", "WARNING"):
             self.jobs.expire_archives(now + 31 * DAY)
         self.assertFalse(archive.exists())
         self.assertEqual(self.client.get(attachment["url"], headers=self.headers).status_code, 404)
@@ -187,7 +187,7 @@ class UploadContinuityTests(unittest.TestCase):
         self.assertEqual((self.root / BACKUP_PATH / "originals" / filename).read_bytes(), payload)
 
     def test_cross_directory_ambiguity_prevents_cutover_from_install_folder(self):
-        from dchatroom.common.config_loader import load_config
+        from aichat.common.config_loader import load_config
 
         pane = self.root / "pane"
         pane.mkdir()

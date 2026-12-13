@@ -1,4 +1,4 @@
-"""Exercise the Notepad template verification row in a disposable dChatroom."""
+"""Exercise the Notepad template verification row in a disposable aiChat."""
 
 import argparse
 import os
@@ -113,7 +113,7 @@ def main():
     parser.add_argument("--work-dir", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="decision-template-check-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         exercise(browser, Path(temporary))
         browser.close()
     print("PASS: template check states, keyboard, announcements, clipboard, theme, wrapping, and operator visibility")

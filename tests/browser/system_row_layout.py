@@ -1,4 +1,4 @@
-"""Check the System activity columns against a disposable dChatroom server."""
+"""Check the System activity columns against a disposable aiChat server."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from agent_pill_order import ROOT, free_ports, server
 from side_panel_restore import seed
-from dchatroom.server.store import MessageStore
+from aichat.server.store import MessageStore
 
 
 EVENTS = {
@@ -101,7 +101,7 @@ def main():
         directory = Path(folder)
         seed_events(directory)
         with server(directory, free_ports()) as url, sync_playwright() as playwright:
-            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
             try:
                 page = browser.new_page()
                 marked = (ROOT / "tests/fixtures/marked-12.0.2.min.js").read_bytes()

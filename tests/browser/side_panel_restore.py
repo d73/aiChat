@@ -12,10 +12,10 @@ from agent_pill_order import ROOT, free_ports, server
 from side_panels import PANELS
 
 sys.path.insert(0, str(ROOT))
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.server.rules import RuleStore
-from dchatroom.server.schedules import ScheduleStore
-from dchatroom.server.store import MessageStore
+from aichat.jobs.jobs import JobStore
+from aichat.server.rules import RuleStore
+from aichat.server.schedules import ScheduleStore
+from aichat.server.store import MessageStore
 
 KEY = "dchatroom-open-side-panel"
 FIXTURES = {
@@ -210,7 +210,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="side-panel-restore-", dir=args.work_dir) as scratch, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"),
+            headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
         )
         check_browser(browser, Path(scratch), args.screenshot)
         browser.close()

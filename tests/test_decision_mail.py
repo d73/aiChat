@@ -13,14 +13,14 @@ from uuid import uuid4
 from websockets.sync.client import connect
 from websockets.exceptions import ConnectionClosed
 
-from dchatroom.common.email_client import build_email
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.mail import away
-from dchatroom.mail.attachments import PNG_SIGNATURE
-from dchatroom.mail.coordinator import ANSWER_DELAY, DecisionMailCoordinator
-from dchatroom.mail.store import DecisionMailStore, RETENTION_SECONDS
-from dchatroom.mail.transport import FakeTransport, InboundMessage
-from dchatroom.server.store import MessageStore
+from aichat.common.email_client import build_email
+from aichat.jobs.jobs import JobStore
+from aichat.mail import away
+from aichat.mail.attachments import PNG_SIGNATURE
+from aichat.mail.coordinator import ANSWER_DELAY, DecisionMailCoordinator
+from aichat.mail.store import DecisionMailStore, RETENTION_SECONDS
+from aichat.mail.transport import FakeTransport, InboundMessage
+from aichat.server.store import MessageStore
 from test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
@@ -99,7 +99,7 @@ class DecisionMailTests(unittest.TestCase):
         saved = self.messages.get_by_id(card["id"])
         self.assertTrue(saved["metadata"]["resolved"])
         self.assertEqual(saved["decision_chat_resolution"], {"outcome": "Answered in chat", "message_id": reply["id"]})
-        self.assertEqual(self.transport.labels[entry.thread_id], {"dChatroom/Decision-Resolved"})
+        self.assertEqual(self.transport.labels[entry.thread_id], {"aiChat/Decision-Resolved"})
         self.assertIsNone(coordinator.store.get(card["id"]))
         self.assertEqual(len(self.transport.sent), 1)
         self.now += RETENTION_SECONDS
@@ -152,7 +152,7 @@ class DecisionMailTests(unittest.TestCase):
         self.assertRegex(entry.token, rf"^D{message['id']}-[A-Z0-9]{{6}}$")
         self.assertEqual(entry.sent_message_ids, ("1",))
         self.assertEqual(len(self.transport.sent), 1)
-        self.assertEqual(self.transport.labels[entry.thread_id], {"dChatroom/Decision-Pending"})
+        self.assertEqual(self.transport.labels[entry.thread_id], {"aiChat/Decision-Pending"})
         self.assertEqual(entry.expected_subject, "#general - Private test question")
         self.assertNotIn("Body-only details", self.mail_path.read_text(encoding="utf-8"))
 
@@ -161,7 +161,7 @@ class DecisionMailTests(unittest.TestCase):
         message = self.decision()
         self.transport.lose_send_result = True
         self.transport.hide_sent = True
-        with self.assertLogs("dchatroom.mail.coordinator", "WARNING"):
+        with self.assertLogs("aichat.mail.coordinator", "WARNING"):
             self.coordinator().tick()
         self.assertTrue(self.coordinator().store.get(message["id"]).send_pending)
         self.coordinator().tick()
@@ -227,7 +227,7 @@ class DecisionMailTests(unittest.TestCase):
         self.assertIn("Operator layout", self.transport.sent[-1][4])
         override.write_text("{{question}}", encoding="utf-8")
         self.decision("@Derek Fallback request?")
-        with self.assertLogs("dchatroom.mail.templates", "WARNING"):
+        with self.assertLogs("aichat.mail.templates", "WARNING"):
             self.coordinator().tick()
         self.assertEqual(len(self.transport.sent), 3)
         self.assertIn("How to reply", self.transport.sent[-1][4])
@@ -252,12 +252,12 @@ class DecisionMailTests(unittest.TestCase):
             set_labels(thread_id, add, remove)
 
         with patch.object(self.transport, "set_labels", side_effect=fail_oldest):
-            with self.assertLogs("dchatroom.mail.coordinator", "WARNING"):
+            with self.assertLogs("aichat.mail.coordinator", "WARNING"):
                 self.coordinator(handle_reply=handle, matches_reply=matches).tick()
             newer = self.decision("Another question for @Derek")
             self.transport.inbound.append(InboundMessage("reply", "thread-2", "owner", "choice", "yes"))
             restarted = self.coordinator(handle_reply=handle, matches_reply=matches)
-            with self.assertLogs("dchatroom.mail.coordinator", "WARNING"):
+            with self.assertLogs("aichat.mail.coordinator", "WARNING"):
                 restarted.tick()
             self.assertTrue(restarted.store.get(oldest["id"]).pending_label)
             self.assertFalse(restarted.store.get(newer["id"]).pending_label)
@@ -460,10 +460,10 @@ class AwayStateTests(unittest.TestCase):
 _SERVER = """
 import time
 from pathlib import Path
-from dchatroom.common import config_loader
-from dchatroom.mail import away
-from dchatroom.mail.transport import FakeTransport
-from dchatroom.server import app as room
+from aichat.common import config_loader
+from aichat.mail import away
+from aichat.mail.transport import FakeTransport
+from aichat.server import app as room
 
 original_configure = room.configure
 original_load_config = config_loader.load_config
@@ -536,7 +536,7 @@ class DecisionMailWebTests(LocalServerTestCase):
         return server[0]
 
     def advance_clock(self, seconds):
-        from dchatroom.common.atomic_io import atomic_write_text
+        from aichat.common.atomic_io import atomic_write_text
 
         atomic_write_text(self.clock_path, str(seconds))
 

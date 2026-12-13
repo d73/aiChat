@@ -15,12 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.server import app
-from dchatroom.server import archive
-from dchatroom.jobs.jobs import JobStore
-from dchatroom.server.rules import RuleStore
-from dchatroom.server.store import MessageStore
-from dchatroom.server.summaries import SummaryStore
+from aichat.server import app
+from aichat.server import archive
+from aichat.jobs.jobs import JobStore
+from aichat.server.rules import RuleStore
+from aichat.server.store import MessageStore
+from aichat.server.summaries import SummaryStore
 
 
 def make_stores(root: Path):
@@ -358,7 +358,7 @@ class ImportExportApiTests(unittest.TestCase):
         app.summaries = self.summaries
         app.config = {"server": {"data_dir": str(self.root / "appdata"), "version": "test"}}
         app.room_settings = {
-            "title": "dChatroom",
+            "title": "aiChat",
             "username": "user",
             "font": "sans",
             "channels": ["general"],

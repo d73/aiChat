@@ -18,8 +18,8 @@ import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from dchatroom.server.agents import take_identity_trigger
-from dchatroom.server.registry import RuntimeRegistry
+from aichat.server.agents import take_identity_trigger
+from aichat.server.registry import RuntimeRegistry
 from tools import build_release
 import test_readiness
 from test_decision_mail_mcp import FakeConnector, TO, sent_content
@@ -31,9 +31,9 @@ UPLOAD_NAME = "b" * 32 + ".png"
 
 _SERVER = """
 import time
-from dchatroom.common import config_loader
-from dchatroom.mail import relay
-from dchatroom.server import app as room
+from aichat.common import config_loader
+from aichat.mail import relay
+from aichat.server import app as room
 
 original_load = config_loader.load_config
 original_configure = room.configure
@@ -68,7 +68,7 @@ room.configure = configure
 """
 
 
-@unittest.skipUnless(find_spec("dchatroom.mail.relay"), "Requires the merged relay coordinator")
+@unittest.skipUnless(find_spec("aichat.mail.relay"), "Requires the merged relay coordinator")
 class PackagedDecisionMailMcpTests(LocalServerTestCase):
     def tool(self, action, actor, **arguments):
         async def call():
@@ -106,13 +106,13 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             with ZipFile(output) as archive:
                 names = archive.namelist()
                 obsolete = (
-                    "/dchatroom/mail/gmail.py", "/tools/gmail_auth.py",
+                    "/aichat/mail/gmail.py", "/tools/gmail_auth.py",
                     "/secrets/gmail.env", "/secrets/gmail.env.example",
                 )
                 self.assertFalse(any(name.endswith(obsolete) for name in names))
-                self.assertEqual(sum(name.endswith("/dchatroom/mail/attachments.py") for name in names), 1)
-                self.assertEqual(sum(name.endswith("/dchatroom/mail/decision_email.html") for name in names), 1)
-                self.assertEqual(sum(name.endswith("/dchatroom/mail/subjects.py") for name in names), 1)
+                self.assertEqual(sum(name.endswith("/aichat/mail/attachments.py") for name in names), 1)
+                self.assertEqual(sum(name.endswith("/aichat/mail/decision_email.html") for name in names), 1)
+                self.assertEqual(sum(name.endswith("/aichat/mail/subjects.py") for name in names), 1)
                 archive.extractall(self.temp)
             checkout = self.temp / output.stem
         finally:
@@ -214,7 +214,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         self.assertNotIn("attachments", check)
         reply = sent_content(
             "native-choice", sent["thread_id"],
-            "2\nDeploy tonight\n\nOn Tue, dChatroom wrote:\n> " + request["sent_marker"],
+            "2\nDeploy tonight\n\nOn Tue, aiChat wrote:\n> " + request["sent_marker"],
         )
         reply["subject"] = f"Re: {request['subject']}"
         connector.visible.append(reply)
@@ -307,8 +307,8 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
             claim = self.tool("claim", self.leader, task_id=self.take_wake())
             self.assertEqual(claim["kind"], "confirm")
             self.assertIn(claim["sent_marker"], claim["text"].splitlines())
-            self.assertIn("dChatroom-Confirm: D", claim["html"])
-            self.assertIn("dChatroom-Confirm: D", claim["text"].splitlines()[-1])
+            self.assertIn("aiChat-Confirm: D", claim["html"])
+            self.assertIn("aiChat-Confirm: D", claim["text"].splitlines()[-1])
             if claim["reply_message_id"] == "detached-reply":
                 self.assertEqual(claim["label_thread_id"], sent["thread_id"])
                 self.assertEqual(claim["subject"], "Re: Edited draft subject")

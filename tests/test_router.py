@@ -8,8 +8,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dchatroom.server import app
-from dchatroom.server.router import Router
+from aichat.server import app
+from aichat.server.router import Router
 
 
 class RoutingRefreshTests(unittest.TestCase):
@@ -159,7 +159,7 @@ class RouterMentionTests(unittest.TestCase):
             online_checker=lambda: online,
             roles_checker=lambda: roles,
         )
-        with patch("dchatroom.server.router.role_memberships", side_effect=memberships.__getitem__):
+        with patch("aichat.server.router.role_memberships", side_effect=memberships.__getitem__):
             self.assertEqual(router.parse_mentions("@reviewer"), ["rev"])
             self.assertCountEqual(
                 router.parse_mentions("@reviewer @leaders"),

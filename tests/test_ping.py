@@ -1,9 +1,9 @@
 import asyncio
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
-from dchatroom.server import app
-from dchatroom.server.router import Router
-from dchatroom.server.mcp_bridge import _serialize_messages
+from aichat.server import app
+from aichat.server.router import Router
+from aichat.server.mcp_bridge import _serialize_messages
 import json
 
 class PingTests(unittest.IsolatedAsyncioTestCase):
@@ -46,7 +46,7 @@ class PingTests(unittest.IsolatedAsyncioTestCase):
              patch.object(app, 'agents', agents), patch.object(app, 'session_engine', None), \
              patch.object(app, '_unarchive_for_activity', return_value=False), \
              patch.object(app, 'broadcast', AsyncMock()), patch.object(app, 'store') as store, \
-             patch('dchatroom.server.mcp_bridge.is_online', return_value=True):
+             patch('aichat.server.mcp_bridge.is_online', return_value=True):
             await app._handle_new_message({'id': 42, 'sender': 'Derek', 'sender_kind': 'human', 'text': '/ping', 'type': 'chat', 'channel': 'ops'})
             self.assertEqual(app.message_dispatcher.pending_pings[42][1], {'c1', 'c2'})
             self.assertEqual(agents.trigger.await_count, 2)

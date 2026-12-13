@@ -4,9 +4,9 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from dchatroom.server.agents import AgentTrigger
-from dchatroom.server import mcp_bridge
-from dchatroom.server.registry import RuntimeRegistry
+from aichat.server.agents import AgentTrigger
+from aichat.server import mcp_bridge
+from aichat.server.registry import RuntimeRegistry
 
 
 class RegistrationCleanupTests(unittest.TestCase):
@@ -54,7 +54,7 @@ class RegistrationCleanupTests(unittest.TestCase):
         registry_file = self.root / "registry.json"
         original_registry = registry_file.read_bytes()
 
-        with self.assertLogs("dchatroom.server.agents", level="INFO") as log:
+        with self.assertLogs("aichat.server.agents", level="INFO") as log:
             self.initialize()
 
         self.assertEqual([record.getMessage() for record in log.records], [
@@ -71,7 +71,7 @@ class RegistrationCleanupTests(unittest.TestCase):
         self.assertEqual(registry_file.read_bytes(), original_registry)
 
         restarted = RuntimeRegistry(self.root)
-        with patch("dchatroom.server.mcp_bridge.atomic_write_text") as write:
+        with patch("aichat.server.mcp_bridge.atomic_write_text") as write:
             mcp_bridge.initialize_registration_storage(self.root, restarted, AgentTrigger(restarted, self.root))
         write.assert_not_called()
         self.assert_names("live", "sleeping")
@@ -134,11 +134,11 @@ class RegistrationCleanupTests(unittest.TestCase):
         data = json.loads(path.read_text("utf-8"))
         data["reclaimable"] = []
         path.write_text(json.dumps(data), encoding="utf-8")
-        with self.assertLogs("dchatroom.common.atomic_io", level="WARNING"):
+        with self.assertLogs("aichat.common.atomic_io", level="WARNING"):
             self.registry = RuntimeRegistry(self.root)
         self.agents = AgentTrigger(self.registry, self.root)
 
-        with self.assertLogs("dchatroom.server.mcp_bridge", level="WARNING") as log:
+        with self.assertLogs("aichat.server.mcp_bridge", level="WARNING") as log:
             self.initialize()
         self.assertEqual(len(log.output), 1)
         self.registry.resolve_token(live["token"])
@@ -154,7 +154,7 @@ class RegistrationCleanupTests(unittest.TestCase):
         self.state("unknown")
         before = (self.roles.read_bytes(), self.cursors.read_bytes())
         with (patch.object(Path, "read_text", side_effect=PermissionError),
-              self.assertLogs("dchatroom.server.registry", level="WARNING") as log,
+              self.assertLogs("aichat.server.registry", level="WARNING") as log,
               self.assertRaises(PermissionError)):
             RuntimeRegistry(self.root)
         self.assertEqual(len(log.output), 1)
@@ -164,7 +164,7 @@ class RegistrationCleanupTests(unittest.TestCase):
     def test_missing_registry_with_existing_state_skips_cleanup(self):
         queue = self.queue("unknown")
         self.state("unknown")
-        with self.assertLogs("dchatroom.server.mcp_bridge", level="WARNING") as log:
+        with self.assertLogs("aichat.server.mcp_bridge", level="WARNING") as log:
             self.initialize()
         self.assertEqual(len(log.output), 1)
         self.assert_names("unknown")

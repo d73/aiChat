@@ -198,7 +198,7 @@ def main():
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory(prefix="port-settings-", dir=args.work_dir) as scratch, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
+        browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         check(browser, Path(scratch), args.screenshots)
         browser.close()
     print("PASS: web-port settings, two-browser sync, read-only access, failed writes and restart rollback display")

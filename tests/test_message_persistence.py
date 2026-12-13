@@ -4,8 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dchatroom.common.atomic_io import atomic_write_text
-from dchatroom.server.store import MessageStore
+from aichat.common.atomic_io import atomic_write_text
+from aichat.server.store import MessageStore
 
 
 class MessagePersistenceTests(unittest.TestCase):
@@ -23,8 +23,8 @@ class MessagePersistenceTests(unittest.TestCase):
         first = self.store.add("worker", "first", uid="first")
         self.events.clear()
         with (
-            patch("dchatroom.server.store.os.fsync", side_effect=OSError("append failed")),
-            self.assertLogs("dchatroom.server.store", level="WARNING"),
+            patch("aichat.server.store.os.fsync", side_effect=OSError("append failed")),
+            self.assertLogs("aichat.server.store", level="WARNING"),
         ):
             result = self.store.add("worker", "déjà", uid="second")
         second = self.store.get_by_uid("second")
@@ -45,7 +45,7 @@ class MessagePersistenceTests(unittest.TestCase):
         previous = self.path.read_bytes()
         self.events.clear()
         with (
-            patch("dchatroom.server.store.atomic_write_text", side_effect=OSError("replace failed")),
+            patch("aichat.server.store.atomic_write_text", side_effect=OSError("replace failed")),
             self.assertRaisesRegex(OSError, "replace failed"),
         ):
             self.store.add("worker", "retry me", uid="once", once=True)
@@ -76,7 +76,7 @@ class MessagePersistenceTests(unittest.TestCase):
             atomic_write_text(path, value)
 
         with (
-            patch("dchatroom.server.store.atomic_write_text", side_effect=fail_log_only),
+            patch("aichat.server.store.atomic_write_text", side_effect=fail_log_only),
             self.assertRaisesRegex(OSError, "replace failed"),
         ):
             self.store.update_message(second["id"], {"text": "updated"})

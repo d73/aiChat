@@ -1,4 +1,4 @@
-"""Exercise the web readiness route with isolated dChatroom listeners."""
+"""Exercise the web readiness route with isolated aiChat listeners."""
 
 import asyncio
 import io
@@ -20,8 +20,8 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from starlette.requests import Request
 
-from dchatroom.server.readiness import McpReadiness
-from dchatroom.wrappers.mcp_proxy import McpIdentityProxy
+from aichat.server.readiness import McpReadiness
+from aichat.wrappers.mcp_proxy import McpIdentityProxy
 
 ROOT = Path(__file__).resolve().parents[1]
 NOT_READY = {"service": "dchatroom", "ready": False}
@@ -127,7 +127,7 @@ class ReadinessTests(LocalServerTestCase):
                 async with asyncio.timeout(8), streamable_http_client(f"{url}/mcp") as (reader, writer, _):
                     async with ClientSession(reader, writer) as session:
                         initialized = await session.initialize()
-                        self.assertEqual(initialized.serverInfo.name, "dchatroom")
+                        self.assertEqual(initialized.serverInfo.name, "aichat")
                         tools = await session.list_tools()
                         self.assertIn("chat_read", {tool.name for tool in tools.tools})
 
@@ -163,7 +163,7 @@ Server.startup = record_startup
         with ExitStack() as stack:
             web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
         server = self.start_server(
-            "degraded", web, http, before_run="from dchatroom.server import app\napp.CHECK_INTERVAL = 0.1",
+            "degraded", web, http, before_run="from aichat.server import app\napp.CHECK_INTERVAL = 0.1",
         )
         self.wait_for_readiness(web, server, 200)
         journal = self.temp / "degraded" / ".plugins.log.rotation"
@@ -198,7 +198,7 @@ Server.startup = record_startup
             web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
         server = self.start_server(
             "missing", web, http,
-            before_run="from dchatroom.server import mcp_bridge\nmcp_bridge.run_http_server = lambda *args: None",
+            before_run="from aichat.server import mcp_bridge\nmcp_bridge.run_http_server = lambda *args: None",
         )
         response = self.wait_for_readiness(web, server, 503, "mcp_http")
         self.assertEqual(response.json(), {**NOT_READY, "pending": "mcp_http"})
@@ -244,7 +244,7 @@ class LauncherReadinessTests(unittest.TestCase):
 
 class ReadinessPrecedenceTests(unittest.IsolatedAsyncioTestCase):
     async def test_maintenance_degradation_does_not_override_registration_or_mcp(self):
-        from dchatroom.server import app
+        from aichat.server import app
 
         mcp = Mock(pending_component=AsyncMock(return_value="mcp_http"))
         maintenance = Mock()
