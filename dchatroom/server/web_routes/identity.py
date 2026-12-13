@@ -37,6 +37,7 @@ class IdentityHandlers:
     broadcast_settings: Callable[[], Awaitable[None]]
     hex_color_pattern: Pattern[str]
     logger: Logger
+    operator_for: Callable[[Request], str | None] = lambda _request: None
 
     async def get_launcher_registrations(self):
         """Return configured agent types with active registrations on this server."""
@@ -57,7 +58,12 @@ class IdentityHandlers:
     async def get_configured_title(self, agent_name: str):
         """Resolve the saved label with the same normalization as role assignment."""
         from dchatroom.server import mcp_bridge
-        return JSONResponse({"title": configured_title_for_role(mcp_bridge.get_role(agent_name))})
+        registry = self.get_registry()
+        target = registry.get_instance(agent_name) if registry else None
+        return JSONResponse({
+            "title": configured_title_for_role(mcp_bridge.get_role(agent_name)),
+            "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target else None,
+        })
 
     async def set_agent_role(self, agent_name: str, request: Request):
         """Set or clear an agent's role."""
@@ -71,6 +77,13 @@ class IdentityHandlers:
             return JSONResponse({"error": "invalid json"}, status_code=400)
         if not isinstance(body, dict):
             return JSONResponse({"error": "expected a role object"}, status_code=400)
+        grant_operator = None
+        if body.get("verify_worker_subtype") is True:
+            grant_operator = self.operator_for(request)
+            if grant_operator is None:
+                return JSONResponse({"error": "Local browser session required"}, status_code=403)
+            if registration is None:
+                return JSONResponse({"error": "Registration changed. Select the agent again."}, status_code=409)
         raw_role = body.get("role", "")
         try:
             role = "" if isinstance(raw_role, str) and not raw_role.strip() else validate_role_label(raw_role)
@@ -78,7 +91,8 @@ class IdentityHandlers:
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         try:
-            mcp_bridge.set_role(agent_name, role, registration=registration)
+            grant = {} if grant_operator is None else {"worker_grant_operator": grant_operator}
+            mcp_bridge.set_role(agent_name, role, registration=registration, **grant)
         except ValueError as exc:
             await self.broadcast_status()
             return JSONResponse({"error": str(exc)}, status_code=409)
@@ -287,7 +301,7 @@ class IdentityHandlers:
                                 agents.mentions.terminal_attempt(
                                     auth_inst["identity_id"], attempt["message_id"], attempt["accepted"],
                                 )
-                    if recovery.get("ready") is True:
+                    if recovery.get("ready") is True and not agents.quota_pause(auth_inst["identity_id"]):
                         reserved_id = recovery.get("reserved_id")
                         resp["mention_wake"] = agents.mentions.claim(
                             auth_inst["identity_id"], self.get_store().get_by_id,

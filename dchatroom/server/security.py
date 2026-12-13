@@ -17,6 +17,7 @@ from starlette.responses import JSONResponse
 from starlette.types import ASGIApp
 
 from dchatroom.common.attachment_storage import IMAGE_UPLOAD_EXTS
+from dchatroom.server.quota_reports import QUOTA_REPORT_PATH
 
 
 log = logging.getLogger(__name__)
@@ -138,6 +139,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         if origin and not origin_allowed(origin, self.port):
             return JSONResponse({"error": "forbidden: origin not allowed"}, status_code=403)
         if request.method == "GET" and path == self.ready_path:
+            return await call_next(request)
+        if request.method == "POST" and path == QUOTA_REPORT_PATH:
+            # The quota endpoint verifies its own loopback-only producer bearer.
             return await call_next(request)
 
         plugins = getattr(request.app.state, "plugins", None)

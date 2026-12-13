@@ -41,11 +41,17 @@ def _wake_key(payload: str, default_kind: str) -> tuple | None:
     return entry.get("channel", "general"), entry.get("job_id"), entry.get("kind", default_kind)
 
 
-def _take_spooled_trigger(queue: Path, default_kind: str | None = None) -> str | None:
+def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True) -> str | None:
     paths = iter(sorted(queue.glob("*.json")))
     for path in paths:
         try:
             payload = path.read_text(encoding="utf-8")
+            if not allowed(payload):
+                if path.name.startswith(_RETAINED_WAKE_PREFIXES):
+                    path.rename(path.with_suffix(".delivered"))
+                else:
+                    path.unlink()
+                continue
             if path.name.startswith(_RETAINED_WAKE_PREFIXES):
                 # Keep the publication proof after the wrapper claims the queue entry.
                 path.rename(path.with_suffix(".delivered"))
@@ -82,17 +88,66 @@ def take_identity_trigger(data_dir: Path, identity_id: str) -> str | None:
     return None
 
 
+def _quota_wake_gate(data_dir, identity_id):
+    if not identity_id:
+        return False, lambda _entry: True
+    try:
+        states = json.loads((data_dir / "quota-wake-state.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return False, lambda _entry: True
+    if not isinstance(states, dict):
+        raise ValueError("Invalid quota wake state")
+    pause = states.get(identity_id)
+    if pause is None:
+        return False, lambda _entry: True
+    if type(pause) is not bool:
+        raise ValueError("Invalid registration wake state")
+    if pause:
+        return True, None
+
+    def allowed(payload):
+        entry = json.loads(payload)
+        job_id = entry.get("job_id") if isinstance(entry, dict) else None
+        if job_id is None:
+            return True
+        try:
+            jobs = json.loads((data_dir / "jobs.json").read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            # No native Jobs have been written in this room.
+            return True
+        job = next((item for item in jobs if item["id"] == job_id), None)
+        if job is None:
+            return False
+        assignment = job.get("assignment") or {}
+        return (identity_id not in job.get("_quota_fenced", ())
+                or identity_id == assignment.get("assignee_identity_id"))
+
+    return False, allowed
+
+
 def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
+    """Consume a wake only once its registration can receive it."""
+    try:
+        held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
+        if held:
+            return None
+        return _take_trigger(queue_file, identity_id, allowed)
+    except (OSError, TypeError, KeyError, ValueError):
+        # Do not consume a wake when a persisted pause or assignment cannot be checked.
+        return None
+
+
+def _take_trigger(queue_file, identity_id, allowed):
     """Take one wake, preserving any other queued work for later polls."""
     payload = (_take_spooled_trigger(queue_file.parent / "identity_triggers" / identity_id,
-                                     "suggestion_accepted") if identity_id else None)
+                                     "suggestion_accepted", allowed=allowed) if identity_id else None)
     if payload is not None:
         entry = json.loads(payload)
         # Older identity spool records are suggestion acceptances.
         entry.setdefault("kind", "suggestion_accepted")
         return entry
 
-    payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention")
+    payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention", allowed=allowed)
     if payload is not None:
         return json.loads(payload)
 
@@ -111,6 +166,8 @@ def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
         except json.JSONDecodeError:
             continue
         if isinstance(entry, dict):
+            if not allowed(line):
+                continue
             key = _wake_key(line, "mention")
             remaining = [other for other in lines[index + 1:]
                          if key is None or _wake_key(other, "mention") != key]
@@ -145,8 +202,9 @@ def _is_trigger_directory(path: Path) -> bool:
 
 
 class AgentTrigger:
-    def __init__(self, registry, data_dir: str = "./data"):
+    def __init__(self, registry, data_dir: str = "./data", *, quota_pause=lambda _identity: None):
         self._registry = registry
+        self._quota_pause = quota_pause
         self._data_dir = Path(data_dir)
         self.mentions = MentionRecovery(self._data_dir)
         self._proposal_queue = self._data_dir / "proposal_writer_queue"
@@ -267,7 +325,7 @@ class AgentTrigger:
                 uid = entry["uid"]
                 identity = entry["recipient_identity"]
                 instance = self._registry.get_active_instance_by_identity(identity)
-                if instance is None or not is_online(instance["name"]):
+                if instance is None or self.quota_pause(identity) or not is_online(instance["name"]):
                     self._job_invitation_wakes.discard(uid)
                     continue
                 name = instance["name"]
@@ -349,8 +407,12 @@ class AgentTrigger:
                 continue
             self._proposal_dispatch_at[identity] = now
 
+    def quota_pause(self, identity_id):
+        return self._quota_pause(identity_id) if identity_id is not None else None
+
     def is_available(self, name: str) -> bool:
-        return self._registry.is_registered(name)
+        instance = self._registry.get_instance(name)
+        return instance is not None and self.quota_pause(instance["identity_id"]) is None
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
         """Queue a Job wake that survives renames and cannot follow a reused ID."""
@@ -387,6 +449,10 @@ class AgentTrigger:
         return {
             name: {
                 "available": is_online(name),
+                "quota_pause": (
+                    {"reason": pause["reason"], "retry_at": pause["retry_at"]}
+                    if (pause := self.quota_pause(info["identity_id"])) else None
+                ),
                 "busy": is_active(name) if is_activity_known(name) else None,
                 "activity_known": is_activity_known(name),
                 "needs_input": is_online(name) and is_needs_input(name),

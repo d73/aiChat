@@ -863,3 +863,24 @@ body.channels-in-sidebar #channel-bar {
     /* Steady glow instead of motion. */
     :root[data-channel-attention] .needs-you { animation: none; box-shadow: 0 0 10px 2px #fbbf24; }
 }
+
+
+
+.status-pill.quota-paused {
+    border: 1px dashed #c98924;
+    background: rgb(180 113 22 / 18%);
+}
+.status-pill.quota-paused .status-label,
+.status-pill .status-quota-retry,
+.status-pill.quota-paused .status-dot {
+    color: #fbbf48;
+}
+.status-pill.quota-paused .status-dot {
+    width: auto;
+    height: auto;
+    background: none;
+    font-size: 11px;
+    line-height: 1;
+}
+.status-pill.quota-paused .status-dot::before { content: '⚠'; }
+.status-pill .status-quota-retry { font-size: var(--fs-xs); }

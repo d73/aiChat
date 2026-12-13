@@ -540,3 +540,20 @@
 .settings-danger:hover {
     background: var(--error-soft);
 }
+
+
+.quota-handoff-setting {
+    margin-top: 8px;
+    padding: 10px;
+    border: 1px solid var(--border-color, var(--white-15));
+    border-radius: 8px;
+}
+.quota-handoff-heading,
+.quota-handoff-input { display: flex; align-items: center; gap: 8px; }
+.quota-handoff-heading { justify-content: space-between; margin-bottom: 6px; }
+.quota-handoff-heading small { color: var(--accent-ink); }
+.quota-handoff-input input { width: 5em; }
+#quota-grace-feedback { margin-left: auto; }
+.quota-handoff-input :invalid + span,
+.quota-handoff-input [aria-invalid] ~ #quota-grace-feedback { color: var(--danger, #f87171); }
+#quota-grace-help { margin: 6px 0 0; color: var(--text-dim); }

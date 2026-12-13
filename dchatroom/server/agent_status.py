@@ -1,6 +1,7 @@
 """Build the pre-wake response to an explicit /status request."""
 
 import re
+from datetime import datetime
 
 from dchatroom.jobs.job_lifecycle import ACTIVE
 
@@ -77,7 +78,7 @@ def _work_state(name, jobs, channel, presence):
     return None
 
 
-def build_snapshot(targets, presence, visible_jobs, channel):
+def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=None):
     """Return one line per target, plus the targets that need a follow-up."""
     jobs = sorted(
         (job for job in visible_jobs if job["lifecycle"]["core_id"] == ACTIVE),
@@ -85,9 +86,19 @@ def build_snapshot(targets, presence, visible_jobs, channel):
     )
     lines = []
     followups = []
+    quota_pauses = quota_pauses or {}
     for name in targets:
         state = presence[name]
-        if not state.online:
+        pause = quota_pauses.get(name)
+        if pause:
+            reason = {"quota": "usage limit", "spend_limit": "monthly spend limit",
+                      "both": "usage limit and monthly spend limit"}[pause["reason"]]
+            label = f"Quota paused · {reason}"
+            if retry := pause["retry_at"]:
+                local = datetime.fromisoformat(retry.upper().replace("Z", "+00:00")).astimezone()
+                label += f" · retries ~{local.strftime('%I:%M%p').lstrip('0').lower()}"
+            label += " · active Jobs preserved"
+        elif not state.online:
             label = "Offline"
         elif work := _work_state(name, jobs, channel, state):
             label = work

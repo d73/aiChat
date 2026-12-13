@@ -56,6 +56,8 @@ class Instance:
     startup_color: str | None = None
     leader_authority: bool = False
     leader_role: str | None = None
+    worker_grant: dict | None = None
+    worker_grant_version: int = 0
 
     @property
     def display_color(self) -> str:
@@ -699,6 +701,15 @@ class RuntimeRegistry:
         with self._lock:
             return name in self._instances
 
+    def verified_worker_subtype(self, name: str, identity_id: str) -> str | None:
+        # Registration display labels cannot verify an assignment subtype.
+        with self._lock:
+            instance = self._instances.get(name)
+            if instance is None or instance.state != "active" or instance.identity_id != identity_id:
+                return None
+            grant = instance.worker_grant
+            return grant["subtype"] if grant and grant["identity_id"] == identity_id else None
+
     def is_active_identity(self, identity_id: str) -> bool:
         with self._lock:
             return self._active_instance_for_identity_locked(identity_id) is not None
@@ -717,7 +728,7 @@ class RuntimeRegistry:
 
     def set_leader_authority(
         self, name: str, identity_id: str, enabled: bool, *, role: str | None = None,
-        source: str = "trusted assignment",
+        source: str = "trusted assignment", worker_grant_operator: str | None = None,
     ) -> None:
         """Persist authority only for the registration the operator selected."""
         with self._persistence_lock, self._lock:
@@ -726,14 +737,28 @@ class RuntimeRegistry:
                 raise ValueError("Registration changed. Select the agent again.")
             previous = instance.leader_authority, instance.leader_role
             updated = enabled, role if enabled else None
-            if previous == updated:
+            previous_grant, previous_version = instance.worker_grant, instance.worker_grant_version
+            if worker_grant_operator is not None:
+                subtype = role if role in ("builder", "qa", "support") else None
+                if subtype != (previous_grant or {}).get("subtype"):
+                    instance.worker_grant_version += 1
+                    instance.worker_grant = None if subtype is None else {
+                        "identity_id": identity_id, "subtype": subtype, "granted_by": worker_grant_operator,
+                        "granted_at": time.time(), "version": instance.worker_grant_version,
+                    }
+            if previous == updated and instance.worker_grant_version == previous_version:
                 return
             instance.leader_authority, instance.leader_role = updated
             try:
                 self._write_instances(self._serialize_instances_locked())
             except OSError:
                 instance.leader_authority, instance.leader_role = previous
+                instance.worker_grant, instance.worker_grant_version = previous_grant, previous_version
                 raise
+        if instance.worker_grant_version != previous_version:
+            role_audit_log.info("Worker subtype changed for registration %s by %s", identity_id, worker_grant_operator)
+        if previous == updated:
+            return
         role_audit_log.info(
             "Leader authority %s for registration %s (source: %s)",
             "granted" if enabled else "revoked", identity_id, source,
@@ -885,11 +910,20 @@ def _inst_full(inst: Instance) -> dict:
         data["leader_authority"] = True
         if inst.leader_role is not None:
             data["leader_role"] = inst.leader_role
+    if inst.worker_grant_version:
+        data["worker_grant_version"] = inst.worker_grant_version
+        data["worker_grant"] = inst.worker_grant
     return data
 
 
 def _inst_from_dict(d: dict) -> Instance:
+    grant_version = d.get("worker_grant_version", 0)
+    grant = d.get("worker_grant")
+    if (not isinstance(grant, dict) or grant.get("identity_id") != d.get("identity_id")
+            or grant.get("subtype") not in ("builder", "qa", "support") or grant.get("version") != grant_version):
+        grant = None
     return Instance(
+        worker_grant=grant, worker_grant_version=grant_version if type(grant_version) is int else 0,
         name=d["name"], base=d["base"], slot=int(d["slot"]), label=d["label"],
         color=d["color"], identity_id=d.get("identity_id", uuid.uuid4().hex),
         token=d["token"], epoch=int(d.get("epoch", 1)), state=d.get("state", "active"),

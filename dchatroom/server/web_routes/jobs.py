@@ -282,6 +282,9 @@ class JobWriteHandlers:
         anchor_msg_id = body.get("anchor_msg_id")
         if is_system_channel(channel) or (type(anchor_msg_id) is int and store.is_system_message(anchor_msg_id)):
             return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+        handoff_policy = body.get("handoff_policy")
+        if "handoff_policy" in body and self.operator_for(request) is None:
+            return JSONResponse({"error": "Local browser session required"}, status_code=403)
         assignee = body.get("assignee", "")
         job_body = body.get("body", "")
         anchor = job_source_message(store, anchor_msg_id)
@@ -335,9 +338,12 @@ class JobWriteHandlers:
                     proposal_author=proposal.get("sender") if proposal else None,
                     proposal_author_identity=proposal.get("sender_identity") if proposal else None,
                     decision_cards=decision_cards,
+                    handoff_policy=handoff_policy,
                 )
             except AssignmentConflict as exc:
                 return JSONResponse({"error": str(exc)}, status_code=409)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
         updated_msg = None
         if proposal:
             meta.update(status="accepted", job_id=result["id"], job_uid=result["uid"])
@@ -347,6 +353,27 @@ class JobWriteHandlers:
         if updated_msg:
             await self.broadcast(json.dumps({"type": "edit", "message": updated_msg}))
         return result
+
+    async def update_handoff_policy(self, job_id: int, request: Request):
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "Local browser session required"}, status_code=403)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or body.keys() != {
+                "job_uid", "expected_version", "expected_assignment_id", "handoff_policy",
+            }:
+                raise ValueError("Supply the Job UID, policy revision, assignment ID and handoff policy.")
+            job = self.get_jobs().update_handoff_policy(
+                job_id, body["job_uid"], body["expected_version"], body["handoff_policy"],
+                expected_assignment_id=body["expected_assignment_id"], is_operator=True,
+            )
+        except AssignmentConflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if job is None:
+            return self.missing_job(job_id)
+        return job
 
     async def update_job(self, job_id: int, request: Request):
         """Update a job's status, title, assignee, or waiting-on recipient."""
@@ -552,6 +579,7 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
     router.add_api_route("/api/jobs", handlers.create_job, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}", get_job, methods=["GET"])
     router.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
+    router.add_api_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
     router.add_api_route("/api/jobs/{job_id}/watchdog/actions", handlers.apply_job_watchdog_action, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}/reopen-requests", handlers.create_job_reopen_request, methods=["POST"])
     router.add_api_route(

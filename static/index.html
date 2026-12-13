@@ -18,10 +18,10 @@
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="/static/channel-presence.css?v=5">
+    <link rel="stylesheet" href="/static/channel-presence.css?v=6">
     <link rel="stylesheet" href="/static/timeline.css?v=12">
     <link rel="stylesheet" href="/static/composer.css?v=1">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=8">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=9">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=2">
     <link rel="stylesheet" href="/static/style.css?v=293">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
@@ -650,6 +650,19 @@
                                     <option value="50">Every 50 triggers</option>
                                 </select>
                             </div>
+                            <div class="quota-handoff-setting">
+                                <div class="quota-handoff-heading">
+                                    <label for="setting-quota-grace">Quota auto-handoff</label>
+                                    <small>Default: 10 min</small>
+                                </div>
+                                <div class="quota-handoff-input">
+                                    <input type="number" id="setting-quota-grace" min="0" max="1440" step="1"
+                                        value="10" aria-describedby="quota-grace-help quota-grace-feedback" readonly>
+                                    <span>minutes</span>
+                                    <span id="quota-grace-feedback" role="status"></span>
+                                </div>
+                                <p id="quota-grace-help">0 = manual only. Whole number, 0–1440 minutes of continuous verified pause before transferring an active Job.</p>
+                            </div>
                             <h3 class="settings-subgroup-heading">Chat history</h3>
                             <div class="settings-field" title="How many past messages load per channel when the page opens.">
                                 <label for="setting-history">History load count</label>
@@ -842,8 +855,8 @@
     <script src="/static/visible-controls.js?v=1"></script>
     <script src="/static/timeline.js?v=11"></script>
     <script type="module" src="/static/composer/index.js?v=8"></script>
-    <script src="/static/presence-ui.js?v=2"></script>
+    <script src="/static/presence-ui.js?v=3"></script>
     <script src="/static/web-port-settings.js?v=1"></script>
-    <script src="/static/chat.js?v=332"></script>
+    <script src="/static/chat.js?v=333"></script>
 </body>
 </html>
