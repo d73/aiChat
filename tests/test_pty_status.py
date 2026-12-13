@@ -1,5 +1,6 @@
 import asyncio
 import json
+import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -8,6 +9,7 @@ from aichat.server import app
 from aichat.server import mcp_bridge
 from aichat.wrappers import wrapper
 from aichat.server.agents import AgentTrigger
+from aichat.server.registry import RuntimeRegistry
 
 
 class ActivityStatusTests(unittest.TestCase):
@@ -31,8 +33,11 @@ class ActivityStatusTests(unittest.TestCase):
             response = asyncio.run(app.heartbeat('example', request))
         self.assertEqual(response['ok'], True)
         self.assertFalse(mcp_bridge.is_activity_known('example'))
-        registry = SimpleNamespace(get_all=lambda: {'example': {'label': 'Example', 'color': '#888'}})
-        status = AgentTrigger(registry).get_status()['example']
+        with tempfile.TemporaryDirectory() as data_dir:
+            registry = RuntimeRegistry(data_dir)
+            registry.seed({'example': {'label': 'Example', 'color': '#888'}})
+            registry.register('example')
+            status = AgentTrigger(registry, data_dir=data_dir).get_status()['example']
         self.assertTrue(status['available'])
         self.assertFalse(status['activity_known'])
         self.assertIsNone(status['busy'])
