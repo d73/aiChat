@@ -1679,9 +1679,28 @@ mcp_http = _create_server(8200)
 # (store is set by run.py before starting)
 
 
-def run_http_server(plugin_tools=(), readiness=None):
+def run_http_server(plugin_tools=(), readiness=None, *, admission=None):
     """Block — run streamable-http MCP in a background thread."""
     server = _create_server(mcp_http.settings.port, plugin_tools) if plugin_tools else mcp_http
     if readiness is not None:
         readiness.install_route(server)
-    server.run(transport="streamable-http")
+    if admission is None:
+        server.run(transport="streamable-http")
+        return
+
+    import uvicorn
+    from starlette.responses import Response
+    from dchatroom.server.readiness import _MCP_READY_PATH
+
+    app = server.streamable_http_app()
+
+    async def gated_app(scope, receive, send):
+        if scope["type"] == "http" and scope["path"] != _MCP_READY_PATH and not admission():
+            await Response(status_code=503)(scope, receive, send)
+            return
+        await app(scope, receive, send)
+
+    uvicorn.Server(uvicorn.Config(
+        gated_app, host=server.settings.host, port=server.settings.port,
+        log_level=server.settings.log_level.lower(), proxy_headers=False,
+    )).run()

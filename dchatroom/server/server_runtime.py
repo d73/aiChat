@@ -53,7 +53,7 @@ def start_background_runners(*, check_room, dispatch_schedules, maintain_data, m
     threading.Thread(target=run_schedules, daemon=True).start()
 
 
-def start_mcp_listener(app, config, plugins):
+def start_mcp_listener(app, config, plugins, *, admission=None):
     """Start Streamable HTTP with an instance-specific readiness proof."""
     from dchatroom.server import mcp_bridge
 
@@ -63,8 +63,9 @@ def start_mcp_listener(app, config, plugins):
     readiness = McpReadiness(http_port)
     app.state.mcp_readiness = readiness
     plugin_tools = plugins.tools if plugins is not None else ()
+    options = {"admission": admission} if admission is not None else {}
     threading.Thread(
-        target=mcp_bridge.run_http_server, args=(plugin_tools, readiness), daemon=True,
+        target=mcp_bridge.run_http_server, args=(plugin_tools, readiness), kwargs=options, daemon=True,
     ).start()
     # Preserve the startup delay before serving web requests. Readiness still
     # verifies that the MCP listener belongs to this instance.
@@ -110,7 +111,7 @@ def install_web_startup(app, set_event_loop, session_engine, *, web_started, res
         await asyncio.to_thread(on_stopped)
 
 
-def run_web_server(server, set_shutdown_hook, plugins):
+def run_web_server(server, set_shutdown_hook, plugins, *, sockets=None):
     """Route shutdown through the web server and close plugins when it exits."""
 
     def request_shutdown():
@@ -118,7 +119,10 @@ def run_web_server(server, set_shutdown_hook, plugins):
 
     set_shutdown_hook(request_shutdown)
     try:
-        server.run()
+        if sockets is not None:
+            server.run(sockets=sockets)
+        else:
+            server.run()
     finally:
         if plugins is not None:
             plugins.close()

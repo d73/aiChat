@@ -61,6 +61,7 @@ def _parse_args():
     parser.add_argument("--restart-from-pid", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--restart-from-port", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--managed-windows-port", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--interactive-start", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--web-port-candidate", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--web-port-attempt", help=argparse.SUPPRESS)
     parser.add_argument("--preview-job-zip-expiry", action="store_true",
@@ -99,7 +100,7 @@ def main():
     from dchatroom.common.config_loader import (
         apply_cli_overrides, configured_port, load_config, web_ui_url,
     )
-    from dchatroom.common.web_ports import WebPortStore, launch_scope, read_runtime, record_runtime
+    from dchatroom.common.web_ports import WebPortStore, launch_scope, read_runtime
 
     args = _parse_args()
     env_port = bool(os.environ.get("DCHATROOM_PORT"))
@@ -157,7 +158,65 @@ def main():
         }))
         return
 
+    from dchatroom.server.startup_page import StartupPage
+
+    local_access = host in ("127.0.0.1", "localhost", "0.0.0.0")
+    if args.interactive_start and not local_access:
+        raise ValueError("Interactive startup requires an IPv4 loopback bind.")
+    startup = StartupPage(port, ROOT / "static" / "startup.html") if local_access else None
+    if args.interactive_start:
+        startup.bind()
+    try:
+        if args.interactive_start:
+            check_interactive_dependencies(data_dir)
+        serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup)
+    except Exception:
+        if args.interactive_start:
+            startup.fail()
+        raise
+    finally:
+        if startup is not None:
+            startup.close()
+
+
+def check_interactive_dependencies(data_dir):
+    from dchatroom.common.subprocess_helpers import run_hidden
+
+    deadline = time.monotonic() + 20
+    probe = [sys.executable, "-c", "import fastapi, uvicorn, mcp, regex"]
+
+    def run(command, *, capture=False):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Dependency verification timed out.")
+        return run_hidden(
+            command, cwd=ROOT, timeout=remaining, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.STDOUT,
+        )
+
+    if run(probe).returncode == 0:
+        return
+    from dchatroom.common.rotation import SERVER_OUTPUT, ServerLogStream
+
+    log = ServerLogStream(data_dir / SERVER_OUTPUT[1])
+    repair = [sys.executable, "-m", "pip", "install", "--no-input", "--quiet", "-r", str(ROOT / "requirements.txt")]
+    try:
+        result = run(repair, capture=True)
+    except subprocess.TimeoutExpired:
+        log.write("Dependency repair timed out.\n")
+        raise
+    # Package locations can include private index credentials. Keep diagnostics local
+    # and strip URLs before writing pip output to the existing startup log.
+    output = result.stdout.decode("utf-8", errors="replace")
+    output = _redact_tokens(re.sub(r"https?://[^\s'\"]+", "[package URL redacted]", output, flags=re.IGNORECASE))
+    log.write(f"Dependency repair exited with code {result.returncode}.\n{output[-8192:]}")
+    if result.returncode != 0 or run(probe).returncode != 0:
+        raise RuntimeError("Could not repair the dChatroom Python dependencies.")
+
+
+def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup):
     from dchatroom.common.rotation import SERVER_OUTPUT, TEAM_OUTPUT, ServerLogStream
+    from dchatroom.common.web_ports import record_runtime
 
     if args.capture_server_output == "team":
         sys.stdout = sys.stderr = ServerLogStream(data_dir / TEAM_OUTPUT)
@@ -245,7 +304,12 @@ def main():
 
     from dchatroom.server.server_runtime import install_web_startup, run_web_server, start_mcp_listener
 
-    http_port = start_mcp_listener(app, config, plugins)
+    if startup is not None:
+        startup.ready = lambda: bool(getattr(app.state, "job_waits_ready", None) and app.state.job_waits_ready.is_set())
+    if args.interactive_start:
+        http_port = start_mcp_listener(app, config, plugins, admission=startup.ready)
+    else:
+        http_port = start_mcp_listener(app, config, plugins)
     logging.getLogger(__name__).info("MCP Streamable HTTP on port %d", http_port)
 
     # Mount static files
@@ -262,6 +326,10 @@ def main():
         # Inject the session token into the HTML so the browser client can use it.
         # The security middleware has already validated the request Host.
         html = (static_dir / "index.html").read_text("utf-8")
+        if startup is not None:
+            from dchatroom.server.startup_page import ROOM_CLIENT_SCRIPT
+
+            html = html.replace("</head>", ROOM_CLIENT_SCRIPT + "</head>")
         # Only this PC gets the token; other devices on the LAN see a page that cannot connect.
         client_ip = request.client.host if request.client else ""
         if not is_local_client(client_ip):
@@ -304,7 +372,7 @@ def main():
                 sys.exit(1)
 
     print(f"\n  dChatroom")
-    print(f"  Web UI:  {browser_url}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" else ""))
+    print(f"  Web UI:  {browser_url}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" and not args.interactive_start else ""))
     print(f"  MCP HTTP: http://127.0.0.1:{http_port}/mcp  (Claude, Codex)")
     print(f"  Data:    {data_dir}")
     print(f"  Agents auto-trigger on @mention")
@@ -315,7 +383,11 @@ def main():
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
     if managed:
         record_runtime(data_dir, port=port, mcp_port=http_port, host=host)
-    server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(), access_log=_log_level() <= logging.INFO))
+    web_app = startup.wrap(app, hold=args.interactive_start) if startup is not None else app
+    server = uvicorn.Server(uvicorn.Config(
+        web_app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(),
+        access_log=_log_level() <= logging.INFO, proxy_headers=not args.interactive_start,
+    ))
     from dchatroom.common.subprocess_helpers import git_probe
 
     try:
@@ -327,7 +399,10 @@ def main():
                         resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
-    run_web_server(server, set_shutdown_hook, plugins)
+    if args.interactive_start:
+        run_web_server(server, set_shutdown_hook, plugins, sockets=[startup.detach()])
+    else:
+        run_web_server(server, set_shutdown_hook, plugins)
 
 
 def cli():
