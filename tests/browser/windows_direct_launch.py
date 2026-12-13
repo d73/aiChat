@@ -1,19 +1,22 @@
 """Measure actual interactive start.bat launches without a visible test console."""
 
 import argparse
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import os
-from pathlib import Path
 import statistics
 import subprocess
-from threading import Thread
+import sys
 import time
-
-from playwright.sync_api import sync_playwright
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
 
 import windows_fast_launch as common
+from playwright.sync_api import sync_playwright
 
 HIDDEN = subprocess.CREATE_NO_WINDOW
+PAINT_TARGET_MS = 1000
+COLD_RUNS = 5
 CONSOLE_SHIM = """
 import os
 from pathlib import Path
@@ -21,7 +24,7 @@ import sys
 import time
 
 def record(url):
-    Path(os.environ["DCHATROOM_TEST_DISPATCH"]).write_text(str(time.monotonic()), "ascii")
+    Path(os.environ["DCHATROOM_TEST_DISPATCH"]).write_text(str(time.time_ns()), "ascii")
     with Path(os.environ["DCHATROOM_TEST_ACTIVATIONS"]).open("a", encoding="ascii") as stream:
         stream.write(url + "\\n")
 
@@ -121,67 +124,116 @@ def warm_loopback_renderer(browser):
             thread.join()
 
 
+def now_ms():
+    return time.time_ns() / 1_000_000
+
+
+def measure_launch(browser, fixture):
+    fixture.activations.unlink(missing_ok=True)
+    fixture.dispatch.unlink(missing_ok=True)
+    page = browser.new_page()
+    browser_timing = []
+    page.expose_binding("startupTiming", lambda _, timing: browser_timing.append(timing))
+    page.add_init_script("""
+        if (location.pathname === '/startup') {
+            new PerformanceObserver(entries => {
+                const paint = entries.getEntries().find(entry => entry.name === 'first-contentful-paint');
+                const navigation = performance.getEntriesByType('navigation')[0];
+                if (!paint || !navigation) return;
+                const origin = performance.timeOrigin;
+                startupTiming({
+                    navigation_start_ms: origin + navigation.startTime,
+                    response_start_ms: origin + navigation.responseStart,
+                    first_paint_ms: origin + paint.startTime,
+                });
+            }).observe({type: 'paint', buffered: true});
+        }
+    """)
+    started = now_ms()
+    child = fixture.control()
+    try:
+        def activation_or_error():
+            if child.poll() not in (None, 0):
+                fixture.finish(child)
+            urls = fixture.activation_urls()
+            if urls:
+                return urls[0], now_ms()
+            return None
+
+        url, received = common.wait_for(activation_or_error, "no direct browser activation")
+        dispatch = int(fixture.dispatch.read_text("ascii")) / 1_000_000
+        requested = now_ms()
+        page.goto(url, wait_until="commit")
+        page.wait_for_url(fixture.origin + "/", timeout=35000)
+        ready = now_ms()
+        page.wait_for_timeout(150)
+        assert len(browser_timing) == 1 and len(fixture.activation_urls()) == 1
+        fixture.finish(child)
+        checkpoints = {
+            "dispatch_ms": dispatch,
+            "receipt_ms": received,
+            "navigation_requested_ms": requested,
+            **browser_timing[0],
+            "room_ready_ms": ready,
+        }
+        return {name: timestamp - started for name, timestamp in checkpoints.items()}
+    finally:
+        page.close()
+        fixture.stop()
+
+
+def summarize(label, samples):
+    paint = [sample["first_paint_ms"] for sample in samples]
+    ready = [sample["room_ready_ms"] for sample in samples]
+    print(f"{label} ({len(samples)}): first paint median {statistics.median(paint):.1f} ms,"
+          f" max {max(paint):.1f} ms. Room ready median {statistics.median(ready):.1f} ms,"
+          f" max {max(ready):.1f} ms.")
+
+
 def benchmark(browser, scratch, runs, *, warm_document):
     if warm_document:
         warm_loopback_renderer(browser)
     fixture = DirectFixture(scratch, "benchmark")
-    paint_times = []
-    ready_times = []
-    for index in range(runs):
-        fixture.activations.unlink(missing_ok=True)
-        page = browser.new_page()
-        paint = []
-        page.expose_binding("startupPaint", lambda _, timestamp: paint.append(timestamp / 1000))
-        page.add_init_script("""
-            if (location.pathname === '/startup') {
-                new PerformanceObserver(entries => {
-                    const paint = entries.getEntries().find(entry => entry.name === 'first-contentful-paint');
-                    if (paint) startupPaint(performance.timeOrigin + paint.startTime);
-                }).observe({type: 'paint', buffered: true});
-            }
-        """)
-        started = time.monotonic()
-        started_wall = time.time()
-        child = fixture.control()
-        try:
-            def activation_or_error():
-                if child.poll() not in (None, 0):
-                    fixture.finish(child)
-                return fixture.activation_urls()
-            common.wait_for(activation_or_error, "no direct browser activation")
-            page.goto(fixture.activation_urls()[0], wait_until="commit")
-            page.wait_for_url(fixture.origin + "/", timeout=35000)
-            ready = time.monotonic()
-            page.wait_for_timeout(150)
-            assert paint and len(fixture.activation_urls()) == 1
-            fixture.finish(child)
-            paint_times.append(paint[0] - started_wall)
-            ready_times.append(ready - started)
-            dispatch = float(fixture.dispatch.read_text("ascii")) - started
-            print(f"Cold server {index + 1}: activation {dispatch:.3f} s,"
-                  f" paint {paint_times[-1]:.3f} s, ready {ready_times[-1]:.3f} s")
-        finally:
-            page.close()
-            fixture.stop()
     browser_state = "prewarmed loopback renderer" if warm_document else "fresh browser before first navigation"
-    print(f"Headless Chrome ({browser_state}), {runs} cold servers.")
-    print(f"First paint median {statistics.median(paint_times):.3f} s, max {max(paint_times):.3f} s")
-    print(f"Room ready median {statistics.median(ready_times):.3f} s, max {max(ready_times):.3f} s")
+    samples = []
+    for index in range(runs):
+        sample = measure_launch(browser, fixture)
+        samples.append(sample)
+        print(f"Cold server {index + 1} (ms from batch start): "
+              + ", ".join(f"{name.removesuffix('_ms')}={value:.1f}" for name, value in sample.items()))
+    maximum = max(sample["first_paint_ms"] for sample in samples)
+    output = scratch / "startup-timing.json"
+    output.write_text(json.dumps({
+        "browser": browser_state,
+        "target_ms": PAINT_TARGET_MS,
+        "maximum_first_paint_ms": maximum,
+        "samples": samples,
+    }, indent=2) + "\n", encoding="utf-8")
+    print(f"Headless Chrome ({browser_state}). All samples: {output}")
+    summarize("First cold run", samples[:1])
+    if len(samples) > 1:
+        summarize("Subsequent cold runs", samples[1:])
+    summarize("All cold runs", samples)
+    return maximum
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scratch", type=Path)
-    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--runs", type=int, default=COLD_RUNS)
+    parser.add_argument("--acceptance", action="store_true", help="Fail unless all five cold runs paint in under 1 s")
     parser.add_argument("--skip-functional", action="store_true")
     parser.add_argument("--blank-browser", action="store_true")
     parser.add_argument("--wheels", type=Path)
     args = parser.parse_args()
+    if args.acceptance and args.runs != COLD_RUNS:
+        parser.error(f"--acceptance requires {COLD_RUNS} cold runs")
+    maximum = None
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("DCHATROOM_TEST_BROWSER"))
         try:
             if args.runs:
-                benchmark(browser, args.scratch, args.runs, warm_document=not args.blank_browser)
+                maximum = benchmark(browser, args.scratch, args.runs, warm_document=not args.blank_browser)
             if not args.skip_functional:
                 common.LaunchFixture = DirectFixture
                 common.test_launch(browser, args.scratch)
@@ -193,6 +245,11 @@ def main():
         finally:
             browser.close()
 
+    if args.acceptance and maximum >= PAINT_TARGET_MS:
+        print(f"FAIL: first-paint maximum {maximum:.1f} ms requires under {PAINT_TARGET_MS} ms.", file=sys.stderr)
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
