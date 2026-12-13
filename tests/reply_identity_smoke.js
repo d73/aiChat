@@ -18,10 +18,16 @@ const chips = ['build-agent', 'c7'].map(name => ({
     classList: new Set(),
 }));
 for (const chip of chips) chip.classList.remove = chip.classList.delete;
+const elements = {
+    'reply-preview': preview,
+    input: { focus() {} },
+    'agent-status': { scrollLeft: 0 },
+    'mention-toggles': { scrollLeft: 0 },
+};
 const document = {
     querySelector: selector => selector.startsWith('.message') ? message : null,
     querySelectorAll: selector => selector === '.mention-toggle' ? chips : [],
-    getElementById: id => ({ 'reply-preview': preview, input: { focus() {} } }[id]),
+    getElementById: id => elements[id],
 };
 const context = vm.createContext({
     document, activeChannel: 'general',
