@@ -328,7 +328,11 @@ function Restart-Server($Launch) {
         $reason = $_
         if (-not $result) { $result = $_.Exception.Data['PortResult'] }
         if ($result -ne 'port_in_use') { $result = 'startup_failed' }
-        Restore-Attempt $Launch $attempt $result
+        try {
+            Restore-Attempt $Launch $attempt $result
+        } catch {
+            throw "Could not apply port $($attempt.new_port). $reason Recovery also failed. $_"
+        }
         throw "Could not apply port $($attempt.new_port). $reason"
     }
 }
