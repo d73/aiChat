@@ -86,7 +86,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=3').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=4').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -671,7 +671,7 @@ function showConvertToJobModal(msgId) {
 
     // Populate message preview
     const previewEl = modal.querySelector('.convert-job-preview');
-    previewEl.innerHTML = window.renderMarkdown(rawText.substring(0, 500));
+    previewEl.replaceChildren(window.renderMarkdown(rawText.substring(0, 500)));
 
     const selectEl = modal.querySelector('.convert-job-agent');
     selectEl.innerHTML = '';

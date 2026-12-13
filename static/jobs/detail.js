@@ -1,6 +1,6 @@
 import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js';
+import { createJobThread } from './thread.js?v=1';
 import { jobWaitingOnChip } from './presentation.js?v=1';
 import { createWaitingPicker } from './waiting.js';
 
@@ -240,7 +240,10 @@ export function createJobDetail({
         if (job.body) {
             briefEl = document.createElement('div');
             briefEl.className = 'job-brief-card';
-            briefEl.innerHTML = `<div class="job-brief-text">${window.renderMarkdown(job.body)}</div>`;
+            const briefText = document.createElement('div');
+            briefText.className = 'job-brief-text';
+            briefText.append(window.renderMarkdown(job.body));
+            briefEl.append(briefText);
             const messagesContainer = document.getElementById('jobs-conv-messages');
             messagesContainer.parentNode.insertBefore(briefEl, messagesContainer);
         }

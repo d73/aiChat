@@ -17,6 +17,7 @@ test('the timeline treats a legacy message clock as text', () => {
                 let value = '';
                 return {
                     dataset: {},
+                    querySelector() { return { append() {} }; },
                     classList: { add() {} },
                     set textContent(text) { value = String(text).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'); },
                     get innerHTML() { return value; },
@@ -26,7 +27,7 @@ test('the timeline treats a legacy message clock as text', () => {
         },
         state: { username: 'fixture', agentConfig: {}, todos: {}, agentHats: {}, agentRoles: {}, activeChannel: 'general' },
         senderAppearance: (message) => ({ name: message.sender, color: '#555', avatar: '' }),
-        renderMarkdown: (text) => text, styleHashtags: (text) => text,
+        renderMarkdown: (text) => text,
         todoAction: () => ({}), messageActionIcon: () => '',
         addCodeCopyButtons() {},
     });

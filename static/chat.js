@@ -320,12 +320,6 @@ const USER_AVATAR = `<svg viewBox="0 0 32 32" fill="none"><circle cx="16" cy="12
 // --- Init ---
 
 function init() {
-    // Configure marked for chat-style rendering
-    marked.setOptions({
-        breaks: true,      // single newline → <br>
-        gfm: true,         // GitHub-flavored markdown
-    });
-
     detectPlatform();
     fetchRoles();
     connectWebSocket();
@@ -359,33 +353,12 @@ function init() {
     Channels.init();
 }
 
-// Markdown links are untrusted (agents and users write them). marked escapes raw HTML but not
-// URL schemes, so [x](javascript:...) would otherwise become a clickable script link.
-const SAFE_LINK_SCHEMES = new Set(['http', 'https', 'mailto', 'tel']);
-function isSafeLinkHref(rawHref) {
-    const probe = document.createElement('textarea');
-    probe.innerHTML = rawHref;  // decode entities such as &#x6A; before inspecting the scheme
-    const href = probe.value.replace(/[\u0000- \u007f-\u009f]/g, '');
-    const m = href.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-    if (!m) return true;  // relative URL or #anchor
-    return SAFE_LINK_SCHEMES.has(m[1].toLowerCase());
-}
-function sanitizeLinkHrefs(html) {
-    return html.replace(/<a\b([^>]*)>/gi, (tag, attrs) => {
-        const m = attrs.match(/\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
-        if (!m) return tag;
-        const raw = m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3]);
-        if (isSafeLinkHref(raw)) return tag;
-        return '<a' + attrs.replace(m[0], ' data-blocked-href="1"') + '>';
-    });
-}
-
-function renderMarkdown(text) {
+function prepareMarkdown(text) {
     // Keep code untouched while protecting and escaping paths in regular text.
     // NUL is reserved for the placeholders below; a literal one in a message must not collide with them.
     text = String(text).replace(/\x00/g, '');
     const codeSlots = [];
-    text = text.replace(/(```[\s\S]*?```|`[^`\n]+`)/g, function(match) {
+    text = text.replace(/^(?: {0,3})(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|$(?![\s\S])))?|^(?: {4}| {0,3}\t)[^\n]*|(`+)(?!`)[\s\S]*?(?<!`)\2(?!`)/gm, function(match) {
         codeSlots.push(match);
         return '\x00C' + (codeSlots.length - 1) + '\x00';
     });
@@ -410,47 +383,64 @@ function renderMarkdown(text) {
             return name ? prefix + '#' + name.replace(/_/g, '\\_') + candidate.slice(name.length) : match;
         });
     // Code has its own Markdown escaping rules; restore it without changes.
-    text = text.replace(/\x00C(\d+)\x00/g, (_, i) => codeSlots[parseInt(i)]);
-    // Parse markdown, then color @mentions, URLs, and file paths in the output
-    let html = sanitizeLinkHrefs(marked.parse(text));
-    // Remove wrapping <p> tags for single-line messages to keep them inline
-    const trimmed = html.trim();
-    if (trimmed.startsWith('<p>') && trimmed.endsWith('</p>') && trimmed.indexOf('<p>', 1) === -1) {
-        html = trimmed.slice(3, -4);
+    return text.replace(/\x00C(\d+)\x00/g, (_, i) => codeSlots[Number(i)]);
+}
+
+function renderMarkdown(text, { hashtags = false } = {}) {
+    const input = window.marked?.lexer ? prepareMarkdown(text ?? '') : text;
+    const content = window.renderSafeMarkdown(input);
+    const paragraph = content.firstChild;
+    if (content.childNodes.length === 1 && paragraph.nodeName === 'P') {
+        paragraph.replaceWith(...paragraph.childNodes);
     }
-    html = colorMentions(html);
-    html = linkifyUrls(html);
-    html = linkifyPaths(html);
-    return html;
-}
 
-function linkifyUrls(html) {
-    // Markdown links ([text](https://...)) render as bare <a href>: make outbound ones open in a new tab.
-    html = html.replace(/<a\b[^>]*>/gi, (tag) => {
-        if (!/\bhref\s*=\s*["'](?:https?:)?\/\//i.test(tag)) return tag;
-        const attrs = tag.slice(0, -1).replace(/\s(?:target|rel)\s*=\s*("[^"]*"|'[^']*'|\S+)/gi, '');
-        return attrs + ' target="_blank" rel="noopener noreferrer">';
-    });
-    // Bare http/https URLs in visible text become links.
-    return mapTextOutsideSkipped(html, (text) =>
-        text.replace(/(?<!["=])(https?:\/\/[^\s<>"')\]]+)/g,
-            (url) => `<a href="${url}" target="_blank" rel="noopener">${url}</a>`));
-}
-
-// Post-Markdown transforms (URLs, @mentions, paths) must only touch visible text. This applies `fn`
-// to the text outside tags (so attributes such as <img alt="..."> are never rewritten) and outside
-// <a>, <code>, <pre> and similar elements (so links are not nested and code stays literal).
-const TEXT_SKIP_TAGS = /^(?:a|code|pre|script|style|textarea|kbd|samp)$/i;
-function mapTextOutsideSkipped(html, fn) {
-    let skipDepth = 0;
-    return html.split(/(<[^>]*>)/).map((part, i) => {
-        if (i % 2 === 0) return skipDepth ? part : fn(part);
-        const m = part.match(/^<(\/?)([a-z][a-z0-9]*)/i);
-        if (m && TEXT_SKIP_TAGS.test(m[2]) && !/\/>$/.test(part)) {
-            skipDepth = Math.max(0, skipDepth + (m[1] ? -1 : 1));
+    for (const link of content.querySelectorAll('a[href]')) {
+        if (/^(?:https?:)?\/\//i.test(link.getAttribute('href').trimStart())) {
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
         }
-        return part;
-    }).join('');
+    }
+
+    content.normalize();
+    decorateMarkdownText(content, /(?<![\w.+-])@(\w[\w-]*)/g, mentionNode);
+    decorateMarkdownText(content, /(?<!["=])(https?:\/\/[^\s<>"')\]]+)/g, urlNode);
+    decorateMarkdownText(content, new RegExp(String.raw`(?<![=\/])` + windowsPathSource() + PATH_END + PATH_MORE, 'g'), pathNode);
+    if (serverPlatform !== 'win32') {
+        decorateMarkdownText(content, new RegExp(String.raw`(?<![=\w])` + unixPathSource() + PATH_END + PATH_MORE, 'g'), pathNode);
+    }
+    if (hashtags) styleHashtags(content);
+    return content;
+}
+
+function decorateMarkdownText(content, pattern, makeNode) {
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
+        acceptNode: node => node.parentElement?.closest('a, code, pre, kbd, samp')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT,
+    });
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+        const text = node.data;
+        const parts = [];
+        let end = 0;
+        for (const match of text.matchAll(pattern)) {
+            const replacement = makeNode(match);
+            if (!replacement) continue;
+            parts.push(text.slice(end, match.index), ...replacement);
+            end = match.index + match[0].length;
+        }
+        if (parts.length) node.replaceWith(...parts, text.slice(end));
+    }
+}
+
+function urlNode([text]) {
+    const link = document.createElement('a');
+    link.href = text;
+    link.textContent = text;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    return [link];
 }
 
 let serverPlatform = 'win32';  // default, updated on connect
@@ -494,24 +484,22 @@ function protectedPathSource() {
 // A link is made only when the match ends the path: followed by whitespace, the end of the text,
 // closing punctuation, or a quote. Otherwise the path has characters outside the link grammar
 // (R&D, non-ASCII) and stays plain text, so a click never opens a truncated target.
-const PATH_END = String.raw`(?=$|\s|[.,;:!?)\]}]+(?:\s|$)|&(?:quot|#39);)`;
+const PATH_END = String.raw`(?=$|\s|[.,;:!?)\]}]+(?:\s|$)|["'])`;
 // ...and not when the text after a space looks like more of the same path ("my projects (old)\x"):
 // up to two words and then a word ending in a separator. A new drive path ("C:\x") starts a new path.
 const PATH_MORE = String.raw`(?!\s(?:(?![A-Z]:[\\\/])[^\s\\\/<>]+ ){0,2}(?![A-Z]:[\\\/])[^\s\\\/<>]+[\\\/])`;
 
-function linkifyPaths(html) {
-    const link = (path, escaped) =>
-        `<a class="file-link" href="#" onclick="openPath('${escaped}'); return false;" title="Open in file manager">${path}</a>`;
-    // Only visible text outside links and code is linked; attributes and nested anchors are never touched.
-    return mapTextOutsideSkipped(html, (text) => {
-        // Windows paths: E:\foo\bar or E:/foo/bar
-        text = text.replace(new RegExp(String.raw`(?<!["=\/])` + windowsPathSource() + PATH_END + PATH_MORE, 'g'),
-            (match) => link(match, match.replace(/\\/g, '\\\\').replace(/'/g, "\\'")));
-        // Unix paths: /Users/..., /home/..., /tmp/..., /opt/..., /var/..., /etc/...
-        return serverPlatform === 'win32' ? text :
-            mapTextOutsideSkipped(text, (rest) => rest.replace(new RegExp(String.raw`(?<!["=\w])` + unixPathSource() + PATH_END + PATH_MORE, 'g'),
-                (match) => link(match, match.replace(/'/g, "\\'"))));
+function pathNode([path]) {
+    const link = document.createElement('a');
+    link.className = 'file-link';
+    link.href = '#';
+    link.title = 'Open in file manager';
+    link.textContent = path;
+    link.addEventListener('click', event => {
+        event.preventDefault();
+        openPath(path);
     });
+    return [link];
 }
 
 async function openPath(path) {
@@ -1071,22 +1059,18 @@ function getColor(sender) {
     return senderAppearance(typeof sender === 'string' ? { sender } : sender).color;
 }
 
-function colorMentions(textHtml) {
-    // Only visible text outside links and code is scanned, and a non-word char (not '.', '+' or '-')
-    // must precede '@' so emails are never treated as mentions.
-    return mapTextOutsideSkipped(textHtml, (text) => text.replace(/(?<![\w.+-])@(\w[\w-]*)/g, (match, name) => {
-        const lower = name.toLowerCase();
-        if (lower === 'both' || lower === 'all') {
-            return `<span class="mention" style="color: var(--accent)">@${name}</span>`;
-        }
+function mentionNode([text, name]) {
+    const mention = document.createElement('span');
+    mention.className = 'mention';
+    mention.textContent = text;
+    const lower = name.toLowerCase();
+    if (lower === 'both' || lower === 'all') {
+        mention.style.color = 'var(--accent)';
+    } else {
         const resolved = resolveAgent(lower);
-        if (resolved) {
-            const color = getColor(resolved);
-            return `<span class="mention" style="color: ${color}">@${name}</span>`;
-        }
-        // Non-agent mention (e.g. @ben, @user) — use user color
-        return `<span class="mention" style="color: var(--user-color)">@${name}</span>`;
-    }));
+        mention.style.color = resolved ? getColor(resolved) : 'var(--user-color)';
+    }
+    return [mention];
 }
 
 // Timeline owns rendering and viewport effects. Legacy chat code still owns transport and session state.
@@ -1109,7 +1093,7 @@ const {
         get soundEnabled() { return soundEnabled; },
         get channelUnread() { return channelUnread; },
     },
-    senderAppearance, escapeHtml, renderMarkdown, styleHashtags, attachmentMarkup,
+    senderAppearance, escapeHtml, renderMarkdown, attachmentMarkup,
     messageActionIcon, todoAction, resolveBoundJobDecision, resolveDecision, addCodeCopyButtons,
     renderChannelTabs, mentionsUser, playNotificationSound, showToast, getTopVisibleMsgId: _getTopVisibleMsgId,
 });
@@ -1197,7 +1181,7 @@ function recolorMessages() {
         // Re-render markdown with updated mention colors and hashtags
         const textEl = el.querySelector('.msg-text');
         if (textEl && el.dataset.rawText) {
-            textEl.innerHTML = styleHashtags(renderMarkdown(el.dataset.rawText));
+            textEl.replaceChildren(renderMarkdown(el.dataset.rawText, { hashtags: true }));
             addCodeCopyButtons(el);
         }
     }
@@ -3150,16 +3134,17 @@ function knownChannelHashtag(candidate) {
 }
 
 // Style #hashtags in rendered message text
-function styleHashtags(html) {
-    // Visible text only: attributes (hex colors in style="..."), links and code are left alone.
-    return mapTextOutsideSkipped(html, (text) => text.replace(/(^|\s)#([A-Za-z0-9._-]+)/g,
-        (match, prefix, candidate) => {
-            const known = knownChannelHashtag(candidate);
-            const tag = known || candidate.replace(/\.+$/, '');
-            if (!known && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(tag)) return match;
-            const dim = ['clear', 'off', 'none', 'end'].includes(tag.toLowerCase()) ? ' style="opacity:0.5"' : '';
-            return `${prefix}<span class="msg-hashtag"${dim}>#${tag}</span>${candidate.slice(tag.length)}`;
-        }));
+function styleHashtags(content) {
+    decorateMarkdownText(content, /(^|\s)#([A-Za-z0-9._-]+)/g, ([, prefix, candidate]) => {
+        const known = knownChannelHashtag(candidate);
+        const tag = known || candidate.replace(/\.+$/, '');
+        if (!known && !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(tag)) return null;
+        const span = document.createElement('span');
+        span.className = 'msg-hashtag';
+        span.textContent = '#' + tag;
+        if (['clear', 'off', 'none', 'end'].includes(tag.toLowerCase())) span.style.opacity = '0.5';
+        return [prefix, span, candidate.slice(tag.length)];
+    });
 }
 
 // --- Helpers ---

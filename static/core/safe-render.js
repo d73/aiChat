@@ -1,42 +1,51 @@
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const LINK_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:']);
+const IMAGE_PROTOCOLS = new Set(['https:', 'http:']);
 const INLINE_TAGS = new Map([
     ['paragraph', 'p'], ['blockquote', 'blockquote'], ['strong', 'strong'],
     ['em', 'em'], ['del', 'del'],
 ]);
-const ENTITIES = new Map([
-    ['amp', '&'], ['lt', '<'], ['gt', '>'], ['quot', '"'], ['apos', "'"],
+const COMMON_ENTITIES = new Map([
+    ['&amp;', '&'], ['&lt;', '<'], ['&gt;', '>'], ['&quot;', '"'], ['&apos;', "'"],
 ]);
 
 export function renderText(text, doc = document) {
     return doc.createTextNode(String(text ?? ''));
 }
 
-function decodeText(text) {
-    return text.replace(/&(?:#(x[0-9a-f]+|[0-9]+)|(amp|lt|gt|quot|apos));/gi, (entity, number, name) => {
-        if (name) return ENTITIES.get(name.toLowerCase());
-        const hex = number[0].toLowerCase() === 'x';
-        const point = Number.parseInt(hex ? number.slice(1) : number, hex ? 16 : 10);
-        return point === 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)
-            ? '\ufffd'
-            : String.fromCodePoint(point);
+function decodeText(text, attribute = false) {
+    let parser;
+    return text.replace(/&(?:#(?:x[0-9a-f]+|\d+)|[a-z][a-z0-9]*);/gi, entity => {
+        const common = COMMON_ENTITIES.get(entity);
+        if (common !== undefined) return common;
+
+        // Only pass the matched character reference to the browser parser.
+        // The reference contains no quotes or angle brackets and is decoded once.
+        parser ??= new DOMParser();
+        if (attribute) {
+            const parsed = parser.parseFromString('<i data-value="' + entity + '"></i>', 'text/html');
+            return parsed.body.firstElementChild.getAttribute('data-value');
+        }
+        return parser.parseFromString('<body>' + entity, 'text/html').body.textContent;
     });
 }
 
-function renderLink(token, parent, doc) {
-    let url;
+function safeUrl(value, doc, protocols) {
+    const href = decodeText(value, true);
     try {
-        url = new URL(decodeText(token.href), doc.baseURI);
+        if (protocols.has(new URL(href, doc.baseURI).protocol)) return href;
     } catch {
         // Keep the label readable when the destination could not be parsed.
     }
-    if (!url || !LINK_PROTOCOLS.has(url.protocol)) {
-        appendTokens(token.tokens, parent, doc);
-        return;
-    }
+    return null;
+}
+
+function renderLink(token, parent, doc) {
+    const href = safeUrl(token.href, doc, LINK_PROTOCOLS);
     const link = doc.createElement('a');
-    link.href = url.href;
-    if (token.title) link.title = decodeText(token.title);
+    if (href === null) link.dataset.blockedHref = '1';
+    else link.href = href;
+    if (token.title) link.title = decodeText(token.title, true);
     appendTokens(token.tokens, link, doc);
     parent.append(link);
 }
@@ -60,8 +69,22 @@ function renderTable(token, doc) {
     return table;
 }
 
-function appendTokens(tokens, parent, doc) {
-    for (const token of tokens) appendToken(token, parent, doc);
+function appendTokens(tokens, parent, doc, wrapText = false) {
+    for (let index = 0; index < tokens.length; index++) {
+        const token = tokens[index];
+        if (!wrapText || token.type !== 'text') {
+            appendToken(token, parent, doc);
+            continue;
+        }
+
+        const paragraph = doc.createElement('p');
+        appendToken(token, paragraph, doc);
+        while (tokens[index + 1]?.type === 'text') {
+            paragraph.append('\n');
+            appendToken(tokens[++index], paragraph, doc);
+        }
+        parent.append(paragraph);
+    }
 }
 
 function appendToken(token, parent, doc) {
@@ -84,8 +107,10 @@ function appendToken(token, parent, doc) {
         case 'code':
         case 'codespan': {
             const code = doc.createElement('code');
-            code.textContent = token.type === 'code' ? token.text : decodeText(token.text);
+            code.textContent = token.type === 'code' ? token.text.replace(/\n$/, '') + '\n' : decodeText(token.text);
             if (token.type === 'code') {
+                const language = token.lang?.trim().split(/\s+/, 1)[0];
+                if (language) code.className = 'language-' + language;
                 const pre = doc.createElement('pre');
                 pre.append(code);
                 parent.append(pre);
@@ -99,14 +124,21 @@ function appendToken(token, parent, doc) {
             if (token.ordered && Number.isSafeInteger(token.start)) list.start = token.start;
             for (const item of token.items) {
                 const li = doc.createElement('li');
+                appendTokens(item.tokens, li, doc, token.loose);
                 if (item.task) {
                     const checkbox = doc.createElement('input');
                     checkbox.type = 'checkbox';
                     checkbox.disabled = true;
                     checkbox.checked = item.checked;
-                    li.append(checkbox, ' ');
+
+                    if (token.loose) {
+                        const first = item.tokens[0]?.type;
+                        if (first !== 'text' && first !== 'paragraph') li.prepend(doc.createElement('p'));
+                        li.firstElementChild.prepend(checkbox, first === 'text' ? ' \n' : ' ');
+                    } else {
+                        li.prepend(checkbox, ' ');
+                    }
                 }
-                appendTokens(item.tokens, li, doc);
                 list.append(li);
             }
             parent.append(list);
@@ -127,9 +159,22 @@ function appendToken(token, parent, doc) {
             else parent.append(renderText(decodeText(token.text), doc));
             break;
         case 'escape':
-        case 'image':
             parent.append(renderText(decodeText(token.text), doc));
             break;
+        case 'image': {
+            const alt = decodeText(token.text, true);
+            const src = safeUrl(token.href, doc, IMAGE_PROTOCOLS);
+            if (src === null) {
+                parent.append(renderText(alt, doc));
+            } else {
+                const image = doc.createElement('img');
+                image.alt = alt;
+                if (token.title) image.title = decodeText(token.title, true);
+                image.src = src;
+                parent.append(image);
+            }
+            break;
+        }
         case 'space':
             break;
         default:
