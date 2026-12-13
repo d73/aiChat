@@ -202,7 +202,7 @@
     padding: 0 4px;
 }
 
-/* Channel actions slide in to the left of the folder button in edit mode. */
+/* Tab actions slide in to the right of the channel label in edit mode. */
 .channel-tab-actions {
     display: flex;
     align-items: center;
@@ -328,9 +328,24 @@
     display: none;
 }
 
+.channel-folder-button,
+.channel-sidebar-row > .system-lock,
+.channel-sidebar-row:has(> .channel-folder-button[hidden])::before {
+    box-sizing: border-box;
+    width: 20px;
+    flex: none;
+}
+
+.channel-sidebar-row > .system-lock {
+    justify-content: center;
+}
+
+.channel-sidebar-row:has(> .channel-folder-button[hidden])::before {
+    content: "";
+}
+
 .channel-folder-button {
     display: inline-flex;
-    flex: none;
     align-items: center;
     justify-content: center;
     color: var(--text-dim);
@@ -340,8 +355,7 @@
     padding: 2px;
     cursor: pointer;
     line-height: 1;
-    opacity: 0;
-    pointer-events: none;
+    opacity: 0.35;
     transition: opacity 0.12s, background 0.12s;
 }
 
@@ -349,7 +363,6 @@
 .channel-tab:is(:hover, :focus-within, .editing) > .channel-folder-button,
 .channel-folder-button:is(.linked, [aria-expanded="true"]) {
     opacity: 1;
-    pointer-events: auto;
 }
 
 .channel-folder-button:hover,
@@ -667,12 +680,12 @@
 }
 
 .channel-sidebar-row[data-channel="system"] {
-    column-gap: 2px;
-    padding-inline-end: 4px;
+    padding-inline-end: 2px;
 }
 
 .channel-sidebar-row[data-channel="system"] .channel-sidebar-row-unread {
-    padding-inline: 2px;
+    margin-inline-start: -4px;
+    padding-inline: 1px;
 }
 
 .channel-sidebar-row-actions {

@@ -12,6 +12,11 @@ from playwright.sync_api import expect, sync_playwright
 from side_panels import QuietHandler, mock_chat_routes
 
 
+class FolderTestServer(ThreadingHTTPServer):
+    # Keep the fixture available while Chromium loads the page's modules in parallel.
+    request_queue_size = 64
+
+
 def folder_title(path):
     return f"{path}\nClick to edit · Double-click to open in Explorer"
 
@@ -270,15 +275,51 @@ def check_popover(page, url, mode, screenshots):
     general = page.locator(f'{container} [data-channel="general"] .channel-folder-button')
     expect(general).to_have_attribute("title", "Local work folder")
     expect(general).to_have_accessible_name("Local work folder")
-    expect(general).to_have_css("opacity", "0")
+    expect(general).to_have_css("opacity", "0.35")
+    expect(general).to_have_css("pointer-events", "auto")
+    expect(general).to_have_css("background-color", "rgba(0, 0, 0, 0)")
+    expect(general).to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
+    assert general.evaluate("""el => {
+        const rect = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(rect.x + 10, rect.y + rect.height / 2))
+            && el === el.parentElement.firstElementChild;
+    }""")
+    general_label = general.locator("+ .channel-sidebar-row-label, + .channel-tab-label")
+    idle_label = general_label.evaluate("el => el.offsetLeft")
     general.focus()
     expect(general).to_have_css("opacity", "1")
+    assert general_label.evaluate("el => el.offsetLeft") == idle_label
     general.blur()
-    expect(general).to_have_css("opacity", "0")
+    expect(general).to_have_css("opacity", "0.35")
     general.locator("..").hover()
     expect(general).to_have_css("opacity", "1")
+    assert general_label.evaluate("el => el.offsetLeft") == idle_label
     page.mouse.move(0, 0)
-    expect(general).to_have_css("opacity", "0")
+    expect(general).to_have_css("opacity", "0.35")
+
+    general.click()
+    general_dialog = page.get_by_role("dialog", name="#general")
+    expect(general_dialog).to_be_visible()
+    page.mouse.move(0, 0)
+    expect(general).to_have_css("opacity", "1")
+    general_dialog.get_by_role("textbox").press("Escape")
+    general.blur()
+    expect(general).to_have_css("opacity", "0.35")
+
+    if mode == "sidebar":
+        system = page.locator(f'{container} [data-channel="system"]')
+        assert system.locator(".system-lock").bounding_box()["x"] == general.bounding_box()["x"]
+        assert system.locator(".channel-sidebar-row-label").bounding_box()["x"] == general_label.bounding_box()["x"]
+
+    assert trigger.evaluate("""el => {
+        const style = getComputedStyle(el);
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--accent-ink)';
+        el.appendChild(probe);
+        const matchesAccent = style.color === getComputedStyle(probe).color;
+        probe.remove();
+        return matchesAccent && style.width === '20px' && el === el.parentElement.firstElementChild;
+    }""")
 
     if mode == "top":
         label.click()
@@ -286,30 +327,36 @@ def check_popover(page, url, mode, screenshots):
     links["general"]["path"] = flat
     page.evaluate("refreshChannelWorkFolders()")
     expect(general).to_have_attribute("title", folder_title(flat))
-    idle_position = trigger.bounding_box()
-    idle_row = row.bounding_box()
-    assert idle_position and idle_row
+    other_row = page.locator(f'{container} [data-channel="other"]')
+    other_folder = other_row.locator(".channel-folder-button")
+    other_label = other_row.locator(".channel-sidebar-row-label, .channel-tab-label")
+    idle_label = label.evaluate("el => el.offsetLeft")
+    other_idle_label = other_label.evaluate("el => el.offsetLeft")
     assert label.evaluate("el => el.scrollWidth <= el.clientWidth")
+    expect(other_folder).to_have_css("opacity", "0.35")
     expect(actions).to_have_css("max-width", "0px")
     capture_layout("idle")
     if mode == "sidebar":
-        label.hover()
+        other_label.hover()
+        shown_actions = other_row.locator(".channel-sidebar-row-actions")
+        shown_label = other_label
         state = "hover"
     else:
         label.click()
+        other_label.hover()
+        shown_actions = actions
+        shown_label = label
         state = "editing"
-    expect(actions).to_have_css("opacity", "1")
+    expect(other_folder).to_have_css("opacity", "1")
+    expect(trigger).to_have_css("opacity", "1")
+    expect(shown_actions).to_have_css("opacity", "1")
     for title in ("Rename", "Archive", "Delete"):
-        expect(actions.get_by_title(title, exact=True)).to_be_visible()
-    shown_position = trigger.bounding_box()
-    shown_row = row.bounding_box()
-    assert shown_position and shown_row
-    idle_right = idle_row["x"] + idle_row["width"] - idle_position["x"] - idle_position["width"]
-    shown_right = shown_row["x"] + shown_row["width"] - shown_position["x"] - shown_position["width"]
-    assert abs(idle_right - shown_right) <= 1
-    if mode == "sidebar":
-        assert abs(idle_position["x"] - shown_position["x"]) <= 1
-        assert label.evaluate("el => el.scrollWidth <= el.clientWidth")
+        expect(shown_actions.get_by_title(title, exact=True)).to_be_visible()
+    label_box = shown_label.bounding_box()
+    actions_box = shown_actions.bounding_box()
+    assert actions_box["x"] >= label_box["x"] + label_box["width"]
+    assert label.evaluate("el => el.offsetLeft") == idle_label
+    assert other_label.evaluate("el => el.offsetLeft") == other_idle_label
     capture_layout(state)
     if mode == "top":
         label.click()
@@ -431,7 +478,7 @@ def check_popover(page, url, mode, screenshots):
 
 def main():
     root = Path(__file__).resolve().parents[2]
-    assets = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
+    assets = FolderTestServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
     Thread(target=assets.serve_forever, daemon=True).start()
     output = os.environ.get("DCHATROOM_CHANNEL_TEST_SCREENSHOTS")
     screenshots = Path(output) if output else None

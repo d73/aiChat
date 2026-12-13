@@ -282,7 +282,7 @@ function _buildSidebarRow(name, group) {
         dot.textContent = unread > 99 ? '99+' : unread;
         row.appendChild(dot);
     }
-    if (name === 'system') window.SystemChannel?.channelLabel(row);
+    if (name === 'system') window.SystemChannel?.channelLabel(row, label);
 
     if (!builtInChannels.includes(name)) {
         const actions = document.createElement('span');
@@ -497,7 +497,7 @@ function addChannelWorkFolderControl(name, entry, containerId) {
         cancelFolderClick(button);
         if (channelWorkFolders.get(name)?.path) openLinkedFolder(name, containerId);
     };
-    entry.appendChild(button);
+    entry.prepend(button);
     setFolderControlState(button, channelWorkFolders.get(name));
 }
 
