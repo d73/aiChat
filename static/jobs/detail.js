@@ -151,6 +151,7 @@ export function createJobDetail({
         if (!btn || !dot || !nameEl) return;
         const opts = activeJobId ? getJobRecipientOptions() : [];
         if (opts.length === 0) {
+            btn.style.removeProperty('--agent-color');
             btn.classList.add('hidden');
             if (jobRecipientOffset !== null) closeJobMentionMenu();
             return;
@@ -167,8 +168,12 @@ export function createJobDetail({
         if (!selected && hasStored && jobReplyTargets[activeJobId] !== null) {
             jobReplyTargets[activeJobId] = null;
         }
+        if (selected?.color && selected.color !== 'var(--accent)') {
+            btn.style.setProperty('--agent-color', selected.color);
+        } else {
+            btn.style.removeProperty('--agent-color');
+        }
         if (selected) {
-            dot.style.background = selected.color || 'var(--accent)';
             nameEl.textContent = selected.label || selected.name;
             btn.title = `Choose reply target (currently ${selected.label || selected.name})`;
         } else {
