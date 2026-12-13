@@ -19,7 +19,7 @@
         } catch {}
     </script>
     <link rel="stylesheet" href="/static/channel-presence.css?v=5">
-    <link rel="stylesheet" href="/static/timeline.css?v=11">
+    <link rel="stylesheet" href="/static/timeline.css?v=12">
     <link rel="stylesheet" href="/static/composer.css?v=1">
     <link rel="stylesheet" href="/static/settings-panels.css?v=8">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=2">
@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=244">
+    <link rel="stylesheet" href="/static/jobs.css?v=245">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -252,8 +252,16 @@
                         </div>
                         <div role="status"></div>
                     </form>
-                    <div class="jobs-conv-messages" id="jobs-conv-messages">
-                        <div id="jobs-conv-message-content"></div>
+                    <div class="jobs-conv-scroll">
+                        <div class="jobs-conv-messages" id="jobs-conv-messages" tabindex="-1">
+                            <div id="jobs-conv-message-content"></div>
+                        </div>
+                        <button id="job-scroll-anchor" type="button" class="hidden"
+                                aria-label="Jump to latest" title="Jump to latest" aria-controls="jobs-conv-messages">
+                            <span class="unread-badge" aria-hidden="true" hidden></span>
+                            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button>
+                        <span id="job-unread-message-status" class="visually-hidden" role="status"></span>
                     </div>
                     <div class="jobs-conv-input">
                         <div id="job-mention-menu" class="mention-menu hidden" role="listbox" aria-label="Agents" tabindex="-1"></div>

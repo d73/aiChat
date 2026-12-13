@@ -25,8 +25,20 @@ test('Job scroll keeps a reading anchor after content grows and forgets removed 
     global.requestAnimationFrame = () => ++nextFrame;
     global.cancelAnimationFrame = () => {};
     global.CSS = { escape: String };
+    const badge = { textContent: '' };
+    const jumpButton = {
+        addEventListener() {},
+        classList: { toggle() {} },
+        querySelector: () => badge,
+    };
+    const status = { textContent: '' };
     global.document = {
-        getElementById: id => id === 'jobs-conv-messages' ? viewport : content,
+        getElementById: id => ({
+            'jobs-conv-messages': viewport,
+            'jobs-conv-message-content': content,
+            'job-scroll-anchor': jumpButton,
+            'job-unread-message-status': status,
+        })[id],
         querySelector: () => null,
     };
     global.ResizeObserver = class {

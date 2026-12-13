@@ -244,8 +244,7 @@ export function createJobDetail({
             briefText.className = 'job-brief-text';
             briefText.append(window.renderMarkdown(job.body));
             briefEl.append(briefText);
-            const messagesContainer = document.getElementById('jobs-conv-messages');
-            messagesContainer.parentNode.insertBefore(briefEl, messagesContainer);
+            convView.querySelector('.jobs-conv-scroll').before(briefEl);
         }
 
         document.getElementById('jobs-conv-message-content').replaceChildren();
@@ -791,10 +790,13 @@ export function createJobDetail({
 
     function appendLiveMessage(message) {
         const viewport = document.getElementById('jobs-conv-messages');
+        const content = document.getElementById('jobs-conv-message-content');
+        const messageId = CSS.escape(String(message.id ?? ''));
+        if (message.deleted || content.querySelector('[data-msg-id="' + messageId + '"]')) return;
         scroll.captureInput(viewport);
-        document.querySelector('#jobs-conv-message-content :is(.job-thread-empty, .job-thread-error)')?.remove();
-        thread.append(message);
-        scroll.apply(viewport, scroll.current);
+        content.querySelector(':is(.job-thread-empty, .job-thread-error)')?.remove();
+        thread.append(message, content);
+        scroll.followLiveMessage(viewport);
     }
 
     function removeLiveMessage(jobId, messageId) {

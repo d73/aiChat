@@ -6,6 +6,7 @@ export function createJobScroll() {
     const jobScrollPositions = new Map();
     let visibleJobScroll = null;
     let scrollInputFrame = null;
+    let jobUnreadCount = 0;
 
     function readJobScroll(viewport) {
         const top = viewport.getBoundingClientRect().top;
@@ -26,8 +27,35 @@ export function createJobScroll() {
         };
     }
 
+    function remainingBelow(viewport) {
+        return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    }
+
     function isJobNearBottom(viewport) {
-        return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= JOB_BOTTOM_THRESHOLD;
+        return remainingBelow(viewport) <= JOB_BOTTOM_THRESHOLD;
+    }
+
+    function renderJobJump(viewport) {
+        const button = document.getElementById('job-scroll-anchor');
+        const remaining = remainingBelow(viewport);
+        if (!visibleJobScroll || visibleJobScroll.pinned || remaining <= JOB_BOTTOM_THRESHOLD) {
+            jobUnreadCount = 0;
+        }
+
+        const show = Boolean(visibleJobScroll && !visibleJobScroll.pinned
+            && viewport.clientHeight && remaining > viewport.clientHeight);
+        if (!show && document.activeElement === button) viewport.focus({ preventScroll: true });
+        button.classList.toggle('hidden', !show);
+
+        const badge = button.querySelector('.unread-badge');
+        badge.hidden = jobUnreadCount === 0;
+        const count = jobUnreadCount ? String(jobUnreadCount) : '';
+        if (badge.textContent !== count) badge.textContent = count;
+
+        const status = document.getElementById('job-unread-message-status');
+        const announcement = jobUnreadCount === 0 ? ''
+            : jobUnreadCount + (jobUnreadCount === 1 ? ' unread message' : ' unread messages');
+        if (status.textContent !== announcement) status.textContent = announcement;
     }
 
     function clearScrollIntent() {
@@ -56,6 +84,7 @@ export function createJobScroll() {
         if (scrollInputFrame === null && !sameScrollExtent(viewport, visibleJobScroll)) return;
         visibleJobScroll = readJobScroll(viewport);
         clearScrollIntent();
+        renderJobJump(viewport);
     }
 
     function applyJobScroll(viewport, position) {
@@ -70,6 +99,12 @@ export function createJobScroll() {
                 : position.top;
         }
         visibleJobScroll = { ...readJobScroll(viewport), pinned: position.pinned };
+        renderJobJump(viewport);
+    }
+
+    function followLiveMessage(viewport) {
+        if (!visibleJobScroll.pinned) jobUnreadCount++;
+        applyJobScroll(viewport, visibleJobScroll);
     }
 
     function saveJobScroll(jobId) {
@@ -85,10 +120,16 @@ export function createJobScroll() {
         }
         visibleJobScroll = null;
         clearScrollIntent();
+        renderJobJump(viewport);
     }
 
     function setupJobScroll() {
         const viewport = document.getElementById('jobs-conv-messages');
+        document.getElementById('job-scroll-anchor').addEventListener('click', () => {
+            if (!visibleJobScroll) return;
+            clearScrollIntent();
+            applyJobScroll(viewport, { pinned: true });
+        });
         viewport.addEventListener('scroll', () => readJobScrollInput(viewport));
         viewport.addEventListener('wheel', event => {
             if (event.deltaY && !event.ctrlKey) noteScrollIntent();
@@ -135,6 +176,7 @@ export function createJobScroll() {
         get current() { return visibleJobScroll; },
         captureInput: readJobScrollInput,
         apply: applyJobScroll,
+        followLiveMessage,
         restore: restoreJobScroll,
         save: saveJobScroll,
         forget: jobId => jobScrollPositions.delete(jobId),
