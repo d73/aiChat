@@ -19,6 +19,7 @@ from aichat.jobs.jobs import (
     AssignmentConflict, DecisionReconciliationPending, JobStore, WaitPermissionError, normalize_waiting_on,
 )
 from aichat.server.agents import AgentTrigger
+from aichat.server.mcp_bridge import get_role
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.store import MessageStore
 
@@ -241,12 +242,35 @@ class JobWriteHandlers:
             return self.missing_job(job_id)
         return job
 
+    def can_reassign(self, request: Request) -> bool:
+        if self.operator_for(request) is not None:
+            return True
+        registry = self.get_registry()
+        authorization = request.headers.get("authorization", "")
+        token = (authorization[7:] if authorization.lower().startswith("bearer ")
+                 else request.headers.get("x-agent-token", "")).strip()
+        identity = registry.resolve_archive_leader(token) if registry else None
+        if identity is None:
+            return False
+        actor = registry.get_active_instance_by_identity(identity)
+        return bool(actor and registry.has_active_leader_authority(
+            actor["name"], identity, role=get_role(actor["name"]),
+        ))
+
     async def update_job(self, job_id: int, request: Request):
         """Update a job's status, title, assignee, or waiting-on recipient."""
         jobs = self.get_jobs()
         body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Expected a Job update object"}, status_code=400)
+        if "assignee" in body:
+            if not self.can_reassign(request):
+                return JSONResponse({"error": "Only the operator or an active Leader can reassign a Job."},
+                                    status_code=403)
+            if not isinstance(body["assignee"], str):
+                return JSONResponse({"error": "Assignee must be a string."}, status_code=400)
         if "wait_target" in body:
-            if not isinstance(body, dict) or body.keys() != {"wait_target"}:
+            if body.keys() != {"wait_target"}:
                 return JSONResponse({"error": "wait_target must be the only Job update"}, status_code=400)
             if self.operator_for(request) is None:
                 return JSONResponse({"error": "Local browser session required"}, status_code=403)

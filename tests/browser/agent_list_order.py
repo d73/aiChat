@@ -28,7 +28,7 @@ def open_room(browser, url):
 def expect_order(page, selector, expected, key="agent"):
     page.wait_for_function("""([selector, key, expected]) => {
         const values = [...document.querySelectorAll(selector)].map(node =>
-            key === 'value' ? node.value : node.dataset[key]);
+            key === 'value' ? (node.value ?? node.dataset.value) : node.dataset[key]);
         return JSON.stringify(values) === JSON.stringify(expected);
     }""", arg=[selector, key, expected])
 
@@ -141,20 +141,15 @@ def check_lists(browser, directory, screenshot, fallback_screenshot):
         expect_order(second, "#agent-status .status-pill", custom)
 
         second.locator("#job-waiting-toggle").click()
-        wait = second.locator("#job-wait-person")
-        alphabetical = ["", "num-two", "num-ten", "lower", "upper", "user"]
-        action = second.locator(".job-wait-person-action")
-        expect_order(second, "#job-wait-person option", alphabetical, "value")
-        expect(action).to_be_disabled()
-        wait.select_option("upper")
+        alphabetical = ["person:num-two", "person:num-ten", "person:lower", "person:upper", "person:user"]
+        choices = '#job-waiting-picker [role="group"][aria-label="Agents"] [role="option"]'
+        expect_order(second, choices, alphabetical, "value")
         save_order(first, [agents[name]["identity_id"] for name in reversed(custom)])
         expect_order(second, "#agent-status .status-pill", list(reversed(custom)))
-        expect_order(second, "#job-wait-person option", alphabetical, "value")
-        expect(wait).to_have_value("upper")
-        expect(action).to_be_enabled()
+        expect_order(second, choices, alphabetical, "value")
         second.locator("#job-waiting-toggle").click()
         second.locator("#job-waiting-toggle").click()
-        expect_order(second, "#job-wait-person option", alphabetical, "value")
+        expect_order(second, choices, alphabetical, "value")
 
         first.get_by_role("button", name="Start a session").click()
         designer = first.locator("#session-design-agent")

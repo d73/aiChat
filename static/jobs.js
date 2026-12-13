@@ -81,7 +81,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=6').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=7').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -99,7 +99,7 @@ const jobDetailReady = import('./jobs/detail.js?v=6').then(({ createJobDetail })
         updateJobWatchdogHeader,
         postJobAction,
         getJobs: () => jobsData,
-        applyWaitUpdate: (previous, updated) => {
+        applyJobUpdate: (previous, updated) => {
             const current = jobsData.find(job => job.id === previous.id);
             if (current === previous && updated?.id === previous.id) handleJobEvent('update', updated);
         },
@@ -286,8 +286,10 @@ function refreshJobAttention(newRequests = [], { render = true } = {}) {
         if (!button) continue;
         const text = ids.length ? `${base} — ${label} needs your input` : base;
         button.classList.toggle('needs-you', ids.length > 0);
-        button.title = ids.length ? text : tooltip;
-        button.setAttribute('aria-label', text);
+        button.title = button === back || !ids.length ? tooltip : text;
+        button.setAttribute('aria-label', button === back ? base : text);
+        if (button === back && ids.length) button.setAttribute('aria-description', `${label} needs your input`);
+        else button.removeAttribute('aria-description');
     }
 
     if (notice) {
@@ -544,7 +546,7 @@ function handleJobEvent(action, data) {
         });
         jobDetail?.forgetDeletedJob(data.id);
     }
-    if (['create', 'update', 'delete'].includes(action)) jobDetail?.renderWaiting();
+    if (['create', 'update', 'delete'].includes(action)) jobDetail?.renderHeader();
     updateJobsBadge();
     const requests = jobAttention.sync(true);
     refreshJobAttention(requests, { render: false });
@@ -961,7 +963,7 @@ Hub.on('jobs', function (event) {
     renderJobsList();
     const active = jobsData.find(job => job.id === activeJobId);
     if (active) updateJobWatchdogHeader(active);
-    jobDetail?.renderWaiting();
+    jobDetail?.renderHeader();
     if (openInitialJob) {
         const open = openInitialJob;
         openInitialJob = null;

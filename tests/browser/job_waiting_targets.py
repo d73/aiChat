@@ -16,15 +16,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def check_waiting(page, theme, panel_width, screenshots):
     jobs = [
-        {"id": 10, "title": "Waiting Job", "status": "done", "waiting_on": "Derek"},
-        {"id": 11, "title": "Open target", "status": "done"},
-        {"id": 12, "title": "Previously completed", "status": "archived"},
-        {
-            "id": 13, "title": "Cyclic target", "status": "done",
-            "wait_target": {"kind": "job", "status": "waiting", "job_id": 10},
-        },
+        {"id": 20, "title": "Another target", "status": "open", "channel": "general"},
+        {"id": 10, "title": "Waiting Job", "status": "done", "waiting_on": "Derek",
+         "assignee": "worker", "channel": "general"},
+        {"id": 13, "title": "Cyclic target", "status": "done", "channel": "general",
+         "wait_target": {"kind": "job", "status": "waiting", "job_id": 10}},
+        {"id": 12, "title": "Previously completed", "status": "archived", "channel": "general",
+         "lifecycle": {"core_id": "core.closed", "close_outcome": "completed", "version": 1}},
+        {"id": 11, "title": "Open target", "status": "done", "channel": "general"},
     ]
-    source = jobs[0]
+    source = jobs[1]
     sockets, requests, errors = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
     mock_chat_routes(page, lambda socket: sockets.append(socket))
@@ -34,8 +35,9 @@ def check_waiting(page, theme, panel_width, screenshots):
     page.add_init_script("window.__SESSION_TOKEN__ = 'browser-test-token';")
 
     def send_update(**fields):
-        source.clear()
-        source.update(id=10, title="Waiting Job", status="done", **fields)
+        source.update(waiting_on=None, **fields)
+        if "wait_target" not in fields:
+            source.pop("wait_target", None)
         sockets[-1].send(json.dumps({"type": "job", "action": "update", "data": source}))
 
     def patch(route):
@@ -46,22 +48,26 @@ def check_waiting(page, theme, panel_width, screenshots):
         if len(requests) == 1:
             route.fulfill(status=409, json={"error": "This would create a cycle"})
             return
-        waiting = body.get("wait_target")
-        response = {**source, "waiting_on": body.get("waiting_on")}
-        response.pop("wait_target", None)
-        if waiting:
-            response["wait_target"] = {**waiting, "status": "waiting"} if waiting["kind"] == "job" else waiting
-        source.clear()
-        source.update(response)
-        route.fulfill(json=response)
+        if "wait_target" in body:
+            target = body["wait_target"]
+            source.update(waiting_on=None, wait_target=target if target["kind"] == "server_restart"
+                          else {**target, "status": "waiting"})
+        else:
+            if "waiting_on" in body:
+                source.pop("wait_target", None)
+            source.update(body)
+        route.fulfill(json=source)
 
     page.route("**/api/jobs/10", patch)
     page.goto(f"{ORIGIN}/static/index.html")
     page.wait_for_function("() => Boolean(window.Jobs && composer?.mentions && jobsBoard && jobDetail)")
     page.evaluate("""({theme, jobs}) => {
         document.documentElement.dataset.theme = theme;
-        window.username = 'Derek';
-        applyAgentConfig({worker: {label: 'Worker', color: '#60a5fa'}});
+        applyAgentConfig({
+            worker: {label: 'Worker', color: '#60a5fa'},
+            agy: {label: 'Agy', color: '#8b5cf6'},
+            codex: {label: 'Codex', color: '#10b981'},
+        });
         Hub.emit('jobs', {data: jobs});
     }""", {"theme": theme, "jobs": jobs})
     page.locator("#jobs-toggle").click()
@@ -72,123 +78,149 @@ def check_waiting(page, theme, panel_width, screenshots):
         if screenshots:
             panel.screenshot(path=screenshots / f"{theme}-{name}.png", animations="disabled")
 
-    def capture_board(name, label):
-        if screenshots:
-            panel.get_by_role("button", name="Back to Jobs").click()
-            expect(panel.locator('.job-card[data-id="10"]').get_by_role("img", name=label)).to_be_visible()
-            capture(name)
-            panel.get_by_role("button", name="Job #10: Waiting Job").click()
+    card = panel.get_by_role("button", name="Job #10: Waiting Job")
+    capture("1-jobs-list")
+    card.click()
+    back = panel.get_by_role("button", name="Back to Jobs")
+    expect(back).to_be_focused()
+    expect(back).to_have_text("")
+    expect(back).to_have_attribute("title", "Back to Jobs (Esc)")
+    expect(back).to_have_attribute("aria-keyshortcuts", "Escape")
+    expect(panel.locator("#job-detail-id")).to_have_text("#10")
+    expect(panel.locator("#job-detail-status")).to_have_class("job-status-dot done")
+    expect(panel.get_by_role("link", name="#general")).to_be_visible()
+    header = panel.locator(".jobs-conv-header").bounding_box()
+    close = panel.get_by_role("button", name="Close Jobs").bounding_box()
+    assert 0 <= header["x"] + header["width"] - close["x"] - close["width"] <= 16
+    capture("2-active-job")
+    title = panel.locator("#jobs-conv-title")
+    title.press("Enter")
+    expect(title.get_by_role("textbox")).to_be_focused()
+    title.get_by_role("textbox").press("Escape")
+    expect(title).to_have_text("Waiting Job")
 
-    panel.get_by_role("button", name="Job #10: Waiting Job").click()
-    expect(panel.locator(".job-waiting-current")).to_contain_text("Waiting on: Derek")
-    toggle = panel.get_by_role("button", name="Set Waiting on")
+    state = panel.locator("#job-detail-state")
+    state.press("ArrowDown")
+    state_list = panel.get_by_role("listbox", name="State")
+    expect(state_list.get_by_role("option")).to_have_text(["To Do", "Active", "Closed"])
+    expect(state_list.get_by_role("option", name="Active")).to_be_focused()
+    capture("3-state-dropdown")
+    page.keyboard.press("Escape")
+    expect(state).to_be_focused()
+
+    toggle = panel.locator("#job-waiting-toggle")
+    expect(toggle).to_have_text("Waiting On: Derek")
     toggle.press("Enter")
-    picker = panel.get_by_role("region", name="Waiting on")
-    expect(picker.get_by_role("button", name="Person", exact=True)).to_be_focused()
-    picker.get_by_role("button", name="Job #", exact=True).press("Enter")
-    expect(picker.get_by_role("tooltip")).to_have_text("Clears when the target Job completes.")
-    assert picker.get_by_role("tooltip").evaluate("""el => {
-        const box = el.getBoundingClientRect();
-        const picker = el.closest('#job-waiting-picker').getBoundingClientRect();
-        const modes = el.previousElementSibling.getBoundingClientRect();
-        return box.left >= picker.left && box.right <= picker.right && box.top >= modes.bottom;
-    }""")
-    assert len(set(picker.locator("[data-wait-mode]").evaluate_all("els => els.map(el => el.clientHeight)"))) == 1
-    expect(picker.get_by_role("button", name="#10 Waiting Job This Job")).to_be_disabled()
-    expect(picker.get_by_role("button", name="#12 Previously completed Closed")).to_be_disabled()
-    expect(picker.get_by_role("button", name="#13 Cyclic target Would create a cycle")).to_be_disabled()
-    capture("1-job-picker")
-    search = picker.get_by_role("searchbox", name="Filter Jobs by number or title")
-    search.fill("Open TARGET")
-    expect(picker.locator(".job-wait-candidate")).to_have_count(1)
-    candidate = picker.get_by_role("button", name="#11 Open target Active")
-    search.press("Tab")
-    expect(candidate).to_be_focused()
-    candidate.press("Enter")
-    expect(picker.get_by_role("alert")).to_have_text("This would create a cycle")
-    candidate.press("Enter")
+    picker = panel.get_by_role("listbox", name="Waiting On")
+    values = picker.get_by_role("option").evaluate_all(
+        "options => options.map(option => option.dataset.value)"
+    )
+    assert values == ["", "person:agy", "person:codex", "person:Derek", "person:user", "person:worker",
+          "job:10", "job:11", "job:12", "job:13", "job:20", "restart"], values
+    expect(picker.get_by_role("option", name="Derek")).to_be_focused()
+    for value, description in [("job:10", "This Job"), ("job:12", "Closed"),
+                               ("job:13", "Would create a cycle")]:
+        option = picker.locator(f'[data-value="{value}"]')
+        expect(option).to_be_disabled()
+        expect(option).to_have_accessible_description(description)
+    capture("4-waiting-dropdown")
+    candidate = picker.get_by_role("option", name="#11 Open target")
+    candidate.click()
+    expect(panel.get_by_role("alert")).to_have_text("This would create a cycle")
+    candidate.click()
     expect(picker).to_be_hidden()
     expect(toggle).to_be_focused()
+    expect(toggle).to_have_text("Waiting On: Job #11")
     assert requests[:2] == [{"wait_target": {"kind": "job", "job_id": 11}}] * 2
 
-    header_link = panel.locator(".job-waiting-current").get_by_role("link", name="Waiting on Job #11")
-    header_link.focus()
-    expect(header_link).to_have_accessible_description("Open target. Open target Job. Clears when completed.")
-    assert "Clears when completed" in header_link.evaluate("el => getComputedStyle(el, '::after').content")
-    capture("3-open-detail")
-    header_link.press("Enter")
-    expect(panel.locator("#jobs-conv-title")).to_have_text("Open target")
-    panel.get_by_role("button", name="Back to Jobs").click()
-    card = panel.locator('.job-card[data-id="10"]')
-    card_link = card.get_by_role("link", name="Waiting on Job #11")
+    back.click()
+    expect(card).to_be_focused()
+    card_link = panel.locator('.job-card[data-id="10"]').get_by_role("link", name="Waiting on Job #11")
     card_link.hover()
-    tooltip = page.locator(".job-card-tooltip")
-    expect(tooltip).to_contain_text("Clears when completed.")
-    assert tooltip.evaluate("""el => {
-        const bounds = el.getBoundingClientRect();
-        const panel = document.getElementById('jobs-panel').getBoundingClientRect();
-        return bounds.left >= panel.left && bounds.right <= panel.right;
-    }""")
-    capture("4-open-card")
+    expect(page.locator(".job-card-tooltip")).to_contain_text("Clears when completed.")
     card_link.click()
-    expect(panel.locator("#jobs-conv-title")).to_have_text("Open target")
-    panel.get_by_role("button", name="Back to Jobs").click()
-    panel.get_by_role("button", name="Job #10: Waiting Job").click()
+    expect(back).to_be_focused()
+    expect(title).to_have_text("Open target")
+    back.click()
+    card.click()
+    expect(back).to_be_focused()
 
-    send_update(waiting_on=None, wait_target={"kind": "job", "status": "cancelled", "job_id": 11})
-    warning = panel.locator(".job-waiting-current").get_by_role("img", name="Waiting on Job #11 (cancelled)")
-    expect(warning).to_be_visible()
-    expect(warning).to_have_accessible_description("The target Job was cancelled. Review and update Waiting on.")
-    capture("5-cancelled-detail")
-    capture_board("5b-cancelled-card", "Waiting on Job #11 (cancelled)")
-    send_update(waiting_on=None, wait_target={"kind": "job", "status": "deleted"})
-    expect(panel.get_by_role("img", name="Waiting on Job (deleted)")).to_be_visible()
-    expect(panel.locator(".job-waiting-current a")).to_have_count(0)
-    capture("6-deleted-detail")
-    capture_board("6b-deleted-card", "Waiting on Job (deleted)")
-    send_update(waiting_on=None, wait_target={"kind": "job", "status": "waiting"})
-    expect(panel.get_by_role("img", name="Waiting on Job", exact=True)).to_be_visible()
-    expect(panel.locator(".job-waiting-current a")).to_have_count(0)
+    send_update(wait_target={"kind": "job", "status": "cancelled", "job_id": 11})
+    expect(toggle).to_have_text("Waiting On: Job #11 (cancelled)")
+    expect(toggle).to_have_accessible_description("The target Job was cancelled. Review and update Waiting on.")
+    send_update(wait_target={"kind": "job", "status": "deleted"})
+    expect(toggle).to_have_text("Waiting On: Job (deleted)")
+    send_update(wait_target={"kind": "job", "status": "waiting"})
+    expect(toggle).to_have_text("Waiting On: Job")
 
     toggle.press("Enter")
-    picker.get_by_role("button", name="Server restart", exact=True).press("Enter")
-    expect(picker.get_by_role("tooltip")).to_have_text("Server restart")
-    restart = picker.get_by_role("button", name="Wait for next server restart")
+    restart = picker.get_by_role("option", name="Wait for next server restart")
     expect(restart).to_have_accessible_description(
         "Clears automatically when the next server starts successfully and is ready, then wakes the assignee."
     )
-    capture("2-restart-picker")
-    restart.press("Enter")
-    expect(panel.get_by_role("img", name="Waiting on server restart")).to_be_visible()
-    capture("7-restart-detail")
-    capture_board("7b-restart-card", "Waiting on server restart")
+    page.keyboard.press("End")
+    expect(restart).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(toggle).to_have_text("Waiting On: Server restart")
     assert requests[-1] == {"wait_target": {"kind": "server_restart"}}
+
     toggle.press("Enter")
-    expect(picker.get_by_role("button", name="Server restart", exact=True)).to_be_focused()
-    picker.get_by_role("button", name="Clear Waiting on").press("Enter")
-    expect(panel.locator(".job-waiting-current")).to_be_empty()
+    page.keyboard.press("Home")
+    expect(picker.get_by_role("option").first).to_be_focused()
+    page.keyboard.press("Enter")
+    expect(toggle).to_have_text("Waiting On: —")
     assert requests[-1] == {"waiting_on": None}
 
     toggle.press("Enter")
-    picker.get_by_role("combobox", name="Person to wait on").select_option("worker")
-    picker.get_by_role("button", name="Select", exact=True).press("Enter")
-    expect(panel.locator(".job-waiting-current")).to_contain_text("Waiting on: Worker")
+    picker.get_by_role("option", name="Worker").click()
+    expect(toggle).to_have_text("Waiting On: Worker")
     assert requests[-1] == {"waiting_on": "worker"}
     toggle.press("Enter")
     page.keyboard.press("Escape")
     expect(picker).to_be_hidden()
     expect(toggle).to_be_focused()
 
-    send_update(waiting_on=None, wait_target={"kind": "server_restart"})
-    expect(panel.get_by_role("img", name="Waiting on server restart")).to_be_visible()
-    send_update(waiting_on=None)
+    assignee = panel.locator("#job-detail-assignee")
+    assignee.press("Enter")
+    assign_list = panel.get_by_role("listbox", name="Assigned To")
+    expect(assign_list.get_by_role("option")).to_have_text(["Agy", "Codex", "Worker"])
+    expect(assign_list.get_by_role("option", name="Worker")).to_be_focused()
+    capture("5-assigned-dropdown")
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("Enter")
+    expect(assignee).to_have_text("Assigned To: Codex")
+    expect(assignee).to_be_focused()
+    assert requests[-1] == {"assignee": "codex"}
+
+    send_update(wait_target={"kind": "server_restart"})
+    expect(toggle).to_have_text("Waiting On: Server restart")
+    send_update()
     sockets[-1].send(json.dumps({"type": "job", "action": "message", "data": {
         "job_id": 10, "message": {"id": 1, "sender": "system", "type": "system",
                                   "text": "Waiting on Server restart cleared (server ready)"},
     }}))
-    expect(panel.locator(".job-waiting-current")).to_be_empty()
+    expect(toggle).to_have_text("Waiting On: —")
     expect(panel.get_by_text("Waiting on Server restart cleared (server ready)", exact=True)).to_be_visible()
-    capture("8-audit-line")
+    title.click()
+    title.get_by_role("textbox").fill("Renamed Job")
+    title.get_by_role("textbox").press("Enter")
+    expect(title).to_have_text("Renamed Job")
+    assert requests[-1] == {"title": "Renamed Job"}
+
+    state.press("Enter")
+    state_list.get_by_role("option", name="Closed").click()
+    expect(state).to_have_text("Closed")
+    expect(back).to_be_focused()
+    assert requests[-1] == {"status": "archived"}
+
+    back.click()
+    panel.locator('.jobs-group-header[data-status="archived"].collapsed').click()
+    panel.get_by_role("button", name="Job #12: Previously completed").click()
+    expect(back).to_be_focused()
+    expect(state).to_have_text("Closed")
+    expect(toggle).to_be_disabled()
+    expect(panel.get_by_role("button", name="Request reopen")).to_be_visible()
+    capture("6-closed-job")
     assert not errors, errors
 
 
@@ -204,7 +236,7 @@ def main():
             for width, panel_width in ((430, 260), (1280, 420)):
                 page = browser.new_page(viewport={"width": width, "height": 850}, reduced_motion="reduce")
                 page.set_default_timeout(5000)
-                check_waiting(page, theme, panel_width, args.screenshots if panel_width == 260 else None)
+                check_waiting(page, theme, panel_width, args.screenshots if theme == "dark" and panel_width == 420 else None)
                 page.close()
         browser.close()
     print("PASS: Waiting on picker and badges in four light/dark and narrow/wide layouts")

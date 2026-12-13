@@ -172,7 +172,7 @@ def check_escape_shortcut(page):
     recipient = conversation.locator("#job-reply-target-btn")
     picker = conversation.locator("#job-mention-menu")
     expect(back).to_have_attribute("title", "Back to Jobs (Esc)")
-    expect(back.locator("kbd")).to_have_text("Esc")
+    expect(back.locator("kbd")).to_have_count(0)
 
     draft.fill("  Draft for Job #42\nSecond line  ")
     recipient.click()
@@ -407,6 +407,7 @@ def check_thread_actions(page, url):
             return route.fulfill(json={**job, "watchdog": {"stalled": False, "snoozed_until": 4_102_444_800}})
         if request.method == "PATCH" and request.url.endswith("/api/jobs/42"):
             requests.append(request.post_data_json)
+            return route.fulfill(json={**job, **request.post_data_json})
         route.fulfill(json=[] if request.url.endswith(("/messages", "/roles")) else {})
 
     page.route("**/api/**", api)
@@ -437,8 +438,10 @@ def check_thread_actions(page, url):
     expect(page.locator("#job-stalled-indicator")).to_be_hidden()
     expect(page.locator("#job-watchdog-snooze")).to_be_focused()
 
-    page.locator('#jobs-status-toggles [data-status="open"]').click()
-    expect(page.locator('#jobs-status-toggles [data-status="open"]')).to_have_class(re.compile(r"\bactive\b"))
+    state = page.locator("#job-detail-state")
+    state.click()
+    page.get_by_role("option", name="To Do").click()
+    expect(state).to_have_text("To Do")
     assert requests == [{"action": "snooze", "minutes": 15}, {"status": "open"}]
     page.evaluate("() => Hub.emit('jobs', {data: []})")
     expect(page.locator("#jobs-conversation-view")).to_be_hidden()
