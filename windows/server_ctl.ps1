@@ -240,7 +240,7 @@ function Initialize-Venv {
         if ($LASTEXITCODE -ne 0) { throw 'Virtual environment creation failed.' }
     }
     $ErrorActionPreference = 'Continue'
-    & $venvPy -c "import fastapi, uvicorn, mcp" *> $null
+    & $venvPy -c "import fastapi, uvicorn, mcp, regex" *> $null
     if ($LASTEXITCODE -ne 0) {
         Write-Host 'Installing dependencies from requirements.txt...'
         & $venvPy -m pip install -r requirements.txt
@@ -267,12 +267,7 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
         $failure.Data['PortResult'] = 'port_in_use'
         throw $failure
     }
-    $site = Join-Path $root '.venv\Lib\site-packages'
-    if (-not $ShowStartup -or -not (Test-Path -LiteralPath (Join-Path $site 'fastapi\__init__.py')) -or
-        -not (Test-Path -LiteralPath (Join-Path $site 'mcp\__init__.py')) -or
-        -not (Test-Path -LiteralPath (Join-Path $site 'uvicorn\__init__.py'))) {
-        Initialize-Venv
-    }
+    Initialize-Venv
     $stderrPath = Join-Path $Launch.data_dir 'server-startup.stderr.log'
     $cursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
@@ -451,6 +446,20 @@ function Start-InteractiveServer($Launch) {
     if (-not $status -or $status.pid -ne $listener.ProcessId -or $status.state -ne 'ready' -or
         -not (Confirm-McpOwner $Launch.mcp_port $listener.ProcessId) -or -not (Confirm-Ready $Launch.port)) {
         throw 'The existing dChatroom listener is not ready for interactive startup.'
+    }
+    if ($status.reconnecting) {
+        # A reload and a close both disconnect the socket. Resolve the short
+        # grace period under the checkout lock before deciding whether to open.
+        $generation = $status.generation
+        $deadline = [DateTime]::UtcNow.AddSeconds(4)
+        while ($status.reconnecting -and [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 100
+            $status = Get-StartupStatus $Launch.port
+            if (-not $status -or $status.pid -ne $listener.ProcessId -or $status.generation -cne $generation) {
+                throw 'The dChatroom listener changed during browser reconnect.'
+            }
+        }
+        if ($status.reconnecting) { throw 'The browser tab did not finish reconnecting.' }
     }
     if (-not (Open-VerifiedStartupTab $Launch.port $listener $status)) {
         throw 'The dChatroom listener changed before launch.'

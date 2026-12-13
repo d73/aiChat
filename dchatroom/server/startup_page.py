@@ -14,6 +14,7 @@ STATUS = "/startup/status"
 CLIENT = "/startup/client"
 TAB_HEADER = "X-DChatroom-Startup-Tab"
 RESERVE_HEADER = "X-DChatroom-Startup-Reserve"
+ROOM_RECONNECT_GRACE = 3.0
 PAGE_HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -58,6 +59,7 @@ class StartupPage:
         self._http = self._thread = None
         self._awaiting_client = 0.0
         self._reserved_until = 0.0
+        self._reconnect_until = 0.0
         self._tab_key = None
         self._clients = 0
         self._lock = threading.Lock()
@@ -78,12 +80,14 @@ class StartupPage:
                 if accepted_tab and self._clients == 0:
                     # Keep the reservation across the same tab's navigation to the room.
                     self._awaiting_client = now + 8
-                active = bool(self._clients or now < self._awaiting_client)
+                reconnecting = not self._clients and now < self._reconnect_until
+                active = bool(self._clients or now < self._awaiting_client or reconnecting)
                 if reserve and not active and now >= self._reserved_until:
                     reservation = self._tab_key = secrets.token_hex(24)
                     self._reserved_until = now + 5
             status = {
-                "service": "dchatroom", "pid": os.getpid(), "generation": self.generation, "tab": active,
+                "service": "dchatroom", "pid": os.getpid(), "generation": self.generation,
+                "tab": active, "reconnecting": reconnecting,
                 "state": "failed" if self.failure else "ready" if self.ready() else "starting",
             }
             if reservation is not None:
@@ -98,7 +102,7 @@ class StartupPage:
     def _accepts_tab(self, key, now):
         return bool(
             key and key.isascii() and self._tab_key and secrets.compare_digest(key, self._tab_key) and
-            (self._clients or now < max(self._awaiting_client, self._reserved_until))
+            (self._clients or now < max(self._awaiting_client, self._reserved_until, self._reconnect_until))
         )
 
     @staticmethod
@@ -192,7 +196,7 @@ class StartupPage:
                     accepted = self._accepts_tab(hello.get("text"), time.monotonic())
                     if accepted:
                         self._clients += 1
-                        self._awaiting_client = self._reserved_until = 0.0
+                        self._awaiting_client = self._reserved_until = self._reconnect_until = 0.0
                 if not accepted:
                     await websocket.close(code=1008)
                     return
@@ -202,6 +206,10 @@ class StartupPage:
                 finally:
                     with self._lock:
                         self._clients -= 1
+                        if self._clients == 0:
+                            # pagehide also fires on reload. Let the same tab reclaim
+                            # its lease briefly before treating the tab as closed.
+                            self._reconnect_until = time.monotonic() + ROOM_RECONNECT_GRACE
                 return
             if kind == "http" and (path in (PAGE, STATUS) or hold and not self.ready()):
                 request = Request(scope, receive)

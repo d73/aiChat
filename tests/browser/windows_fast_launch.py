@@ -63,7 +63,7 @@ class LaunchFixture:
         self.helper.write_text(CONTROLLER, encoding="ascii")
         for name in ("dchatroom", "windows", "static", "config", "patterns", "session_templates"):
             shutil.copytree(PROJECT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("run.py", "VERSION"):
+        for name in ("run.py", "VERSION", "requirements.txt"):
             shutil.copy2(PROJECT / name, self.root)
         if fail:
             startup = self.root / "dchatroom" / "server" / "run.py"
@@ -77,7 +77,9 @@ class LaunchFixture:
         shutil.copytree(sys.prefix, self.root / ".venv", ignore=shutil.ignore_patterns("__pycache__"))
         self.web, self.mcp = free_ports()
         self.origin = f"http://127.0.0.1:{self.web}"
-        self.env = {key: value for key, value in os.environ.items() if not key.startswith("DCHATROOM_")}
+        self.env = {
+            key: value for key, value in os.environ.items() if not key.startswith("DCHATROOM_") and key != "PYTHONPATH"
+        }
         self.env.update(
             DCHATROOM_PORT=str(self.web), DCHATROOM_MCP_HTTP_PORT=str(self.mcp),
             DCHATROOM_DATA_DIR=str(self.root / "data"), DCHATROOM_UPLOAD_DIR=str(self.root / "uploads"),
@@ -149,6 +151,12 @@ def test_launch(browser, scratch):
         print(f"Cold first paint: {(paint[0] - started):.3f}s. Same-tab ready: {(ready - started):.3f}s.")
         fixture.finish(cold)
         pid = fixture.request_status()["pid"]
+        with page.expect_websocket(lambda socket: "/startup/client" in socket.url):
+            page.reload(wait_until="domcontentloaded")
+        # The lease must outlive the server's disconnect grace, proving that
+        # this tab reconnected rather than just waiting out the grace period.
+        page.wait_for_timeout(3250)
+        assert fixture.request_status().get("tab") is True, "room reload lost the launcher tab lease"
         fixture.finish(fixture.control())
         for launch in (fixture.control(), fixture.control()):
             fixture.finish(launch)
@@ -156,7 +164,6 @@ def test_launch(browser, scratch):
         assert fixture.activation_urls()[0].startswith(fixture.origin + "/startup#")
         assert fixture.request_status()["pid"] == pid
         page.close()
-        wait_for(lambda: fixture.request_status().get("tab") is False, "room tab lease did not close")
         reopen = fixture.control()
         wait_for(lambda: len(fixture.activation_urls()) == 2, "closed tab was not reopened")
         next_page = browser.new_page()
@@ -225,6 +232,49 @@ def test_quiet_and_foreign(scratch):
         assert listener.getsockname()[1] == fixture.web
 
 
+def test_regex_repair(browser, scratch, wheels, *, quiet):
+    fixture = LaunchFixture(scratch, "repair-quiet" if quiet else "repair-interactive")
+    site = (fixture.root / ".venv" / "Lib" / "site-packages").resolve(strict=True)
+    assert site.is_relative_to(fixture.root.resolve(strict=True)), site
+    for package in (site / "regex", *site.glob("regex-*.dist-info")):
+        assert package.resolve(strict=True).parent == site, package
+        shutil.rmtree(package)
+    fixture.env.update(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(wheels), PIP_NO_INPUT="1")
+    python = fixture.root / ".venv" / "Scripts" / "python.exe"
+
+    def import_regex():
+        return subprocess.run(
+            [str(python), "-B", "-c", "import regex"], cwd=fixture.root, env=fixture.env, timeout=10,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=HIDDEN,
+        )
+
+    assert python.is_file() and import_regex().returncode != 0
+    try:
+        if quiet:
+            child = subprocess.Popen(
+                ["cmd.exe", "/d", "/c", r"windows\start.bat", "--no-pause"], cwd=fixture.root, env=fixture.env,
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                creationflags=HIDDEN, text=True, errors="replace",
+            )
+            fixture.finish(child)
+            assert not fixture.activation_urls()
+        else:
+            child = fixture.control()
+            wait_for(fixture.activation_urls, "interactive start with missing regex did not activate")
+            page = browser.new_page()
+            try:
+                page.goto(fixture.activation_urls()[0])
+                page.wait_for_url(fixture.origin + "/")
+                fixture.finish(child)
+            finally:
+                page.close()
+        assert import_regex().returncode == 0
+        wait_for(lambda: fixture.request_status().get("state") == "ready", "repaired server did not start")
+        print(f"Regex repair passed for {'quiet' if quiet else 'interactive'} startup.")
+    finally:
+        fixture.stop()
+
+
 if __name__ == "__main__":
     scratch = Path(sys.argv[1]).resolve()
     with sync_playwright() as playwright:
@@ -233,5 +283,9 @@ if __name__ == "__main__":
             test_launch(browser, scratch)
             test_failure(browser, scratch)
             test_quiet_and_foreign(scratch)
+            if len(sys.argv) > 2:
+                wheels = Path(sys.argv[2]).resolve(strict=True)
+                for quiet in (False, True):
+                    test_regex_repair(browser, scratch, wheels, quiet=quiet)
         finally:
             browser.close()
