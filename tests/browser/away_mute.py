@@ -63,18 +63,18 @@ def check_away_mute_layout(page, *, muted):
 
 
 def check_non_operator_write(page):
-    request_id = "non-operator-mute"
     with connect(page.evaluate("ws.url"), additional_headers={"X-Agent-Token": "fixture"}) as socket:
         socket.send(json.dumps({
-            "type": "update_settings", "typography_request_id": request_id,
-            "data": {"ui_prefs": {"mute_sounds_while_away": False}},
+            "type": "update_settings", "data": {"ui_prefs": {"mute_sounds_while_away": False}},
         }))
         for _ in range(30):
             reply = json.loads(socket.recv(timeout=5))
-            if reply.get("typography_request_id") == request_id:
-                assert reply["data"]["ui_prefs"]["mute_sounds_while_away"] is True
+            if reply["type"] == "error":
+                assert reply == {
+                    "type": "error", "action": "update_settings", "error": "Operator authorization required.",
+                }
                 return
-    raise AssertionError("The non-operator preference write received no acknowledgement")
+    raise AssertionError("No authorization error for the Away mute update")
 
 
 def check_away_mute(browser, directory):
@@ -131,6 +131,7 @@ def check_away_mute(browser, directory):
             "sounds": {"default": "warm-bell"}, "mute_sounds_while_away": True,
         }
         check_non_operator_write(first)
+        assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"]["mute_sounds_while_away"] is True
 
         # Refuse a real disk write while keeping the prior preference in memory.
         backup = path.with_suffix(".backup")

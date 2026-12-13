@@ -226,25 +226,23 @@ def check_highlights(page, url, screenshots):
     assert not errors, errors
 
 
-def check_non_operator_writes(page, attempts, expected):
+def check_non_operator_writes(page, attempts):
     with connect(page.evaluate("ws.url"), additional_headers={"X-Agent-Token": "fixture"}) as socket:
-        for index, (preferences, seed) in enumerate(attempts):
-            request_id = f"non-operator-mention-alerts-{index}"
+        for preferences, seed in attempts:
             socket.send(json.dumps({
                 "type": "update_settings",
                 "data": {"ui_prefs": preferences},
-                "typography_request_id": request_id,
                 "seed_mention_alerts": seed,
             }))
             for _ in range(30):
                 reply = json.loads(socket.recv(timeout=5))
-                if reply.get("typography_request_id") == request_id:
-                    assert reply["type"] == "settings"
-                    actual = reply["data"]["ui_prefs"].get("mention_alerts")
-                    assert actual == expected, (preferences, seed, expected, actual)
+                if reply["type"] == "error":
+                    assert reply == {
+                        "type": "error", "action": "update_settings", "error": "Operator authorization required.",
+                    }
                     break
             else:
-                raise AssertionError(f"No settings acknowledgement for {request_id}")
+                raise AssertionError("No authorization error for settings update")
 
 
 def check_room_preference(browser, directory):
@@ -277,7 +275,7 @@ def check_room_preference(browser, directory):
         check_non_operator_writes(second, [
             ({"mention_alerts": "off"}, True),
             ({**initial_prefs, "mention_alerts": "off"}, False),
-        ], expected=None)
+        ])
         assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == initial_prefs
 
         first.goto(url)
@@ -292,7 +290,7 @@ def check_room_preference(browser, directory):
         check_non_operator_writes(second, [
             ({"mention_alerts": "off"}, False),
             ({**initial_prefs, "mention_alerts": "off"}, False),
-        ], expected="highlight")
+        ])
         assert json.loads(path.read_text(encoding="utf-8"))["ui_prefs"] == {
             **initial_prefs, "mention_alerts": "highlight",
         }

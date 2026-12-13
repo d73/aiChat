@@ -1687,6 +1687,15 @@ async def _handle_channel_event(event: dict, *, actor="activity"):
         await broadcast_settings()
 
 
+def _parse_ws_message_id(value: object) -> int:
+    if type(value) not in (int, str):
+        raise ValueError("Expected an integer message ID.")
+    message_id = int(value)
+    if not 0 <= message_id < 2**63:  # SQLite INTEGER range
+        raise ValueError("Message ID out of range.")
+    return message_id
+
+
 async def websocket_endpoint(websocket: WebSocket):
     async with _websockets.connection(
         websocket,
@@ -1698,6 +1707,11 @@ async def websocket_endpoint(websocket: WebSocket):
         def is_operator():
             return _away_operator(websocket, browser_token=websocket.query_params.get("token", ""))
 
+        async def send_action_error(action: str, error: str):
+            await _send_ws_frame(websocket, json.dumps({
+                "type": "error", "action": action, "error": error,
+            }))
+
         await _initialize_websocket(websocket)
         while True:
             raw = await websocket.receive_text()
@@ -1707,6 +1721,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 continue
 
             event_type = event.get("type")
+            if event_type in (
+                "delete", "todo_add", "todo_toggle", "todo_remove", "rename_agent",
+                "channel_create", "channel_rename", "channel_delete", "channel_archive",
+                "channel_hide", "channel_reorder", "update_settings",
+            ) and not is_operator():
+                await send_action_error(event_type, "Operator authorization required.")
+                continue
+
             if event_type in ("channel_hide", "channel_reorder"):
                 channel = event.get("name", event.get("channel"))
                 order = event.get("channels", event.get("order"))
@@ -1777,40 +1799,43 @@ async def websocket_endpoint(websocket: WebSocket):
                               channel=channel, sender_kind="human", _verified_operator=True)
                     await _record_operator_activity(_away_state.revision)
 
-            elif event.get("type") == "delete":
-                ids = event.get("ids", [])
-                if ids:
-                    deleted = store.delete([int(i) for i in ids])
+            elif event_type == "delete":
+                ids = event.get("ids")
+                if not isinstance(ids, list):
+                    await send_action_error(event_type, "Expected a list of message IDs.")
+                    continue
+                try:
+                    message_ids = [_parse_ws_message_id(value) for value in ids]
+                except ValueError:
+                    await send_action_error(event_type, "Invalid message ID.")
+                    continue
+                if message_ids:
+                    deleted = store.delete(message_ids)
                     if deleted:
-                        data = json.dumps({"type": "delete", "ids": deleted})
-                        await _broadcast(data)
+                        await _broadcast(json.dumps({"type": "delete", "ids": deleted}))
                 continue
 
-            elif event.get("type") == "todo_add":
-                msg_id = event.get("id")
-                if msg_id is not None:
-                    if store.add_todo(int(msg_id)):
-                        await broadcast_todo_update(int(msg_id), "todo")
-                continue
+            elif event_type in ("todo_add", "todo_toggle", "todo_remove"):
+                try:
+                    msg_id = _parse_ws_message_id(event.get("id"))
+                except ValueError:
+                    await send_action_error(event_type, "Invalid message ID.")
+                    continue
 
-            elif event.get("type") == "todo_toggle":
-                msg_id = event.get("id")
-                if msg_id is not None:
-                    mid = int(msg_id)
-                    status = store.get_todo_status(mid)
+                if event_type == "todo_add":
+                    if store.add_todo(msg_id):
+                        await broadcast_todo_update(msg_id, "todo")
+                elif event_type == "todo_remove":
+                    store.remove_todo(msg_id)
+                    await broadcast_todo_update(msg_id, None)
+                else:
+                    status = store.get_todo_status(msg_id)
                     if status == "todo":
-                        store.complete_todo(mid)
-                        await broadcast_todo_update(mid, "done")
+                        store.complete_todo(msg_id)
+                        await broadcast_todo_update(msg_id, "done")
                     elif status == "done":
-                        store.reopen_todo(mid)
-                        await broadcast_todo_update(mid, "todo")
-                continue
-
-            elif event.get("type") == "todo_remove":
-                msg_id = event.get("id")
-                if msg_id is not None:
-                    store.remove_todo(int(msg_id))
-                    await broadcast_todo_update(int(msg_id), None)
+                        store.reopen_todo(msg_id)
+                        await broadcast_todo_update(msg_id, "todo")
                 continue
 
             elif event.get("type") in ("decision_propose", "rule_propose"):
@@ -1953,7 +1978,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         and preferences.keys() == {_AWAY_MUTE_PREF}):
                     request_id = event.get("typography_request_id")
                     enabled = preferences[_AWAY_MUTE_PREF]
-                    if is_operator() and type(enabled) is bool:
+                    if type(enabled) is bool:
                         try:
                             _save_away_mute(enabled)
                         except OSError:
@@ -1970,7 +1995,7 @@ async def websocket_endpoint(websocket: WebSocket):
                     previous = room_settings.get("ui_prefs")
                     current = (previous or {}).get("mention_alerts")
                     # A legacy browser may seed the preference only while it is unset.
-                    if (is_operator() and mode in ("off", "highlight") and mode != current
+                    if (mode in ("off", "highlight") and mode != current
                             and (event.get("seed_mention_alerts") is not True or current is None)):
                         room_settings["ui_prefs"] = {**(previous or {}), "mention_alerts": mode}
                         try:
@@ -2017,7 +2042,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 if toolbar_order is not None:
                     room_settings["toolbar_order"] = toolbar_order
                 hidden_controls = _normalize_hidden_controls(new.get("hidden_controls"))
-                if hidden_controls is not None and is_operator():
+                if hidden_controls is not None:
                     room_settings["hidden_controls"] = hidden_controls
                 if isinstance(preferences, dict):
                     # Older clients replace their preferences from a browser cache.
@@ -2025,8 +2050,6 @@ async def websocket_endpoint(websocket: WebSocket):
                     previous = room_settings.get("ui_prefs", {})
                     saved_mute = previous.get(_AWAY_MUTE_PREF)
                     room_settings["ui_prefs"] = _clean_ui_prefs(preferences)
-                    if "mention_alerts" in preferences and not is_operator():
-                        room_settings["ui_prefs"].pop("mention_alerts", None)
                     if "mention_alerts" in previous:
                         room_settings["ui_prefs"].setdefault("mention_alerts", previous["mention_alerts"])
                     room_settings["ui_prefs"].pop(_AWAY_MUTE_PREF, None)
@@ -2060,7 +2083,7 @@ async def websocket_endpoint(websocket: WebSocket):
                         str(r).strip()[:20] for r in new["custom_roles"]
                         if isinstance(r, str) and r.strip()
                     ][:20]
-                if ("away" in new or "idle_away_minutes" in new) and is_operator():
+                if "away" in new or "idle_away_minutes" in new:
                     previous_revision = _away_state.revision
                     _away_state.update_settings(toggle=new.get("away"), minutes=new.get("idle_away_minutes"))
                     if _away_state.revision != previous_revision:
@@ -2071,9 +2094,14 @@ async def websocket_endpoint(websocket: WebSocket):
                     _save_settings()
                 await broadcast_settings(event.get("typography_request_id"))
 
-            elif event.get("type") == "rename_agent":
-                agent_name = (event.get("name") or "").strip()
-                new_label = (event.get("label") or "").strip()
+            elif event_type == "rename_agent":
+                name = event.get("name")
+                label = event.get("label")
+                if not isinstance(name, str) or not name.strip() or not isinstance(label, str):
+                    await send_action_error(event_type, "Expected an agent name and label.")
+                    continue
+                agent_name = name.strip()
+                new_label = label.strip()
                 if agent_name and new_label and registry:
                     new_id = sanitize_chat_id(new_label) or agent_name
                     if new_id == agent_name:
@@ -2139,7 +2167,7 @@ async def websocket_endpoint(websocket: WebSocket):
             elif event.get("type") in (
                 "channel_create", "channel_rename", "channel_delete", "channel_archive",
             ):
-                error = await _handle_channel_event(event, actor="operator" if is_operator() else "activity")
+                error = await _handle_channel_event(event, actor="operator")
                 if error:
                     await _send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": error}))
 
