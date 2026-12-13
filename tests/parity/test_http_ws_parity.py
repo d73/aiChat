@@ -205,7 +205,9 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.assertEqual(rule["action"], "propose")
             self.assertEqual(self.payload(http.get("/api/rules")), [rule["data"]])
             active = self.payload(http.get("/api/rules/active", headers=bearer))
-            self.assertEqual(active, {"epoch": 1, "rules": ["Shared rule"], "refresh_interval": 10})
+            self.assertEqual(
+                active, {"epoch": 1, "rules": ["Shared rule"], "audience": [], "refresh_interval": 10},
+            )
 
             name = agent["name"]
             sync_path = f"/api/rules/agent_sync/{name}"
