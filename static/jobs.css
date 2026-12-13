@@ -1177,6 +1177,12 @@ body.archive-no-select * {
     overflow-x: auto;
 }
 
+.job-msg-text table tr > :is(th, td):first-child {
+    word-break: normal;
+    overflow-wrap: normal;
+    vertical-align: top;
+}
+
 /* Suggestion messages in jobs */
 .job-suggestion {
     border: 1px solid rgba(124, 58, 237, 0.2);
