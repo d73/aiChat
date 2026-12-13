@@ -168,7 +168,7 @@ def main():
         startup.bind()
     try:
         if args.interactive_start:
-            check_interactive_dependencies()
+            check_interactive_dependencies(data_dir)
         serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup)
     except Exception:
         if args.interactive_start:
@@ -179,23 +179,38 @@ def main():
             startup.close()
 
 
-def check_interactive_dependencies():
+def check_interactive_dependencies(data_dir):
     from dchatroom.common.subprocess_helpers import run_hidden
 
     deadline = time.monotonic() + 20
-    options = dict(cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     probe = [sys.executable, "-c", "import fastapi, uvicorn, mcp, regex"]
 
-    def run(command):
+    def run(command, *, capture=False):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError("Dependency verification timed out.")
-        return run_hidden(command, timeout=remaining, **options).returncode
+        return run_hidden(
+            command, cwd=ROOT, timeout=remaining, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE if capture else subprocess.DEVNULL, stderr=subprocess.STDOUT,
+        )
 
-    if run(probe) == 0:
+    if run(probe).returncode == 0:
         return
-    repair = [sys.executable, "-m", "pip", "install", "--no-input", "-r", str(ROOT / "requirements.txt")]
-    if run(repair) != 0 or run(probe) != 0:
+    from dchatroom.common.rotation import SERVER_OUTPUT, ServerLogStream
+
+    log = ServerLogStream(data_dir / SERVER_OUTPUT[1])
+    repair = [sys.executable, "-m", "pip", "install", "--no-input", "--quiet", "-r", str(ROOT / "requirements.txt")]
+    try:
+        result = run(repair, capture=True)
+    except subprocess.TimeoutExpired:
+        log.write("Dependency repair timed out.\n")
+        raise
+    # Package locations can include private index credentials. Keep diagnostics local
+    # and strip URLs before writing pip output to the existing startup log.
+    output = result.stdout.decode("utf-8", errors="replace")
+    output = _redact_tokens(re.sub(r"https?://[^\s'\"]+", "[package URL redacted]", output, flags=re.IGNORECASE))
+    log.write(f"Dependency repair exited with code {result.returncode}.\n{output[-8192:]}")
+    if result.returncode != 0 or run(probe).returncode != 0:
         raise RuntimeError("Could not repair the dChatroom Python dependencies.")
 
 

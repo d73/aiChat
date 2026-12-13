@@ -232,8 +232,9 @@ def test_quiet_and_foreign(scratch):
         assert listener.getsockname()[1] == fixture.web
 
 
-def test_regex_repair(browser, scratch, wheels, *, quiet):
-    fixture = LaunchFixture(scratch, "repair-quiet" if quiet else "repair-interactive")
+def test_regex_repair(browser, scratch, wheels, *, quiet, success=True):
+    name = "repair-quiet" if quiet else "repair-interactive" if success else "repair-unavailable"
+    fixture = LaunchFixture(scratch, name)
     site = (fixture.root / ".venv" / "Lib" / "site-packages").resolve(strict=True)
     assert site.is_relative_to(fixture.root.resolve(strict=True)), site
     for package in (site / "regex", *site.glob("regex-*.dist-info")):
@@ -244,14 +245,14 @@ def test_regex_repair(browser, scratch, wheels, *, quiet):
         ready_to_check = fixture.root / "allow-dependency-check"
         runner = fixture.root / "dchatroom" / "server" / "run.py"
         source = runner.read_text("utf-8")
-        before_check = "            check_interactive_dependencies()"
+        before_check = "            check_interactive_dependencies(data_dir)"
         assert source.count(before_check) == 1, "Interactive dependency check is missing"
         runner.write_text(source.replace(before_check, '''            until = time.monotonic() + 20
             while not (ROOT / "allow-dependency-check").exists():
                 if time.monotonic() >= until:
                     raise TimeoutError("Startup tab did not paint before dependency verification")
                 time.sleep(0.025)
-            check_interactive_dependencies()'''), "utf-8")
+            check_interactive_dependencies(data_dir)'''), "utf-8")
     python = fixture.root / ".venv" / "Scripts" / "python.exe"
 
     def import_regex():
@@ -280,8 +281,27 @@ def test_regex_repair(browser, scratch, wheels, *, quiet):
                 assert import_regex().returncode != 0
                 assert fixture.request_status().get("state") == "starting"
                 ready_to_check.touch()
-                page.wait_for_url(fixture.origin + "/")
-                fixture.finish(child)
+                if not success:
+                    try:
+                        with HTTP.open(fixture.origin + "/api/ready", timeout=1) as response:
+                            raise AssertionError(("room admitted during repair", response.status))
+                    except HTTPError as error:
+                        assert error.code == 404, error.code
+                    assert fixture.port_is_closed(fixture.mcp), "MCP listened during failed repair"
+                if success:
+                    page.wait_for_url(fixture.origin + "/")
+                    fixture.finish(child)
+                else:
+                    expect(page.get_by_role("alert")).to_contain_text("The local server stopped during startup.")
+                    expect(page.get_by_role("alert")).not_to_contain_text("regex")
+                    assert page.url == fixture.origin + "/startup"
+                    fixture.finish(child, success=False)
+                    assert fixture.port_is_closed(fixture.web) and fixture.port_is_closed(fixture.mcp)
+                    diagnostic = (fixture.root / "data" / "server-startup.stderr.log").read_text("utf-8")
+                    assert "Dependency repair exited with code 1" in diagnostic
+                    assert import_regex().returncode != 0
+                    print("Failed regex repair passed: sanitized page, local log, and closed listeners.")
+                    return
             finally:
                 page.close()
         assert import_regex().returncode == 0
@@ -303,5 +323,8 @@ if __name__ == "__main__":
                 wheels = Path(sys.argv[2]).resolve(strict=True)
                 for quiet in (False, True):
                     test_regex_repair(browser, scratch, wheels, quiet=quiet)
+                empty = scratch / "no-wheels"
+                empty.mkdir()
+                test_regex_repair(browser, scratch, empty, quiet=False, success=False)
         finally:
             browser.close()
