@@ -54,6 +54,7 @@ function _computeGroupSignature() {
 
 // Called by chat.js whenever a settings payload arrives.
 function setChannelPrefs(prefs) {
+    refreshChannelWorkFolders();
     if (Array.isArray(prefs.archived)) _archivedChannels = prefs.archived;
     if (Number.isFinite(prefs.inactiveHours)) _inactiveHours = prefs.inactiveHours;
     if (prefs.activity && typeof prefs.activity === 'object') _channelActivity = Object.assign(Object.create(null), prefs.activity);
@@ -169,7 +170,10 @@ function renderChannelTabs() {
             delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
             actions.appendChild(delBtn);
 
+            addChannelWorkFolderControl(name, tab, actions, 'channel-tabs');
             tab.appendChild(actions);
+        } else if (name === 'general') {
+            addChannelWorkFolderControl(name, tab, tab, 'channel-tabs');
         }
 
         tab.onclick = (e) => {
@@ -196,6 +200,7 @@ function renderChannelTabs() {
     container.scrollLeft = scrollLeft;
     focusedEditorControl?.focus({ preventScroll: true });
     renderChannelSidebar();
+    syncChannelWorkFolderAnchor();
 }
 
 // ---------------------------------------------------------------------------
@@ -302,7 +307,10 @@ function _buildSidebarRow(name, group) {
         delBtn.onclick = (e) => { e.stopPropagation(); _sidebarConfirmDelete(name, row, label); };
         actions.appendChild(delBtn);
 
+        addChannelWorkFolderControl(name, row, actions, 'channel-sidebar-list');
         row.appendChild(actions);
+    } else if (name === 'general') {
+        addChannelWorkFolderControl(name, row, row, 'channel-sidebar-list');
     }
 
     row.onclick = (e) => {
@@ -435,6 +443,249 @@ function placeChannelPopover(popover, anchor) {
         ? below : Math.max(margin, above)}px`;
 }
 
+
+const CHANNEL_FOLDER_API = '/api/channel-work-folders';
+const CHANNEL_FOLDER_ICON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M2 4h4l1.5 2H14v7H2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
+let channelWorkFolders = new Map();
+let workFolderRefresh = null;
+let workFolderEditor = null;
+
+function setFolderControlState(button, indicator, folder) {
+    if (!button || !indicator) return;
+    button.hidden = !folder;
+    indicator.hidden = !folder?.path;
+    indicator.title = folder?.path || '';
+    if (folder?.path) indicator.setAttribute('aria-label', folder.path);
+    else indicator.removeAttribute('aria-label');
+}
+
+function addChannelWorkFolderControl(name, row, actions, containerId) {
+    const indicator = document.createElement('span');
+    indicator.className = 'channel-folder-indicator';
+    indicator.setAttribute('role', 'img');
+    indicator.innerHTML = CHANNEL_FOLDER_ICON;
+    row.appendChild(indicator);
+
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'channel-folder-button';
+    button.title = 'Local work folder';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.innerHTML = CHANNEL_FOLDER_ICON;
+    button.onclick = (event) => {
+        event.stopPropagation();
+        openChannelWorkFolder(name, button, containerId);
+    };
+    actions.appendChild(button);
+    setFolderControlState(button, indicator, channelWorkFolders.get(name));
+}
+
+async function refreshChannelWorkFolders() {
+    workFolderRefresh?.abort();
+    const controller = new AbortController();
+    workFolderRefresh = controller;
+    let channels = {};
+    try {
+        const response = await fetch(CHANNEL_FOLDER_API, {
+            headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+            signal: controller.signal,
+        });
+        if (response.ok) ({ channels } = await response.json());
+        else if (response.status !== 403 && response.status !== 404) return;
+    } catch {
+        return;
+    }
+    if (controller.signal.aborted) return;
+    channelWorkFolders = new Map(Object.entries(channels || {}));
+    document.querySelectorAll('#channel-tabs .channel-tab, #channel-sidebar-list .channel-sidebar-row')
+        .forEach(row => setFolderControlState(
+            row.querySelector('.channel-folder-button'),
+            row.querySelector('.channel-folder-indicator'),
+            channelWorkFolders.get(row.dataset.channel),
+        ));
+    const editor = workFolderEditor;
+    const current = editor && channelWorkFolders.get(editor.name);
+    if (editor && (!current || (!editor.saving && current.revision !== editor.revision))) editor.close();
+}
+
+function syncChannelWorkFolderAnchor() {
+    const editor = workFolderEditor;
+    if (!editor || editor.anchor.isConnected) return;
+
+    const container = document.getElementById(editor.containerId);
+    const row = container && findChannelEntry(container, editor.name);
+    const replacement = row?.querySelector('.channel-folder-button');
+    if (!replacement || replacement.hidden) {
+        editor.close();
+        return;
+    }
+    editor.anchor = replacement;
+    replacement.closest('.channel-tab-actions')?.closest('.channel-tab')?.classList.add('editing');
+    editor.position();
+}
+
+function openChannelWorkFolder(name, trigger, containerId) {
+    const folder = channelWorkFolders.get(name);
+    if (!folder) return;
+    workFolderEditor?.close();
+    closeChannelEditor?.();
+    hideChannelName();
+    trigger.closest('.channel-tab-actions')?.closest('.channel-tab')?.classList.add('editing');
+
+    const form = document.createElement('form');
+    form.className = 'channel-popover channel-folder-popover';
+    form.setAttribute('role', 'dialog');
+    form.setAttribute('aria-labelledby', 'channel-work-folder-heading');
+
+    const header = document.createElement('div');
+    header.className = 'channel-folder-header';
+    const heading = document.createElement('strong');
+    heading.id = 'channel-work-folder-heading';
+    heading.textContent = '#' + name;
+
+    const dismiss = document.createElement('button');
+    dismiss.type = 'button';
+    dismiss.textContent = '×';
+    dismiss.title = 'Close';
+    dismiss.setAttribute('aria-label', dismiss.title);
+    header.append(heading, dismiss);
+
+    const label = document.createElement('label');
+    label.htmlFor = 'channel-work-folder';
+    label.textContent = 'Local work folder';
+    const input = document.createElement('input');
+    input.id = label.htmlFor;
+    input.type = 'text';
+    input.spellcheck = false;
+    input.autocomplete = 'off';
+    input.placeholder = 'Leave empty to unlink';
+    input.value = folder.path || '';
+    input.setAttribute('aria-describedby', 'channel-work-folder-status');
+
+    const footer = document.createElement('div');
+    footer.className = 'channel-folder-footer';
+    const feedback = document.createElement('div');
+    feedback.id = 'channel-work-folder-status';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'channel-folder-save';
+    save.title = 'Save local work folder';
+    save.setAttribute('aria-label', save.title);
+    save.textContent = '✓';
+    footer.append(feedback, save);
+    form.append(header, label, input, footer);
+    document.body.appendChild(form);
+
+    let timer;
+    let request;
+    const editor = {
+        name, anchor: trigger, containerId, revision: folder.revision, saving: false,
+        position: () => placeChannelPopover(form, editor.anchor),
+        close: () => {
+            clearTimeout(timer);
+            request?.abort();
+            form.remove();
+            window.removeEventListener('resize', editor.position);
+            document.removeEventListener('scroll', editor.position, true);
+            document.removeEventListener('click', outside, true);
+            document.removeEventListener('keydown', escape, true);
+            workFolderEditor = null;
+            if (editor.anchor.isConnected) editor.anchor.focus({ preventScroll: true });
+        },
+    };
+    workFolderEditor = editor;
+
+    function outside(event) {
+        if (!form.contains(event.target) && !editor.anchor.contains(event.target)) editor.close();
+    }
+
+    function escape(event) {
+        if (event.key !== 'Escape') return;
+        event.preventDefault();
+        event.stopPropagation();
+        editor.close();
+    }
+
+    function report(text, state) {
+        feedback.dataset.state = state;
+        feedback.setAttribute('role', state === 'invalid' ? 'alert' : 'status');
+        feedback.textContent = text;
+        save.disabled = !['empty', 'valid'].includes(state);
+        if (state === 'invalid') input.setAttribute('aria-invalid', 'true');
+        else input.removeAttribute('aria-invalid');
+        editor.position();
+    }
+
+    async function submitFolder(saving) {
+        const controller = new AbortController();
+        request = controller;
+        editor.saving = saving;
+        const restoreSelection = document.activeElement === input;
+        const selection = [input.selectionStart, input.selectionEnd];
+        report(saving ? 'Saving…' : 'Checking…', 'pending');
+        input.disabled = true;
+        let data;
+        try {
+            const response = await fetch(CHANNEL_FOLDER_API + (saving ? '' : '/validate'), {
+                method: saving ? 'PUT' : 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+                body: JSON.stringify({ channel: name, path: input.value, revision: editor.revision }),
+                signal: controller.signal,
+            });
+            data = await response.json();
+            if (response.ok && (data.channel !== name || data.revision !== editor.revision)) {
+                data = { error: 'Channel changed. Reopen the local work folder.' };
+            }
+        } catch {
+            data = { error: saving ? 'Could not save the local work folder.' : 'Could not check the local work folder.' };
+        } finally {
+            if (workFolderEditor === editor && !controller.signal.aborted) {
+                editor.saving = false;
+                input.disabled = false;
+                if (restoreSelection && document.activeElement === document.body) {
+                    input.focus({ preventScroll: true });
+                    input.setSelectionRange(...selection);
+                }
+            }
+        }
+        if (workFolderEditor !== editor || controller.signal.aborted || request !== controller) return;
+        if (data.error) report(data.error, 'invalid');
+        else if (saving) {
+            editor.close();
+            refreshChannelWorkFolders();
+        } else if (data.status === 'git') {
+            const suffix = data.branch ? ' (' + data.branch + ')' : data.detached ? ' (detached HEAD)' : '';
+            report('✓ Git repo' + suffix, 'valid');
+        } else if (data.status === 'local') report('✓ Local folder', 'valid');
+        else report('Leave empty and save to unlink.', 'empty');
+    }
+
+    function validateInput() {
+        clearTimeout(timer);
+        if (input.value === '') {
+            report('Leave empty and save to unlink.', 'empty');
+        } else {
+            report('Checking…', 'pending');
+            timer = setTimeout(() => submitFolder(false), 180);
+        }
+    }
+
+    dismiss.onclick = editor.close;
+    form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!save.disabled) submitFolder(true);
+    });
+    input.addEventListener('input', validateInput);
+    window.addEventListener('resize', editor.position);
+    document.addEventListener('scroll', editor.position, true);
+    document.addEventListener('click', outside, true);
+    document.addEventListener('keydown', escape, true);
+    validateInput();
+    input.focus();
+    input.select();
+}
+
 function hideChannelName() {
     clearTimeout(channelNameHideTimer);
     channelNameTooltip?.remove();
@@ -526,6 +777,7 @@ function showInlineChannelRename(container, oldName) {
 
 function openChannelEditor(container, trigger, oldName) {
     closeChannelEditor?.();
+    workFolderEditor?.close();
     hideChannelName();
 
     const wrapper = document.createElement('form');

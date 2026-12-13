@@ -1,0 +1,224 @@
+"""Channel folder lifecycle, authorization and read-only Git validation."""
+
+import asyncio
+import hashlib
+import json
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, patch
+
+import httpx
+
+from dchatroom.common.subprocess_helpers import run_hidden
+from dchatroom.server import app, channel_work_folders as folders, mcp_bridge
+
+
+class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.settings_file = self.root / "settings.json"
+        self.settings = {"channels": ["general", "system", "ops", "release"], "archived_channels": []}
+        self.headers = {"X-Session-Token": "fixture-session"}
+        store = Mock()
+        store.channel_activity.return_value = {}
+        self.enterContext(patch.multiple(
+            app, room_settings=self.settings, session_token="fixture-session", config={},
+            store=store, agents=None, _broadcast=AsyncMock(), _rename_channel_references=Mock(),
+            _settings_path=lambda: self.settings_file,
+        ))
+        self.enterContext(patch.multiple(mcp_bridge, room_settings=self.settings, registry=None))
+        app._channel_work_folders.load()
+
+    async def asyncSetUp(self):
+        self.client = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app.app, client=("127.0.0.1", 12345)),
+            base_url="http://127.0.0.1:8338",
+        ))
+
+    async def entries(self):
+        response = await self.client.get("/api/channel-work-folders", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        return response.json()["channels"]
+
+    async def payload(self, path, channel="ops"):
+        return {"channel": channel, "revision": (await self.entries())[channel]["revision"], "path": path}
+
+    async def edit(self, path, *, save=False, channel="ops"):
+        method, suffix = ("PUT", "") if save else ("POST", "/validate")
+        return await self.client.request(
+            method, "/api/channel-work-folders" + suffix, json=await self.payload(path, channel), headers=self.headers,
+        )
+
+    async def test_operator_gate_refuses_agents_and_unverified_clients_before_validation(self):
+        body = await self.payload(str(self.root))
+        for headers in ({}, {"X-Session-Token": "wrong"},
+                        self.headers | {"Authorization": "Bearer fixture-agent"},
+                        self.headers | {"X-Agent-Token": "fixture-agent"},
+                        self.headers | {"Origin": "http://example.invalid"},
+                        self.headers | {"X-Forwarded-For": "127.0.0.1"}):
+            with self.subTest(headers=tuple(headers)), patch.object(folders, "inspect_folder") as inspect:
+                for method, suffix in (("POST", "/validate"), ("PUT", "")):
+                    response = await self.client.request(
+                        method, "/api/channel-work-folders" + suffix, json=body, headers=headers,
+                    )
+                    self.assertEqual(response.status_code, 403)
+                denied = await self.client.get("/api/channel-work-folders", headers=headers)
+                self.assertEqual(denied.status_code, 403)
+                inspect.assert_not_called()
+        self.assertNotIn("work_folder", self.settings)
+
+    async def test_rejects_nonlocal_missing_and_nondirectory_paths(self):
+        file = self.root / "file.txt"
+        file.write_text("literal", encoding="utf-8")
+        for value, message in (
+            ("relative", folders.INVALID), (r"C:relative", folders.INVALID),
+            (r"\\server\share", folders.INVALID), ("//server/share", folders.INVALID),
+            (r"\\?\C:\Windows", folders.INVALID), (r"\\.\NUL", folders.INVALID),
+            (str(self.root / "missing"), folders.MISSING), (str(file), folders.INVALID),
+        ):
+            for save in (False, True):
+                with self.subTest(value=value, save=save):
+                    response = await self.edit(value, save=save)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()["error"], message)
+        self.assertNotIn("work_folder", self.settings)
+
+    async def test_load_save_rename_archive_delete_and_unlink_with_private_settings(self):
+        self.settings_file.write_text(json.dumps(self.settings), encoding="utf-8")
+        self.settings["work_folder"] = {"ops": "stale-data-from-prior-load"}
+        app._load_settings()
+        self.assertIsNone((await self.entries())["ops"]["path"])
+        self.assertNotIn("system", await self.entries())
+        self.assertIn("general", await self.entries())
+
+        plain = self.root / "flat $(literal)"
+        plain.mkdir()
+        file = plain / "keep.txt"
+        file.write_text("unchanged", encoding="utf-8")
+        before = (hashlib.sha256(file.read_bytes()).digest(), file.stat().st_mtime_ns, plain.stat().st_mtime_ns)
+        response = await self.edit(str(plain), save=True)
+        self.assertEqual(response.json()["status"], "local")
+        self.assertEqual(response.json()["path"], str(plain.resolve()))
+        self.assertEqual(json.loads(self.settings_file.read_text("utf-8"))["work_folder"], {"ops": str(plain.resolve())})
+        self.assertEqual(before, (hashlib.sha256(file.read_bytes()).digest(), file.stat().st_mtime_ns,
+                                  plain.stat().st_mtime_ns))
+        self.assertNotIn("work_folder", app._settings_payload())
+        self.assertNotIn("work_folder", (await self.client.get("/api/settings", headers=self.headers)).json())
+
+        await app._handle_channel_event({"type": "channel_rename", "old_name": "ops", "new_name": "renamed"})
+        self.assertEqual((await self.entries())["renamed"]["path"], str(plain.resolve()))
+        await app._handle_channel_event({"type": "channel_archive", "name": "renamed"})
+        self.assertEqual((await self.entries())["renamed"]["path"], str(plain.resolve()))
+        file.unlink()
+        plain.rmdir()
+        missing = await self.edit(str(plain), channel="renamed")
+        self.assertEqual(missing.json()["error"], folders.MISSING)
+        self.assertEqual((await self.entries())["renamed"]["path"], str(plain.resolve()))
+
+        self.assertEqual((await self.edit("", save=True, channel="renamed")).json()["status"], "empty")
+        self.assertIsNone((await self.entries())["renamed"]["path"])
+        self.assertNotIn("work_folder", json.loads(self.settings_file.read_text("utf-8")))
+        await self.edit(str(self.root), save=True, channel="renamed")
+        await app._handle_channel_event({"type": "channel_delete", "name": "renamed"})
+        self.assertNotIn("renamed", await self.entries())
+        self.assertNotIn("work_folder", json.loads(self.settings_file.read_text("utf-8")))
+
+    async def test_rename_delete_and_recreate_fence_in_flight_validation_and_save(self):
+        for save, change in ((False, "rename"), (True, "delete")):
+            with self.subTest(save=save, change=change):
+                entered, completed = asyncio.Event(), asyncio.Event()
+                body = await self.payload(str(self.root))
+                async def inspect_in_flight(*_):
+                    entered.set()
+                    await completed.wait()
+                    return {"status": "local", "path": str(self.root)}
+
+                method, suffix = ("PUT", "") if save else ("POST", "/validate")
+                with patch.object(folders.asyncio, "to_thread", side_effect=inspect_in_flight):
+                    pending = asyncio.create_task(self.client.request(
+                        method, "/api/channel-work-folders" + suffix, json=body, headers=self.headers,
+                    ))
+                    try:
+                        await asyncio.wait_for(entered.wait(), 2)
+                        if change == "rename":
+                            await app._handle_channel_event(
+                                {"type": "channel_rename", "old_name": "ops", "new_name": "other"},
+                            )
+                        else:
+                            await app._handle_channel_event({"type": "channel_delete", "name": "ops"})
+                        await app._handle_channel_event({"type": "channel_create", "name": "ops"})
+                        self.assertNotEqual((await self.entries())["ops"]["revision"], body["revision"])
+                    finally:
+                        completed.set()
+                        response = await pending
+                self.assertEqual(response.status_code, 409)
+                self.assertIsNone((await self.entries())["ops"]["path"])
+                self.assertNotIn("work_folder", self.settings)
+
+    async def test_save_revalidates_folder_and_preserves_path_after_failed_write(self):
+        plain = self.root / "flat"
+        plain.mkdir()
+        valid = await self.edit(str(plain))
+        self.assertEqual(valid.status_code, 200)
+        plain.rmdir()
+        self.assertEqual((await self.edit(str(plain), save=True)).status_code, 400)
+
+        await self.edit(str(self.root), save=True)
+        with patch.object(app, "_save_settings", side_effect=OSError("fixture write failure")):
+            self.assertEqual((await self.edit("", save=True)).status_code, 503)
+        self.assertEqual((await self.entries())["ops"]["path"], str(self.root.resolve()))
+
+    async def test_git_branch_and_detached_worktree_keep_contents_and_mtimes(self):
+        git = shutil.which("git")
+        self.assertIsNotNone(git, "Git is required for worktree parity")
+        repo = self.root / "repo"
+        detached = self.root / "detached"
+        repo.mkdir()
+
+        def run(*args):
+            return run_hidden(
+                [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "-c", "commit.gpgsign=false", *args],
+                check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15,
+            )
+
+        run("init", "-b", "topic")
+        run("commit", "--allow-empty", "-m", "fixture")
+        run("worktree", "add", "--detach", str(detached), "HEAD")
+
+        def snapshot(path):
+            return {entry.relative_to(path): (entry.stat().st_mtime_ns,
+                                              hashlib.sha256(entry.read_bytes()).digest() if entry.is_file() else None)
+                    for entry in (path, *path.rglob("*"))}
+
+        before = snapshot(self.root)
+        first = await self.edit(str(repo), save=True)
+        self.assertEqual((first.json()["status"], first.json()["branch"]), ("git", "topic"))
+        second = await self.edit(str(detached), save=True)
+        self.assertEqual((second.json()["status"], second.json()["detached"]), ("git", True))
+        after = snapshot(self.root)
+        # The room writes settings beside the folders. Filter that file and its parent timestamp.
+        for name in (Path("."), Path("settings.json")):
+            before.pop(name, None)
+            after.pop(name, None)
+        self.assertEqual(before, after)
+
+        with patch.object(folders.shutil, "which", return_value=None):
+            self.assertEqual((await self.edit(str(repo), save=True)).json()["status"], "local")
+        with patch.object(folders, "run_hidden", side_effect=subprocess.TimeoutExpired("git", 1.5)):
+            self.assertEqual((await self.edit(str(repo), save=True)).json()["status"], "local")
+
+    async def test_mcp_requires_auth_and_reads_only_explicit_channel_metadata(self):
+        await self.edit(str(self.root), save=True)
+        self.assertIn("authenticated", mcp_bridge.chat_channel_work_folder("ops"))
+        with patch.object(mcp_bridge, "_authenticated_instance", return_value={"name": "fixture-agent"}):
+            self.assertEqual(json.loads(mcp_bridge.chat_channel_work_folder("Ops")),
+                             {"channel": "ops", "work_folder": str(self.root.resolve())})
+            self.assertEqual(json.loads(mcp_bridge.chat_channel_work_folder("release")),
+                             {"channel": "release", "work_folder": None})
+            self.assertIn("unknown channel", mcp_bridge.chat_channel_work_folder("unknown"))
+            self.assertEqual(json.loads(mcp_bridge.chat_channels()), self.settings["channels"])

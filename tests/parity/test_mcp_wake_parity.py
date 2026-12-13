@@ -81,6 +81,37 @@ class McpWakeParityTests(LocalServerTestCase):
 
         return asyncio.run(call())
 
+    def test_channel_folder_lookup_leaves_existing_mcp_arrays_unchanged(self):
+        web = base_url(self.web)
+        token = re.search(r'window\.__SESSION_TOKEN__="([^"]+)"', self.client.get(web).text)[1]
+        operator = {"X-Session-Token": token}
+        agent = wrapper._register_instance(self.web, "codex", name="folder-reader")
+        folder = self.temp / "plain folder"
+        folder.mkdir()
+        path = f"{web}/api/channel-work-folders"
+        anchor = self.tool("chat_send", agent, sender=agent["name"], channel="general", message="Folder parity anchor")
+        self.assertIn("Sent", anchor)
+        cursor = int(re.search(r"id=(\d+)", anchor)[1])
+        self.assertIn("Sent", self.tool(
+            "chat_send", agent, sender=agent["name"], channel="general", message="Folder parity message",
+        ))
+        before_names = self.tool("chat_channels", agent)
+        before_read = self.tool("chat_read", agent, channel="general", since_id=cursor)
+        revision = self.client.get(path, headers=operator).json()["channels"]["general"]["revision"]
+        body = {"channel": "general", "path": str(folder), "revision": revision}
+
+        for headers in ({}, {"Authorization": f"Bearer {agent['token']}"}, operator | {
+            "Authorization": f"Bearer {agent['token']}",
+        }):
+            self.assertEqual(self.client.post(path + "/validate", headers=headers, json=body).status_code, 403)
+            self.assertEqual(self.client.put(path, headers=headers, json=body).status_code, 403)
+        self.assertEqual(self.client.put(path, headers=operator, json=body).json()["status"], "local")
+        self.assertIn("authenticated", self.tool("chat_channel_work_folder", channel="general"))
+        self.assertEqual(json.loads(self.tool("chat_channel_work_folder", agent, channel="general")),
+                         {"channel": "general", "work_folder": str(folder.resolve())})
+        self.assertEqual(self.tool("chat_channels", agent), before_names)
+        self.assertEqual(self.tool("chat_read", agent, channel="general", since_id=cursor), before_read)
+
     def test_status_command_from_websocket_and_authenticated_mcp(self):
         idle = wrapper._register_instance(self.web, "claude", name="status-idle")
         busy = wrapper._register_instance(self.web, "codex", name="status-busy")
