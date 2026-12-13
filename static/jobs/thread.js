@@ -1,4 +1,4 @@
-export function renderJobMessageText(msg, assignment) {
+function jobMessageRecipient(msg, assignment) {
     let recipient = msg.recipient || msg.assignee;
     if (!recipient && msg.recipient_identity) {
         if (assignment?.assignee_identity_id === msg.recipient_identity) {
@@ -9,18 +9,7 @@ export function renderJobMessageText(msg, assignment) {
         }
     }
 
-    const text = msg.text || '';
-    const content = window.renderMarkdown(text);
-    if (!recipient || !/^\w[\w-]*$/.test(recipient)) return content;
-    const leadingMention = text.trimStart().match(/^@(\w[\w-]*)/)?.[1];
-    if (leadingMention?.toLowerCase() === recipient.toLowerCase()) return content;
-
-    // Insert the prefix after Markdown parsing so block elements keep their structure.
-    const prefix = window.renderMarkdown('@' + recipient);
-    if (!content.hasChildNodes()) return prefix;
-    const first = content.firstChild;
-    (first.nodeName === 'P' ? first : content).prepend(prefix, ' ');
-    return content;
+    return recipient;
 }
 
 // Own the loaded thread, in-flight live updates and message-level actions.
@@ -189,12 +178,17 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         const div = document.createElement('div');
         div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : '');
         div.dataset.msgId = String(msg.id ?? '');
-        const senderColor = window.getColor(msg);
         const msgId = Number(msg.id);
         const canDelete = Number.isFinite(msgId);
         const activeJobId = getActiveJobId();
         const job = getJob(msg.job_id ?? activeJobId);
-        const content = renderJobMessageText(msg, job?.assignment);
+        const headers = window.MessageHeaders;
+        const { recipients, body } = headers.split(msg.text || '', jobMessageRecipient(msg, job?.assignment));
+        const content = window.renderMarkdown(body);
+        const headerContent = `
+            <span class="job-msg-sender message-header-name message-header-speaker">${window.escapeHtml(msg.sender)}</span>
+            ${headers.recipientsMarkup(recipients, window.escapeHtml)}
+            ${headers.metadataMarkup(msg, window.escapeHtml, 'job-msg-time')}`;
         const deleteActionHtml = canDelete
             ? `<div class="job-msg-actions"><button class="job-msg-del-btn" onclick="startDeleteJobMessage(${activeJobId}, ${msgId})">DEL</button></div>`
             : '';
@@ -202,10 +196,9 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         if (msg.type === 'suggestion') {
             const resolved = msg.resolved;
             div.innerHTML = `
-                <div class="job-msg-header">
+                <div class="job-msg-header message-header">
                     <span class="suggestion-pill">Suggestion</span>
-                    <span class="job-msg-sender" style="color: ${senderColor}">${window.escapeHtml(msg.sender)}</span>
-                    <span class="job-msg-time">${msg.time || ''}</span>
+                    ${headerContent}
                     ${deleteActionHtml}
                 </div>
                 <div class="job-msg-text"></div>
@@ -224,15 +217,15 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
                 attHtml += '</div>';
             }
             div.innerHTML = `
-                <div class="job-msg-header">
-                    <span class="job-msg-sender" style="color: ${senderColor}">${window.escapeHtml(msg.sender)}</span>
-                    <span class="job-msg-time">${msg.time || ''}</span>
+                <div class="job-msg-header message-header">
+                    ${headerContent}
                     ${deleteActionHtml}
                 </div>
                 ${content.hasChildNodes() ? '<div class="job-msg-text"></div>' : ''}
                 ${attHtml}
             `;
         }
+        headers.attach(div.querySelector('.job-msg-header'), msg, recipients);
         div.querySelector('.job-msg-text')?.append(content);
         window.MentionAlerts?.decorate(div, msg);
         container.appendChild(div);

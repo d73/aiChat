@@ -66,15 +66,16 @@ def check_reply_target(page, url, screenshot):
 
     thread = page.locator("#jobs-conv-messages")
     expect(thread.locator(".job-msg-text")).to_have_text([
-        "@c1 You have been assigned this Job.", "@c1 Review the changes.",
-        "@C1 Already addressed.", "Unaddressed update.",
+        "You have been assigned this Job.", "Review the changes.",
+        "Already addressed.", "Unaddressed update.",
     ])
-    expect(thread.locator(".job-msg-text .mention")).to_have_text(["@c1", "@c1", "@C1"])
+    expect(thread.locator(".message-header-recipients")).to_have_text(["c1", "c1", "C1"])
+    expect(thread.locator(".job-msg-text .mention")).to_have_count(0)
     page.evaluate("""() => Hub.emit('job', {action: 'message', data: {job_id: 42, message: {
         id: 5, sender: 'user', type: 'suggestion', text: 'Live addressed suggestion.', recipient: 'c1'
     }}})""")
-    expect(thread.locator('.job-suggestion .job-msg-text')).to_have_text("@c1 Live addressed suggestion.")
-    expect(thread.locator('.job-suggestion .mention')).to_have_text("@c1")
+    expect(thread.locator('.job-suggestion .job-msg-text')).to_have_text("Live addressed suggestion.")
+    expect(thread.locator('.job-suggestion .message-header-recipients')).to_have_text("c1")
 
     page.evaluate("""() => {
         const saved = agentConfig;

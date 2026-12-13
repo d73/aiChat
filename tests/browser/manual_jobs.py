@@ -136,7 +136,8 @@ def check(page, url, screenshots):
     detail.get_by_role("button", name="Send", exact=True).click()
     expect(detail.get_by_role("textbox", name="Job message")).to_have_value("")
     assert requests["/api/jobs/2/messages"][0]["text"] == "@codex verify setup"
-    expect(detail.locator(".job-msg-text")).to_contain_text("@codex verify setup")
+    expect(detail.locator(".job-msg-text")).to_contain_text("verify setup")
+    expect(detail.locator(".message-header-recipients")).to_have_text("codex")
     capture("job-detail", detail)
 
     detail.get_by_role("button", name="Back to Jobs").click()
