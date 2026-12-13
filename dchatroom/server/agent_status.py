@@ -97,6 +97,11 @@ def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=Non
             if retry := pause["retry_at"]:
                 local = datetime.fromisoformat(retry.upper().replace("Z", "+00:00")).astimezone()
                 label += f" · retries ~{local.strftime('%I:%M%p').lstrip('0').lower()}"
+            fallback = next((job["quota_fallback"] for job in jobs
+                             if (job.get("assignment") or {}).get("assigned_by") == name
+                             and job.get("quota_fallback")), None)
+            if fallback:
+                label += f" · fallback leader: {fallback['name'] or 'unavailable'}"
             label += " · active Jobs preserved"
         elif not state.online:
             label = "Offline"

@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=245">
+    <link rel="stylesheet" href="/static/jobs.css?v=246">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -243,6 +243,16 @@
                         </div>
                         <div class="job-watchdog-feedback" role="status"></div>
                     </div>
+                    <section id="job-quota-card" class="job-quota-card" aria-labelledby="job-quota-title" hidden>
+                        <div class="job-quota-heading"><strong id="job-quota-title"></strong><span id="job-quota-deadline"></span></div>
+                        <p id="job-quota-detail"></p>
+                        <div id="job-quota-actions" role="group" aria-label="Quota handoff" hidden>
+                            <button type="button" class="decision-choice" data-quota-choice="handoff">Hand off now</button>
+                            <button type="button" class="decision-choice" data-quota-choice="wait">Keep waiting</button>
+                        </div>
+                        <p id="job-quota-fallback" hidden></p>
+                        <div id="job-quota-feedback" role="status"></div>
+                    </section>
                     <p id="job-reopen-pending" role="status" hidden>Reopen request pending</p>
                     <form id="job-reopen-form" class="job-reopen-form" hidden>
                         <label>Reason to reopen<textarea required rows="2"></textarea></label>
@@ -843,7 +853,7 @@
     <script src="/static/alert-controls.js?v=3"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
     <script src="/static/jobs/attention.js?v=2"></script>
-    <script src="/static/jobs.js?v=253"></script>
+    <script src="/static/jobs.js?v=254"></script>
     <script src="/static/system-channel.js?v=6"></script>
     <script src="/static/channels.js?v=235"></script>
     <script src="/static/rules-transfer.js?v=1"></script>

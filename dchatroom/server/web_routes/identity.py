@@ -62,6 +62,7 @@ class IdentityHandlers:
         target = registry.get_instance(agent_name) if registry else None
         return JSONResponse({
             "title": configured_title_for_role(mcp_bridge.get_role(agent_name)),
+            "registration_identity": target["identity_id"] if target else None,
             "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target else None,
         })
 
@@ -82,7 +83,7 @@ class IdentityHandlers:
             grant_operator = self.operator_for(request)
             if grant_operator is None:
                 return JSONResponse({"error": "Local browser session required"}, status_code=403)
-            if registration is None:
+            if registration is None or body.get("registration_identity") != target["identity_id"]:
                 return JSONResponse({"error": "Registration changed. Select the agent again."}, status_code=409)
         raw_role = body.get("role", "")
         try:

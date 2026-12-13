@@ -4,10 +4,12 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import re
 import secrets
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -37,8 +39,8 @@ class QuotaReport:
 
     @classmethod
     def parse(cls, body: object) -> "QuotaReport":
-        if not isinstance(body, dict):
-            raise ValueError("report must be an object")
+        if not isinstance(body, dict) or body.keys() - {"version", "agent", "session", "seq", "state", "reason", "retry_at"}:
+            raise ValueError("report must be a v1 report object")
         if type(body.get("version")) is not int or body["version"] != 1:
             raise ValueError("unsupported report version")
         agent = body.get("agent")
@@ -62,6 +64,22 @@ class QuotaReport:
             raise ValueError("invalid recovery report")
         return cls(agent, session, seq, state, reason, retry_at)
 
+@contextmanager
+def quota_wake_lock(data_dir, *, blocking):
+    """Serialize persisted wake holds with the existing cross-process spool reader."""
+    with (data_dir / "quota-wake.lock").open("a+b") as lock:
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
 class QuotaProducers:
     """Room-local credential bindings and verified quota state.
 
@@ -69,12 +87,14 @@ class QuotaProducers:
     reads used for handoff must be held through the Job store commit.
     """
 
-    def __init__(self, data_dir, *, current_registration, isolated, clock):
+    def __init__(self, data_dir, *, current_registration, isolated, clock,
+                 generation_verified=lambda *_: False):
         self._wake_state_path = Path(data_dir) / "quota-wake-state.json"
         self._directory = Path(data_dir) / "private" / "quota-producers"
         self._path = self._directory.parent / "quota-bindings.json"
         self._current_registration = current_registration
         self._isolated = isolated
+        self._generation_verified = generation_verified
         self._clock = clock
         self.lock = threading.RLock()
         self._reconciled = set()
@@ -92,14 +112,19 @@ class QuotaProducers:
         self._bindings = bindings
 
     def _project_wake_state(self, identity, paused):
-        try:
-            current = json.loads(self._wake_state_path.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            current = {}
-        if current.get(identity) is paused:
-            return
-        current[identity] = paused
-        atomic_write_text(self._wake_state_path, json.dumps(current, separators=(",", ":")))
+        with quota_wake_lock(self._wake_state_path.parent, blocking=True):
+            try:
+                current = json.loads(self._wake_state_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                current = {}
+            except (ValueError, UnicodeError) as exc:
+                raise OSError("The quota wake state cannot be read") from exc
+            if not isinstance(current, dict):
+                raise OSError("The quota wake state is invalid")
+            if current.get(identity) is paused:
+                return
+            current[identity] = paused
+            atomic_write_text(self._wake_state_path, json.dumps(current, separators=(",", ":")))
 
     def _remove_secret(self, binding):
         if binding is None:
@@ -116,6 +141,8 @@ class QuotaProducers:
                 raise PermissionError("Quota producer storage isolation is required")
             if not self._current_registration(agent, identity, epoch):
                 raise PermissionError("The producer registration is no longer current")
+            if not self._generation_verified(agent, identity, session):
+                raise PermissionError("The producer generation is not verified")
             previous = self._bindings.get(identity)
             same_session = previous and (previous["epoch"], previous["session"]) == (epoch, session)
             binding_id = uuid.uuid4().hex
@@ -175,8 +202,8 @@ class QuotaProducers:
                 return "denied", None
             binding = self._bindings[identity]
             if isinstance(body, dict) and (
-                ("agent" in body and body["agent"] != binding["agent"])
-                or ("session" in body and body["session"] != binding["session"])
+                (isinstance(body.get("agent"), str) and body["agent"] and body["agent"] != binding["agent"])
+                or (isinstance(body.get("session"), str) and body["session"] and body["session"] != binding["session"])
             ):
                 return "denied", None
             try:
@@ -222,4 +249,3 @@ class QuotaProducers:
                 "episode": binding["episode"], "paused_at": binding["paused_at"],
                 "reason": report["reason"], "retry_at": report["retry_at"],
             }
-

@@ -10,7 +10,7 @@ import time
 import threading
 import uuid
 from copy import deepcopy
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from itertools import chain
@@ -47,7 +47,7 @@ _PUBLIC_JOB_FIELDS = frozenset({
     "created_by", "assignee", "waiting_on", "anchor_msg_id", "source_msg_id", "messages",
     "created_at", "updated_at", "sort_order", "proposal_writer", "proposal_author",
     "proposal_author_identity", "lifecycle_events", "imported_lifecycle_events", "reopen_requests", "assignment",
-    "waiting_on_events", "decision_cards", "handoff_policy", "quota_pause_card",
+    "waiting_on_events", "decision_cards", "handoff_policy", "quota_pause_card", "quota_pause_history",
 })
 
 _DETACHED_OPTIONAL_JOB_FIELDS = (
@@ -59,6 +59,7 @@ _DETACHED_OPTIONAL_JOB_FIELDS = (
     "imported_lifecycle_events",
     "handoff_policy",
     "quota_pause_card",
+    "quota_pause_history",
 )
 
 _GUARD_HISTORY_KEY = "_loop_guard_reset_history"
@@ -177,8 +178,9 @@ class JobStore:
         self._record_event = record_event
         self._notify_decision_closed = notify_decision_closed
         self._known_handoff_identity = known_handoff_identity
-        self.quota_lifecycle_delegate = lambda _job, _actor: False
+        self._quota_fallback = lambda _job: None
         self._quota_state = None
+        self._quota_fallback_views = {}
         self._path.parent.mkdir(parents=True, exist_ok=True)
         recover_rotation(self._path, self._path.parent / "archive")
         self._id_path = self._path.with_name(self._path.name + ".next-id")
@@ -442,6 +444,8 @@ class JobStore:
         for field in _DETACHED_OPTIONAL_JOB_FIELDS:
             if field in public:
                 public[field] = deepcopy(public[field])
+        if (fallback := self._quota_fallback(job)) and job["lifecycle"]["core_id"] != CLOSED:
+            public["quota_fallback"] = {"episode": fallback["episode"], "name": fallback["name"]}
         if offer := job.get("_quota_offer"):
             public["quota_offer"] = {key: offer[key] for key in ("assignment_id", "assignee_identity_id", "state")}
         wait = job.get(_WAIT_TARGET)
@@ -668,7 +672,7 @@ class JobStore:
         ):
             raise ValueError("invalid archived Job lifecycle history")
         validate_lifecycle(lifecycle)
-        with self._lock:
+        with self._lock, self._quota_lock():
             if source_msg_id is not None:
                 for existing in self._jobs:
                     if existing.get("source_msg_id") == source_msg_id:
@@ -677,6 +681,9 @@ class JobStore:
                 for existing in self._jobs:
                     if existing.get("anchor_msg_id") == anchor_msg_id:
                         return self._snapshot(existing)
+            identity = self._wait_identity(assignee) if assignee and self._wait_identity else None
+            if self._quota_registration_paused(identity):
+                raise AssignmentConflict("A quota-paused agent cannot receive a new assignment.")
             a = self._new_job_locked(title, job_type, channel, created_by, lifecycle, uid=uid, body=body,
                                      assignee=assignee, anchor_msg_id=anchor_msg_id,
                                      created_at=created_at, updated_at=updated_at)
@@ -853,7 +860,7 @@ class JobStore:
 
     def update_handoff_policy(self, job_id, job_uid, expected_version, policy, *, expected_assignment_id, actor=None,
                               is_operator=False, is_leader=lambda _actor: False):
-        with self._lock:
+        with self._lock, self._quota_lock():
             job = next((item for item in self._jobs if item["id"] == job_id and item["uid"] == job_uid), None)
             if job is None:
                 return None
@@ -861,7 +868,8 @@ class JobStore:
             assigner = assignment.get("assigned_by_identity_id")
             delegated = actor is not None and self.quota_lifecycle_delegate(job, actor)
             if not is_operator and not (actor and (
-                delegated or (actor["identity_id"] == assigner and is_leader(actor))
+                delegated or (actor["identity_id"] == assigner and is_leader(actor)
+                              and not self._quota_assigner_paused(job, actor["identity_id"]))
             )):
                 raise WaitPermissionError("Only the verified operator, assigning leader or lifecycle delegate can edit handoff policy.")
             if job["lifecycle"]["core_id"] == CLOSED:
@@ -882,7 +890,7 @@ class JobStore:
                assignee_identity_id: str, assignee_name: str, instructions: str,
                title: str | None = None, spec: str | None = None,
                decision_cards: list[dict] | None = None, handoff_policy: dict | None = None,
-               authorize_policy=lambda: False) -> dict | None:
+               authorize_policy=lambda: False, quota_episode=None, expected_version=None) -> dict | None:
         """Create or reassign a creator-owned To Do Job with one bound invitation."""
         if is_system_channel(channel):
             raise ValueError(SYSTEM_READ_ONLY)
@@ -908,8 +916,12 @@ class JobStore:
                       "assignee_name": assignee_name, "state": "pending", "instructions": instructions,
                       "assigned_by": assigned_by, "assigned_by_identity_id": assigned_by_identity_id,
                       "dispatch_id": None}
-        with self._lock:
-            if handoff_policy is not None and not authorize_policy():
+        with self._lock, self._quota_lock():
+            if self._quota_registration_paused(assignee_identity_id):
+                raise AssignmentConflict("A quota-paused agent cannot receive a new assignment.")
+            if quota_episode is not None and job_id is None:
+                raise WaitPermissionError("Quota delegation applies only to an existing Job.")
+            if handoff_policy is not None and not authorize_policy() and quota_episode is None:
                 raise WaitPermissionError("Only a verified assigning leader can set handoff policy on an assignment.")
             if job_id is None:
                 job = self._new_job_locked(title, "job", channel, assigned_by, new_lifecycle())
@@ -920,8 +932,20 @@ class JobStore:
                 if job is None:
                     return None
                 current = job.get("assignment")
-                if not current or current["assigned_by_identity_id"] != assigned_by_identity_id:
+                if quota_episode is not None:
+                    self._checked_quota_delegate(
+                        job, {"identity_id": assigned_by_identity_id}, quota_episode, expected_version,
+                    )
+                    if not current:
+                        raise AssignmentConflict("The Job has no native assignment.")
+                    assignment.update(
+                        assigned_by=current["assigned_by"], assigned_by_identity_id=current["assigned_by_identity_id"],
+                        quota_reassigned_by=assigned_by_identity_id, quota_reassignment_reason="Assigning leader quota pause",
+                    )
+                elif not current or current["assigned_by_identity_id"] != assigned_by_identity_id:
                     raise AssignmentConflict("Only the verified Job creator can reassign it")
+                elif self._quota_assigner_paused(job, assigned_by_identity_id):
+                    raise WaitPermissionError("The assigning leader is quota-paused.")
                 if job["lifecycle"]["core_id"] != TODO or current["state"] not in ("pending", "declined"):
                     raise AssignmentConflict("Only pending or declined To Do assignments can be reassigned")
                 spec_id = current.get("spec_message_id")
@@ -1000,16 +1024,42 @@ class JobStore:
                 for job in self._jobs if self._assignment_is_pending(job)
             ] + [
                 {"job_id": job["id"], "channel": job["channel"],
-                 "recipient_identity": offer["assignee_identity_id"], "uid": offer["assignment_id"]}
+                 "recipient_identity": offer["assignee_identity_id"], "uid": offer["assignment_id"],
+                 "quota_assignment_id": offer["assignment_id"], "job_version": offer["job_version"]}
                 for job in self._jobs if (offer := job.get("_quota_offer"))
             ]
 
-    def configure_quota_handoffs(self, state, *, grace, select, accept_recipient, clock):
+    def configure_quota_handoffs(self, state, *, grace, select, accept_recipient, clock,
+                                 reservation_valid=lambda _job, _offer, _excluded: True, fallback=lambda _job: None):
         self._quota_state = state
         self._quota_grace = grace
         self._quota_select = select
         self._quota_accept_recipient = accept_recipient
+        self._quota_reservation_valid = reservation_valid
         self._quota_clock = clock
+        self._quota_fallback = fallback
+
+    def _quota_lock(self):
+        return self._quota_state.lock if self._quota_state is not None else nullcontext()
+
+    def _quota_registration_paused(self, identity):
+        return bool(identity and self._quota_state is not None and self._quota_state.pause(identity))
+
+    def _quota_assigner_paused(self, job, identity):
+        assignment = job.get("assignment") or {}
+        return (identity == assignment.get("assigned_by_identity_id")
+                and self._quota_registration_paused(identity) and self._quota_fallback(job) is not None)
+
+    def quota_lifecycle_delegate(self, job, actor, episode=None):
+        fallback = self._quota_fallback(job)
+        return bool(fallback and fallback["identity_id"] == actor["identity_id"]
+                    and (episode is None or episode == fallback["episode"]))
+
+    def _checked_quota_delegate(self, job, actor, episode, expected_version):
+        if (actor is None or not isinstance(episode, str) or type(expected_version) is not int
+                or expected_version != job["lifecycle"]["version"]
+                or not self.quota_lifecycle_delegate(job, actor, episode)):
+            raise WaitPermissionError("Quota lifecycle delegation is no longer current.")
 
     def _quota_owner_pause_locked(self, job, *, reconciled=False):
         assignment = job.get("assignment") or {}
@@ -1046,7 +1096,8 @@ class JobStore:
             "detail": "No handoff policy; manual handoff only" if not complete_policy else None,
         }
         if offer and (not self._quota_offer_current_locked(job, offer, pause)
-                      or (offer["automatic"] and (deadline is None or deadline > now))):
+                      or (offer["automatic"] and (deadline is None or deadline > now))
+                      or not self._quota_reservation_valid(job, offer, self._quota_unavailable_locked(job, include_own_offer=False))):
             offer = None
         message = None
         due = deadline is not None and deadline <= now
@@ -1112,6 +1163,13 @@ class JobStore:
         with self._lock, self._quota_state.lock:
             for job in self._jobs:
                 result, message = self._update_quota_pause_locked(job, now)
+                fallback = self._quota_fallback(job) if job["lifecycle"]["core_id"] != CLOSED else None
+                if fallback != self._quota_fallback_views.get(job["uid"]):
+                    if fallback is None:
+                        self._quota_fallback_views.pop(job["uid"], None)
+                    else:
+                        self._quota_fallback_views[job["uid"]] = fallback
+                    result = result or self._snapshot(job)
                 if result is not None:
                     events.append((result, message))
         for job, message in events:
@@ -1134,7 +1192,8 @@ class JobStore:
                 raise AssignmentConflict("The quota pause has changed.")
             assignment = job["assignment"]
             if not is_operator and not (actor and (
-                (actor["identity_id"] == assignment["assigned_by_identity_id"] and is_leader(actor))
+                (actor["identity_id"] == assignment["assigned_by_identity_id"] and is_leader(actor)
+                 and not self._quota_assigner_paused(job, actor["identity_id"]))
                 or self.quota_lifecycle_delegate(job, actor)
                 or (choice == "wait" and actor["identity_id"] == assignment["assignee_identity_id"])
             )):
@@ -1187,6 +1246,7 @@ class JobStore:
                 "assignment": assignment, "assignee": assignment["assignee_name"],
                 "handoff_policy": policy, "_quota_offer": None, "_quota_attempts": None,
                 "quota_pause_card": card, "messages": [*job["messages"], message],
+                "quota_pause_history": [*job.get("quota_pause_history", ()), card],
                 "_quota_fenced": [*job.get("_quota_fenced", ()), job["assignment"]["assignee_identity_id"]],
                 "_quota_transfer_audit": [*job.get("_quota_transfer_audit", ()), {
                     "episode": offer["episode"], "old_assignment_id": offer["original_assignment_id"],
@@ -1380,10 +1440,10 @@ class JobStore:
         return result
 
     def close_as_leader(self, job_id: int, *, channel: str | None, actor: dict, is_leader: bool,
-                        expected_version: int, note: str | None = None) -> dict | None:
+                        expected_version: int, note: str | None = None, quota_episode=None) -> dict | None:
         """Let a Leader complete one activation, with its audit and note in the same write."""
         identity_id = actor["identity_id"]
-        if not is_leader:
+        if not is_leader and quota_episode is None:
             raise AssignmentConflict("An active registration with the Leader role is required; ask Derek.")
         if type(job_id) is not int or job_id <= 0:
             raise ValueError("job_id must be a positive integer.")
@@ -1392,11 +1452,15 @@ class JobStore:
         if note is not None and (not isinstance(note, str) or len(note.strip()) > 500):
             raise ValueError("Job close note must be at most 500 characters.")
         note = (note or "").strip() or None
-        with self._lock:
+        with self._lock, self._quota_lock():
             job = next((item for item in self._jobs
                         if item["id"] == job_id and (channel is None or item["channel"] == channel)), None)
             if job is None:
                 return None
+            if quota_episode is not None:
+                self._checked_quota_delegate(job, actor, quota_episode, expected_version)
+            elif self._quota_assigner_paused(job, identity_id):
+                raise WaitPermissionError("The assigning leader is quota-paused.")
             lifecycle = job["lifecycle"]
             operation_id = f"close:{job['uid']}:{expected_version}"
             if lifecycle["core_id"] == CLOSED:
@@ -1416,6 +1480,9 @@ class JobStore:
             is_assigner = assignment.get("assigned_by_identity_id") == identity_id
             actor_kind = "assigning_agent" if is_assigner else "job_leader"
             waiting_role = "assigning_leader" if is_assigner else "job_leader"
+            if quota_episode is not None:
+                waiting_role = "quota_lifecycle_delegate"
+                note = "Assigning leader quota pause" + (f". {note}" if note else "")
             updated = next_lifecycle(lifecycle, "complete", actor_kind)
             now = time.time()
             name = actor["name"]
@@ -1468,6 +1535,8 @@ class JobStore:
         if event == "reopen" and approved_reopen:
             changes[_WAKE_GENERATION_START] = len(job["messages"])
         before, after = job["lifecycle"]["core_id"], updated["core_id"]
+        if after != ACTIVE and job.get("_quota_offer"):
+            changes["_quota_offer"] = None
         if _GUARD_HISTORY_KEY in job or (before, after) == (TODO, ACTIVE) or CLOSED in (before, after):
             history = self._guard_history_locked(job)
             changes[_GUARD_HISTORY_KEY] = asdict(replace(
@@ -1586,12 +1655,17 @@ class JobStore:
         return result
 
     def update_assignee(self, job_id: int, assignee: str) -> dict | None:
-        with self._lock:
+        with self._lock, self._quota_lock():
             for a in self._jobs:
                 if a["id"] == job_id:
                     changes = {"assignee": assignee.strip(), "updated_at": time.time()}
                     if changes["assignee"] == a["assignee"]:
                         return self._snapshot(a)
+                    identity = self._wait_identity(changes["assignee"]) if changes["assignee"] and self._wait_identity else None
+                    if self._quota_registration_paused(identity):
+                        raise AssignmentConflict("A quota-paused agent cannot receive a new assignment.")
+                    if a.get("_quota_offer"):
+                        changes["_quota_offer"] = None
                     if a["lifecycle"]["core_id"] == ACTIVE:
                         changes["_watchdog"] = reset_state(a, changes["updated_at"])
                     if self._assignment_is_pending(a):
@@ -1604,6 +1678,13 @@ class JobStore:
                 return None
         self._fire("update", result)
         return result
+
+    @staticmethod
+    def _quota_fenced_owner(job, identity):
+        assignment = job.get("assignment") or {}
+        if identity == assignment.get("assignee_identity_id"):
+            return bool(job.get("_quota_offer"))
+        return identity in job.get("_quota_fenced", ())
 
     @staticmethod
     def _is_wait_assignee(job, agent):
@@ -1624,15 +1705,21 @@ class JobStore:
         raise WaitPermissionError("Only the assignee, assigning leader, or verified operator can change this wait.")
 
     def update_waiting_on(self, job_id: int, waiting_on: str | None, *, agent: dict | None = None,
-                          is_leader: bool = False, is_operator: bool = False) -> dict | None:
+                          is_leader: bool = False, is_operator: bool = False,
+                          quota_episode=None, expected_version=None) -> dict | None:
         waiting_on = normalize_waiting_on(waiting_on)
-        with self._lock:
+        with self._lock, self._quota_lock():
             job = next((item for item in self._jobs if item["id"] == job_id), None)
             if job is None:
                 return None
+            delegated = quota_episode is not None
+            if delegated:
+                self._checked_quota_delegate(job, agent, quota_episode, expected_version)
+            elif agent and self._quota_assigner_paused(job, agent["identity_id"]):
+                raise WaitPermissionError("The assigning leader is quota-paused.")
             current_wait = job.get(_WAIT_TARGET)
             typed = current_wait and current_wait["kind"] != "person"
-            if typed:
+            if typed and not delegated:
                 self._authorize_typed_wait(job, agent, is_leader, is_operator)
             if agent is not None:
                 if job["lifecycle"]["core_id"] != ACTIVE:
@@ -1641,8 +1728,10 @@ class JobStore:
                         "of an Active Job can set waiting_on."
                     )
                 assigned = self._is_wait_assignee(job, agent)
-                role = "assignee" if assigned else "assigning_leader"
-                if not assigned and not typed:
+                if self._quota_fenced_owner(job, agent["identity_id"]):
+                    raise WaitPermissionError("This Job assignment is fenced by a quota handoff.")
+                role = "quota_lifecycle_delegate" if delegated else ("assignee" if assigned else "assigning_leader")
+                if not delegated and not assigned and not typed:
                     try:
                         authorize_assigning_leader(job, agent, is_leader)
                     except AssignmentConflict as exc:
@@ -1662,6 +1751,9 @@ class JobStore:
                 changes["_watchdog"] = reset_state(job, now)
             if agent is not None:
                 changes["waiting_on_events"] = _waiting_on_history(job, waiting_on, agent, role, now)
+                if delegated:
+                    changes["waiting_on_events"][-1]["reason"] = "Assigning leader quota pause"
+                    changes["lifecycle"] = dict(job["lifecycle"], version=expected_version + 1)
             self._save_job_update_locked(job, changes)
             result = self._snapshot(job)
         self._fire("update", result)
@@ -1674,6 +1766,8 @@ class JobStore:
             if job is None or not can_read(job):
                 return None
             self._authorize_typed_wait(job, agent, is_leader, is_operator)
+            if agent is not None and self._quota_fenced_owner(job, agent["identity_id"]):
+                raise WaitPermissionError("This Job assignment is fenced by a quota handoff.")
             if job["lifecycle"]["core_id"] != ACTIVE:
                 raise AssignmentConflict("Only Active Jobs can wait on another Job or server restart.")
             if kind == "job":
@@ -1852,6 +1946,8 @@ class JobStore:
                 if a["id"] == job_id:
                     if is_system_channel(a.get("channel")):
                         return None
+                    if sender_identity and self._quota_fenced_owner(a, sender_identity):
+                        raise AssignmentConflict("This Job assignment is fenced by a quota handoff.")
                     if expected_scope and any(a.get(key) != value for key, value in expected_scope.items()):
                         return None
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
@@ -1958,7 +2054,9 @@ class JobStore:
             return {
                 wake["uid"] for job in self._jobs
                 if (wake := (job.get("_watchdog") or {}).get("wake"))
-            } | {wake["uid"] for job in self._jobs for wake in job.get(_WAIT_WAKES, ())}
+            } | {wake["uid"] for job in self._jobs for wake in job.get(_WAIT_WAKES, ())} | {
+                offer["assignment_id"] for job in self._jobs if (offer := job.get("_quota_offer"))
+            }
 
     def watchdog_action(self, job_id, now, operator, action, minutes, reping):
         message = None

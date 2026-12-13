@@ -1742,3 +1742,23 @@ body.archive-no-select * {
 .job-group.expanded .job-group-list {
     display: block;
 }
+
+.job-quota-card {
+    margin: 8px 12px;
+    padding: 10px;
+    border: 1px solid #9b6520;
+    border-radius: 8px;
+    background: var(--surface-raised, var(--white-05));
+}
+.job-quota-card p { margin: 5px 0; color: var(--text-dim); }
+.job-quota-heading { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
+#job-quota-deadline:not(:empty) {
+    padding: 2px 6px;
+    border-radius: 8px;
+    color: #fbbf48;
+    background: rgb(180 113 22 / 18%);
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+}
+#job-quota-actions:not([hidden]) { display: flex; gap: 6px; }
+#job-quota-actions [data-quota-choice="handoff"] { border-color: var(--accent-ink); }

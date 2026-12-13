@@ -14,6 +14,7 @@ import uuid
 from dchatroom.common.atomic_io import atomic_write_text
 from dchatroom.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from dchatroom.server.mention_recovery import MentionRecovery
+from dchatroom.server.quota_reports import quota_wake_lock
 from dchatroom.common.role_labels import mention_role, role_memberships
 
 log = logging.getLogger(__name__)
@@ -94,30 +95,35 @@ def _quota_wake_gate(data_dir, identity_id):
     try:
         states = json.loads((data_dir / "quota-wake-state.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
-        return False, lambda _entry: True
+        states = {}
     if not isinstance(states, dict):
         raise ValueError("Invalid quota wake state")
     pause = states.get(identity_id)
-    if pause is None:
-        return False, lambda _entry: True
-    if type(pause) is not bool:
+    if pause is not None and type(pause) is not bool:
         raise ValueError("Invalid registration wake state")
     if pause:
         return True, None
 
     def allowed(payload):
         entry = json.loads(payload)
-        job_id = entry.get("job_id") if isinstance(entry, dict) else None
-        if job_id is None:
+        if not isinstance(entry, dict):
+            return True
+        job_id = entry.get("job_id")
+        offer_id = entry.get("quota_assignment_id")
+        if job_id is None or (pause is None and offer_id is None):
             return True
         try:
             jobs = json.loads((data_dir / "jobs.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
             # No native Jobs have been written in this room.
-            return True
+            return offer_id is None
         job = next((item for item in jobs if item["id"] == job_id), None)
         if job is None:
             return False
+        if offer_id is not None:
+            offer = job.get("_quota_offer") or {}
+            return (offer.get("assignment_id") == offer_id and offer.get("assignee_identity_id") == identity_id
+                    and job["lifecycle"]["version"] == entry.get("job_version"))
         assignment = job.get("assignment") or {}
         return (identity_id not in job.get("_quota_fenced", ())
                 or identity_id == assignment.get("assignee_identity_id"))
@@ -127,11 +133,12 @@ def _quota_wake_gate(data_dir, identity_id):
 
 def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
     """Consume a wake only once its registration can receive it."""
+    if not identity_id:
+        return _take_trigger(queue_file, identity_id, lambda _entry: True)
     try:
-        held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
-        if held:
-            return None
-        return _take_trigger(queue_file, identity_id, allowed)
+        with quota_wake_lock(queue_file.parent, blocking=False):
+            held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
+            return None if held else _take_trigger(queue_file, identity_id, allowed)
     except (OSError, TypeError, KeyError, ValueError):
         # Do not consume a wake when a persisted pause or assignment cannot be checked.
         return None
@@ -332,7 +339,10 @@ class AgentTrigger:
                 if uid in self._job_invitation_wakes or is_active(name) or is_needs_input(name):
                     continue
                 try:
-                    self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity)
+                    quota = ({"quota_assignment_id": entry["quota_assignment_id"], "job_version": entry["job_version"],
+                              "alert_uid": entry["uid"]} if "quota_assignment_id" in entry else {})
+                    self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
+                                      **quota)
                 except OSError:
                     log.exception("Could not queue Job #%s invitation; will retry", entry["job_id"])
                     continue
@@ -491,6 +501,8 @@ class AgentTrigger:
             entry["prompt"] = custom_prompt.strip()
         if job_id is not None:
             entry["job_id"] = job_id
+        if quota_assignment_id := kwargs.get("quota_assignment_id"):
+            entry.update(quota_assignment_id=quota_assignment_id, job_version=kwargs["job_version"])
 
         tracked = identity_id and mention_id is not None and job_id is None and "prompt" not in entry
         if tracked:

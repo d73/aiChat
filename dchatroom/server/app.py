@@ -747,6 +747,32 @@ def configure(
     # registry.on_change updates it dynamically when instances register/deregister
     from dchatroom.server.mcp_bridge import capture_status_presence, get_all_roles, is_needs_input, is_online
 
+    def quota_fallback(job):
+        assignment = job.get("assignment") or {}
+        assigner = assignment.get("assigned_by_identity_id")
+        pause = producers.pause(assigner)
+        if pause is None:
+            return None
+        role = room_registry.quota_leader_role(assigner)
+        claude_name = approvals.get("claude_name", "claude")
+        agy_name = approvals.get("agy_name", "agy")
+        chain = {
+            "orchestrator": (("codex", "architect"), (agy_name, "ux lead")),
+            "architect": ((claude_name, "orchestrator"),),
+        }.get(role)
+        if chain is None:
+            return None
+        for name, fallback_role in chain:
+            candidate = room_registry.get_instance(name)
+            if not candidate:
+                continue
+            identity = candidate["identity_id"]
+            if (identity != assigner and is_online(name) and not is_needs_input(name)
+                    and producers.pause(identity) is None
+                    and room_registry.has_active_leader_authority(name, identity, role=fallback_role)):
+                return {"episode": pause["episode"], "identity_id": identity, "name": name}
+        return {"episode": pause["episode"], "identity_id": None, "name": None}
+
     def quota_policy_exclusions(job, blocked):
         policy = job["handoff_policy"]
         return blocked | set(policy["excluded"]) | {policy[key] for key in ("lead", "security", "qa")}
@@ -758,18 +784,24 @@ def configure(
             is_paused=producers.pause, capture_presence=capture_status_presence,
         )
 
+    def valid_handoff_reservation(job, offer, blocked):
+        identity = offer["assignee_identity_id"]
+        subtype = room_registry.verified_worker_subtype(offer["assignee_name"], identity, include_reclaimable=True)
+        return identity not in quota_policy_exclusions(job, blocked) and subtype == job["handoff_policy"]["worker_subtype"]
+
     def accept_handoff(job, offer, blocked):
         identity = offer["assignee_identity_id"]
         name = offer["assignee_name"]
         return (
-            identity not in quota_policy_exclusions(job, blocked)
-            and room_registry.verified_worker_subtype(name, identity) == job["handoff_policy"]["worker_subtype"]
+            valid_handoff_reservation(job, offer, blocked)
+            and room_registry.is_active_identity(identity)
             and producers.pause(identity) is None and is_online(name) and not is_needs_input(name)
         )
 
     job_store.configure_quota_handoffs(
         producers, grace=lambda: room_settings.get("quota_handoff_grace_minutes", 10),
         select=select_handoff, accept_recipient=accept_handoff, clock=time.time,
+        reservation_valid=valid_handoff_reservation, fallback=quota_fallback,
     )
 
     agent_names = list(cfg.get("agents", {}).keys())
@@ -1647,7 +1679,10 @@ async def _initialize_websocket(websocket: WebSocket):
     await _websockets.initialize(
         websocket,
         store=store,
-        settings_payload=_settings_payload,
+        settings_payload=lambda: {
+            **_settings_payload(),
+            "quota_handoff_editable": _away_operator(websocket, browser_token=websocket.query_params.get("token", "")),
+        },
         delivery_events=lambda: decision_mail.delivery_events(
             getattr(app.state, "decision_mail_store", None),
         ),

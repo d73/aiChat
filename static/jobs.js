@@ -731,7 +731,65 @@ async function postJobAction(path, body) {
     return response.json();
 }
 
+function updateQuotaJobCard(job, reset) {
+    const card = document.getElementById('job-quota-card');
+    if (!card) return;
+    const pause = job.quota_pause_card;
+    const fallback = job.quota_fallback;
+    card.hidden = !pause && !fallback;
+    if (card.hidden) return;
+    const title = card.querySelector('#job-quota-title');
+    const detail = card.querySelector('#job-quota-detail');
+    const deadline = card.querySelector('#job-quota-deadline');
+    const actions = card.querySelector('#job-quota-actions');
+    const fallbackNote = card.querySelector('#job-quota-fallback');
+    const feedback = card.querySelector('#job-quota-feedback');
+    if (reset || card.dataset.episode !== (pause?.episode || '')) feedback.textContent = '';
+    card.dataset.episode = pause?.episode || '';
+    title.textContent = pause?.state === 'transferred' ? `Quota handoff completed on Job #${job.id}`
+        : pause ? `${job.assignee} is quota-paused on Job #${job.id}` : 'Assigning leader is quota-paused';
+    const minutes = Math.max(0, Math.ceil((pause?.deadline - Date.now() / 1000) / 60));
+    deadline.textContent = pause?.state === 'waiting' && pause.deadline
+        ? (minutes ? `Auto-handoff in ${minutes}m` : 'Auto-handoff due') : '';
+    const reason = { quota: 'Usage limit reached', spend_limit: 'Monthly spend limit reached',
+        both: 'Usage and monthly spend limits reached' }[pause?.reason];
+    const retry = pause?.retry_at ? new Date(pause.retry_at).toLocaleTimeString([], {
+        hour: 'numeric', minute: '2-digit',
+    }) : '';
+    detail.textContent = pause?.state === 'transferred' ? 'Ownership and checkpoint transferred.'
+        : [reason, retry && `provider retry ~${retry}`, pause?.detail, pause?.state === 'offered' && 'Handoff offered',
+            pause && 'Ownership and checkpoint are preserved'].filter(Boolean).join(' · ');
+    actions.hidden = !pause || pause.state === 'transferred' || !window.quotaHandoffEditable;
+    fallbackNote.hidden = !fallback;
+    fallbackNote.textContent = fallback?.name
+        ? `Temporary assigning-leader fallback active (${fallback.name}) for Waiting on, reassignment and closure.`
+        : fallback ? 'No eligible assigning-leader fallback is available.' : '';
+    for (const button of actions.querySelectorAll('button')) {
+        button.onclick = async () => {
+            const episode = pause.episode;
+            button.disabled = true;
+            try {
+                const updated = await postJobAction(`/api/jobs/${job.id}/quota-handoff`, {
+                    episode, choice: button.dataset.quotaChoice,
+                });
+                if (activeJobId === job.id && card.dataset.episode === episode) {
+                    updateQuotaJobCard(updated, false);
+                    feedback.textContent = button.dataset.quotaChoice === 'wait' ? 'Keeping current handoff policy.'
+                        : updated.quota_pause_card?.detail || 'Handoff offered.';
+                }
+            } catch (error) {
+                if (activeJobId === job.id && card.dataset.episode === episode) {
+                    feedback.textContent = error.message || 'Could not update quota handoff.';
+                }
+            } finally {
+                button.disabled = false;
+            }
+        };
+    }
+}
+
 function updateJobWatchdogHeader(job, reset = false) {
+    updateQuotaJobCard(job, reset);
     const badge = document.getElementById('job-stalled-indicator');
     const button = document.getElementById('job-watchdog-snooze');
     const controls = document.getElementById('job-watchdog-controls');

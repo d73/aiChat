@@ -9,7 +9,9 @@ from unittest import mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from dchatroom.server import app
 from dchatroom.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport
+from dchatroom.server.registry import RuntimeRegistry
 from dchatroom.server.security import SecurityMiddleware
 from dchatroom.server.web_routes.quota_pause import build_router
 
@@ -67,6 +69,7 @@ class TestQuotaProducers(unittest.TestCase):
         self.now = 0
         self.epoch = 1
         self.isolated = True
+        self.generation_verified = True
         self.service = self.new_service()
         self.body = TestQuotaReport.body.copy()
 
@@ -78,6 +81,7 @@ class TestQuotaProducers(unittest.TestCase):
             ),
             isolated=lambda _state, _producer: self.isolated,
             clock=lambda: self.now,
+            generation_verified=lambda *_: self.generation_verified,
         )
 
     def provision(self, session=None):
@@ -133,6 +137,13 @@ class TestQuotaProducers(unittest.TestCase):
         with self.assertRaises(PermissionError):
             self.provision()
 
+    def test_missing_generation_refuses_without_mutation(self):
+        self.generation_verified = False
+        with self.assertRaisesRegex(PermissionError, "generation"):
+            self.provision()
+        self.assertFalse(list((self.root / "private" / "quota-producers").glob("*.env")))
+        self.assertFalse((self.root / "private" / "quota-bindings.json").exists())
+
     def test_failed_digest_write_leaves_previous_binding_current(self):
         path, token = self.provision()
         with mock.patch.object(self.service, "_save", side_effect=OSError):
@@ -180,3 +191,130 @@ class TestQuotaProducers(unittest.TestCase):
             self.assertEqual((blocked.status_code, blocked.json()["result"]), (409, "isolation_not_established"))
             self.assertEqual(len(list((self.root / "private" / "quota-producers").glob("*.env"))), 1)
 
+    def test_all_shared_detection_cases_at_the_consumer_boundary(self):
+        fixture = json.loads((Path(__file__).resolve().parents[1] / "docs" / "quota-pause-v1.json")
+                             .read_text(encoding="utf-8"))
+        self.assertEqual(len(fixture["detection"]), 8)
+        api = FastAPI()
+
+        async def status_changed():
+            return None
+
+        api.include_router(build_router(lambda: self.service, status_changed, lambda _request: False))
+        _, token = self.provision()
+        with TestClient(api, client=("127.0.0.1", 50100)) as client:
+            for seq, case in enumerate(fixture["detection"], 1):
+                with self.subTest(case=case["id"]):
+                    expected = case["expected"]
+                    previous = self.service.pause("identity")
+                    if expected["state"] == "unchanged":
+                        # A pane has only its text. It has no producer bearer, even
+                        # with an event name or claimed provenance in the body.
+                        response = client.post(QUOTA_REPORT_PATH, json={
+                            **self.body, "seq": seq, "text": case["text"], "source": case["origin"],
+                        })
+                        self.assertEqual((response.status_code, response.json()), (403, {"result": "denied"}))
+                        self.assertEqual(self.service.pause("identity"), previous)
+                    else:
+                        response = client.post(QUOTA_REPORT_PATH, json={**self.body, **expected, "seq": seq},
+                                               headers={"Authorization": f"Bearer {token}"})
+                        self.assertEqual(response.json(), {"result": "accepted", "seq": seq})
+                        pause = self.service.pause("identity")
+                        if expected["state"] == "quota_paused":
+                            self.assertEqual((pause["reason"], pause["retry_at"]),
+                                             (expected["reason"], expected["retry_at"]))
+                        else:
+                            self.assertIsNone(pause)
+
+class TestQuotaWorkerGrant(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.registry = RuntimeRegistry(self.root)
+        self.registry.seed({"codex": {}})
+        self.worker = self.registry.register("codex", requested_name="candidate")
+        self.identity = self.worker["identity_id"]
+        api = FastAPI()
+        api.include_router(app.identity_router)
+        self.enterContext(mock.patch.object(app, "app", api))
+        self.enterContext(mock.patch.object(app, "registry", self.registry))
+        self.enterContext(mock.patch.object(app, "session_token", "fixture"))
+        self.enterContext(mock.patch.object(app, "broadcast_status", new=mock.AsyncMock()))
+        self.enterContext(mock.patch("dchatroom.server.mcp_bridge._roles", {}))
+        self.enterContext(mock.patch("dchatroom.server.mcp_bridge._ROLES_FILE", None))
+        app._install_security_middleware("fixture", {})
+        self.client = self.enterContext(TestClient(
+            api, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50100),
+        ))
+
+    def edit(self, role, *, identity=None, headers=None):
+        return self.client.post(
+            "/api/roles/candidate", headers=headers,
+            json={"role": role, "verify_worker_subtype": True,
+                  "registration_identity": identity or self.identity},
+        )
+
+    def test_operator_bound_grant_and_restart(self):
+        self.assertIsNone(self.registry.verified_worker_subtype("candidate", self.identity))
+        self.registry.set_leader_authority("candidate", self.identity, False, role="builder",
+                                           source="launcher registration")
+        self.assertIsNone(self.registry.verified_worker_subtype("candidate", self.identity))
+        bearer = {"Authorization": f"Bearer {self.worker['token']}"}
+        self.assertEqual(self.edit("Builder", headers=bearer).status_code, 403)
+        headers = {"X-Session-Token": "fixture"}
+        self.assertEqual(self.edit("Builder", identity="replaced", headers=headers).status_code, 409)
+        self.assertEqual(self.edit("Builder", headers=headers).status_code, 200)
+        self.assertEqual(self.registry.verified_worker_subtype("candidate", self.identity), "builder")
+        reloaded = RuntimeRegistry(self.root)
+        reloaded.seed({"codex": {}})
+        reloaded.resolve_token(self.worker["token"])
+        self.assertEqual(reloaded.verified_worker_subtype("candidate", self.identity), "builder")
+        self.assertEqual(self.edit("", headers=headers).status_code, 200)
+        self.assertIsNone(self.registry.verified_worker_subtype("candidate", self.identity))
+
+    def test_reused_name_does_not_inherit_grant(self):
+        headers = {"X-Session-Token": "fixture"}
+        self.assertEqual(self.edit("Builder", headers=headers).status_code, 200)
+        self.registry.deregister("candidate", identity_id=self.identity)
+        replacement = self.registry.register("codex", requested_name="candidate")
+        self.assertNotEqual(replacement["identity_id"], self.identity)
+        self.assertIsNone(self.registry.verified_worker_subtype("candidate", replacement["identity_id"]))
+
+class TestQuotaGraceApi(unittest.TestCase):
+    def test_operator_controls_grace_and_rejected_saves_have_no_effect(self):
+        api = FastAPI()
+        api.add_api_route("/api/settings/quota-handoff", app.edit_quota_handoff_grace, methods=["PATCH"])
+        settings = {"quota_handoff_grace_minutes": 10}
+        jobs = mock.Mock()
+        jobs.save_quota_grace.side_effect = lambda save: save()
+        agents = mock.Mock()
+
+        def operator_for(request):
+            return "fixture-operator" if request.headers.get("x-session-token") == "fixture" else None
+
+        with (
+            mock.patch.object(app, "room_settings", settings),
+            mock.patch.object(app, "jobs", jobs),
+            mock.patch.object(app, "agents", agents),
+            mock.patch.object(app, "_browser_operator", side_effect=operator_for),
+            mock.patch.object(app, "_save_settings") as persist,
+            mock.patch.object(app, "broadcast_settings", new=mock.AsyncMock()),
+            TestClient(api, client=("127.0.0.1", 50201)) as client,
+        ):
+            path = "/api/settings/quota-handoff"
+            denied = client.patch(path, json={"quota_handoff_grace_minutes": 0})
+            self.assertEqual(denied.status_code, 403)
+            headers = {"X-Session-Token": "fixture"}
+            for invalid in (True, -1, 1441, 1.5, "10"):
+                response = client.patch(path, headers=headers, json={"quota_handoff_grace_minutes": invalid})
+                self.assertEqual(response.status_code, 400)
+            self.assertEqual(settings["quota_handoff_grace_minutes"], 10)
+            persist.assert_not_called()
+            jobs.reconcile_quota_pauses.assert_not_called()
+            response = client.patch(path, headers=headers, json={"quota_handoff_grace_minutes": 0})
+            self.assertEqual((response.status_code, response.json()),
+                             (200, {"quota_handoff_grace_minutes": 0}))
+            persist.assert_called_once()
+            jobs.reconcile_quota_pauses.assert_called_once()
+            agents.dispatch_job_invitations.assert_called_once_with(jobs)

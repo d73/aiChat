@@ -433,5 +433,5 @@ class JobCloseToolRegistrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_streamable_http_registers_close_with_required_version_and_no_identity_fields(self):
         tools = {tool.name: tool.inputSchema for tool in await bridge.mcp_http.list_tools()}
         self.assertEqual(set(tools["job_close"]["required"]), {"job_id", "expected_version"})
-        self.assertEqual(set(tools["job_close"]["properties"]), {"job_id", "expected_version", "note", "channel"})
-        self.assertEqual(set(tools["job_set_waiting_on"]["properties"]), {"job_id", "waiting_on"})
+        self.assertEqual(set(tools["job_close"]["properties"]), {"job_id", "expected_version", "note", "channel", "quota_episode"})
+        self.assertEqual(set(tools["job_set_waiting_on"]["properties"]), {"job_id", "waiting_on", "quota_episode", "expected_version"})

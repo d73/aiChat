@@ -197,6 +197,7 @@ class AssignmentRepository(Protocol):
         assignee_name: str, assignee_identity_id: str, instructions: str, title: str | None,
         spec: str | None, decision_cards: list[dict] | None = None,
         handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
+        quota_episode: str | None = None, expected_version: int | None = None,
     ) -> dict | None: ...
 
     def accept(
@@ -226,8 +227,11 @@ class JobAssignmentService:
         self, job_id: int | None, channel: str | None, *, actor: dict, recipient: dict,
         instructions: str, title: str | None, spec: str | None, decision_cards: list[dict] | None = None,
         handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
+        quota_episode: str | None = None, expected_version: int | None = None,
     ) -> dict | None:
         options = {} if handoff_policy is None else {"handoff_policy": handoff_policy, "authorize_policy": authorize_policy}
+        if quota_episode is not None:
+            options.update(quota_episode=quota_episode, expected_version=expected_version)
         return self._repository.assign(
             job_id, channel=self._channel(job_id, channel),
             assigned_by=actor["name"], assigned_by_identity_id=actor["identity_id"],

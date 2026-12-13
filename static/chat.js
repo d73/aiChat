@@ -1520,6 +1520,8 @@ async function appendConfiguredRoleChips(container, agentName, close) {
     error.className = 'configured-role-error';
     error.setAttribute('role', 'alert');
     const chips = new Map();
+    let registrationIdentity = null;
+    let verifiedWorkerSubtype = null;
     container.setAttribute('aria-busy', 'true');
     for (const role of configuredRoleTitles) {
         const chip = document.createElement('button');
@@ -1535,7 +1537,9 @@ async function appendConfiguredRoleChips(container, agentName, close) {
             error.textContent = '';
             try {
                 const active = chip.getAttribute('aria-pressed') === 'true';
-                await _setRole(agentName, active ? '' : role, { verifyWorkerSubtype: true });
+                const workerSubtype = ['builder', 'qa', 'support'].includes(role.toLowerCase());
+                const verifyWorkerSubtype = workerSubtype || Boolean(verifiedWorkerSubtype);
+                await _setRole(agentName, active ? '' : role, { verifyWorkerSubtype, registrationIdentity });
                 if (container.isConnected) close();
             } catch (err) {
                 error.textContent = err.message || 'Could not save agent role';
@@ -1553,7 +1557,9 @@ async function appendConfiguredRoleChips(container, agentName, close) {
             headers: { 'X-Session-Token': SESSION_TOKEN },
         });
         if (!response.ok) throw new Error('Could not load agent role');
-        const { title, verified_worker_subtype: grant } = await response.json();
+        const { title, verified_worker_subtype: grant, registration_identity: identity } = await response.json();
+        registrationIdentity = identity;
+        verifiedWorkerSubtype = grant;
         if (!container.isConnected) return;
         const workerSubtype = title?.toLowerCase();
         const awaitingGrant = ['builder', 'qa', 'support'].includes(workerSubtype) && workerSubtype !== grant;
@@ -1951,11 +1957,12 @@ function _syncBubbleRolePills(agentName) {
     });
 }
 
-function _setRole(agentName, role, { verifyWorkerSubtype = false } = {}) {
+function _setRole(agentName, role, { verifyWorkerSubtype = false, registrationIdentity = null } = {}) {
     const request = fetch(`/api/roles/${agentName}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
-        body: JSON.stringify(verifyWorkerSubtype ? { role, verify_worker_subtype: true } : { role }),
+        body: JSON.stringify(verifyWorkerSubtype
+            ? { role, verify_worker_subtype: true, registration_identity: registrationIdentity } : { role }),
     });
     if (configuredRoleTitles !== null) {
         return request.then(async (response) => {
@@ -2128,7 +2135,10 @@ function applySettings(data, appearanceRequestId) {
     if (quotaGrace && Number.isInteger(data.quota_handoff_grace_minutes)) {
         quotaGraceSaved = data.quota_handoff_grace_minutes;
         if (document.activeElement !== quotaGrace) quotaGrace.value = String(quotaGraceSaved);
-        if (typeof data.quota_handoff_editable === 'boolean') quotaGrace.readOnly = !data.quota_handoff_editable;
+        if (typeof data.quota_handoff_editable === 'boolean') {
+            window.quotaHandoffEditable = data.quota_handoff_editable;
+            quotaGrace.readOnly = !data.quota_handoff_editable;
+        }
     }
     window.HeaderToolbar.updateAway(data.away, appearanceRequestId);
     window.HeaderToolbar.updateIdleMinutes(data.idle_away_minutes, appearanceRequestId);

@@ -2,6 +2,7 @@
 
 import json
 import logging
+import time
 import traceback
 import uuid
 from collections.abc import Awaitable, Callable
@@ -354,6 +355,27 @@ class JobWriteHandlers:
             await self.broadcast(json.dumps({"type": "edit", "message": updated_msg}))
         return result
 
+    async def quota_handoff_action(self, job_id: int, request: Request):
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "Local browser session required"}, status_code=403)
+        try:
+            body = await request.json()
+            if not isinstance(body, dict) or body.keys() != {"episode", "choice"}:
+                raise ValueError("Supply the quota episode and choice.")
+            job = self.get_jobs().quota_handoff_action(
+                job_id, body["episode"], body["choice"], time.time(), is_operator=True,
+            )
+        except WaitPermissionError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=403)
+        except AssignmentConflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if job is None:
+            return self.missing_job(job_id)
+        self.get_agents().dispatch_job_invitations(self.get_jobs())
+        return job
+
     async def update_handoff_policy(self, job_id: int, request: Request):
         if self.operator_for(request) is None:
             return JSONResponse({"error": "Local browser session required"}, status_code=403)
@@ -405,7 +427,10 @@ class JobWriteHandlers:
         if "title" in body:
             result = jobs.update_title(job_id, body["title"])
         if "assignee" in body:
-            result = jobs.update_assignee(job_id, body["assignee"])
+            try:
+                result = jobs.update_assignee(job_id, body["assignee"])
+            except AssignmentConflict as exc:
+                return JSONResponse({"error": str(exc)}, status_code=409)
         if "waiting_on" in body:
             try:
                 result = jobs.update_waiting_on(job_id, waiting_on, is_operator=self.operator_for(request) is not None)
@@ -580,6 +605,7 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
     router.add_api_route("/api/jobs/{job_id}", get_job, methods=["GET"])
     router.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
     router.add_api_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
+    router.add_api_route("/api/jobs/{job_id}/quota-handoff", handlers.quota_handoff_action, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}/watchdog/actions", handlers.apply_job_watchdog_action, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}/reopen-requests", handlers.create_job_reopen_request, methods=["POST"])
     router.add_api_route(

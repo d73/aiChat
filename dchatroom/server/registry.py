@@ -701,10 +701,10 @@ class RuntimeRegistry:
         with self._lock:
             return name in self._instances
 
-    def verified_worker_subtype(self, name: str, identity_id: str) -> str | None:
+    def verified_worker_subtype(self, name: str, identity_id: str, *, include_reclaimable=False) -> str | None:
         # Registration display labels cannot verify an assignment subtype.
         with self._lock:
-            instance = self._instances.get(name)
+            instance = self._instance_for_name_locked(name, include_reclaimable=include_reclaimable)
             if instance is None or instance.state != "active" or instance.identity_id != identity_id:
                 return None
             grant = instance.worker_grant
@@ -787,6 +787,13 @@ class RuntimeRegistry:
                 role_audit_log.info(
                     "Leader authority revoked for registration %s (source: server startup)", instance.identity_id,
                 )
+
+    def quota_leader_role(self, identity_id):
+        with self._lock:
+            for instance in self._known_instances_locked():
+                if instance.identity_id == identity_id and instance.leader_authority:
+                    return instance.leader_role
+        return None
 
     def has_active_leader_authority(
         self, name: str, identity_id: str, *, role: str | None = None,
