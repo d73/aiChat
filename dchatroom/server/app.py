@@ -633,7 +633,7 @@ def _install_security_middleware(token: str, cfg: dict):
 
 def configure(
     cfg: dict, session_token: str = "", *, decision_mail_transport=None,
-    handle_decision_mail_reply=None, matches_decision_mail_reply=None,
+    handle_decision_mail_reply=None, matches_decision_mail_reply=None, startup_rules_file: Path | None = None,
 ):
     global store, rules, summaries, jobs, schedules, router, agents, registry, session_store, session_engine, config
     global _away_state
@@ -758,6 +758,11 @@ def configure(
     # Apply saved loop guard setting
     if "max_agent_hops" in room_settings:
         router.max_hops = room_settings["max_agent_hops"]
+
+    if startup_rules_file is not None:
+        from dchatroom.server.startup_rules_import import apply_rules_file
+
+        apply_rules_file(startup_rules_file, rules, message_store)
 
     # Delivery recovery is independent of which wakes routing opts into the
     # guard. The existing channel names are the current room scope identifiers.
