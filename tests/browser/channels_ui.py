@@ -157,11 +157,30 @@ def check_channels(page, url, mode, screenshots=None):
             return actions.right <= badge.left;
         }""")
         # Actions on a row without a badge stop before the badge column instead of overlapping it.
+        actions_bar = work.locator(".channel-sidebar-row-actions")
+        expect(actions_bar).to_have_css("margin-inline-end", "22px")
         work.hover()
         expect(work.locator(".channel-sidebar-row-actions")).to_have_css("margin-inline-end", "22px")
         work_actions = work.locator(".channel-sidebar-row-actions").bounding_box()
         assert work_actions["x"] + work_actions["width"] <= idle["x"], (work_actions, idle)
+        expect(actions_bar).to_have_css("opacity", "1")
+        zeta.hover()
+        # The space must survive hover-out, including the collapsing animation.
+        assert actions_bar.evaluate("""async bar => {
+            for (let i = 0; i < 12; ++i) {
+                await new Promise(requestAnimationFrame);
+                if (getComputedStyle(bar).marginInlineEnd !== '22px') return false;
+            }
+            return true;
+        }""")
+        work.focus()
+        expect(actions_bar).to_have_css("opacity", "1")
+        expect(actions_bar).to_have_css("margin-inline-end", "22px")
+        work.evaluate("row => row.blur()")
         page.mouse.move(0, 0)
+        page.evaluate("window.channelUnread.zeta = 100; window.renderChannelTabs()")
+        expect(badge).to_have_text("99+")
+        assert badge.evaluate("node => node.scrollWidth <= node.clientWidth")
         page.evaluate("window.channelUnread.zeta = 0; window.renderChannelTabs()")
     send({"type": "message", "data": {
         "id": 55, "type": "chat", "sender": "codex", "text": "@Reviewer please review",
