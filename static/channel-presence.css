@@ -665,6 +665,8 @@
 }
 
 .channel-sidebar-row-unread {
+    /* Keep the badge rightmost so hover actions open to its left without moving it. */
+    order: 99;
     background: var(--pending);
     color: var(--text-on-accent);
     font-size: var(--fs-2xs);
