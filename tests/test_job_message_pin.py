@@ -177,6 +177,25 @@ class JobMessagePinTests(TestCase):
         msg_id, upload = self.pinned_upload_message()
         job_id = self.job["id"]
         url = f"/api/jobs/{job_id}/messages/{msg_id}"
+        self.check_job_delete_denied(job_id, url, upload)
+
+    def test_job_archive_and_permanent_delete_require_operator(self):
+        _, upload = self.pinned_upload_message()
+        job_id = self.job["id"]
+        url = f"/api/jobs/{job_id}"
+        self.check_job_delete_denied(job_id, url, upload)
+        response = self.client.delete(url, headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(JobStore(self.path).get(job_id)["lifecycle"]["core_id"], "core.closed")
+        self.assertEqual(upload.read_bytes(), b"test upload")
+        self.events.clear()
+        self.check_job_delete_denied(job_id, url + "?permanent=true", upload)
+        response = self.client.delete(url + "?permanent=true", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIsNone(JobStore(self.path).get(job_id))
+        self.assertFalse(upload.exists())
+
+    def check_job_delete_denied(self, job_id, url, upload):
         remote = self.enterContext(TestClient(self.app, client=("192.0.2.1", 50001)))
         cases = [
             ("no session", self.client, {}),
@@ -189,7 +208,7 @@ class JobMessagePinTests(TestCase):
         messages = self.jobs.get_messages(job_id)
         with patch.object(self.handlers, "get_jobs", side_effect=AssertionError("unexpected JobStore access")):
             for name, client, headers in cases:
-                with self.subTest(name=name):
+                with self.subTest(name=name, url=url):
                     response = client.delete(url, headers=headers)
                     self.assertEqual(response.status_code, 403, response.text)
                     self.assertEqual(response.json(), {"error": "operator access required"})

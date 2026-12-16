@@ -465,6 +465,8 @@ class JobWriteHandlers:
 
     async def delete_job(self, job_id: int, request: Request):
         """Delete or archive a job. ?permanent=true for real delete."""
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "operator access required"}, status_code=403)
         jobs = self.get_jobs()
         permanent = request.query_params.get("permanent", "").lower() == "true"
         if permanent:
