@@ -63,7 +63,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     }
 
     function sendMessage() {
-        if (document.body.classList.contains('main-job')) return;
+        if (document.body?.classList.contains('main-job')) return;
         if (state.activeChannel === 'system') return;
         const input = document.getElementById('input');
         let text = input.value.trim();
