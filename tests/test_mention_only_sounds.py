@@ -6,7 +6,7 @@ STATIC = Path(__file__).parent.parent / "static"
 
 class MentionOnlySoundTests(unittest.TestCase):
     def test_every_sound_call_site_is_gated_on_a_mention(self):
-        chat = (STATIC / "chat.js").read_text(encoding="utf-8")
+        chat = "\n".join(path.read_text(encoding="utf-8") for path in [STATIC / "chat.js", *sorted((STATIC / "chat").glob("*.js"))])
         timeline = (STATIC / "timeline.js").read_text(encoding="utf-8")
         jobs = (STATIC / "jobs.js").read_text(encoding="utf-8")
         self.assertIn("function mentionsUser(", chat)

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 test('log warning shows literal error and full path, then clears on recovery', () => {
-    const source = fs.readFileSync('static/chat.js', 'utf8');
+    const source = require('./chat-source.cjs');
     const fn = source.match(/function renderLogStatus\(data\) \{[\s\S]*?\n\}/)[0];
     const nodes = {'log-warning': {}, 'log-warning-path': {}, 'log-warning-error': {}};
     const ctx = vm.createContext({document: {getElementById: id => nodes[id]}});

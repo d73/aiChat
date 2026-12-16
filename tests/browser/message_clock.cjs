@@ -4,7 +4,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 
-const chat = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8').replace(/\r\n/g, '\n');
+const chat = require('./chat-source.cjs').replace(/\r\n/g, '\n');
 const timeline = fs.readFileSync(path.join(__dirname, '../../static/timeline.js'), 'utf8');
 
 test('the timeline treats a legacy message clock as text', () => {

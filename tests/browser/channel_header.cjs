@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '../..');
-const source = fs.readFileSync(path.join(root, 'static/chat.js'), 'utf8');
+const source = require('./chat-source.cjs');
 
 test('header tracks server label and selected channel as plain text', () => {
     const code = source.match(/let roomSubtitle = '';[\s\S]*?\nupdateRoomSubtitle\(\);/)[0];

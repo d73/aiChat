@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8');
+const source = require('./chat-source.cjs');
 function between(from, to) {
     return source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
 }
