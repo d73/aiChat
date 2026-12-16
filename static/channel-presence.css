@@ -696,6 +696,8 @@
     flex-shrink: 0;
     max-width: 0;
     margin-inline-start: -6px;
+    /* Keep the empty badge slot (16px + gap) even as the actions fade out. */
+    margin-inline-end: 22px;
     overflow: hidden;
     opacity: 0;
     pointer-events: none;
@@ -705,8 +707,6 @@
 .channel-sidebar-row:is(:hover, :focus-within, .confirm-delete) .channel-sidebar-row-actions {
     max-width: 84px;
     margin-inline-start: 0;
-    /* The unread badge owns the last column, so actions stop one slot (16px badge + 6px gap) short of it. */
-    margin-inline-end: 22px;
     opacity: 1;
     pointer-events: auto;
 }
