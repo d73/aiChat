@@ -46,12 +46,12 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=7').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=8').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
         attentionReasons: jobAttention.reasons,
-        needsYouOnly: () => attentionFilter.getAttribute('aria-pressed') === 'true',
+        jobFilter: () => jobFilters.size ? jobMatchesFilter : null,
         normalizeRecipient: _normalizeJobRecipient,
         openJobConversation,
         reorderJobWithinGroup,
@@ -265,19 +265,81 @@ function _normalizeJobRecipient(name, options = null) {
 // Jobs panel toggle
 // ---------------------------------------------------------------------------
 
-const attentionFilter = document.getElementById('jobs-filter-attention');
+// A fresh page starts unfiltered. Both views use the same selection.
+const jobFilters = new Set();
+const jobFilterPanel = document.getElementById('jobs-view-filter');
+const jobFilterButtons = document.querySelectorAll('.job-filter-trigger');
+let jobFilterTrigger;
 
-function openJobOverview(filtered) {
-    attentionFilter.setAttribute('aria-pressed', String(filtered));
+function jobMatchesFilter(job) {
+    const needsAttention = jobFilters.has('attention');
+    const statusCount = jobFilters.size - Number(needsAttention);
+    return (!statusCount || jobFilters.has(job.status))
+        && (!needsAttention || jobAttention.reasons(job.id).length > 0);
+}
+
+function refreshJobFilter() {
+    document.getElementById('job-filter-count').textContent = '(' + jobAttention.attentionJobs().length + ')';
+    const selected = [];
+    for (const box of jobFilterPanel.querySelectorAll('input')) {
+        box.checked = box.value === 'all' ? !jobFilters.size : jobFilters.has(box.value);
+        if (box.checked) selected.push(box.parentElement.textContent.trim());
+    }
+    for (const button of jobFilterButtons) {
+        button.textContent = 'Filter: ' + (selected.length > 1 ? selected.length + ' filters' : selected[0]);
+        button.setAttribute('aria-label', 'Filter Jobs: ' + selected.join(', '));
+    }
+}
+
+jobFilterPanel.onchange = event => {
+    const box = event.target;
+    if (box.value === 'all') jobFilters.clear();
+    else if (box.checked) jobFilters.add(box.value);
+    else jobFilters.delete(box.value);
+    refreshJobFilter();
+    refreshSidebarJobs();
+    renderJobsList();
+};
+
+function closeJobFilter(restoreFocus) {
+    jobFilterPanel.hidePopover();
+    if (restoreFocus) jobFilterTrigger?.focus({ preventScroll: true });
+}
+
+jobFilterPanel.addEventListener('toggle', () => {
+    if (!jobFilterPanel.matches(':popover-open')) jobFilterTrigger?.setAttribute('aria-expanded', 'false');
+});
+jobFilterPanel.onkeydown = event => {
+    if (event.key === 'Escape') {
+        event.stopPropagation();
+        event.preventDefault();
+        closeJobFilter(true);
+    }
+};
+for (const button of jobFilterButtons) {
+    button.onclick = event => {
+        event.preventDefault();
+        if (jobFilterPanel.matches(':popover-open')) return closeJobFilter(true);
+        jobFilterTrigger?.setAttribute('aria-expanded', 'false');
+        jobFilterTrigger = button;
+        button.setAttribute('aria-expanded', 'true');
+        jobFilterPanel.showPopover({ source: button });
+        const rect = button.getBoundingClientRect();
+        const x = Math.min(rect.left, innerWidth - jobFilterPanel.offsetWidth - 8);
+        const y = Math.min(rect.bottom + 4, innerHeight - jobFilterPanel.offsetHeight - 8);
+        jobFilterPanel.style.left = Math.max(8, x) + 'px';
+        jobFilterPanel.style.top = Math.max(8, y) + 'px';
+        jobFilterPanel.querySelector('input:checked').focus({ preventScroll: true });
+    };
+}
+refreshJobFilter();
+
+document.getElementById('sidebar-show-jobs').onclick = () => {
     window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
     jobDetail?.showJobsListView();
     renderJobsList();
-    attentionFilter.focus({ preventScroll: true });
-}
-
-document.getElementById('sidebar-all-jobs').onclick = () => openJobOverview(false);
-document.getElementById('sidebar-needs-you').onclick = () => openJobOverview(true);
-attentionFilter.onclick = () => openJobOverview(attentionFilter.getAttribute('aria-pressed') !== 'true');
+    document.querySelector('#jobs-list-view .job-filter-trigger').focus({ preventScroll: true });
+};
 
 new MutationObserver(refreshSidebarJobs).observe(document.getElementById('jobs-panel'), {
     attributes: true, attributeFilter: ['class'],
@@ -288,6 +350,7 @@ function refreshSidebarJobs() {
     sidebarRefreshPending = true;
     queueMicrotask(() => {
         sidebarRefreshPending = false;
+        refreshJobFilter();
         window.renderSidebarJobs?.();
     });
 }
@@ -1038,7 +1101,8 @@ window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
-    sidebarItems: () => jobsData.map(job => ({
+    sidebarFiltered: () => jobFilters.size > 0,
+    sidebarItems: () => jobsData.filter(jobMatchesFilter).map(job => ({
         id: job.id, channel: job.channel || 'general', title: job.title,
         status: job.status, unread: jobUnread[job.id] || 0,
         reasons: jobAttention.reasons(job.id),

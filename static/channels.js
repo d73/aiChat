@@ -302,8 +302,7 @@ function renderSidebarJobs() {
     const list = document.getElementById('channel-sidebar-list');
     if (!list || !window.Jobs?.sidebarItems) return;
     const items = window.Jobs.sidebarItems();
-    const count = document.getElementById('sidebar-attention-count');
-    count.textContent = String(items.filter(job => job.reasons.length).length);
+    document.getElementById('sidebar-jobs-empty').hidden = !window.Jobs.sidebarFiltered() || items.length > 0;
     const groups = new Map();
     for (const job of items) {
         if (!groups.has(job.channel)) groups.set(job.channel, []);
