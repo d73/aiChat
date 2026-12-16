@@ -592,6 +592,7 @@ export function createJobDetail({
         document.getElementById('job-detail-id').textContent = `#${job.id}`;
         if (!title.querySelector('input')) title.textContent = job.title;
         channel.textContent = job.channel ? `#${job.channel}` : '';
+        channel.title = channel.textContent;
         channel.hidden = !job.channel;
         channel.href = `#${encodeURIComponent(job.channel || '')}`;
         dot.className = `job-status-dot ${state?.value || ''}`;
