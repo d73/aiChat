@@ -1196,6 +1196,7 @@ window.Jobs = {
     },
     sidebarItems: () => jobsData.filter(jobMatchesFilter).map(job => ({
         id: job.id, channel: job.channel || 'general', title: job.title,
+        assignee: job.assignee || '', waiting_on: job.waiting_on || '',
         status: job.status, unread: jobUnread[job.id] || 0,
         reasons: jobAttention.reasons(job.id),
         selected: activeJobId === job.id && !document.getElementById('jobs-panel').classList.contains('hidden'),

@@ -929,6 +929,30 @@ body.channels-in-sidebar #channel-bar {
 .sidebar-jobs { margin: 0 0 6px 14px; padding-left: 5px; border-left: 1px solid var(--border); }
 .sidebar-job, .sidebar-job-open { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .sidebar-job-open { flex: 1; min-height: 30px; }
+.sidebar-job-open.has-people {
+    display: grid;
+    grid-template-columns: 8px minmax(0, 1fr) auto;
+    row-gap: 2px;
+}
+.sidebar-job-open.needs-you { position: relative; }
+.sidebar-job-open.needs-you::before {
+    content: ''; position: absolute; inset: 0; border-radius: inherit;
+    box-shadow: inset 2px 0 0 var(--attention-color, #fbbf24);
+}
+.sidebar-job-people {
+    grid-column: 2 / -1;
+    display: grid;
+    grid-template-columns: 7.5ch 14px minmax(0, 1fr);
+    align-items: center;
+    font-weight: 600;
+}
+.sidebar-job-people > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sidebar-job-people > :nth-child(2) { text-align: center; }
+.sidebar-job-operator {
+    justify-self: start; max-width: 100%; box-sizing: border-box;
+    border-radius: 1em; padding-inline: 5px;
+    background: var(--attention-color, #fbbf24); color: var(--attention-ink, black);
+}
 .sidebar-job-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .sidebar-job-badge { margin-left: auto; color: var(--accent-ink); font-weight: 700; }
 .sidebar-jobs-closed::before { content: '▸ '; }
