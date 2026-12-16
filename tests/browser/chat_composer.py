@@ -203,8 +203,8 @@ def verify(page, url, marked):
     assert card.locator(".msg-text").text_content().splitlines() == [
         "c2 · Idle for <1 min", "c10 · Working · details pending",
     ]
-    with page.expect_response(re.compile(r"/composer/index\.js\?v=8$")) as entry, \
-            page.expect_response(re.compile(r"/composer/menus\.js\?v=6$")) as menus:
+    with page.expect_response(re.compile(r"/composer/index\.js\?v=13$")) as entry, \
+            page.expect_response(re.compile(r"/composer/menus\.js\?v=8$")) as menus:
         page.reload()
     assert entry.value.ok and menus.value.ok
     expect(page.locator("#message-10 .msg-text")).to_have_text("agent message")

@@ -69,7 +69,7 @@
     50% { opacity: 1; }
 }
 
-/* Working state — rotating border in agent color */
+/* Working state â€” rotating border in agent color */
 @property --border-angle {
     syntax: "<angle>";
     initial-value: 0deg;
@@ -258,7 +258,7 @@
 .channel-tab-actions .ch-archive-btn:hover { color: var(--text); }
 .channel-tab-actions .ch-delete-btn:hover { color: var(--error-color); }
 
-/* Add button — sits after tabs */
+/* Add button â€” sits after tabs */
 .channel-add {
     background: none;
     border: none;
@@ -814,7 +814,7 @@ body.channels-in-sidebar #channel-bar {
 #mention-toggles::-webkit-scrollbar { display: none; }
 
 /* Hide the whole row only when BOTH the mention toggles are empty AND the
-   clear button is absent — otherwise keep the row so clear chat is reachable. */
+   clear button is absent â€” otherwise keep the row so clear chat is reachable. */
 #mention-toggles-row:has(#mention-toggles:empty):not(:has(#clear-chat-btn)) {
     display: none;
 }
@@ -877,15 +877,15 @@ body.channels-in-sidebar #channel-bar {
 }
 @keyframes channel-needs-you-pulse {
     0%, 100% { box-shadow: 0 0 0 0 transparent; }
-    50% { box-shadow: 0 0 10px 2px #fbbf24; background-color: color-mix(in srgb, #fbbf24 30%, transparent); }
+    50% { box-shadow: 0 0 10px 2px var(--attention-color, #fbbf24); background-color: color-mix(in srgb, var(--attention-color, #fbbf24) 30%, transparent); }
 }
 @keyframes channel-needs-you-blink {
-    0%, 100% { box-shadow: 0 0 12px 3px #fbbf24; background-color: color-mix(in srgb, #fbbf24 55%, transparent); }
+    0%, 100% { box-shadow: 0 0 12px 3px var(--attention-color, #fbbf24); background-color: color-mix(in srgb, var(--attention-color, #fbbf24) 55%, transparent); }
     50% { box-shadow: none; }
 }
 @media (prefers-reduced-motion: reduce) {
     /* Steady glow instead of motion. */
-    :root[data-channel-attention] .needs-you { animation: none; box-shadow: 0 0 10px 2px #fbbf24; }
+    :root[data-channel-attention] .needs-you { animation: none; box-shadow: 0 0 10px 2px var(--attention-color, #fbbf24); }
 }
 
 
@@ -906,7 +906,7 @@ body.channels-in-sidebar #channel-bar {
     font-size: 11px;
     line-height: 1;
 }
-.status-pill.quota-paused .status-dot::before { content: '⚠'; }
+.status-pill.quota-paused .status-dot::before { content: 'âš '; }
 .status-pill .status-quota-retry { font-size: var(--fs-xs); }
 
 /* Job navigation in sidebar layout */
@@ -959,10 +959,10 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
 }
 .sidebar-job-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .sidebar-job-badge { margin-left: auto; color: var(--accent-ink); font-weight: 700; }
-.sidebar-jobs-closed::before { content: '▸ '; }
-.sidebar-jobs-closed[aria-expanded="true"]::before { content: '▾ '; }
+.sidebar-jobs-closed::before { content: 'â–¸ '; }
+.sidebar-jobs-closed[aria-expanded="true"]::before { content: 'â–¾ '; }
 
-#jobs-list-view .job-filter-trigger::after { content: ' ▾'; }
+#jobs-list-view .job-filter-trigger::after { content: ' â–¾'; }
 #jobs-view-filter {
     position: fixed;
     inset: auto;

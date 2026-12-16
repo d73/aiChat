@@ -367,6 +367,16 @@ class Application(AppContext):
             out["sidebar_mode"] = raw["sidebar_mode"]
         if raw.get("channel_attention") in ("off", "highlight", "flash"):
             out["channel_attention"] = raw["channel_attention"]
+        color = raw.get("attention_color")
+        if isinstance(color, str) and _HEX_COLOR_RE.fullmatch(color):
+            out["attention_color"] = color
+        shortcuts = raw.get("composer_shortcuts")
+        if isinstance(shortcuts, str) and len(shortcuts) <= 48:
+            pair = shortcuts.split("|")
+            if len(pair) == 2 and pair[0] != pair[1] and all(
+                _re.fullmatch(r"(?:Ctrl\+)?(?:Shift\+)?(?:Alt\+)?Enter", key) for key in pair
+            ):
+                out["composer_shortcuts"] = shortcuts
         filters = raw.get("job_filters")
         allowed = ("open", "done", "archived", "attention")
         if (isinstance(filters, list) and len(filters) <= len(allowed)
@@ -2166,6 +2176,9 @@ class Application(AppContext):
                         previous = self.room_settings.get("ui_prefs", {})
                         saved_mute = previous.get(_AWAY_MUTE_PREF)
                         self.room_settings["ui_prefs"] = self._clean_ui_prefs(preferences)
+                        for key in ("composer_shortcuts", "attention_color"):
+                            if key in previous:
+                                self.room_settings["ui_prefs"].setdefault(key, previous[key])
                         if "job_filters" in previous:
                             self.room_settings["ui_prefs"].setdefault("job_filters", previous["job_filters"])
                         if "mention_alerts" in previous:

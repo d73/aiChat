@@ -15,9 +15,11 @@ def check(page, url):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("if (!sessionStorage.getItem('guest')) window.__SESSION_TOKEN__='fixture-token'")
     sockets = []
+    frames = []
 
     def connect(socket):
         sockets.append(socket)
+        socket.on_message(lambda frame: frames.append(json.loads(frame)))
         socket.send(json.dumps({"type": "settings", "data": {
             "username": "Reviewer", "channels": ["general", "work"],
             "ui_prefs": {"sidebar_mode": "sidebar", "channel_attention": "highlight"},
@@ -28,6 +30,7 @@ def check(page, url):
     posts, uploads, delayed = [], [], []
     jobs = [{"id": n, "uid": f"job-{n}", "title": f"Thread {n}", "channel": "general",
              "status": "done"} for n in (41, 42)]
+
 
     def messages(route):
         if route.request.method == "POST":
@@ -107,6 +110,67 @@ def check(page, url):
     side.locator('.channel-sidebar-row[data-channel="general"]').click()
     expect(channel).to_be_visible()
     expect(channel).to_have_value("channel draft")
+    jobs[0]["waiting_on"] = "Reviewer"
+    page.evaluate("jobs => Hub.emit('jobs', {data: jobs})", jobs)
+    page.locator("#settings-toggle").click()
+    page.locator('[data-section="layout"] summary').click()
+    send_key = page.locator("#setting-send-key")
+    newline = page.locator("#setting-newline-key")
+    expect(send_key).to_have_value("Enter")
+    newline.select_option("Enter")
+    expect(send_key).to_have_value("Shift+Enter")
+    send_key.select_option("custom")
+    page.keyboard.press("Escape")
+    expect(send_key).to_be_focused()
+    expect(send_key).to_have_value("Shift+Enter")
+    send_key.select_option("custom")
+    page.keyboard.press("Control+Alt+Enter")
+    expect(send_key).to_have_value("Ctrl+Alt+Enter")
+    for button in ("#send", "#job-send"):
+        expect(page.locator(button)).to_have_attribute("data-hint", "Send (Ctrl+Alt+Enter)")
+    page.locator('[data-section="alerts"] summary').click()
+    color = page.locator("#setting-attention-color")
+    color.fill("#000033")
+    color.dispatch_event("change")
+    expect(side.locator(".sidebar-job-operator")).to_have_css("color", "rgb(255, 255, 255)")
+    page.locator("#setting-attention-color-reset").click()
+    expect(color).to_have_value("#fbbf24")
+    expect(side.locator(".sidebar-job-operator")).to_have_css("color", "rgb(0, 0, 0)")
+    page.locator("#settings-toggle").click()
+    channel.fill("abc")
+    channel.evaluate("el => el.setSelectionRange(1, 2)")
+    channel.press("Enter")
+    expect(channel).to_have_value("a\nc")
+    channel.press("Control+Enter")
+    expect(channel).to_have_value("a\nc")
+    channel.press("Control+Alt+Enter")
+    expect(channel).to_have_value("")
+    page.wait_for_function("!_dirtyUiPrefs.size")
+    saved = [frame["data"]["ui_prefs"] for frame in frames
+             if frame.get("type") == "update_settings" and "ui_prefs" in frame["data"]]
+    assert any(prefs.get("composer_shortcuts") == "Ctrl+Alt+Enter|Enter"
+               and prefs.get("attention_color") == "#fbbf24" for prefs in saved), saved
+    page.evaluate("""applyUiPrefs({composer_shortcuts: 'Alt+Enter|Ctrl+Shift+Enter',
+        attention_color: '#112233', sidebar_mode: 'sidebar'})""")
+    expect(send_key).to_have_value("Alt+Enter")
+    expect(newline).to_have_value("Ctrl+Shift+Enter")
+    expect(color).to_have_value("#112233")
+    channel.fill("line")
+    channel.press("Control+Shift+Enter")
+    expect(channel).to_have_value("line\n")
+    channel.dispatch_event("keydown", {"key": "Enter", "altKey": True, "isComposing": True})
+    expect(channel).to_have_value("line\n")
+    channel.press("Alt+Enter")
+    expect(channel).to_have_value("")
+    second.click()
+    composer.fill("Job")
+    composer.press("Control+Shift+Enter")
+    expect(composer).to_have_value("Job\n")
+    assert len(posts) == 1
+    with page.expect_request("**/api/jobs/42/messages"):
+        composer.press("Alt+Enter")
+    delayed.pop().fulfill(json={"ok": True})
+    expect(composer).to_have_value("")
     assert not errors, errors
 
 

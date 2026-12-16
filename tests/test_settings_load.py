@@ -186,7 +186,8 @@ class SettingsLoadTests(unittest.TestCase):
     def test_attention_modes_survive_save_and_reload(self):
         for mode in ("highlight", "full-highlight", "flash"):
             with self.subTest(mode=mode):
-                prefs = {"attention_style": mode, "channel_attention": "off"}
+                prefs = {"attention_style": mode, "channel_attention": "off",
+                         "attention_color": "#ab0123", "composer_shortcuts": "Alt+Enter|Enter"}
                 app.room_settings["ui_prefs"] = app._clean_ui_prefs(prefs)
                 app._save_settings()
                 app.room_settings.pop("ui_prefs")

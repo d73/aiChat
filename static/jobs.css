@@ -32,7 +32,7 @@
     overflow-x: hidden;
 }
 
-/* .jobs-group-header, .jobs-group-items — shared in style.css */
+/* .jobs-group-header, .jobs-group-items â€” shared in style.css */
 
 .job-group-filters {
     display: flex;
@@ -199,17 +199,17 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 .job-card.needs-you {
-    border-inline-start: 4px solid var(--warning);
-    outline: 1px solid var(--warning);
+    border-inline-start: 4px solid var(--attention-color, #fbbf24);
+    outline: 1px solid var(--attention-color, #fbbf24);
     outline-offset: -1px;
-    background-color: color-mix(in srgb, #fbbf24 14%, transparent);
-    box-shadow: inset 0 0 8px color-mix(in srgb, #fbbf24 30%, transparent);
+    background-color: color-mix(in srgb, var(--attention-color, #fbbf24) 14%, transparent);
+    box-shadow: inset 0 0 8px color-mix(in srgb, var(--attention-color, #fbbf24) 30%, transparent);
     z-index: 1;
 }
 
 .job-attention-reasons {
     margin-block-start: 4px;
-    color: var(--warning);
+    color: color-mix(in srgb, var(--attention-color, #fbbf24) 25%, var(--text));
     font-size: var(--fs-sm);
 }
 
@@ -219,15 +219,15 @@ a.job-wait-badge:hover { text-decoration: underline; }
     flex-wrap: wrap;
     gap: 6px;
     padding: 6px 12px;
-    border-block-end: 1px solid var(--warning);
-    background: color-mix(in srgb, #fbbf24 18%, var(--bg));
+    border-block-end: 1px solid var(--attention-color, #fbbf24);
+    background: color-mix(in srgb, var(--attention-color, #fbbf24) 18%, var(--bg));
     color: var(--text);
 }
 
 .job-attention-strip > span { flex: 1; }
 
 .job-attention-strip > button {
-    border: 1px solid var(--warning);
+    border: 1px solid var(--attention-color, #fbbf24);
     border-radius: 4px;
     background: transparent;
     color: inherit;
@@ -237,7 +237,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
 
 @media (prefers-reduced-motion: reduce) {
     :root[data-channel-attention] .job-card.needs-you {
-        box-shadow: inset 0 0 10px color-mix(in srgb, #fbbf24 50%, transparent);
+        box-shadow: inset 0 0 10px color-mix(in srgb, var(--attention-color, #fbbf24) 50%, transparent);
     }
 }
 
@@ -245,7 +245,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--warning);
+    background: var(--attention-color, #fbbf24);
     align-self: center;
     flex: none;
 }
@@ -436,7 +436,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
     color: var(--warning);
 }
 
-/* .job-status-dot — shared in style.css */
+/* .job-status-dot â€” shared in style.css */
 
 .job-title {
     font-size: var(--sb-title-fs);
@@ -764,7 +764,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 .job-detail-dropdown [aria-selected="true"] { color: var(--info); }
-.job-detail-dropdown [aria-selected="true"]::after { content: '✓'; }
+.job-detail-dropdown [aria-selected="true"]::after { content: 'âœ“'; }
 .job-detail-dropdown [role="option"]:focus-visible { outline-offset: -2px; }
 
 .job-detail-option-group + .job-detail-option-group { border-top: 1px solid var(--border); }

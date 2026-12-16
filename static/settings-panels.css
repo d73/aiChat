@@ -557,3 +557,13 @@
 .quota-handoff-input :invalid + span,
 .quota-handoff-input [aria-invalid] ~ #quota-grace-feedback { color: var(--danger, #f87171); }
 #quota-grace-help { margin: 6px 0 0; color: var(--text-dim); }
+
+.shortcut-capture {
+    width: 130px;
+    padding: 4px;
+    border-radius: 6px;
+    border: 1px solid var(--accent);
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+}

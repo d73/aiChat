@@ -205,7 +205,7 @@ export function createMenus({ state, orderedAgentEntries, escapeHtml, restartVoi
                 setActiveMention(menu, nextIndex).scrollIntoView({ block: 'nearest' });
                 return true;
             }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+            if (e.key === 'Tab' || e.key === 'Enter') {
                 e.preventDefault();
                 const active = items[mentionMenuIndex];
                 if (active) {
@@ -234,7 +234,7 @@ export function createMenus({ state, orderedAgentEntries, escapeHtml, restartVoi
                 items.forEach((el, i) => el.classList.toggle('active', i === slashMenuIndex));
                 return true;
             }
-            if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+            if (e.key === 'Tab' || e.key === 'Enter') {
                 e.preventDefault();
                 const active = items[slashMenuIndex];
                 if (active) selectSlashCommand(active.querySelector('.slash-cmd').textContent);
