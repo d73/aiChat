@@ -1,6 +1,7 @@
 from contextlib import nullcontext, redirect_stdout
 from io import StringIO
 from pathlib import Path
+import signal
 import socket
 import struct
 import os
@@ -18,6 +19,31 @@ from aichat.wrappers import wrapper, wrapper_pty
 
 
 class FramingTests(unittest.TestCase):
+    def test_interrupt_exit_and_restart_delay_do_not_relaunch(self):
+        original = signal.getsignal(signal.SIGINT)
+        for code in (130, 0xC000013A, -1073741510, 1):
+            with (
+                self.subTest(code=code),
+                patch.dict(os.environ, {"TERMGRID_BRIDGE_PORT": "1234", "TERMGRID_BRIDGE_TOKEN": ""}),
+                patch.object(wrapper_pty, "BridgeClient") as bridge,
+                patch.object(wrapper_pty.threading, "Thread"),
+                patch.object(wrapper_pty.subprocess, "Popen") as launch,
+                patch.object(threading.Event, "wait", side_effect=lambda _: signal.raise_signal(signal.SIGINT)) as wait,
+                redirect_stdout(StringIO()) as output,
+                self.assertRaises(SystemExit) as stopped,
+            ):
+                process = launch.return_value
+                process.poll.return_value = process.returncode = code
+                pid = [None]
+                wrapper_pty.run_agent("fake", [], ".", {}, None, "fake", False, Mock(), pid_holder=pid)
+            self.assertEqual(stopped.exception.code, 130)
+            self.assertEqual(wait.call_count, int(code == 1))
+            self.assertEqual("Restarting" in output.getvalue(), code == 1)
+            self.assertIsNone(pid[0])
+            self.assertEqual(bridge.return_value.close.call_count, 3)
+            launch.assert_called_once()
+            self.assertIs(signal.getsignal(signal.SIGINT), original)
+
     def test_provider_timeout_escalates_without_blocking_cleanup(self):
         process = Mock()
         process.wait.side_effect = [subprocess.TimeoutExpired('provider', 1), subprocess.TimeoutExpired('provider', .5)]

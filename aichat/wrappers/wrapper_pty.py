@@ -2,6 +2,7 @@
 from contextlib import ExitStack, suppress
 import logging
 import os
+import signal
 import socket
 import subprocess
 import threading
@@ -86,6 +87,26 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
     shutdown_thread = None
     cleanup = ExitStack()
     try:
+        # Ctrl+C is delivered to every process on the console. Let the CLI
+        # handle turn cancellation without interrupting our launch or cleanup.
+        interrupted = False
+
+        def on_interrupt(*_):
+            nonlocal interrupted
+            interrupted = True
+
+        if threading.current_thread() is threading.main_thread():
+            previous = signal.signal(signal.SIGINT, on_interrupt)
+            cleanup.callback(signal.signal, signal.SIGINT, previous)
+
+        def wait_for_restart(delay):
+            deadline = time.monotonic() + delay
+            while not interrupted and not stopping.is_set():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return
+                stopping.wait(min(.1, remaining))
+
         client = BridgeClient(port, token)
         cleanup.callback(client.close)
         screen_client = BridgeClient(port, token, connect=False)
@@ -122,20 +143,27 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
         start_watcher(client.inject)
         restart = RestartPolicy()
         while not stopping.is_set():
+            if interrupted:
+                raise SystemExit(130)
             started_at = time.monotonic()
             process = subprocess.Popen([command] + extra_args, cwd=cwd, env=child_env)
             if pid_holder is not None:
                 pid_holder[0] = process.pid
-            while process.poll() is None and not stopping.wait(.1):
-                pass
+            while process.poll() is None:
+                if stopping.wait(.1):
+                    break
+                if interrupted and process.poll() is None:
+                    interrupted = False  # CLI consumed Ctrl+C and is still running.
             if stopping.is_set() and process.poll() is None:
                 stop_provider(process)
             if pid_holder is not None:
                 pid_holder[0] = None
+            if interrupted or process.returncode in (130, 0xC000013A, -1073741510):
+                raise SystemExit(130)
             if no_restart or stopping.is_set():
                 break
             restart.wait_before_restart(
-                started_at, f"{agent.capitalize()} exited (code {process.returncode}).", stopping.wait,
+                started_at, f"{agent.capitalize()} exited (code {process.returncode}).", wait_for_restart,
             )
     except BaseException:
         try:
