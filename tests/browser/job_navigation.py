@@ -13,7 +13,7 @@ from side_panels import QuietHandler, mock_chat_routes
 def check(page, url):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.add_init_script("window.__SESSION_TOKEN__='fixture-token'")
+    page.add_init_script("if (!sessionStorage.getItem('guest')) window.__SESSION_TOKEN__='fixture-token'")
     sockets = []
 
     def connect(socket):
@@ -34,6 +34,7 @@ def check(page, url):
     expect(side).to_be_visible()
     page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; }")
     jobs = [
+        {"id": 4, "channel": "general", "status": "open", "title": "Ordinary To Do"},
         {"id": 1, "channel": "general", "status": "done", "title": "Another wait", "waiting_on": "worker"},
         {"id": 2, "channel": "work", "status": "open", "title": "Review", "waiting_on": "Reviewer"},
         {"id": 3, "channel": "work", "status": "done", "title": "Decision",
@@ -74,17 +75,28 @@ def check(page, url):
     list_trigger.press("Space")
     expect(option("attention")).to_be_checked()
     option("open").check()
-    expect(cards).to_have_count(1)
-    expect(work.locator(".sidebar-job-open")).to_have_count(1)
+    # One Job matches both criteria, and #4 matches only To Do.
+    expect(cards).to_have_count(4)
+    expect(side.locator(".sidebar-job-open")).to_have_count(4)
+    expect(trigger).to_have_text("Filter: 2 filters")
+    expect(list_trigger).to_have_attribute("aria-label", "Filter Jobs: To Do, Needs You (3)")
+    option("attention").uncheck()
+    expect(cards).to_have_count(2)
     option("done").check()
-    expect(cards).to_have_count(3)
+    expect(cards).to_have_count(4)
     option("open").uncheck()
     expect(cards).to_have_count(2)
-    option("archived").check()
     option("done").uncheck()
-    expect(cards).to_have_count(0)
-    expect(side.locator("#sidebar-jobs-empty")).to_be_visible()
-    expect(page.locator("#jobs-list")).to_contain_text("No Jobs match")
+    expect(option("all")).to_be_checked()
+    expect(cards).to_have_count(109)
+    option("archived").check()
+    option("attention").check()
+    expect(cards).to_have_count(108)
+    expect(side.locator(".sidebar-job-open")).to_have_count(3)
+    expect(side.locator('[data-job-id="4"]')).to_have_count(0)
+    expect(closed).to_be_visible()
+    expect(list_trigger).to_have_text("Filter: 2 filters")
+    expect(page.locator("#job-filter-count")).to_have_text("(3)")
     option("attention").uncheck()
     expect(cards).to_have_count(105)
     page.keyboard.press("Escape")
@@ -103,7 +115,7 @@ def check(page, url):
     list_trigger.click()
     option("all").check()
     page.keyboard.press("Escape")
-    expect(cards).to_have_count(108)
+    expect(cards).to_have_count(109)
     page.evaluate("closeSidePanel('jobs')")
     work.locator('[data-job-id="2"]').press("Enter")
     expect(page.locator("#job-detail-id")).to_have_text("#2")
@@ -113,11 +125,26 @@ def check(page, url):
     expect(page.locator("#jobs-list-view")).to_be_visible()
     page.evaluate("closeSidePanel('jobs')")
     side.locator("#sidebar-show-jobs").click()
-    expect(cards).to_have_count(108)
+    expect(cards).to_have_count(109)
     list_trigger.click()
     option("open").check()
+    sockets[-1].send(json.dumps({"type": "jobs", "data": [j for j in jobs if j["status"] == "archived"]}))
+    expect(cards).to_have_count(0)
+    expect(page.locator("#jobs-list .jobs-empty, #sidebar-jobs-empty")).to_have_count(0)
+    expect(side.locator(".sidebar-job-open")).to_have_count(0)
+    expect(list_trigger).to_have_text("Filter: To Do")
+    page.evaluate("sessionStorage.setItem('guest', '1')")
     page.reload()
     expect(trigger).to_have_text("Filter: All")
+    expect(side).to_be_visible()
+    page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; }")
+    sockets[-1].send(json.dumps({"type": "jobs", "data": jobs}))
+    trigger.click()
+    option("archived").check()
+    page.keyboard.press("Escape")
+    closed.press("Enter")
+    expect(work.locator(".sidebar-job-open")).to_have_count(105)
+    expect(side.locator(".job-trash-btn")).to_have_count(0)
     assert not errors, errors
 
 
