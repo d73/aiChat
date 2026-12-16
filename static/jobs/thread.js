@@ -146,6 +146,8 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             return;
         }
         msgEl.dataset.removing = '1';
+        const selector = '.job-reply-quote[data-parent-id="' + CSS.escape(msgEl.dataset.msgId) + '"]';
+        msgEl.parentElement?.querySelectorAll(selector).forEach(quote => quote.replaceWith(unavailableQuote()));
         const h = msgEl.offsetHeight || 0;
         msgEl.style.maxHeight = `${h}px`;
         msgEl.style.overflow = 'hidden';
@@ -219,6 +221,34 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
     // Append job message to conversation
     // ---------------------------------------------------------------------------
 
+    function unavailableQuote() {
+        const quote = document.createElement('div');
+        quote.className = 'job-reply-unavailable';
+        quote.textContent = 'Original message unavailable';
+        return quote;
+    }
+
+    function replyQuote(jobId, parentId) {
+        const parent = getRow(jobId, parentId);
+        if (!parent || parent.dataset.removing) return unavailableQuote();
+        const quote = document.createElement('button');
+        quote.type = 'button';
+        quote.className = 'reply-quote job-reply-quote';
+        quote.dataset.parentId = String(parentId);
+        const sender = document.createElement('span');
+        sender.className = 'reply-sender';
+        sender.textContent = parent.querySelector('.job-msg-sender').textContent;
+        const snippet = parent.querySelector('.job-msg-text')?.textContent || 'Attachment';
+        quote.append(sender, ' ', snippet.replace(/\s+/g, ' ').trim().slice(0, 140));
+        quote.addEventListener('click', () => {
+            if (getRow(jobId, parentId) !== parent || parent.dataset.removing) return;
+            parent.scrollIntoView({ block: 'center' });
+            parent.tabIndex = -1;
+            parent.focus({ preventScroll: true });
+        });
+        return quote;
+    }
+
     function appendJobMessage(msg, container = document.getElementById('jobs-conv-message-content')) {
         if (!container || msg?.deleted) return;
 
@@ -269,6 +299,9 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             `;
         }
         headers.attach(div.querySelector('.job-msg-header'), msg, recipients);
+        if (Number.isSafeInteger(msg.reply_to) && msg.reply_to >= 0) {
+            div.querySelector('.job-msg-header').after(replyQuote(activeJobId, msg.reply_to));
+        }
         div.querySelector('.job-msg-text')?.append(content);
         if (canAct) {
             const strip = document.createElement('div');

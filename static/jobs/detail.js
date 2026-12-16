@@ -451,8 +451,15 @@ export function createJobDetail({
                     text: outboundText,
                     sender: window.username,
                     attachments,
+                    ...(reply ? { reply_to: reply.messageId, reply_job_uid: reply.jobUid } : {}),
                 }),
             });
+            if (resp.status === 409 && reply) {
+                if (messageReply === reply) {
+                    replyError.textContent = 'Cannot reply: original message is unavailable.';
+                }
+                return;
+            }
             await window.requireOk(resp);
             if (resp.ok) {
                 if (messageReply === reply) clearMessageReply();
@@ -1077,7 +1084,12 @@ export function createJobDetail({
         scroll.retain(extantIds);
     }
 
+    const replyError = document.createElement('div');
+    replyError.setAttribute('role', 'alert');
+    replyError.className = 'job-reply-error';
+
     function renderMessageReply() {
+        replyError.textContent = '';
         const reply = messageReply;
         const target = replyPreview.querySelector('.job-message-reply-text');
         replyPreview.hidden = !reply;
@@ -1092,7 +1104,7 @@ export function createJobDetail({
     function startMessageReply(jobId, message, renderedText) {
         if (activeJobId !== jobId) return;
         const text = (renderedText ?? message.text ?? '').replace(/\s+/g, ' ').trim();
-        messageReply = { messageId: message.id, sender: message.sender, text };
+        messageReply = { jobUid: getJob(jobId)?.uid, messageId: message.id, sender: message.sender, text };
         renderMessageReply();
         document.getElementById('jobs-conv-input-text').focus();
     }
@@ -1105,7 +1117,7 @@ export function createJobDetail({
     }
 
     function init() {
-        document.querySelector('.job-input-row').before(replyPreview);
+        document.querySelector('.job-input-row').before(replyPreview, replyError);
         replyPreview.querySelector('button').addEventListener('click', () => {
             clearMessageReply();
             document.getElementById('jobs-conv-input-text').focus();

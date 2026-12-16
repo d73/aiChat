@@ -748,6 +748,27 @@ body.archive-no-select * {
 .jobs-detail-meta .side-panel-icon,
 .jobs-back-btn { flex: 0 0 auto; }
 
+.job-reply-quote, .job-reply-unavailable {
+    display: block;
+    max-width: 100%;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    background: none;
+    border: 0;
+    border-left: 2px solid var(--white-15);
+    padding: 2px 8px;
+    text-align: start;
+    color: var(--text-system);
+}
+
+.job-reply-quote { cursor: pointer; }
+.job-reply-quote:hover { color: var(--text); border-left-color: var(--accent); }
+.job-reply-quote:focus-visible { outline: 2px solid var(--accent); }
+.job-reply-unavailable { border-left-style: dashed; font-style: italic; }
+.job-reply-error:empty { display: none; }
+.job-reply-error { color: var(--danger); }
+
 .jobs-detail-controls {
     position: relative;
     flex-wrap: wrap;

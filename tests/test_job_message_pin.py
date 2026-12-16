@@ -64,6 +64,41 @@ class JobMessagePinTests(TestCase):
             self.url(msg_id), headers=self.headers, json={"job_uid": self.job["uid"], "state": state},
         )
 
+    def test_reply_link_is_local_durable_and_validated_before_delivery(self):
+        from aichat.jobs.job_service import JobService
+        service = JobService(self.jobs, None, None, None)
+        self.app.state.job_service = service
+        service._deliver_mentions = Mock()
+        job_id = self.job["id"]
+        url = f"/api/jobs/{job_id}/messages"
+
+        def send(**fields):
+            return self.client.post(url, json={"text": "child", **fields}, headers=self.headers)
+
+        pair = {"reply_to": 0, "reply_job_uid": self.job["uid"]}
+        before = self.path.read_bytes()
+        for bad in (None, False, "0", -1, 0.0):
+            self.assertEqual(send(**{**pair, "reply_to": bad}).status_code, 400)
+        self.assertEqual(send(reply_to=0).status_code, 400)
+        self.assertEqual(send(reply_job_uid=self.job["uid"]).status_code, 400)
+        self.assertEqual(send(reply_to=0, reply_job_uid=self.other_job["uid"]).status_code, 409)
+        self.assertEqual(send(reply_to=999, reply_job_uid=self.job["uid"]).status_code, 409)
+        self.assertEqual(before, self.path.read_bytes())
+        self.assertFalse(self.events)
+        service._deliver_mentions.assert_not_called()
+        child = send(**pair).json()
+        self.assertEqual(child["reply_to"], 0)
+        self.assertNotIn("reply_job_uid", child)
+        self.jobs.delete_message(job_id, 0)
+        before = self.path.read_bytes()
+        self.assertEqual(send(**pair).status_code, 409)
+        self.assertEqual(before, self.path.read_bytes())
+        service._deliver_mentions.assert_called_once()
+        self.assertEqual(JobStore(self.path).get_messages(job_id)[-1]["reply_to"], 0)
+        self.jobs.delete_message(job_id, child["id"])
+        self.assertNotIn("reply_to", self.jobs.get_messages(job_id)[-1])
+        self.assertNotIn("reply_to", send().json())
+
     def test_pin_cycle_persists_without_touching_same_numbered_messages(self):
         msg_id = self.channel_id
         channel_todos = (self.root / "todos.json").read_bytes()

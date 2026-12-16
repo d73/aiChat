@@ -16,7 +16,7 @@ from aichat.common.decision_cards import closed_decision_card
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
 from aichat.jobs.jobs import (
-    AssignmentConflict, DecisionReconciliationPending, JobPinConflict, JobStore, WaitPermissionError,
+    AssignmentConflict, DecisionReconciliationPending, JobPinConflict, InvalidJobReply, UnavailableJobReply, JobStore, WaitPermissionError,
     normalize_waiting_on,
 )
 from aichat.server.agents import AgentTrigger
@@ -397,10 +397,17 @@ class JobWriteHandlers:
         if not text and not attachments:
             return JSONResponse({"error": "text or attachments required"}, status_code=400)
         msg_type = body.get("type", "chat")
-        msg = await request.app.state.job_service.post_message(
-            job_id, sender, text, attachments=attachments, msg_type=msg_type,
-            verified_operator=msg_type == "chat" and self.operator_for(request) is not None,
-        )
+        reply = {key: body[key] for key in ("reply_to", "reply_job_uid") if key in body}
+        try:
+            msg = await request.app.state.job_service.post_message(
+                job_id, sender, text, attachments=attachments, msg_type=msg_type,
+                verified_operator=msg_type == "chat" and self.operator_for(request) is not None,
+                **({"reply": reply} if reply else {}),
+            )
+        except InvalidJobReply as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        except UnavailableJobReply as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
         if msg is None:
             return self.missing_job(job_id, "job not found")
         if msg_type == "chat" and self.on_operator_activity is not None:
