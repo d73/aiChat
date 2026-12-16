@@ -46,7 +46,7 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=8').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=9').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -272,10 +272,8 @@ const jobFilterButtons = document.querySelectorAll('.job-filter-trigger');
 let jobFilterTrigger;
 
 function jobMatchesFilter(job) {
-    const needsAttention = jobFilters.has('attention');
-    const statusCount = jobFilters.size - Number(needsAttention);
-    return (!statusCount || jobFilters.has(job.status))
-        && (!needsAttention || jobAttention.reasons(job.id).length > 0);
+    return !jobFilters.size || jobFilters.has(job.status)
+        || (jobFilters.has('attention') && jobAttention.reasons(job.id).length > 0);
 }
 
 function refreshJobFilter() {
@@ -1101,7 +1099,6 @@ window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
-    sidebarFiltered: () => jobFilters.size > 0,
     sidebarItems: () => jobsData.filter(jobMatchesFilter).map(job => ({
         id: job.id, channel: job.channel || 'general', title: job.title,
         status: job.status, unread: jobUnread[job.id] || 0,

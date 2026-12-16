@@ -312,10 +312,10 @@ export function createJobsBoard({
             empty.className = 'jobs-empty';
             empty.textContent = visibleGroups.length ? 'No Jobs in the selected statuses.' : 'Select a status to see Jobs.';
             list.appendChild(empty);
-        } else if (channelJobs.length === 0) {
+        } else if (!filtered && channelJobs.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'jobs-empty';
-            empty.textContent = filtered ? 'No Jobs match these filters.' : 'Ask a Leader agent to create and assign a Job.';
+            empty.textContent = 'Ask a Leader agent to create and assign a Job.';
             list.appendChild(empty);
         }
 

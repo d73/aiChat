@@ -921,7 +921,6 @@ body.channels-in-sidebar #channel-bar {
 .sidebar-jobs-closed[aria-expanded="true"]::before { content: '▾ '; }
 
 .job-filter-trigger::after { content: ' ▾'; }
-#sidebar-jobs-empty { width: 100%; padding: 4px; color: var(--text-muted); font-size: var(--fs-sm); }
 #jobs-view-filter {
     position: fixed;
     inset: auto;
