@@ -18,7 +18,7 @@
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="/static/channel-presence.css?v=6">
+    <link rel="stylesheet" href="/static/channel-presence.css?v=8">
     <link rel="stylesheet" href="/static/timeline.css?v=12">
     <link rel="stylesheet" href="/static/composer.css?v=2">
     <link rel="stylesheet" href="/static/settings-panels.css?v=9">
@@ -152,8 +152,13 @@
         <div id="content-area">
             <aside id="channel-sidebar" class="hidden">
                 <div class="channel-sidebar-header">
-                    <span>Channels</span>
+                    <span>Channels &amp; Jobs</span>
                     <button id="channel-sidebar-add" class="channel-sidebar-header-add" onclick="showChannelCreateDialog()" title="Add channel">+</button>
+                </div>
+                <div class="job-overview" aria-label="Job views" role="group">
+                    <button type="button" id="sidebar-show-jobs">Jobs</button>
+                    <button type="button" class="job-filter-trigger" popovertarget="jobs-view-filter" aria-controls="jobs-view-filter" aria-expanded="false">Filter: All</button>
+                    <span id="sidebar-jobs-empty" hidden>No matching Jobs</span>
                 </div>
                 <div id="channel-sidebar-list"></div>
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip"></div>
@@ -176,6 +181,7 @@
                 <div id="jobs-list-view">
                     <div class="side-panel-header">
                         <span class="side-panel-title">Jobs</span>
+                        <button type="button" class="job-filter-trigger" popovertarget="jobs-view-filter" aria-controls="jobs-view-filter" aria-expanded="false">Filter: All</button>
                         <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" title="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                     </div>
                     <div id="jobs-list" tabindex="-1" role="region" aria-label="Job list"></div>
@@ -840,9 +846,16 @@
     <script src="/static/alert-controls.js?v=3"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
     <script src="/static/jobs/attention.js?v=2"></script>
-    <script src="/static/jobs.js?v=259"></script>
+    <div id="jobs-view-filter" popover="auto" role="group" aria-label="Filter Jobs">
+        <label><input type="checkbox" value="all" checked>All</label>
+        <label><input type="checkbox" value="open">To Do</label>
+        <label><input type="checkbox" value="done">Active</label>
+        <label><input type="checkbox" value="archived">Closed</label>
+        <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
+    </div>
+    <script src="/static/jobs.js?v=261"></script>
     <script src="/static/system-channel.js?v=6"></script>
-    <script src="/static/channels.js?v=235"></script>
+    <script src="/static/channels.js?v=237"></script>
     <script src="/static/rules-transfer.js?v=1"></script>
     <script src="/static/rules-panel.js?v=231"></script>
     <script src="/static/mention-alerts.js?v=6"></script>
