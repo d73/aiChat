@@ -58,7 +58,7 @@ def check_rule_roles(page, url):
     expect(active_count).to_have_text("2 active")
     legacy_prefix = panel.locator('.rule-card[data-id="10"] .rule-id-prefix')
     expect(legacy_prefix).to_have_text("1.")
-    expect(legacy_prefix).to_have_attribute("title", "Rule ID #10")
+    expect(legacy_prefix).to_have_attribute("data-hint", "Rule ID #10")
     expect(draft_group).to_have_text("DRAFTS (1)")
     expect(expanded).to_have_count(0)
     expect(panel.locator(".rules-group-items[inert]")).to_have_count(8)
@@ -106,7 +106,7 @@ def check_rule_roles(page, url):
     expect(expanded).to_contain_text("Reviewer")
     expect(copies.locator(".rule-id-prefix")).to_have_text(["2.", "2."])
     for copy in copies.all():
-        expect(copy.locator(".rule-id-prefix")).to_have_attribute("title", "Rule ID #8")
+        expect(copy.locator(".rule-id-prefix")).to_have_attribute("data-hint", "Rule ID #8")
     copies.nth(1).get_by_text("2. Shared rule", exact=True).click()
     expect(copies.nth(0).locator(".rule-edit-area")).to_have_count(0)
     editor = copies.nth(1).locator(".rule-edit-area")
@@ -117,7 +117,7 @@ def check_rule_roles(page, url):
     send("status", {"one": {"available": True, "role": long_role}})
     long_heading = headings.last
     long_label = long_heading.locator(".rule-heading-role")
-    expect(long_label).to_have_attribute("title", long_role)
+    expect(long_label).to_have_attribute("data-hint", long_role)
     long_heading.evaluate("heading => heading.style.width = '125px'")
     expect(long_label).to_have_css("text-overflow", "ellipsis")
     assert long_label.evaluate("label => label.scrollWidth > label.clientWidth")

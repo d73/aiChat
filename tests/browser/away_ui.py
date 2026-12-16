@@ -69,7 +69,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         expect(banner).to_be_hidden()
         expect(moon).to_have_attribute("aria-pressed", "false")
         expect(moon).to_have_attribute("aria-keyshortcuts", "Alt+Shift+ArrowLeft Alt+Shift+ArrowRight")
-        expect(moon).to_have_attribute("title", "Turn on Away to email new decisions immediately")
+        expect(moon).to_have_attribute("data-hint", "Turn on Away to email new decisions immediately")
 
         # A legacy browser snapshot still works during an upgrade.
         first.evaluate("""order => ws.dispatchEvent(new MessageEvent('message', {
@@ -94,7 +94,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         expect(moon).to_have_attribute("aria-pressed", "true")
         expect(other_moon).to_have_attribute("aria-pressed", "true")
         expect(banner).to_have_text("You are Away · Emails new decisions")
-        expect(moon).to_have_attribute("title", "Turn off Away")
+        expect(moon).to_have_attribute("data-hint", "Turn off Away")
         assert not any(frame.get("type") == "operator_activity" for frame in activity)
         toolbar_fits(first, False)
         dark = banner.evaluate("el => getComputedStyle(el).color")

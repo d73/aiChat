@@ -1,7 +1,7 @@
 import {
     createJobPresentation, jobAssignmentChips, jobWaitingOnChip, jobWatchdogBadge,
     jobPipelineLabels, manualJobStatuses,
-} from './presentation.js?v=1';
+} from './presentation.js?v=2';
 import { openWaitTarget } from './waiting.js';
 
 // The Jobs panel owns the live records and detail view. The board owns their
@@ -24,7 +24,6 @@ export function createJobsBoard({
     let idleTimer;
     let cardTooltip;
     let tooltipAnchor;
-    let tooltipTimer;
 
     function initialize() {
         jobsPanel = document.getElementById('jobs-panel');
@@ -99,7 +98,7 @@ export function createJobsBoard({
             if (!hidden && label.lastElementChild.textContent !== `${minutes}m`) {
                 const detail = `Idle ${minutes} min · ${label.dataset.idleDetail}`;
                 label.lastElementChild.textContent = `${minutes}m`;
-                label.title = detail;
+                label.dataset.hint = detail;
                 label.setAttribute('aria-label', detail);
             }
             const nextMinute = Math.max(idleMinimum, minutes + 1);
@@ -109,7 +108,6 @@ export function createJobsBoard({
     }
 
     function hideCardTooltip() {
-        clearTimeout(tooltipTimer);
         cardTooltip?.remove();
         cardTooltip = null;
         tooltipAnchor = null;
@@ -136,12 +134,7 @@ export function createJobsBoard({
     }
 
     function attachCardTooltip(anchor) {
-        const hideIfInactive = () => {
-            if (tooltipAnchor === anchor && !anchor.matches(':hover, :focus-visible')
-                    && !cardTooltip.matches(':hover')) hideCardTooltip();
-        };
-        const show = () => {
-            clearTimeout(tooltipTimer);
+        window.Hints.register(anchor, () => {
             const hint = anchor.dataset.waitTooltip;
             if (tooltipAnchor === anchor || (!hint && anchor.scrollWidth <= anchor.clientWidth)) return;
             hideCardTooltip();
@@ -150,18 +143,10 @@ export function createJobsBoard({
             cardTooltip.className = 'job-card-tooltip';
             cardTooltip.setAttribute('aria-hidden', 'true');
             cardTooltip.textContent = hint || anchor.textContent;
-            cardTooltip.addEventListener('mouseleave', hideIfInactive);
             document.body.appendChild(cardTooltip);
             positionCardTooltip();
-        };
-        anchor.addEventListener('mouseenter', show);
-        anchor.addEventListener('mouseleave', () => {
-            if (tooltipAnchor === anchor) tooltipTimer = setTimeout(hideIfInactive, 120);
+            return { node: cardTooltip, hide: hideCardTooltip };
         });
-        anchor.addEventListener('focus', () => {
-            if (anchor.matches(':focus-visible')) show();
-        });
-        anchor.addEventListener('blur', hideIfInactive);
     }
 
     function _jobSortValue(a) {
@@ -476,23 +461,23 @@ export function createJobsBoard({
         const unread = getUnread(a.id) || 0;
         const reasons = attentionReasons(a.id);
         card.classList.toggle('needs-you', reasons.length > 0);
-        if (reasons.length) card.title = `Needs your input: ${reasons.join(', ')}`;
+        const attentionLabel = reasons.length ? `Needs your input: ${reasons.join(', ')}` : '';
 
         const unreadHtml = unread > 0
-            ? `<span class="job-unread-dot" role="img" title="Unread messages" aria-label="${unread} unread messages">${unread > 99 ? '99+' : unread}</span>`
+            ? `<span class="job-unread-dot" role="img" data-hint="${unread} unread messages" aria-label="${unread} unread messages">${unread > 99 ? '99+' : unread}</span>`
             : '';
         const escape = window.escapeHtml;
         const title = escape(a.title);
         const id = escape(String(a.id));
         const channel = typeof a.channel === 'string' ? a.channel.trim() : '';
         const channelHtml = channel ? `<span class="job-channel" tabindex="0">#${escape(channel)}</span>` : '';
-        const openLabel = `Job #${id}: ${title}${card.title ? `. ${escape(card.title)}` : ''}`.replaceAll('"', '&quot;');
+        const openLabel = `Job #${id}: ${title}${attentionLabel ? `. ${escape(attentionLabel)}` : ''}`.replaceAll('"', '&quot;');
         card.classList.toggle('job-pipeline-card', pipelineMode);
         card.classList.toggle('job-card-attention', Boolean(attention));
-        const status = attention ? '<span class="job-attention-dot" title="Workflow attention"></span>'
-            : pipelineMode ? '' : `<span class="job-status-dot ${a.status}" title="${group.label}"></span>`;
+        const status = attention ? '<span class="job-attention-dot" data-hint="Workflow attention"></span>'
+            : pipelineMode ? '' : `<span class="job-status-dot ${a.status}"></span>`;
         const stage = pipelineMode
-            ? `<span class="job-stage-badge" data-stage="${group.filter}" title="${escape(group.label)}">${escape(group.label)}</span>`
+            ? `<span class="job-stage-badge" data-stage="${group.filter}">${escape(group.label)}</span>`
             : '';
         card.innerHTML = `
             <div class="job-card-header">
@@ -504,7 +489,7 @@ export function createJobsBoard({
                 ${idleLabel(a, presentation, escape)}
                 ${unreadHtml}
                 ${a.status === 'archived' ? `<button type="button" class="job-trash-btn"
-                    aria-label="Delete job #${id}" ${window.SESSION_TOKEN ? '' : 'disabled'}>×</button>` : ''}
+                    data-hint="Delete job #${id}" aria-label="Delete job #${id}" ${window.SESSION_TOKEN ? '' : 'disabled'}>×</button>` : ''}
             </div>
             <button type="button" class="job-title job-open" aria-label="${openLabel}">${title}</button>
             ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}

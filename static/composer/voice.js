@@ -37,7 +37,7 @@ export function createVoiceInput({ inputId, buttonId }) {
         isListening = true;
         micButton.classList.add('recording');
         micButton.setAttribute('aria-pressed', 'true');
-        micButton.title = 'Stop voice typing';
+        micButton.dataset.hint = 'Stop voice typing';
         startVoiceRecognition();
     }
 
@@ -131,7 +131,7 @@ export function createVoiceInput({ inputId, buttonId }) {
         if (micButton) {
             micButton.classList.remove('recording');
             micButton.setAttribute('aria-pressed', 'false');
-            micButton.title = 'Voice typing (local speech-to-text)';
+            micButton.dataset.hint = 'Voice typing (local speech-to-text)';
         }
         // Invalidate this run before abort: its late events must not touch a new run.
         if (current) {

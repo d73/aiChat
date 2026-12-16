@@ -151,7 +151,7 @@ function pathNode([path]) {
     const link = document.createElement('a');
     link.className = 'file-link';
     link.href = '#';
-    link.title = 'Open in file manager';
+    link.dataset.hint = 'Open in file manager';
     link.textContent = path;
     link.addEventListener('click', event => {
         event.preventDefault();
@@ -181,7 +181,6 @@ function addCodeCopyButtons(container) {
         const code = pre.querySelector('code')?.textContent ?? pre.textContent;
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.title = 'Copy code';
         btn.className = 'code-copy-btn';
         btn.textContent = 'copy';
         let resetTimer;

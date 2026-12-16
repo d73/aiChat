@@ -82,9 +82,16 @@ def check_panels(page, url, screenshots):
         expect(header.locator(".side-panel-title")).to_have_css("font-size", "13px")
         expect(header.locator(".side-panel-title")).to_have_css("font-weight", "600")
         for button in header.get_by_role("button").all():
+            if button.evaluate("el => el.matches('.job-filter-trigger')"):
+                expect(button).to_have_accessible_name("Filter Jobs: All")
+                continue
             expect(button).to_have_css("width", "26px")
             expect(button).to_have_css("height", "26px")
-            assert button.get_attribute("title") == button.get_attribute("aria-label")
+            if button.get_attribute("id") == "rules-export-btn" and button.is_disabled():
+                expect(button).to_have_attribute("data-hint", "No active rules to export")
+                expect(button).to_have_accessible_name("Export active rules (.txt)")
+            else:
+                assert button.get_attribute("data-hint") == button.get_attribute("aria-label")
             assert button.locator("svg").count() == 1
 
         grip = panel.get_by_role("separator")
@@ -566,7 +573,7 @@ def check_themes(page, url, screenshots):
 
     for label in ("Dark", "Light", "Auto"):
         control = mode.get_by_role("radio", name=label, exact=True)
-        assert control.locator("..").get_attribute("title")
+        assert bool(control.locator("..").get_attribute("data-hint")) == (label == "Auto")
         assert control.locator("..").locator("svg").count() == 1
 
     mode.get_by_role("radio", name="Dark").press("ArrowRight")

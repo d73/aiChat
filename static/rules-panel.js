@@ -101,7 +101,7 @@ const ruleRoles = (function createRuleRoleControls(readRules) {
             const button = document.createElement('button');
             button.type = 'button';
             button.className = 'rule-role-chip';
-            button.title = button.textContent = label;
+            button.textContent = label;
             button.setAttribute('aria-label', accessibleLabel);
             button.addEventListener('click', handler);
             return button;
@@ -333,7 +333,7 @@ function renderRulesPanel() {
             divider.textContent = '|';
             const role = document.createElement('span');
             role.className = 'rule-heading-role';
-            role.title = role.textContent = group.label;
+            role.dataset.hint = role.textContent = group.label;
             header.append('ACTIVE', divider, role);
             if (!isEmpty) {
                 const count = document.createElement('span');
@@ -418,7 +418,7 @@ function renderRulesPanel() {
             if (activeNumber !== undefined) {
                 const prefix = document.createElement('span');
                 prefix.className = 'rule-id-prefix';
-                prefix.title = `Rule ID #${d.id}`;
+                prefix.dataset.hint = `Rule ID #${d.id}`;
                 prefix.textContent = `${activeNumber}. `;
                 card.querySelector('.rule-text').prepend(prefix);
             }
@@ -428,7 +428,7 @@ function renderRulesPanel() {
                 for (const role of d.roles) {
                     const chip = document.createElement('span');
                     chip.className = 'rule-role-chip';
-                    chip.title = chip.textContent = role;
+                    chip.textContent = role;
                     chips.append(chip);
                 }
                 card.append(chips);

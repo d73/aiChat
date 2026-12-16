@@ -15,6 +15,6 @@ test('a stored role is escaped in both the pill label and tooltip', () => {
         isSelf: false,
         escapeHtml: (text) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'),
     });
-    assert.match(pill, /title="Research &quot;A&quot; &lt; B &amp; C"/);
+    assert.match(pill, /data-hint="Research &quot;A&quot; &lt; B &amp; C"/);
     assert.match(pill, />Research "A" &lt; B &amp; C<\/button>/);
 });

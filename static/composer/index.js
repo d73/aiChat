@@ -1,8 +1,8 @@
 import { createMenus, SLASH_COMMANDS } from './menus.js?v=7';
-import { createMentions } from './mentions.js?v=1';
+import { createMentions } from './mentions.js?v=2';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js?v=2';
-import { createVoiceInput } from './voice.js?v=3';
+import { createVoiceInput } from './voice.js?v=4';
 
 // The existing classic chat script creates the controller before its DOM-ready setup.
 export function createChatComposer({ state, escapeHtml, orderedAgentEntries, updateSchedulePopoverState,

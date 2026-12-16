@@ -61,7 +61,7 @@ def check_open(page, url, mode, screenshots):
     alternate_trigger = page.locator(f'{alternate} [data-channel="termgrid"] .channel-folder-button')
     dialog = page.get_by_role("dialog", name="#termgrid")
     field = dialog.get_by_role("textbox", name="Local work folder")
-    expect(trigger).to_have_attribute("title", folder_title(path))
+    expect(trigger).to_have_attribute("data-hint", folder_title(path))
     expect(trigger).to_have_accessible_name(f"Local work folder — {path}")
     if screenshots:
         # Native title bubbles sit outside headless page screenshots. Transcribe the DOM title
@@ -70,7 +70,7 @@ def check_open(page, url, mode, screenshots):
         trigger.evaluate("""button => {
             const caption = document.createElement('div');
             caption.id = 'test-tooltip-preview';
-            caption.textContent = button.title;
+            caption.textContent = button.dataset.hint;
             const { bottom, left } = button.getBoundingClientRect();
             Object.assign(caption.style, {
                 position: 'fixed', top: (bottom + 2) + 'px', left: Math.min(left, innerWidth - 310) + 'px',
@@ -138,7 +138,7 @@ def check_open(page, url, mode, screenshots):
     field.press("Escape")
     links["termgrid"].update(path=path, revision="linked-again")
     page.evaluate("refreshChannelWorkFolders()")
-    expect(trigger).to_have_attribute("title", folder_title(path))
+    expect(trigger).to_have_attribute("data-hint", folder_title(path))
 
     with page.expect_request("**/api/channel-work-folders/open"):
         trigger.dblclick()
@@ -267,13 +267,13 @@ def check_popover(page, url, mode, screenshots):
     expect(page.locator(f"{container} .channel-folder-indicator")).to_have_count(0)
     expect(page.locator(f'{container} [data-channel="system"] .channel-folder-button')).to_have_count(0)
     expect(trigger).to_have_count(1)
-    expect(trigger).to_have_attribute("title", folder_title(git))
+    expect(trigger).to_have_attribute("data-hint", folder_title(git))
     expect(trigger).to_have_accessible_name(f"Local work folder — {git}")
     expect(trigger).to_have_css("opacity", "1")
     expect(actions).to_have_css("opacity", "0")
 
     general = page.locator(f'{container} [data-channel="general"] .channel-folder-button')
-    expect(general).to_have_attribute("title", "Local work folder")
+    expect(general).to_have_attribute("data-hint", "Local work folder")
     expect(general).to_have_accessible_name("Local work folder")
     expect(general).to_have_css("opacity", "0.35")
     expect(general).to_have_css("pointer-events", "auto")
@@ -326,7 +326,7 @@ def check_popover(page, url, mode, screenshots):
         page.mouse.move(0, 0)
     links["general"]["path"] = flat
     page.evaluate("refreshChannelWorkFolders()")
-    expect(general).to_have_attribute("title", folder_title(flat))
+    expect(general).to_have_attribute("data-hint", folder_title(flat))
     other_row = page.locator(f'{container} [data-channel="other"]')
     other_folder = other_row.locator(".channel-folder-button")
     other_label = other_row.locator(".channel-sidebar-row-label, .channel-tab-label")
@@ -351,7 +351,7 @@ def check_popover(page, url, mode, screenshots):
     expect(trigger).to_have_css("opacity", "1")
     expect(shown_actions).to_have_css("opacity", "1")
     for title in ("Rename", "Archive", "Delete"):
-        expect(shown_actions.get_by_title(title, exact=True)).to_be_visible()
+        expect(shown_actions.get_by_role("button", name=title, exact=True)).to_be_visible()
     label_box = shown_label.bounding_box()
     actions_box = shown_actions.bounding_box()
     assert actions_box["x"] >= label_box["x"] + label_box["width"]

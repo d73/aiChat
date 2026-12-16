@@ -126,9 +126,9 @@ function renderChannelTabs() {
             + (group !== 'active' ? ' dimmed' : '');
         tab.dataset.channel = name;
         if (name === window.activeChannel) tab.setAttribute('aria-current', 'true');
-        if (group !== 'active') tab.title = group === 'archived' ? 'Archived' : 'Inactive';
+        if (group !== 'active') tab.dataset.hint = group === 'archived' ? 'Archived' : 'Inactive';
         const needsYou = window.ChannelAttention ? window.ChannelAttention.reason(name) : '';
-        if (needsYou) { tab.classList.add('needs-you'); tab.title = needsYou; }
+        if (needsYou) { tab.classList.add('needs-you'); tab.dataset.hint = needsYou; }
 
         const label = document.createElement('span');
         label.className = 'channel-tab-label';
@@ -152,21 +152,24 @@ function renderChannelTabs() {
 
             const editBtn = document.createElement('button');
             editBtn.className = 'ch-edit-btn';
-            editBtn.title = 'Rename';
+            editBtn.dataset.hint = 'Rename';
+            editBtn.setAttribute('aria-label', editBtn.dataset.hint);
             editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
             editBtn.onclick = (e) => { e.stopPropagation(); showChannelRenameDialog(name); };
             actions.appendChild(editBtn);
 
             const archiveBtn = document.createElement('button');
             archiveBtn.className = 'ch-archive-btn';
-            archiveBtn.title = group === 'archived' ? 'Restore' : 'Archive';
+            archiveBtn.dataset.hint = group === 'archived' ? 'Restore' : 'Archive';
+            archiveBtn.setAttribute('aria-label', archiveBtn.dataset.hint);
             archiveBtn.innerHTML = group === 'archived' ? _RESTORE_ICON : _ARCHIVE_ICON;
             archiveBtn.onclick = (e) => { e.stopPropagation(); _sendArchive(name, group !== 'archived'); };
             actions.appendChild(archiveBtn);
 
             const delBtn = document.createElement('button');
             delBtn.className = 'ch-delete-btn';
-            delBtn.title = 'Delete';
+            delBtn.dataset.hint = 'Delete';
+            delBtn.setAttribute('aria-label', delBtn.dataset.hint);
             delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
             delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
             actions.appendChild(delBtn);
@@ -292,6 +295,7 @@ function sidebarJobRow(job) {
         remove.className = 'job-trash-btn';
         remove.dataset.deleteId = job.id;
         remove.setAttribute('aria-label', 'Delete job #' + job.id);
+        remove.dataset.hint = remove.getAttribute('aria-label');
         remove.textContent = '×';
         remove.onclick = () => window.deleteJobPermanent(job.id);
         row.append(remove);
@@ -368,7 +372,7 @@ function _buildSidebarRow(name, group) {
     row.dataset.channel = name;
     if (name === window.activeChannel) row.setAttribute('aria-current', 'true');
     const needsYou = window.ChannelAttention ? window.ChannelAttention.reason(name) : '';
-    if (needsYou) { row.classList.add('needs-you'); row.title = needsYou; }
+    if (needsYou) { row.classList.add('needs-you'); row.dataset.hint = needsYou; }
 
     const label = document.createElement('span');
     label.className = 'channel-sidebar-row-label';
@@ -390,20 +394,23 @@ function _buildSidebarRow(name, group) {
         actions.className = 'channel-sidebar-row-actions';
 
         const editBtn = document.createElement('button');
-        editBtn.title = 'Rename';
+        editBtn.dataset.hint = 'Rename';
+        editBtn.setAttribute('aria-label', editBtn.dataset.hint);
         editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
         editBtn.onclick = (e) => { e.stopPropagation(); _showSidebarRenameDialog(name); };
         actions.appendChild(editBtn);
 
         // Archive sits between Rename and Delete; archived channels get Restore instead.
         const archiveBtn = document.createElement('button');
-        archiveBtn.title = group === 'archived' ? 'Restore' : 'Archive';
+        archiveBtn.dataset.hint = group === 'archived' ? 'Restore' : 'Archive';
+        archiveBtn.setAttribute('aria-label', archiveBtn.dataset.hint);
         archiveBtn.innerHTML = group === 'archived' ? _RESTORE_ICON : _ARCHIVE_ICON;
         archiveBtn.onclick = (e) => { e.stopPropagation(); _sendArchive(name, group !== 'archived'); };
         actions.appendChild(archiveBtn);
 
         const delBtn = document.createElement('button');
-        delBtn.title = 'Delete';
+        delBtn.dataset.hint = 'Delete';
+        delBtn.setAttribute('aria-label', delBtn.dataset.hint);
         delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         delBtn.onclick = (e) => { e.stopPropagation(); _sidebarConfirmDelete(name, row, label); };
         actions.appendChild(delBtn);
@@ -440,11 +447,13 @@ function _sidebarConfirmDelete(name, row, label) {
     confirmBar.style.display = 'flex';
 
     const tickBtn = document.createElement('button');
-    tickBtn.title = 'Confirm delete';
+    tickBtn.dataset.hint = 'Confirm delete';
+    tickBtn.setAttribute('aria-label', tickBtn.dataset.hint);
     tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     const crossBtn = document.createElement('button');
-    crossBtn.title = 'Cancel';
+    crossBtn.dataset.hint = 'Cancel';
+    crossBtn.setAttribute('aria-label', crossBtn.dataset.hint);
     crossBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
     confirmBar.appendChild(tickBtn);
@@ -530,7 +539,6 @@ function filterMessagesByChannel() {
 
 let channelNameTooltip = null;
 let channelNameAnchor = null;
-let channelNameHideTimer = null;
 let closeChannelEditor = null;
 
 function placeChannelPopover(popover, anchor) {
@@ -570,8 +578,8 @@ function setFolderControlState(button, folder) {
     const path = folder?.path;
     button.hidden = !folder;
     button.classList.toggle('linked', Boolean(path));
-    button.title = path ? path + '\nClick to edit · Double-click to open in Explorer' : 'Local work folder';
-    button.setAttribute('aria-label', path ? 'Local work folder — ' + path : button.title);
+    button.dataset.hint = path ? path + '\nClick to edit · Double-click to open in Explorer' : 'Local work folder';
+    button.setAttribute('aria-label', path ? 'Local work folder — ' + path : button.dataset.hint);
 }
 
 function addChannelWorkFolderControl(name, entry, containerId) {
@@ -708,8 +716,8 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
     dismiss.textContent = '×';
-    dismiss.title = 'Close';
-    dismiss.setAttribute('aria-label', dismiss.title);
+    dismiss.dataset.hint = 'Close';
+    dismiss.setAttribute('aria-label', dismiss.dataset.hint);
     header.append(heading, dismiss);
 
     const label = document.createElement('label');
@@ -731,8 +739,8 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     const save = document.createElement('button');
     save.type = 'submit';
     save.className = 'channel-folder-save';
-    save.title = 'Save local work folder';
-    save.setAttribute('aria-label', save.title);
+    save.dataset.hint = 'Save local work folder';
+    save.setAttribute('aria-label', save.dataset.hint);
     save.textContent = '✓';
     footer.append(feedback, save);
     form.append(header, label, input, footer);
@@ -850,7 +858,6 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
 }
 
 function hideChannelName() {
-    clearTimeout(channelNameHideTimer);
     channelNameTooltip?.remove();
     channelNameTooltip = null;
     channelNameAnchor = null;
@@ -858,15 +865,7 @@ function hideChannelName() {
 
 function showFullChannelNameOnInteraction(item, label, name) {
     item.setAttribute('aria-label', label.textContent);
-    const hide = () => {
-        if (channelNameAnchor === item) hideChannelName();
-    };
-    const hideUnlessInteractive = () => {
-        if (channelNameAnchor === item && !item.matches(':hover, :focus-visible')
-                && !channelNameTooltip.matches(':hover')) hide();
-    };
-    const show = () => {
-        clearTimeout(channelNameHideTimer);
+    window.Hints.register(item, () => {
         if (channelNameAnchor === item || label.scrollWidth <= label.clientWidth || item.matches('.confirm-delete')) return;
         hideChannelName();
         channelNameAnchor = item;
@@ -874,19 +873,10 @@ function showFullChannelNameOnInteraction(item, label, name) {
         channelNameTooltip.className = 'channel-popover channel-name-tooltip';
         channelNameTooltip.setAttribute('aria-hidden', 'true');
         channelNameTooltip.textContent = '# ' + name;
-        channelNameTooltip.addEventListener('mouseleave', hideUnlessInteractive);
         document.body.appendChild(channelNameTooltip);
         placeChannelPopover(channelNameTooltip, item);
-    };
-
-    item.addEventListener('mouseenter', show);
-    item.addEventListener('mouseleave', () => {
-        if (channelNameAnchor === item) channelNameHideTimer = setTimeout(hideUnlessInteractive, 120);
+        return { node: channelNameTooltip, hide: hideChannelName };
     });
-    item.addEventListener('focus', () => {
-        if (item.matches(':focus-visible')) show();
-    });
-    item.addEventListener('blur', hideUnlessInteractive);
 }
 
 function findChannelEntry(container, name) {
@@ -963,15 +953,15 @@ function openChannelEditor(container, trigger, oldName) {
     confirm.type = 'submit';
     confirm.className = 'confirm-btn';
     confirm.textContent = '✓';
-    confirm.title = oldName ? 'Rename' : 'Create';
-    confirm.setAttribute('aria-label', confirm.title);
+    confirm.dataset.hint = oldName ? 'Rename' : 'Create';
+    confirm.setAttribute('aria-label', confirm.dataset.hint);
 
     const cancel = document.createElement('button');
     cancel.type = 'button';
     cancel.className = 'cancel-btn';
     cancel.textContent = '✕';
-    cancel.title = 'Cancel';
-    cancel.setAttribute('aria-label', cancel.title);
+    cancel.dataset.hint = 'Cancel';
+    cancel.setAttribute('aria-label', cancel.dataset.hint);
 
     const count = document.createElement('span');
     count.className = 'channel-input-count';
@@ -1082,12 +1072,14 @@ function deleteChannel(name) {
 
     const tickBtn = document.createElement('button');
     tickBtn.className = 'ch-confirm-yes';
-    tickBtn.title = 'Confirm delete';
+    tickBtn.dataset.hint = 'Confirm delete';
+    tickBtn.setAttribute('aria-label', tickBtn.dataset.hint);
     tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
     const crossBtn = document.createElement('button');
     crossBtn.className = 'ch-confirm-no';
-    crossBtn.title = 'Cancel';
+    crossBtn.dataset.hint = 'Cancel';
+    crossBtn.setAttribute('aria-label', crossBtn.dataset.hint);
     crossBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
     confirmBar.appendChild(tickBtn);

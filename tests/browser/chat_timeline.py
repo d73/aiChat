@@ -183,29 +183,29 @@ def verify(page, url, marked):
     banner = page.locator("#away-banner")
     off = "Turn on Away to email new decisions immediately"
     on = "Turn off Away"
-    expect(away).to_have_attribute("title", off)
+    expect(away).to_have_attribute("data-hint", off)
     expect(away).to_have_attribute("aria-pressed", "false")
     expect(banner).to_be_hidden()
     away.click()
     expect(away).to_have_attribute("aria-pressed", "true")
-    expect(away).to_have_attribute("title", on)
+    expect(away).to_have_attribute("data-hint", on)
     expect(banner).to_be_visible()
 
     emailed = page.locator("#message-15 .decision-mail-badge")
-    expect(emailed).to_have_attribute("title", re.compile(r"^Emailed at \d\d:07 · Waiting for reply$"))
+    expect(emailed).to_have_attribute("data-hint", re.compile(r"^Emailed at \d\d:07 · Waiting for reply$"))
     expect(emailed.locator("svg rect")).to_be_visible()
     resolved = page.locator("#message-16 .decision-mail-badge")
     expect(resolved).to_be_hidden()
     send(sockets[0], "decision_mail", data={
         "msg_id": 16, "status": "resolved_via_email", "resolved_at": 1764580800,
     })
-    expect(resolved).to_have_attribute("title", re.compile(r"^Resolved via email reply at \d\d:\d\d$"))
+    expect(resolved).to_have_attribute("data-hint", re.compile(r"^Resolved via email reply at \d\d:\d\d$"))
     expect(resolved.locator("svg path")).to_be_visible()
     expect(resolved.locator("svg rect")).to_have_count(0)
 
     uncertain_label = "Email delivery couldn’t be confirmed. Reply in aiChat."
     uncertain_snapshot = page.locator("#message-17").get_by_role("img", name=uncertain_label)
-    expect(uncertain_snapshot).to_have_attribute("title", uncertain_label)
+    expect(uncertain_snapshot).to_have_attribute("data-hint", uncertain_label)
     expect(uncertain_snapshot).to_have_css("color", "rgb(146, 64, 14)")
     expect(page.locator("#message-19 .decision-mail-badge")).to_be_hidden()
 
@@ -213,7 +213,7 @@ def verify(page, url, marked):
     held = held_card.locator(".decision-mail-badge")
     reason_label = "Email pending: attachment unavailable. Reply in aiChat."
     expect(held_card.get_by_role("img", name=reason_label, exact=True)).to_be_visible()
-    expect(held).to_have_attribute("title", reason_label)
+    expect(held).to_have_attribute("data-hint", reason_label)
     expect(held).to_have_css("color", "rgb(146, 64, 14)")
     clock_icon = held.locator("svg")
     expect(clock_icon).to_have_attribute("aria-hidden", "true")
@@ -234,7 +234,7 @@ def verify(page, url, marked):
     ):
         send(sockets[0], "decision_mail", data={"msg_id": 18, "status": "attachment_pending", **reason})
         label = f"Email pending: {description}. Reply in aiChat."
-        expect(held).to_have_attribute("title", label)
+        expect(held).to_have_attribute("data-hint", label)
         expect(held).to_have_attribute("aria-label", label)
     send(sockets[0], "decision_mail", data={
         "msg_id": 18, "status": None, "emailed_at": None, "resolved_at": None,
@@ -250,13 +250,14 @@ def verify(page, url, marked):
     expect(held).to_have_count(1)
     expect(held_card.get_by_role("img", name="Emailed", exact=True)).to_be_visible()
     expect(held).to_have_text("Emailed")
-    expect(held).to_have_attribute("title", "Emailed")
+    expect(held).to_have_attribute("data-hint", "Emailed")
     expect(held).to_have_css("color", "rgb(125, 211, 252)")
     held_card.get_by_role("button", name="choose a role").focus()
     page.keyboard.press("Tab")
     expect(held).to_be_focused()
     expect(held).to_have_css("outline-style", "solid")
-    assert held.evaluate("el => getComputedStyle(el, '::after').content.includes('Emailed')")
+    page.wait_for_timeout(620)
+    expect(page.locator(".app-hint")).to_have_count(0)
 
     send(sockets[0], "message", data=gmail_answer)
     send(sockets[0], "message", data=room_answer)
@@ -264,7 +265,7 @@ def verify(page, url, marked):
     expect(answer_badge).to_be_visible()
     expect(answer_badge).to_have_text("Email")
     expect(answer_badge).to_have_attribute("tabindex", "0")
-    expect(answer_badge).to_have_attribute("title", "Replied via email")
+    expect(answer_badge).to_have_attribute("data-hint", "Replied via email")
     assert answer_badge.locator("svg").inner_html() == held.locator("svg").inner_html()
     expect(page.locator("#message-92 .decision-mail-badge")).to_have_count(0)
 
@@ -280,7 +281,7 @@ def verify(page, url, marked):
         "msg_id": 15, "status": "send_uncertain", "emailed_at": None, "resolved_at": None,
     })
     expect(emailed).to_have_attribute("data-status", "send_uncertain")
-    expect(emailed).to_have_attribute("title", uncertain_label)
+    expect(emailed).to_have_attribute("data-hint", uncertain_label)
     expect(emailed).to_have_attribute("aria-label", uncertain_label)
     expect(emailed).to_have_css("color", "rgb(251, 191, 36)")
     warning_icon = emailed.locator("svg")

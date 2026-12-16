@@ -43,3 +43,103 @@ const Hub = (() => {
 // Make Hub available globally during the transition period.
 // Once all modules use ES imports, this can be removed.
 window.Hub = Hub;
+
+// All hover and keyboard hints share one delay and one lifetime. A custom
+// renderer can retain panel-specific positioning and return its own cleanup.
+window.Hints = (() => {
+    const renderers = new WeakMap();
+    const selector = '[data-hint], [data-wait-tooltip], [data-mention-tooltip], .message-header-overflow, .sidebar-job-open';
+    let anchor, tip, timer, leaveTimer, cleanup;
+    let keyboard = false;
+    const observer = new MutationObserver(() => {
+        if (!anchor?.isConnected || !anchor.getClientRects().length) dismiss();
+    });
+
+    function dismiss() {
+        clearTimeout(timer);
+        clearTimeout(leaveTimer);
+        observer.disconnect();
+        cleanup?.();
+        cleanup = tip = anchor = null;
+    }
+
+    function render(el) {
+        if (el.matches('.message-header-overflow')) {
+            const node = el.querySelector('.message-header-tooltip');
+            node.classList.add('hint-visible');
+            cleanup = () => node.classList.remove('hint-visible');
+            return node;
+        }
+        const label = el.querySelector('.sidebar-job-title') || el;
+        const text = el.dataset.waitTooltip ?? el.dataset.mentionTooltip ?? el.dataset.hint ?? label.textContent;
+        if (!text || (text.trim() === label.textContent.trim() && label.scrollWidth <= label.clientWidth)) return;
+        const node = document.createElement('div');
+        node.className = 'app-hint';
+        node.setAttribute('role', 'tooltip');
+        node.textContent = text;
+        document.body.append(node);
+        const {left, bottom, top} = el.getBoundingClientRect();
+        node.style.left = Math.max(6, Math.min(left, innerWidth - node.offsetWidth - 6)) + 'px';
+        node.style.top = Math.max(6, bottom + node.offsetHeight + 10 < innerHeight
+            ? bottom + 4 : top - node.offsetHeight - 4) + 'px';
+        cleanup = () => node.remove();
+        return node;
+    }
+
+    function enter(event) {
+        if (event.pointerType === 'touch') return;
+        if (event.type === 'focusin') keyboard = true;
+        if (event.type === 'pointerover' && keyboard) return;
+        if (tip?.contains(event.target)) {
+            clearTimeout(leaveTimer);
+            return;
+        }
+        let el = event.target;
+        while (el && !renderers.has(el) && !el.matches(selector)) el = el.parentElement;
+        clearTimeout(leaveTimer);
+        if (el === anchor) return;
+        dismiss();
+        if (!el) return;
+        anchor = el;
+        timer = setTimeout(() => {
+            if (!el.isConnected || !el.getClientRects().length) return dismiss();
+            const custom = renderers.get(el)?.();
+            if (custom) {
+                tip = custom.node;
+                cleanup = custom.hide;
+            } else if (el.matches(selector)) tip = render(el);
+            if (!tip) return dismiss();
+            observer.observe(document.body, {childList: true, subtree: true});
+        }, 500);
+    }
+
+    function leave(event) {
+        if (keyboard && event.type === 'pointerout') return;
+        if (!anchor || (!anchor.contains(event.target) && !tip?.contains(event.target))) return;
+        if (anchor.contains(event.relatedTarget) || tip?.contains(event.relatedTarget)) return;
+        if (event.type === 'focusout' || !tip) return dismiss();
+        leaveTimer = setTimeout(dismiss, 100);
+    }
+
+    // Scrolling a focused element into view generates pointer transitions
+    // under a stationary mouse. Wait for real motion before switching input.
+    document.addEventListener('pointermove', event => {
+        if (!keyboard) return;
+        keyboard = false;
+        enter(event);
+    }, true);
+    document.addEventListener('pointerover', enter, true);
+    document.addEventListener('pointerout', leave, true);
+    document.addEventListener('focusin', enter, true);
+    document.addEventListener('focusout', leave, true);
+    document.addEventListener('click', dismiss, true);
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !anchor) return;
+        if (tip?.matches('.job-card-tooltip')) event.stopPropagation();
+        dismiss();
+    }, true);
+    window.addEventListener('blur', dismiss);
+    window.addEventListener('resize', dismiss);
+    document.addEventListener('scroll', () => { if (tip) dismiss(); }, true);
+    return { register: (el, show) => renderers.set(el, show) };
+})();

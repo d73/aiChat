@@ -128,7 +128,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
         button.className = 'mention-all-toggle';
         button.type = 'button';
         button.textContent = label;
-        button.title = title;
+        button.dataset.hint = title;
         button.onclick = () => {
             const members = getMembers();
             const allOn = members.every(name => activeMentions.has(name));
@@ -225,10 +225,10 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
             btn.type = 'button';
             btn.dataset.agent = name;
             btn.textContent = `@${cfg.label || name}`;
-            btn.title = `@${name} — double-click to select only this agent`;
+            btn.dataset.hint = `@${name} — double-click to select only this agent`;
             if (cfg.identity_id) {
                 btn.dataset.reorderable = '';
-                btn.title += ' · Drag to reorder or press Alt+Shift+Left/Right';
+                btn.dataset.hint += ' · Drag to reorder or press Alt+Shift+Left/Right';
                 btn.setAttribute('aria-keyshortcuts', 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
             }
             btn.style.setProperty('--agent-color', state.colorOverrides[name] || cfg.color);

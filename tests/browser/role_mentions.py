@@ -90,8 +90,8 @@ def check_browser(page, directory, screenshot):
         expect(buttons).to_have_count(3 + len(agents))
         expect(row.locator(".mention-toggle")).to_have_count(len(agents))
         expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
-        expect(leaders).to_have_attribute("title", "Leaders: @fischer, @orch-a, @rev-a, @sec-a, @ux-a")
-        expect(workers).to_have_attribute("title", "Workers: @builder-a")
+        expect(leaders).to_have_attribute("data-hint", "Leaders: @fischer, @orch-a, @rev-a, @sec-a, @ux-a")
+        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a")
         ordered_names = [name for name in reversed(agents) if name not in {"custom-lead", "custom-work"}]
         page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in ordered_names])
@@ -156,20 +156,20 @@ def check_browser(page, directory, screenshot):
         set_role("rev-a", "QA")
         expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
         expect(leaders).to_be_focused()
-        expect(workers).to_have_attribute("title", "Workers: @builder-a, @rev-a")
+        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a, @rev-a")
         send_and_check("@leaders after reassignment", leaders_before - {"rev-a"})
         send_and_check("@QA @workers after reassignment", {"builder-a", "rev-a"})
         if screenshot:
             row.screenshot(path=str(screenshot.with_stem(screenshot.stem + "-reassigned")))
 
         set_role("rev-a", "")
-        expect(workers).to_have_attribute("title", "Workers: @builder-a")
+        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a")
         workers.focus()
         set_role("builder-a", "")
         expect(workers).to_have_count(0)
         expect(all_agents).to_be_focused()
         set_role("builder-a", "Builder")
-        expect(workers).to_have_attribute("title", "Workers: @builder-a")
+        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a")
         status = read_status()
         assert status["rev-a"]["role"] == ""
         assert status["rev-a"]["mention_role"] == ["", ""]

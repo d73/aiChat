@@ -19,16 +19,16 @@
         } catch {}
     </script>
     <link rel="stylesheet" href="/static/channel-presence.css?v=10">
-    <link rel="stylesheet" href="/static/timeline.css?v=12">
+    <link rel="stylesheet" href="/static/timeline.css?v=13">
     <link rel="stylesheet" href="/static/composer.css?v=2">
     <link rel="stylesheet" href="/static/settings-panels.css?v=9">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=2">
-    <link rel="stylesheet" href="/static/style.css?v=293">
+    <link rel="stylesheet" href="/static/style.css?v=294">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=251">
+    <link rel="stylesheet" href="/static/jobs.css?v=252">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -49,48 +49,48 @@
                 <div id="agent-status"></div>
                 <div class="room-header-actions">
                 <div id="header-toolbar" role="group" aria-label="Header actions">
-                    <button type="button" class="settings-btn" data-reorderable id="settings-toggle" onclick="toggleSettings()" title="Settings" aria-label="Settings" aria-controls="settings-bar" aria-expanded="false">
+                    <button type="button" class="settings-btn" data-reorderable id="settings-toggle" onclick="toggleSettings()" data-hint="Settings" aria-label="Settings" aria-controls="settings-bar" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                             <path d="M6.5 1L7.1 3.1C7.4 3.2 7.7 3.4 8 3.6L10 2.8L11.5 5.4L9.8 6.7C9.8 7 9.8 7.3 9.8 7.6L11.5 8.9L10 11.5L8 10.7C7.7 10.9 7.4 11 7.1 11.2L6.5 13.3H3.5L2.9 11.2C2.6 11 2.3 10.9 2 10.7L0 11.5L-1.5 8.9L0.2 7.6C0.2 7.3 0.2 7 0.2 6.7L-1.5 5.4L0 2.8L2 3.6C2.3 3.4 2.6 3.2 2.9 3.1L3.5 1H6.5Z" transform="translate(3 1)" stroke="currentColor" stroke-width="1.2" fill="none"/>
                             <circle cx="8" cy="8" r="2" stroke="currentColor" stroke-width="1.2" fill="none"/>
                         </svg>
                     </button>
-                    <button type="button" class="settings-btn" data-reorderable id="jobs-toggle" onclick="toggleJobsPanel()" title="Jobs" aria-label="Jobs" aria-controls="jobs-panel" aria-expanded="false">
+                    <button type="button" class="settings-btn" data-reorderable id="jobs-toggle" onclick="toggleJobsPanel()" data-hint="Jobs" aria-label="Jobs" aria-controls="jobs-panel" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                             <rect x="3" y="2" width="10" height="12" rx="1.5" stroke="currentColor" stroke-width="1.2"/>
                             <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                         </svg>
                         <span class="jobs-badge hidden" id="jobs-badge">0</span>
                     </button>
-                    <button type="button" class="settings-btn" data-reorderable id="rules-toggle" onclick="toggleRulesPanel()" title="Rules" aria-label="Rules" aria-controls="rules-panel" aria-expanded="false">
+                    <button type="button" class="settings-btn" data-reorderable id="rules-toggle" onclick="toggleRulesPanel()" data-hint="Rules" aria-label="Rules" aria-controls="rules-panel" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                             <rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.2"/>
                             <path d="M5 8L7 10L11 6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
                         </svg>
                         <span class="rules-badge hidden" id="rules-badge">0</span>
                     </button>
-                    <button type="button" class="settings-btn" data-reorderable id="schedules-toggle" onclick="toggleSchedulesPanel()" title="Scheduled tasks" aria-label="Scheduled tasks" aria-controls="schedules-panel" aria-expanded="false">
+                    <button type="button" class="settings-btn" data-reorderable id="schedules-toggle" onclick="toggleSchedulesPanel()" data-hint="Scheduled tasks" aria-label="Scheduled tasks" aria-controls="schedules-panel" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.2"/>
                             <path d="M8 4v4.5l3 1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                         </svg>
                         <span class="jobs-badge hidden" id="schedules-badge">0</span>
                     </button>
-                    <button type="button" class="settings-btn" data-reorderable id="pins-toggle" onclick="togglePinsPanel()" title="Pinned messages" aria-label="Pinned messages" aria-controls="pins-panel" aria-expanded="false">
+                    <button type="button" class="settings-btn" data-reorderable id="pins-toggle" onclick="togglePinsPanel()" data-hint="Pinned messages" aria-label="Pinned messages" aria-controls="pins-panel" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                             <path d="M6 2.5h4l.5 4.5H9.5L8 14L6.5 7H5.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
                             <line x1="4.5" y1="7" x2="11.5" y2="7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                         </svg>
                     </button>
                     <button type="button" class="settings-btn" data-reorderable id="away-toggle" aria-pressed="false"
-                            title="Turn on Away to email new decisions immediately">
+                            data-hint="Turn on Away to email new decisions immediately">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <path class="away-moon" d="M13.8 10a6 6 0 0 1-7.8-7.8A6 6 0 1 0 13.8 10Z"
                                   stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>
                         </svg>
                         <span>Away</span><span class="away-dot" aria-hidden="true"></span>
                     </button>
-                    <button type="button" class="settings-btn" data-reorderable id="help-btn" onclick="toggleHelp()" title="Help" aria-label="Help">
+                    <button type="button" class="settings-btn" data-reorderable id="help-btn" onclick="toggleHelp()" data-hint="Help" aria-label="Help">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
                             <circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.2"/>
                             <text x="8" y="11" text-anchor="middle" fill="currentColor" font-size="9" font-weight="700">?</text>
@@ -98,7 +98,7 @@
                     </button>
                 </div>
                     <div class="room-menu">
-                        <button id="room-menu-button" type="button" class="settings-btn" aria-label="Room menu" title="Room menu" aria-controls="room-menu-actions" aria-expanded="false">
+                        <button id="room-menu-button" type="button" class="settings-btn" aria-label="Room menu" data-hint="Room menu" aria-controls="room-menu-actions" aria-expanded="false">
                             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="8" cy="3" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="8" cy="13" r="1.3"/></svg>
                         </button>
                         <div id="room-menu-actions" role="group" aria-label="Room menu" hidden>
@@ -120,7 +120,7 @@
         <div id="channel-bar">
             <div class="channel-main">
                 <div id="channel-tabs"></div>
-                <button id="channel-add-btn" class="channel-add" onclick="showChannelCreateDialog()" title="Add channel">+</button>
+                <button id="channel-add-btn" class="channel-add" onclick="showChannelCreateDialog()" aria-label="Add channel" data-hint="Add channel">+</button>
             </div>
         </div>
 
@@ -144,7 +144,7 @@
             <div>This warning clears when the log is saved successfully.</div>
         </div>
         <div id="action-error" class="log-warning" role="alert" hidden>
-            <button type="button" class="action-error-close" title="Dismiss error" aria-label="Dismiss error" onclick="this.parentElement.hidden = true">×</button>
+            <button type="button" class="action-error-close" data-hint="Dismiss error" aria-label="Dismiss error" onclick="this.parentElement.hidden = true">×</button>
             <strong id="action-error-title"></strong>
             <div id="action-error-detail"></div>
             <div id="action-error-path"></div>
@@ -153,7 +153,7 @@
             <aside id="channel-sidebar" class="hidden">
                 <div class="channel-sidebar-header">
                     <span>Channels</span>
-                    <button type="button" id="channel-sidebar-add" class="channel-sidebar-header-add sidebar-icon" onclick="showChannelCreateDialog()" aria-label="Add channel" title="Add channel">
+                    <button type="button" id="channel-sidebar-add" class="channel-sidebar-header-add sidebar-icon" onclick="showChannelCreateDialog()" aria-label="Add channel" data-hint="Add channel">
                         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
                     </button>
                     <button type="button" id="sidebar-show-jobs">Jobs</button>
@@ -179,19 +179,19 @@
                 </div>
             </main>
             <aside id="jobs-panel" class="side-panel hidden" aria-label="Jobs" inert>
-                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="jobs-panel" aria-label="Resize Jobs" title="Resize Jobs"></div>
+                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="jobs-panel" aria-label="Resize Jobs"></div>
                 <div id="jobs-list-view">
                     <div class="side-panel-header">
                         <span class="side-panel-title">Jobs</span>
                         <button type="button" class="job-filter-trigger" popovertarget="jobs-view-filter" aria-controls="jobs-view-filter" aria-expanded="false">Filter: All</button>
-                        <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" title="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                        <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" data-hint="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                     </div>
                     <div id="jobs-list" tabindex="-1" role="region" aria-label="Job list"></div>
                 </div>
                 <div id="jobs-conversation-view" class="hidden">
                     <div class="jobs-conv-header">
                         <div class="jobs-detail-meta job-card-header">
-                            <button type="button" class="side-panel-icon jobs-back-btn" onclick="jobsBack()" title="Back to Jobs (Esc)" aria-label="Back to Jobs" aria-keyshortcuts="Escape">
+                            <button type="button" class="side-panel-icon jobs-back-btn" onclick="jobsBack()" data-hint="Back to Jobs (Esc)" aria-label="Back to Jobs" aria-keyshortcuts="Escape">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m0 0 6-6m-6 6 6 6"/></svg>
                                 <span id="main-job-return"></span>
                             </button>
@@ -202,13 +202,13 @@
                             <div class="job-detail-dropdown" id="job-detail-state-options" role="listbox" aria-label="State" hidden></div>
                             <div class="jobs-detail-actions">
                                 <span class="job-stalled-badge" id="job-stalled-indicator" hidden>Stalled</span>
-                                <button type="button" id="job-watchdog-snooze" class="side-panel-icon" title="Snooze watchdog" aria-label="Snooze watchdog" aria-controls="job-watchdog-durations" aria-expanded="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></button>
-                                <button type="button" id="job-reopen-button" class="side-panel-icon" title="Request reopen" aria-label="Request reopen" aria-controls="job-reopen-form" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 7M3 5v6h6"/></svg></button>
-                                <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" title="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                                <button type="button" id="job-watchdog-snooze" class="side-panel-icon" data-hint="Snooze watchdog" aria-label="Snooze watchdog" aria-controls="job-watchdog-durations" aria-expanded="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></button>
+                                <button type="button" id="job-reopen-button" class="side-panel-icon" data-hint="Request reopen" aria-label="Request reopen" aria-controls="job-reopen-form" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 7M3 5v6h6"/></svg></button>
+                                <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" data-hint="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                             </div>
                         </div>
                         <div class="jobs-detail-title-row">
-                            <span class="side-panel-title jobs-conv-title" id="jobs-conv-title" tabindex="0" title="Edit Job title"></span>
+                            <span class="side-panel-title jobs-conv-title" id="jobs-conv-title" tabindex="0" data-hint="Edit Job title"></span>
                         </div>
                         <div class="jobs-detail-controls">
                             <button type="button" id="job-detail-assignee" class="job-detail-pill" aria-haspopup="listbox" aria-controls="job-detail-assignee-options" aria-expanded="false"></button>
@@ -221,7 +221,7 @@
                     <div id="jobs-attention-notice" class="job-attention-strip" hidden>
                         <span></span>
                         <button type="button">Jump</button>
-                        <button type="button" aria-label="Dismiss notice" title="Dismiss notice">×</button>
+                        <button type="button" aria-label="Dismiss notice" data-hint="Dismiss notice">×</button>
                     </div>
                     <div id="job-watchdog-controls" hidden>
                         <div id="job-watchdog-durations" class="job-watchdog-durations" role="group" aria-label="Snooze duration" hidden>
@@ -255,7 +255,7 @@
                             <div id="jobs-conv-message-content"></div>
                         </div>
                         <button id="job-scroll-anchor" type="button" class="hidden"
-                                aria-label="Jump to latest" title="Jump to latest" aria-controls="jobs-conv-messages">
+                                aria-label="Jump to latest" data-hint="Jump to latest" aria-controls="jobs-conv-messages">
                             <span class="unread-badge" aria-hidden="true" hidden></span>
                             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </button>
@@ -268,7 +268,7 @@
                         <div class="job-input-row">
                             <div class="job-message-box">
                                 <button class="job-reply-target-btn hidden" id="job-reply-target-btn" type="button"
-                                    title="Choose reply target" aria-haspopup="listbox" aria-expanded="false" aria-controls="job-mention-menu">
+                                    data-hint="Choose reply target" aria-haspopup="listbox" aria-expanded="false" aria-controls="job-mention-menu">
                                     <span class="job-reply-target-prefix">To</span>
                                     <span class="job-reply-target-dot" id="job-reply-target-dot"></span>
                                     <span class="job-reply-target-name" id="job-reply-target-name"></span>
@@ -277,7 +277,7 @@
                                 <textarea id="jobs-conv-input-text" placeholder="Message..." rows="1"
                                     aria-label="Job message" aria-autocomplete="list" aria-controls="job-mention-menu"></textarea>
                             </div>
-                            <button id="job-mic" class="voice-mic-btn" type="button" title="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
+                            <button id="job-mic" class="voice-mic-btn" type="button" data-hint="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                                     <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -291,25 +291,25 @@
                 </div>
             </aside>
             <aside id="schedules-panel" class="side-panel hidden" aria-label="Scheduled tasks" inert>
-                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="schedules-panel" aria-label="Resize Scheduled tasks" title="Resize Scheduled tasks"></div>
+                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="schedules-panel" aria-label="Resize Scheduled tasks"></div>
                 <div class="side-panel-header">
                     <span class="side-panel-title">Scheduled tasks</span>
-                    <button type="button" class="side-panel-icon" onclick="toggleSchedulePopover(event); document.getElementById('input').focus()" title="Schedule a message" aria-label="Schedule a message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('schedules')" title="Close scheduled tasks" aria-label="Close scheduled tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                    <button type="button" class="side-panel-icon" onclick="toggleSchedulePopover(event); document.getElementById('input').focus()" data-hint="Schedule a message" aria-label="Schedule a message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('schedules')" data-hint="Close scheduled tasks" aria-label="Close scheduled tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <p id="schedules-feedback" class="hidden" role="status"></p>
                 <div id="schedules-list"></div>
             </aside>
             <aside id="rules-panel" class="side-panel hidden" aria-label="Rules" inert>
-                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="rules-panel" aria-label="Resize Rules" title="Resize Rules"></div>
+                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="rules-panel" aria-label="Resize Rules"></div>
                 <div class="side-panel-header">
                     <span class="side-panel-title">Rules</span>
                     <span class="rules-counter" id="rules-counter"></span>
-                    <button type="button" class="side-panel-icon" id="rules-export-btn" title="No active rules to export" aria-label="Export active rules (.txt)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4m-12 4v5h16v-5"/></svg></button>
-                    <button type="button" class="side-panel-icon" id="rules-import-btn" title="Import rules (.txt)" aria-label="Import rules (.txt)" aria-expanded="false" aria-controls="rules-import-drawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4m-12 8v5h16v-5"/></svg></button>
-                    <button type="button" class="side-panel-icon rules-remind-btn" onclick="remindAgents()" title="Remind agents" aria-label="Remind agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg></button>
-                    <button type="button" class="side-panel-icon" onclick="showCreateRule()" title="Add Rule" aria-label="Add Rule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('rules')" title="Close Rules" aria-label="Close Rules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                    <button type="button" class="side-panel-icon" id="rules-export-btn" data-hint="No active rules to export" aria-label="Export active rules (.txt)" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4m-12 4v5h16v-5"/></svg></button>
+                    <button type="button" class="side-panel-icon" id="rules-import-btn" data-hint="Import rules (.txt)" aria-label="Import rules (.txt)" aria-expanded="false" aria-controls="rules-import-drawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4m-12 8v5h16v-5"/></svg></button>
+                    <button type="button" class="side-panel-icon rules-remind-btn" onclick="remindAgents()" data-hint="Remind agents" aria-label="Remind agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg></button>
+                    <button type="button" class="side-panel-icon" onclick="showCreateRule()" data-hint="Add Rule" aria-label="Add Rule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('rules')" data-hint="Close Rules" aria-label="Close Rules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <span id="rules-remind-status" class="visually-hidden" role="status"></span>
                 <div id="rules-transfer-status" role="status"></div>
@@ -343,23 +343,23 @@
                 <div id="rules-list"></div>
             </aside>
             <aside id="settings-bar" class="side-panel hidden" aria-label="Settings" inert>
-                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="settings-bar" aria-label="Resize Settings" title="Resize Settings"></div>
+                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="settings-bar" aria-label="Resize Settings"></div>
                 <div class="side-panel-header">
                     <span class="side-panel-title">Settings</span>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('settings')" title="Close settings" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('settings')" data-hint="Close settings" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <div class="side-panel-scroll settings-sections">
                     <details class="settings-section" name="settings-sections" data-section="profile">
                         <summary>Profile</summary>
                         <div class="settings-section-fields">
-                            <div class="settings-field" title="The name shown on your messages and used when agents @mention you.">
+                            <div class="settings-field" data-hint="The name shown on your messages and used when agents @mention you.">
                                 <label for="setting-username">Name</label>
                                 <input type="text" id="setting-username" placeholder="your name" maxlength="20">
                             </div>
-                            <div class="settings-field" title="The color of your name, mentions and messages. Synced across browsers.">
+                            <div class="settings-field" data-hint="The color of your name, mentions and messages. Synced across browsers.">
                                 <label for="setting-user-color">Your color</label>
-                                <input type="color" id="setting-user-color" value="#a78bfa" title="Color of your name, mentions and messages (synced across browsers)">
-                                <button type="button" class="side-panel-icon" id="setting-user-color-reset" title="Reset color" aria-label="Reset color"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg></button>
+                                <input type="color" id="setting-user-color" value="#a78bfa">
+                                <button type="button" class="side-panel-icon" id="setting-user-color-reset" data-hint="Reset color" aria-label="Reset color"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg></button>
                             </div>
                         </div>
                     </details>
@@ -369,15 +369,15 @@
                             <div class="theme-mode-field">
                                 <span id="theme-mode-label" class="theme-field-label">Mode</span>
                                 <div class="theme-mode-options" role="radiogroup" aria-labelledby="theme-mode-label">
-                                    <label class="theme-mode" title="Always use a dark theme">
+                                    <label class="theme-mode">
                                         <input type="radio" name="theme_mode" value="dark" checked>
                                         <span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"/></svg>Dark</span>
                                     </label>
-                                    <label class="theme-mode" title="Always use a light theme">
+                                    <label class="theme-mode">
                                         <input type="radio" name="theme_mode" value="light">
                                         <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>Light</span>
                                     </label>
-                                    <label class="theme-mode" title="Follow your device’s appearance">
+                                    <label class="theme-mode" data-hint="Follow your device’s appearance">
                                         <input type="radio" name="theme_mode" value="auto">
                                         <span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>Auto</span>
                                     </label>
@@ -386,7 +386,7 @@
                             <div class="theme-palette-field">
                                 <span id="theme-palette-label" class="theme-field-label">Palette</span>
                                 <div class="theme-palette-options" role="radiogroup" aria-labelledby="theme-palette-label">
-                                    <label class="theme-palette" data-palette="indigo" title="Indigo palette">
+                                    <label class="theme-palette" data-palette="indigo" data-hint="Indigo palette">
                                         <input type="radio" name="theme_palette" value="indigo" checked>
                                         <span class="theme-palette-card">
                                             <span class="theme-palette-sample" aria-hidden="true"></span>
@@ -394,7 +394,7 @@
                                             <span class="theme-name-light">Paper</span>
                                         </span>
                                     </label>
-                                    <label class="theme-palette" data-palette="green" title="Green palette">
+                                    <label class="theme-palette" data-palette="green" data-hint="Green palette">
                                         <input type="radio" name="theme_palette" value="green">
                                         <span class="theme-palette-card">
                                             <span class="theme-palette-sample" aria-hidden="true"></span>
@@ -402,7 +402,7 @@
                                             <span class="theme-name-light">Sage</span>
                                         </span>
                                     </label>
-                                    <label class="theme-palette" data-palette="blue" title="Blue palette">
+                                    <label class="theme-palette" data-palette="blue" data-hint="Blue palette">
                                         <input type="radio" name="theme_palette" value="blue">
                                         <span class="theme-palette-card">
                                             <span class="theme-palette-sample" aria-hidden="true"></span>
@@ -410,7 +410,7 @@
                                             <span class="theme-name-light">Frost</span>
                                         </span>
                                     </label>
-                                    <label class="theme-palette" data-palette="amber" title="Warm amber palette">
+                                    <label class="theme-palette" data-palette="amber" data-hint="Warm amber palette">
                                         <input type="radio" name="theme_palette" value="amber">
                                         <span class="theme-palette-card">
                                             <span class="theme-palette-sample" aria-hidden="true"></span>
@@ -420,7 +420,7 @@
                                     </label>
                                 </div>
                             </div>
-                            <div class="settings-field" title="The typeface used for the chat.">
+                            <div class="settings-field">
                                 <label for="setting-font">Font</label>
                                 <select id="setting-font">
                                     <option value="open-sans">Open Sans</option>
@@ -431,17 +431,17 @@
                                     <option value="mono">Monospace</option>
                                 </select>
                             </div>
-                            <div class="settings-field" title="The size of chat message and composer text in pixels.">
+                            <div class="settings-field" data-hint="The size of chat message and composer text in pixels.">
                                 <label for="setting-font-size">Font size</label>
                                 <div class="sched-num-wrap">
                                     <input type="number" id="setting-font-size" class="sched-pop-num" min="10" max="32" step="1" value="13">
                                     <div class="sched-num-btns">
-                                        <button type="button" onclick="stepNumInput('setting-font-size',1)" tabindex="-1" title="Increase font size" aria-label="Increase font size">&#9650;</button>
-                                        <button type="button" onclick="stepNumInput('setting-font-size',-1)" tabindex="-1" title="Decrease font size" aria-label="Decrease font size">&#9660;</button>
+                                        <button type="button" onclick="stepNumInput('setting-font-size',1)" tabindex="-1" data-hint="Increase font size" aria-label="Increase font size">&#9650;</button>
+                                        <button type="button" onclick="stepNumInput('setting-font-size',-1)" tabindex="-1" data-hint="Decrease font size" aria-label="Decrease font size">&#9660;</button>
                                     </div>
                                 </div>
                             </div>
-                            <div class="settings-field" title="Normal or High contrast for text and borders.">
+                            <div class="settings-field">
                                 <label for="setting-contrast">Contrast</label>
                                 <select id="setting-contrast">
                                     <option value="normal">Normal</option>
@@ -453,17 +453,17 @@
                     <details class="settings-section" name="settings-sections" data-section="layout">
                         <summary>Layout &amp; Controls</summary>
                         <div class="settings-section-fields">
-                            <div class="settings-field" title="Show channels as a top bar or as a Discord/Slack-style sidebar. Synced across browsers.">
+                            <div class="settings-field">
                                 <label for="setting-channel-sidebar">Channels layout</label>
-                                <select id="setting-channel-sidebar" title="Show channels in a sidebar (Discord/Slack-style) instead of a top bar">
+                                <select id="setting-channel-sidebar">
                                     <option value="top">Top bar</option>
                                     <option value="sidebar">Sidebar</option>
                                 </select>
                             </div>
-                            <div class="settings-field" title="Days without a new message before a channel moves to the Inactive group in the channel list. 0 = never. Synced across browsers.">
+                            <div class="settings-field" data-hint="Days without a new message before a channel moves to the Inactive group in the channel list. 0 = never. Synced across browsers.">
                                 <label for="setting-inactive-days">Inactive after (days)</label>
                                 <div class="sched-num-wrap">
-                                    <input type="number" id="setting-inactive-days" class="sched-pop-num" min="0" max="365" step="1" value="1" title="Days idle before a channel is listed as inactive (0 = never)">
+                                    <input type="number" id="setting-inactive-days" class="sched-pop-num" min="0" max="365" step="1" value="1">
                                     <div class="sched-num-btns">
                                         <button type="button" onclick="stepNumInput('setting-inactive-days',1)" tabindex="-1">&#9650;</button>
                                         <button type="button" onclick="stepNumInput('setting-inactive-days',-1)" tabindex="-1">&#9660;</button>
@@ -512,31 +512,31 @@
                         <summary>Alerts &amp; Sounds</summary>
                         <div class="settings-section-fields">
                             <h3 class="settings-subgroup-heading">Visual alerts</h3>
-                            <div class="settings-field" title="How a status pill signals that your input is needed. Synced across browsers.">
+                            <div class="settings-field">
                                 <label for="setting-attention-style">Needs attention</label>
-                                <select id="setting-attention-style" title="Glow pulses softly, Highlight fills the pill steadily, and Flash blinks.">
+                                <select id="setting-attention-style" data-hint="Glow pulses softly, Highlight fills the pill steadily, and Flash blinks.">
                                     <option value="highlight">Glow</option>
                                     <option value="full-highlight">Highlight</option>
                                     <option value="flash">Flash</option>
                                 </select>
                             </div>
-                            <div class="settings-field" title="Make a channel entry glow or flash when an agent is waiting on you there or someone mentions you. Off by default. Synced across browsers.">
+                            <div class="settings-field">
                                 <label for="setting-channel-attention">Attention highlights</label>
-                                <select id="setting-channel-attention" title="Highlight or flash channels and Jobs when your input is needed. Off by default. Synced across browsers.">
+                                <select id="setting-channel-attention">
                                     <option value="off">Off</option>
                                     <option value="highlight">Highlight</option>
                                     <option value="flash">Flash</option>
                                 </select>
                             </div>
-                            <div class="settings-field" title="Highlight messages that directly mention you. Synced across browsers.">
+                            <div class="settings-field">
                                 <label for="setting-mention-alerts">Mention alerts</label>
-                                <select id="setting-mention-alerts" title="Highlight messages that directly mention you. Synced across browsers.">
+                                <select id="setting-mention-alerts">
                                     <option value="off">Off</option>
                                     <option value="highlight">Highlight</option>
                                 </select>
                             </div>
                             <h3 class="settings-subgroup-heading">Sounds</h3>
-                            <div class="settings-field away-mute-setting" title="Mute all aiChat sounds (including previews) while Away is on. Visual alerts and decision email continue. Synced across browsers.">
+                            <div class="settings-field away-mute-setting" data-hint="Mute all aiChat sounds (including previews) while Away is on. Visual alerts and decision email continue. Synced across browsers.">
                                 <div class="away-mute-row">
                                     <label for="mute-sounds-while-away">Mute sounds while Away</label>
                                     <div class="away-mute-controls">
@@ -546,9 +546,9 @@
                                 </div>
                                 <p id="away-mute-error" role="alert" hidden></p>
                             </div>
-                            <div class="settings-field" title="Sound played when an agent's pill starts needing you. Choose Default sound, the agent's sound, a specific sound, or None. Synced across browsers.">
+                            <div class="settings-field">
                                 <label for="setting-attention-sound">Needs attention sound</label>
-                                <select id="setting-attention-sound" title="Sound played when an agent's pill starts needing you (synced across browsers)"></select>
+                                <select id="setting-attention-sound"></select>
                             </div>
                             <div class="settings-field">
                                 <div id="sound-settings" role="group" aria-label="Per-agent sounds"></div>
@@ -576,7 +576,7 @@
                                 <div class="template-check-path">
                                     <code id="decision-template-path"></code>
                                     <button type="button" id="decision-template-copy" class="template-check-button"
-                                            aria-label="Copy template file path" title="Copy template file path">
+                                            aria-label="Copy template file path" data-hint="Copy template file path">
                                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                             <rect x="8" y="8" width="12" height="12" rx="2"/>
                                             <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>
@@ -584,8 +584,7 @@
                                     </button>
                                 </div>
                                 <div class="template-check-actions">
-                                    <button type="button" id="decision-template-verify" class="template-check-button"
-                                            title="Check the custom template file now">
+                                    <button type="button" id="decision-template-verify" class="template-check-button">
                                         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                             <path d="M12 22s7-3.6 7-11V5l-7-3-7 3v6c0 7.4 7 11 7 11Z"/>
                                             <path d="m9 11 2 2 4-4"/>
@@ -608,9 +607,9 @@
                         <summary>Server &amp; Data</summary>
                         <div class="settings-section-fields">
                             <h3 class="settings-subgroup-heading">Room &amp; Server</h3>
-                            <div class="settings-field" title="A short label shown next to the title, to tell this server apart from others.">
+                            <div class="settings-field">
                                 <label for="setting-subtitle">Server name</label>
-                                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40" title="Shown next to aiChat, to tell this server apart from others">
+                                <input type="text" id="setting-subtitle" placeholder="e.g. urbly" maxlength="40">
                             </div>
                             <div id="web-port-settings">
                                 <div class="settings-field">
@@ -628,27 +627,27 @@
                                     <p>New address <code id="web-port-new-url"></code></p>
                                     <p>Bookmarks, open tabs and links in earlier decision emails use the former port and will stop working after the restart.</p>
                                     <div class="web-port-actions">
-                                        <button type="button" class="decision-choice" id="web-port-copy" title="Copy the new address to the clipboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Copy new URL</button>
-                                        <button type="button" class="decision-choice" id="web-port-undo" title="Clear the pending port change"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h10a5 5 0 0 1 0 10h-3M4 9l4-4M4 9l4 4"/></svg><span id="web-port-undo-label">Undo</span></button>
+                                        <button type="button" class="decision-choice" id="web-port-copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>Copy new URL</button>
+                                        <button type="button" class="decision-choice" id="web-port-undo" data-hint="Clear the pending port change"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9h10a5 5 0 0 1 0 10h-3M4 9l4-4M4 9l4 4"/></svg><span id="web-port-undo-label">Undo</span></button>
                                     </div>
                                     <p id="web-port-mcp">Agents use the separate MCP port.</p>
                                 </div>
                                 <p id="web-port-status" class="visually-hidden" role="status"></p>
                             </div>
                             <h3 class="settings-subgroup-heading">Agents</h3>
-                            <div class="settings-field" title="How many agent-to-agent replies can happen in a row before the chat pauses, to stop runaway loops.">
+                            <div class="settings-field" data-hint="How many agent-to-agent replies can happen in a row before the chat pauses, to stop runaway loops.">
                                 <label for="setting-hops">Loop guard</label>
                                 <div class="sched-num-wrap">
-                                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="50" value="4" title="Max agent-to-agent hops before pausing">
+                                    <input type="number" id="setting-hops" class="sched-pop-num" min="1" max="50" value="4">
                                     <div class="sched-num-btns">
                                         <button type="button" onclick="stepNumInput('setting-hops',1)" tabindex="-1">&#9650;</button>
                                         <button type="button" onclick="stepNumInput('setting-hops',-1)" tabindex="-1">&#9660;</button>
                                     </div>
                                 </div>
                             </div>
-                            <div class="settings-field" title="How often active rules are re-sent to agents: on rule changes only, or every N triggers.">
+                            <div class="settings-field" data-hint="How often active rules are re-sent to agents: on rule changes only, or every N triggers.">
                                 <label for="setting-rules-refresh">Rule refresh</label>
-                                <select id="setting-rules-refresh" title="How often to re-send active rules to agents">
+                                <select id="setting-rules-refresh">
                                     <option value="0">On rule changes</option>
                                     <option value="5">Every 5 triggers</option>
                                     <option value="10" selected>Every 10 triggers</option>
@@ -670,7 +669,7 @@
                                 <p id="quota-grace-help">0 = manual only. Whole number, 0–1440 minutes of continuous verified pause before transferring an active Job.</p>
                             </div>
                             <h3 class="settings-subgroup-heading">Chat history</h3>
-                            <div class="settings-field" title="How many past messages load per channel when the page opens.">
+                            <div class="settings-field">
                                 <label for="setting-history">History load count</label>
                                 <select id="setting-history">
                                     <option value="all">All</option>
@@ -681,11 +680,11 @@
                                     <option value="500">500</option>
                                 </select>
                             </div>
-                            <div class="settings-field" title="Export this project's chat history to a .zip file, or import one back in.">
+                            <div class="settings-field">
                                 <label>Chat history</label>
                                 <div class="settings-history-btns">
-                                    <button type="button" class="side-panel-icon" onclick="exportHistory()" title="Export history" aria-label="Export history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4m-12 4v5h16v-5"/></svg></button>
-                                    <button type="button" class="side-panel-icon" id="import-history-btn" onclick="document.getElementById('import-file').click()" title="Import history" aria-label="Import history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4m-12 8v5h16v-5"/></svg></button>
+                                    <button type="button" class="side-panel-icon" onclick="exportHistory()" data-hint="Export history" aria-label="Export history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4m-12 4v5h16v-5"/></svg></button>
+                                    <button type="button" class="side-panel-icon" id="import-history-btn" onclick="document.getElementById('import-file').click()" data-hint="Import history" aria-label="Import history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4m-12 8v5h16v-5"/></svg></button>
                                     <input type="file" id="import-file" accept=".zip" style="display:none" onchange="importHistory(this)">
                                 </div>
                             </div>
@@ -694,17 +693,17 @@
                 </div>
             </aside>
             <aside id="pins-panel" class="side-panel hidden" aria-label="Pinned messages" inert>
-                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="pins-panel" aria-label="Resize Pinned messages" title="Resize Pinned messages"></div>
+                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="pins-panel" aria-label="Resize Pinned messages"></div>
                 <div class="side-panel-header">
                     <span class="side-panel-title">Pinned</span>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('pins')" title="Close pinned messages" aria-label="Close pinned messages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('pins')" data-hint="Close pinned messages" aria-label="Close pinned messages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <div id="pins-list" class="side-panel-scroll"></div>
             </aside>
         </div>
 
         <button id="scroll-anchor" type="button" class="hidden" onclick="scrollToBottom()"
-                aria-label="Jump to latest" title="Jump to latest">
+                aria-label="Jump to latest" data-hint="Jump to latest">
             <span class="unread-badge" aria-hidden="true">0</span>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
@@ -717,7 +716,7 @@
             <div id="mention-toggles-row">
                 <div id="mention-toggles"></div>
                 <span id="agent-pill-order-status" class="visually-hidden" role="status"></span>
-                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()" title="Clear chat in this channel">Clear Chat</button>
+                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()">Clear Chat</button>
             </div>
             <div id="slash-menu" class="hidden"></div>
             <div id="mention-menu" class="hidden" role="listbox" aria-label="Agent suggestions"></div>
@@ -725,7 +724,7 @@
             <div id="attachment-status" class="attachment-status" role="status"></div>
             <div id="input-row">
                 <span id="sender-label" class="sender-label">user</span>
-                <button id="session-launch-btn" onclick="showSessionLauncher()" title="Start a session">
+                <button id="session-launch-btn" onclick="showSessionLauncher()" aria-label="Start a session" data-hint="Start a session">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <polygon points="5 3 19 12 5 21 5 3"/>
                     </svg>
@@ -734,7 +733,7 @@
                     placeholder="Type a message... (use @name to mention agents)"
                     rows="1"
                     autofocus></textarea>
-                <button id="mic" class="voice-mic-btn" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" title="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
+                <button id="mic" class="voice-mic-btn" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" data-hint="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
                     <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
                         <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
@@ -744,7 +743,7 @@
                 </button>
                 <div class="send-group">
                     <button id="send" onclick="sendMessage()">Send</button>
-                    <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" title="Schedule message">
+                    <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" aria-label="Schedule message" data-hint="Schedule message">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="10"/>
                             <path d="M12 6v6.5l4 2"/>
@@ -838,15 +837,15 @@
 
     <script src="/static/vendor/marked-12.0.2.min.js"></script>
     <script type="module">
-        import { renderMarkdown } from '/static/core/safe-render.js?v=1';
+        import { renderMarkdown } from '/static/core/safe-render.js?v=2';
         window.renderSafeMarkdown = renderMarkdown;
     </script>
-    <script src="/static/core.js?v=223"></script>
+    <script src="/static/core.js?v=224"></script>
     <script src="/static/store.js?v=223"></script>
-    <script type="module" src="/static/sessions.js?v=226"></script>
-    <script src="/static/attachments.js?v=7"></script>
+    <script type="module" src="/static/sessions.js?v=227"></script>
+    <script src="/static/attachments.js?v=8"></script>
     <script src="/static/action-errors.js?v=1"></script>
-    <script src="/static/alert-controls.js?v=3"></script>
+    <script src="/static/alert-controls.js?v=4"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
     <script src="/static/jobs/attention.js?v=2"></script>
     <div id="jobs-view-filter" popover="auto" role="group" aria-label="Filter Jobs">
@@ -856,34 +855,34 @@
         <label><input type="checkbox" value="archived">Closed</label>
         <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
     </div>
-    <script src="/static/jobs.js?v=265"></script>
-    <script src="/static/system-channel.js?v=6"></script>
-    <script src="/static/channels.js?v=240"></script>
-    <script src="/static/rules-transfer.js?v=1"></script>
-    <script src="/static/rules-panel.js?v=231"></script>
+    <script src="/static/jobs.js?v=266"></script>
+    <script src="/static/system-channel.js?v=7"></script>
+    <script src="/static/channels.js?v=241"></script>
+    <script src="/static/rules-transfer.js?v=2"></script>
+    <script src="/static/rules-panel.js?v=232"></script>
     <script src="/static/mention-alerts.js?v=6"></script>
     <script src="/static/channel-attention.js?v=5"></script>
     <script src="/static/horizontal-reorder.js?v=5"></script>
-    <script src="/static/header-toolbar.js?v=5"></script>
+    <script src="/static/header-toolbar.js?v=6"></script>
     <script src="/static/visible-controls.js?v=1"></script>
-    <script src="/static/timeline.js?v=13"></script>
-    <script type="module" src="/static/composer/index.js?v=11"></script>
-    <script src="/static/presence-ui.js?v=3"></script>
+    <script src="/static/timeline.js?v=14"></script>
+    <script type="module" src="/static/composer/index.js?v=12"></script>
+    <script src="/static/presence-ui.js?v=4"></script>
     <script src="/static/web-port-settings.js?v=1"></script>
     <script src="/static/chat/state.js?v=1"></script>
     <script src="/static/chat/preferences.js?v=2"></script>
     <script src="/static/chat/mentions.js?v=1"></script>
     <script src="/static/chat/sender.js?v=1"></script>
-    <script src="/static/chat/render.js?v=1"></script>
+    <script src="/static/chat/render.js?v=2"></script>
     <script src="/static/chat/history.js?v=1"></script>
     <script src="/static/chat/socket.js?v=1"></script>
     <script src="/static/chat/settings.js?v=1"></script>
-    <script src="/static/chat/panels.js?v=2"></script>
-    <script src="/static/chat/roles.js?v=1"></script>
+    <script src="/static/chat/panels.js?v=3"></script>
+    <script src="/static/chat/roles.js?v=2"></script>
     <script src="/static/chat/agents.js?v=1"></script>
-    <script src="/static/chat/message-actions.js?v=1"></script>
+    <script src="/static/chat/message-actions.js?v=2"></script>
     <script src="/static/chat/attachments.js?v=1"></script>
-    <script src="/static/chat/schedules.js?v=1"></script>
+    <script src="/static/chat/schedules.js?v=2"></script>
     <script src="/static/chat/decisions.js?v=1"></script>
     <script src="/static/chat/help.js?v=1"></script>
     <script src="/static/chat/composer.js?v=1"></script>

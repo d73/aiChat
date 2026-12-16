@@ -206,10 +206,10 @@ function clearChat() {
     confirmWrap.id = 'clear-chat-confirm';
     confirmWrap.className = 'session-inline-confirm';
     confirmWrap.innerHTML = `
-        <button class="session-inline-confirm-yes ch-confirm-yes" title="Confirm clear chat">
+        <button class="session-inline-confirm-yes ch-confirm-yes" aria-label="Confirm clear chat" data-hint="Confirm clear chat">
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
-        <button class="session-inline-confirm-no ch-confirm-no" title="Cancel">
+        <button class="session-inline-confirm-no ch-confirm-no" aria-label="Cancel" data-hint="Cancel">
             <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
     `;
@@ -380,8 +380,8 @@ async function importHistory(input) {
     if (!file) return;
     input.value = ''; // Reset so same file can be picked again
     const btn = document.getElementById('import-history-btn');
-    const originalTitle = btn.title;
-    btn.title = 'Importing history…';
+    const originalTitle = btn.dataset.hint;
+    btn.dataset.hint = 'Importing history…';
     btn.setAttribute('aria-busy', 'true');
     btn.disabled = true;
     try {
@@ -414,7 +414,7 @@ async function importHistory(input) {
     } catch (e) {
         showToast('Import failed: ' + e.message, 'error');
     } finally {
-        btn.title = originalTitle;
+        btn.dataset.hint = originalTitle;
         btn.removeAttribute('aria-busy');
         btn.disabled = false;
     }

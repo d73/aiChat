@@ -12,7 +12,7 @@ window.RulesTransfer = (() => {
         activeCount = count;
         const button = byId('rules-export-btn');
         button.disabled = exporting || !count;
-        button.title = count ? exportLabel : 'No active rules to export';
+        button.dataset.hint = count ? exportLabel : 'No active rules to export';
     }
 
     function item(tag, text, className) {

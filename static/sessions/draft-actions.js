@@ -1,5 +1,5 @@
 import { autoCast, buildSessionCastEditor, getAvailableAgents, readLaunchInputs } from './cast.js';
-import { fetchSessionTemplates } from './launcher.js?v=2';
+import { fetchSessionTemplates } from './launcher.js?v=3';
 
 export function runDraft(msgId) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);

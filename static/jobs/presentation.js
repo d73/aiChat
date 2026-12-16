@@ -81,7 +81,7 @@ export function jobAssignmentChips(job, presentation, normalizeRecipient) {
     const chip = (label, detail, kind, busy = false) => {
         const title = escape(detail).replaceAll('"', '&quot;');
         const dot = busy ? '<span class="job-assignment-dot" aria-hidden="true"></span>' : '';
-        return `<span class="job-assignment job-assignment-${kind}" title="${title}">${dot}${escape(label)}</span>`;
+        return `<span class="job-assignment job-assignment-${kind}" data-hint="${title}">${dot}${escape(label)}</span>`;
     };
     const waiting = () => chip('Waiting for worker', 'No worker assigned', 'waiting');
     if (!presentation.workflow) {

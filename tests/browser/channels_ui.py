@@ -186,7 +186,7 @@ def check_channels(page, url, mode, screenshots=None):
         "id": 55, "type": "chat", "sender": "codex", "text": "@Reviewer please review",
         "channel": "work", "timestamp": time.time(),
     }})
-    expect(work).to_have_attribute("title", "Needs your input: unread mention of you")
+    expect(work).to_have_attribute("data-hint", "Needs your input: unread mention of you")
     work.press("Enter")
     expect(work).to_have_class(re.compile(r"\bactive\b"))
     expect(work).not_to_have_class(re.compile(r"\bneeds-you\b"))
@@ -196,7 +196,7 @@ def check_channels(page, url, mode, screenshots=None):
             channel.hover()
         else:
             channel.press("Enter")
-        channel.get_by_title(title, exact=True).press("Enter")
+        channel.get_by_role("button", name=title, exact=True).press("Enter")
 
     open_action(work, "Rename")
     editor = container.locator(".channel-inline-create input")
@@ -216,7 +216,7 @@ def check_channels(page, url, mode, screenshots=None):
     assert actions == [{"type": "channel_rename", "old_name": "work", "new_name": "review-notes"}]
 
     open_action(renamed, "Delete")
-    renamed.get_by_title("Confirm delete", exact=True).press("Enter")
+    renamed.get_by_role("button", name="Confirm delete", exact=True).press("Enter")
     expect(renamed).to_have_count(0)
     expect(container.locator(f'{entry}[data-channel="general"]')).to_have_class(re.compile(r"\bactive\b"))
     assert actions[-1] == {"type": "channel_delete", "name": "review-notes"}

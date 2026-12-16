@@ -41,7 +41,7 @@ function renderSchedulesPanel() {
     const badge = document.getElementById('schedules-badge');
     badge.textContent = String(schedulesList.length);
     badge.classList.toggle('hidden', schedulesList.length === 0);
-    document.getElementById('schedules-toggle').title = `Scheduled tasks (${schedulesList.length})`;
+    document.getElementById('schedules-toggle').dataset.hint = `Scheduled tasks (${schedulesList.length})`;
     list.replaceChildren();
     if (!schedulesList.length) {
         const empty = document.createElement('div');
@@ -77,7 +77,7 @@ function renderSchedulesPanel() {
         const next = document.createElement('div');
         next.className = 'schedule-next';
         next.textContent = scheduleNextLabel(schedule);
-        if (schedule.next_run) next.title = new Date(schedule.next_run * 1000).toLocaleString();
+        if (schedule.next_run) next.dataset.hint = new Date(schedule.next_run * 1000).toLocaleString();
         const actions = document.createElement('div');
         actions.className = 'schedule-actions';
         const toggle = document.createElement('button');

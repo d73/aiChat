@@ -34,7 +34,7 @@ def check_away_mute_layout(page, *, muted):
     expect(field).to_be_visible()
     expect(page.locator("#away-mute-help, [aria-describedby~='away-mute-help']")).to_have_count(0)
     expect(field).to_have_attribute(
-        "title",
+        "data-hint",
         "Mute all aiChat sounds (including previews) while Away is on. "
         "Visual alerts and decision email continue. Synced across browsers.",
     )
@@ -158,8 +158,8 @@ def check_away_mute(browser, directory):
         first.evaluate("saveAppearanceSettings({theme_mode: 'light'})")
         expect(first.locator("html")).to_have_attribute("data-theme", "light")
         assert chip.evaluate("el => getComputedStyle(el).backgroundColor") != dark
-        expect(agent_preview).to_have_attribute("title", "Muted while Away")
-        expect(attention_preview).to_have_attribute("title", "Muted while Away")
+        expect(agent_preview).to_have_attribute("data-hint", "Muted while Away")
+        expect(attention_preview).to_have_attribute("data-hint", "Muted while Away")
         first.evaluate("""() => {
             alertControls.playNotificationSound('default');
             alertControls.playAttentionSound('default', 'alert-tone');

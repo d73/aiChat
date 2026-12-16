@@ -60,7 +60,7 @@ def exercise(browser, directory):
         expect(status).to_contain_text("built-in template")
         expect(path).to_have_text(PATH)
         assert path.evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth")
-        expect(verify).to_have_attribute("title", "Check the custom template file now")
+        assert verify.get_attribute("data-hint") is None
         copy.press("Space")
         expect(status).to_have_text("Template file path copied.")
         assert page.evaluate("navigator.clipboard.readText()") == PATH

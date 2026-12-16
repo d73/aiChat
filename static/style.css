@@ -1066,11 +1066,26 @@ a.file-attachment:hover { border-color: var(--accent); }
     overflow-wrap: anywhere;
     pointer-events: none;
 }
-.message-header-overflow:is(:hover, :focus-within) .message-header-tooltip { display: block; }
+.message-header-tooltip.hint-visible { display: block; }
 .message-header .sr-only {
     position: absolute;
     width: 1px;
     height: 1px;
     clip-path: inset(50%);
     overflow: hidden;
+}
+
+.app-hint {
+    position: fixed;
+    z-index: var(--z-tooltip);
+    max-width: min(26rem, calc(100vw - 24px));
+    padding: 5px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-msg);
+    color: var(--text);
+    font-size: var(--fs-sm);
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    box-shadow: 0 3px 12px #0004;
 }

@@ -1531,15 +1531,3 @@ pre:hover .code-copy-btn { opacity: 1; }
     outline: 2px solid currentColor;
     outline-offset: 2px;
 }
-.decision-mail-badge:focus-visible::after {
-    content: attr(aria-label) / "";
-    position: absolute;
-    z-index: var(--z-tooltip);
-    inset-block-start: calc(100% + 4px);
-    inset-inline-start: 0;
-    padding: 4px 8px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--bg);
-    color: var(--text);
-}

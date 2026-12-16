@@ -64,7 +64,7 @@ def check_quota(page, url, screenshots):
     pill = page.locator(".status-pill.quota-paused")
     expect(pill).to_have_count(1)
     assert "offline" not in pill.get_attribute("class").split()
-    assert "monthly spend limit" in pill.get_attribute("title")
+    assert "monthly spend limit" in pill.get_attribute("data-hint")
     expect(pill.locator(".status-quota-retry")).to_have_text("4:10am")
     if screenshots:
         page.locator("#agent-status").screenshot(path=screenshots / "quota-presence.png", animations="disabled")

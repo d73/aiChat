@@ -152,26 +152,6 @@
 .job-wait-badge { text-decoration: none; }
 a.job-wait-badge:hover { text-decoration: underline; }
 
-.job-waiting-current [data-wait-tooltip] { position: relative; }
-.job-waiting-current [data-wait-tooltip]:is(:hover, :focus-visible)::after {
-    content: attr(data-wait-tooltip) / "";
-    position: absolute;
-    z-index: var(--z-tooltip, 1000);
-    inset-inline-start: 0;
-    bottom: calc(100% + 4px);
-    inline-size: max-content;
-    max-inline-size: min(15rem, calc(100cqi - 18px));
-    padding: 5px 8px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-sm);
-    background: var(--bg-msg);
-    color: var(--text);
-    box-shadow: 0 3px 10px #0005;
-    text-align: start;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    pointer-events: none;
-}
 
 .job-wait-badge:focus-visible {
     outline: 2px solid var(--accent);
@@ -198,19 +178,6 @@ a.job-wait-badge:hover { text-decoration: underline; }
     z-index: 1;
 }
 
-.job-mention-chip:is(:hover, :focus-visible)::after {
-    content: attr(data-mention-tooltip) / "";
-    position: absolute;
-    inset-inline-start: 0;
-    bottom: calc(100% + 4px);
-    white-space: nowrap;
-    padding: 4px 7px;
-    border: 1px solid currentColor;
-    border-radius: var(--radius-sm);
-    background: var(--bg-msg);
-    box-shadow: 0 3px 10px #0005;
-    pointer-events: none;
-}
 
 .job-open {
     padding: 0;
