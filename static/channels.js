@@ -249,8 +249,110 @@ function renderChannelSidebar() {
         if (expanded) for (const name of names) list.appendChild(_buildSidebarRow(name, group));
     }
 
+    renderSidebarJobs();
     if (existingCreate) restoreChannelEditor(list, existingCreate);
     focusedEditorControl?.focus({ preventScroll: true });
+}
+
+const expandedClosedJobs = new Set();
+const sidebarJobSignatures = new WeakMap();
+
+function sidebarJobRow(job) {
+    const row = document.createElement('div');
+    row.className = 'sidebar-job';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'sidebar-job-open';
+    open.dataset.jobId = job.id;
+    if (job.selected) open.setAttribute('aria-current', 'true');
+    const status = {open: 'To Do', done: 'Active', archived: 'Closed'}[job.status];
+    const label = '#' + job.id + ' ' + job.title;
+    open.setAttribute('aria-label', [label, status, ...job.reasons, job.unread && job.unread + ' unread'].filter(Boolean).join(', '));
+    const dot = document.createElement('span');
+    dot.className = 'job-status-dot ' + job.status;
+    const text = document.createElement('span');
+    text.className = 'sidebar-job-title';
+    text.textContent = label;
+    open.append(dot, text);
+    if (job.reasons.length || job.unread) {
+        const badge = document.createElement('span');
+        badge.className = 'sidebar-job-badge';
+        badge.textContent = [job.reasons.length ? '!' : '', job.unread || ''].join('');
+        open.append(badge);
+    }
+    open.onclick = () => {
+        if (window.activeChannel !== job.channel) switchChannel(job.channel);
+        window.openJobFromBreadcrumb(job.id);
+    };
+    row.append(open);
+    if (job.status === 'archived' && window.SESSION_TOKEN) {
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'job-trash-btn';
+        remove.dataset.deleteId = job.id;
+        remove.setAttribute('aria-label', 'Delete job #' + job.id);
+        remove.textContent = '×';
+        remove.onclick = () => window.deleteJobPermanent(job.id);
+        row.append(remove);
+    }
+    return row;
+}
+
+function renderSidebarJobs() {
+    const list = document.getElementById('channel-sidebar-list');
+    if (!list || !window.Jobs?.sidebarItems) return;
+    const items = window.Jobs.sidebarItems();
+    const count = document.getElementById('sidebar-attention-count');
+    count.textContent = String(items.filter(job => job.reasons.length).length);
+    const groups = new Map();
+    for (const job of items) {
+        if (!groups.has(job.channel)) groups.set(job.channel, []);
+        groups.get(job.channel).push(job);
+    }
+    for (const channel of list.querySelectorAll('.channel-sidebar-row[data-channel]')) {
+        const name = channel.dataset.channel;
+        const jobs = groups.get(name) || [];
+        const old = channel.nextElementSibling?.matches('.sidebar-jobs') ? channel.nextElementSibling : null;
+        if (!jobs.length) {
+            old?.remove();
+            continue;
+        }
+        const expanded = expandedClosedJobs.has(name);
+        const signature = JSON.stringify([expanded, jobs]);
+        if (old && sidebarJobSignatures.get(old) === signature) continue;
+        const group = document.createElement('div');
+        group.className = 'sidebar-jobs';
+        sidebarJobSignatures.set(group, signature);
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', 'Jobs in #' + name);
+        const closed = [];
+        for (const job of jobs) {
+            if (job.status === 'archived') closed.push(job);
+            else group.append(sidebarJobRow(job));
+        }
+        if (closed.length) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'sidebar-jobs-closed';
+            button.textContent = 'Closed (' + closed.length + ')';
+            button.setAttribute('aria-expanded', String(expanded));
+            button.onclick = () => {
+                if (expanded) expandedClosedJobs.delete(name);
+                else expandedClosedJobs.add(name);
+                renderSidebarJobs();
+            };
+            group.append(button);
+            if (expanded) for (const job of closed) group.append(sidebarJobRow(job));
+        }
+        const focused = old?.contains(document.activeElement) ? document.activeElement : null;
+        if (old) old.replaceWith(group);
+        else channel.after(group);
+        if (focused) {
+            const replacement = [...group.querySelectorAll('button')].find(button =>
+                button.dataset.jobId === focused.dataset.jobId && button.dataset.deleteId === focused.dataset.deleteId);
+            (replacement || group.querySelector('.sidebar-jobs-closed') || channel).focus({preventScroll: true});
+        }
+    }
 }
 
 function appendSystemDivider(container) {

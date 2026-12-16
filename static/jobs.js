@@ -46,11 +46,12 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=6').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=7').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
         attentionReasons: jobAttention.reasons,
+        needsYouOnly: () => attentionFilter.getAttribute('aria-pressed') === 'true',
         normalizeRecipient: _normalizeJobRecipient,
         openJobConversation,
         reorderJobWithinGroup,
@@ -84,7 +85,7 @@ let jobDetail;
 const jobDetailReady = import('./jobs/detail.js?v=9').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
-        onActiveJobChange: id => { activeJobId = id; },
+        onActiveJobChange: id => { activeJobId = id; refreshSidebarJobs(); },
         markJobRead,
         renderJobsList,
         restoreBoardFocus: jobId => withJobsBoard(board => {
@@ -264,6 +265,33 @@ function _normalizeJobRecipient(name, options = null) {
 // Jobs panel toggle
 // ---------------------------------------------------------------------------
 
+const attentionFilter = document.getElementById('jobs-filter-attention');
+
+function openJobOverview(filtered) {
+    attentionFilter.setAttribute('aria-pressed', String(filtered));
+    window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
+    jobDetail?.showJobsListView();
+    renderJobsList();
+    attentionFilter.focus({ preventScroll: true });
+}
+
+document.getElementById('sidebar-all-jobs').onclick = () => openJobOverview(false);
+document.getElementById('sidebar-needs-you').onclick = () => openJobOverview(true);
+attentionFilter.onclick = () => openJobOverview(attentionFilter.getAttribute('aria-pressed') !== 'true');
+
+new MutationObserver(refreshSidebarJobs).observe(document.getElementById('jobs-panel'), {
+    attributes: true, attributeFilter: ['class'],
+});
+let sidebarRefreshPending = false;
+function refreshSidebarJobs() {
+    if (sidebarRefreshPending) return;
+    sidebarRefreshPending = true;
+    queueMicrotask(() => {
+        sidebarRefreshPending = false;
+        window.renderSidebarJobs?.();
+    });
+}
+
 function toggleJobsPanel(options) {
     window.toggleSidePanel('jobs', () => {
         jobDetail?.showJobsListView();
@@ -277,6 +305,7 @@ const dismissedJobAttention = new Set();
 
 function refreshJobAttention(newRequests = [], { render = true } = {}) {
     for (const id of newRequests) dismissedJobAttention.delete(id);
+    refreshSidebarJobs();
     const ids = jobAttention.attentionJobs();
     for (const id of dismissedJobAttention) if (!ids.includes(id)) dismissedJobAttention.delete(id);
     const toggle = document.getElementById('jobs-toggle');
@@ -904,6 +933,7 @@ function syncJobUnreadCache() {
 }
 
 function updateJobsBadge() {
+    refreshSidebarJobs();
     const badge = document.getElementById('jobs-badge');
     if (!badge) return;
     let total = 0;
@@ -1008,6 +1038,12 @@ window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
+    sidebarItems: () => jobsData.map(job => ({
+        id: job.id, channel: job.channel || 'general', title: job.title,
+        status: job.status, unread: jobUnread[job.id] || 0,
+        reasons: jobAttention.reasons(job.id),
+        selected: activeJobId === job.id && !document.getElementById('jobs-panel').classList.contains('hidden'),
+    })),
     init: _jobsInit,
     handleEscape: () => jobDetail?.handleJobEscape() ?? false,
     saveScroll: () => jobDetail?.saveJobScroll(),

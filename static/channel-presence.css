@@ -893,3 +893,29 @@ body.channels-in-sidebar #channel-bar {
 }
 .status-pill.quota-paused .status-dot::before { content: '⚠'; }
 .status-pill .status-quota-retry { font-size: var(--fs-xs); }
+
+/* Job navigation in sidebar layout */
+.job-overview { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px; }
+.job-overview button, #jobs-filter-attention, .sidebar-job-open, .sidebar-jobs-closed {
+    font: inherit;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-sm);
+    padding: 5px 7px;
+    cursor: pointer;
+    text-align: left;
+}
+.job-overview button:hover, #jobs-filter-attention:hover, #jobs-filter-attention[aria-pressed="true"],
+.sidebar-job-open:is(:hover, [aria-current]), .sidebar-jobs-closed:hover {
+    color: var(--text);
+    background: var(--bg-msg-hover);
+}
+.sidebar-jobs { margin: 0 0 6px 14px; padding-left: 5px; border-left: 1px solid var(--border); }
+.sidebar-job, .sidebar-job-open { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.sidebar-job-open { flex: 1; min-height: 30px; }
+.sidebar-job-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.sidebar-job-badge, #sidebar-attention-count { margin-left: auto; color: var(--accent-ink); font-weight: 700; }
+.sidebar-jobs-closed::before { content: '▸ '; }
+.sidebar-jobs-closed[aria-expanded="true"]::before { content: '▾ '; }

@@ -8,7 +8,7 @@ import { openWaitTarget } from './waiting.js';
 // list presentation, filters, selection, drag state and focus restoration.
 export function createJobsBoard({
     getJobs, getUnread, attentionReasons = () => [], normalizeRecipient, openJobConversation,
-    reorderJobWithinGroup, changeJobStatus, deleteJobPermanent,
+    reorderJobWithinGroup, changeJobStatus, deleteJobPermanent, needsYouOnly = () => false,
 }) {
     let _draggedJobId = null;
     let _draggedJobStatus = null;
@@ -249,7 +249,8 @@ export function createJobsBoard({
         list.innerHTML = '';
 
         // Jobs are global — show all regardless of channel
-        const channelJobs = getJobs();
+        const filtered = needsYouOnly();
+        const channelJobs = filtered ? getJobs().filter(job => attentionReasons(job.id).length) : getJobs();
 
         const pipelineMode = jobPresentation.hasPlugins();
         const groups = pipelineMode ? Array.from(jobPipelineLabels, ([filter, label]) => {
@@ -314,7 +315,7 @@ export function createJobsBoard({
         } else if (channelJobs.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'jobs-empty';
-            empty.textContent = 'Ask a Leader agent to create and assign a Job.';
+            empty.textContent = filtered ? 'No Jobs need your input.' : 'Ask a Leader agent to create and assign a Job.';
             list.appendChild(empty);
         }
 
@@ -323,7 +324,9 @@ export function createJobsBoard({
             // Sort by explicit manual order first; fallback to recency.
             group.items.sort(_compareJobsForList);
 
-            const isCollapsible = !pipelineMode && (group.key === 'open' || group.key === 'archived');
+            if (filtered && !group.items.length) continue;
+            if (filtered) group.readOnly = true;
+            const isCollapsible = !filtered && !pipelineMode && (group.key === 'open' || group.key === 'archived');
             const isExpanded = _expandedGroups.has(group.key);
             const isCollapsed = isCollapsible && !isExpanded;
             const header = document.createElement('div');
