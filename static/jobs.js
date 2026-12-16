@@ -245,7 +245,8 @@ function getJobRecipientOptions() {
         opts.push({
             name,
             label: cfg.label || name,
-            color: cfg.color || 'var(--accent)',
+            // Match the agent pills, which honour the user's colour overrides.
+            color: window.agentColorOverride?.(name) || cfg.color || 'var(--accent)',
         });
     }
     return opts;

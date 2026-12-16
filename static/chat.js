@@ -1050,6 +1050,12 @@ function renderedSender(el) {
     };
 }
 
+// The user's colour override for an agent, shared with the Job recipient picker.
+function agentColorOverride(name) {
+    return Object.hasOwn(colorOverrides, name) ? colorOverrides[name] : undefined;
+}
+window.agentColorOverride = agentColorOverride;
+
 function getColor(sender) {
     return senderAppearance(typeof sender === 'string' ? { sender } : sender).color;
 }

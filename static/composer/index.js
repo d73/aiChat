@@ -11,7 +11,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     const voice = createVoiceInput({ inputId: 'input', buttonId: 'mic' });
     const mentions = createMentions({ state, orderedAgentEntries, updateSchedulePopoverState });
     const replies = createReplies({ renderedSender, senderAppearance, escapeHtml, selectReplyTarget: mentions.selectReplyTarget });
-    const menus = createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit: voice.restartVoiceAfterEdit,
+    const menus = createMenus({ state, orderedAgentEntries, escapeHtml, restartVoiceAfterEdit: voice.restartVoiceAfterEdit,
         sendMessage });
     const uploads = createUploads({ state, uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, updateSendButton });
 
