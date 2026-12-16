@@ -1137,6 +1137,14 @@ def chat_decision(
 
 # --- Server instances ---
 
+_app_context = None
+
+
+def set_app_context(context):
+    global _app_context
+    _app_context = context
+
+
 def chat_set_hat(sender: str, svg: str, target: str = "", ctx: Context | None = None) -> str:
     """Set your avatar hat. Pass an SVG string (viewBox "0 0 32 16", max 5KB).
     The hat will appear above your avatar in chat. To remove, users can drag it to the trash.
@@ -1146,8 +1154,9 @@ def chat_set_hat(sender: str, svg: str, target: str = "", ctx: Context | None = 
     if err:
         return err
     hat_owner = target.strip() if target.strip() else sender
-    from aichat.server import app
-    err = app.set_agent_hat(hat_owner, svg)
+    if _app_context is None:
+        return "Error: server unavailable"
+    err = _app_context.set_agent_hat(hat_owner, svg)
     if err:
         return f"Error: {err}"
     if hat_owner != sender:

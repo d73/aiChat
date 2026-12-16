@@ -59,6 +59,7 @@ DISTRIBUTION = (
     "aichat/server/agent_status.py",
     "aichat/server/agents.py",
     "aichat/server/app.py",
+    "aichat/server/context.py",
     "aichat/server/archive.py",
     "aichat/server/idle_shutdown.py",
     "aichat/server/loop_trip_journal.py",
