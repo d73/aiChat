@@ -284,8 +284,16 @@ function refreshJobFilter() {
         if (box.checked) selected.push(box.parentElement.textContent.trim());
     }
     for (const button of jobFilterButtons) {
-        button.textContent = 'Filter: ' + (selected.length > 1 ? selected.length + ' filters' : selected[0]);
-        button.setAttribute('aria-label', 'Filter Jobs: ' + selected.join(', '));
+        const label = 'Filter Jobs: ' + selected.join(', ');
+        button.setAttribute('aria-label', label);
+        const badge = button.querySelector('.sidebar-filter-count');
+        if (badge) {
+            badge.hidden = !jobFilters.size;
+            badge.textContent = jobFilters.size ? String(jobFilters.size) : '';
+            button.title = label;
+        } else {
+            button.textContent = 'Filter: ' + (selected.length > 1 ? selected.length + ' filters' : selected[0]);
+        }
     }
 }
 
