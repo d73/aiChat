@@ -367,6 +367,11 @@ class Application(AppContext):
             out["sidebar_mode"] = raw["sidebar_mode"]
         if raw.get("channel_attention") in ("off", "highlight", "flash"):
             out["channel_attention"] = raw["channel_attention"]
+        filters = raw.get("job_filters")
+        allowed = ("open", "done", "archived", "attention")
+        if (isinstance(filters, list) and len(filters) <= len(allowed)
+                and all(value in allowed for value in filters)):
+            out["job_filters"] = [key for key in allowed if key in filters]
         if raw.get("mention_alerts") in ("off", "highlight"):
             out["mention_alerts"] = raw["mention_alerts"]
         if type(raw.get(_AWAY_MUTE_PREF)) is bool:
@@ -2161,6 +2166,8 @@ class Application(AppContext):
                         previous = self.room_settings.get("ui_prefs", {})
                         saved_mute = previous.get(_AWAY_MUTE_PREF)
                         self.room_settings["ui_prefs"] = self._clean_ui_prefs(preferences)
+                        if "job_filters" in previous:
+                            self.room_settings["ui_prefs"].setdefault("job_filters", previous["job_filters"])
                         if "mention_alerts" in previous:
                             self.room_settings["ui_prefs"].setdefault("mention_alerts", previous["mention_alerts"])
                         self.room_settings["ui_prefs"].pop(_AWAY_MUTE_PREF, None)

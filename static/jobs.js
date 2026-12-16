@@ -273,7 +273,7 @@ function _normalizeJobRecipient(name, options = null) {
 // Jobs panel toggle
 // ---------------------------------------------------------------------------
 
-// A fresh page starts unfiltered. Both views use the same selection.
+// Store keys only. Needs You membership and counts are always computed live.
 const jobFilters = new Set();
 const jobFilterPanel = document.getElementById('jobs-view-filter');
 const jobFilterButtons = document.querySelectorAll('.job-filter-trigger');
@@ -305,11 +305,33 @@ function refreshJobFilter() {
     }
 }
 
+const filterKeys = ['open', 'done', 'archived', 'attention'];
+
+function applyJobFilters(values) {
+    const valid = Array.isArray(values) && values.length <= filterKeys.length
+        && values.every(key => filterKeys.includes(key));
+    const next = new Set(valid ? values : []);
+    if (next.size === jobFilters.size && [...next].every(key => jobFilters.has(key))) return;
+    jobFilters.clear();
+    for (const key of next) jobFilters.add(key);
+    refreshJobFilter();
+    refreshSidebarJobs();
+    renderJobsList();
+}
+
 jobFilterPanel.onchange = event => {
     const box = event.target;
     if (box.value === 'all') jobFilters.clear();
     else if (box.checked) jobFilters.add(box.value);
     else jobFilters.delete(box.value);
+    // An explicit [] resets All, while old clients omit the key entirely.
+    const keys = filterKeys.filter(key => jobFilters.has(key));
+    try {
+        localStorage.setItem(UI_PREF_STORAGE.job_filters, JSON.stringify(keys));
+        saveUiPrefs();
+    } catch (error) {
+        window.showActionError('Could not save Job filters. This selection is temporary.', error);
+    }
     refreshJobFilter();
     refreshSidebarJobs();
     renderJobsList();
@@ -1165,6 +1187,7 @@ window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
+    applyFilters: applyJobFilters,
     openSidebarJob, closeMainJob,
     resetMainJob() {
         if (!mainJob) return;
