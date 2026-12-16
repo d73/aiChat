@@ -725,7 +725,17 @@ body.archive-no-select * {
     min-width: 0;
 }
 
+.jobs-detail-meta { position: relative; }
+
+.jobs-detail-meta :is(.job-status-dot, .job-id, #job-detail-state, .jobs-detail-actions) {
+    flex: 0 0 auto;
+    white-space: nowrap;
+}
+
 .jobs-detail-meta .job-channel {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
     color: var(--accent);
     text-decoration: none;
     overflow: hidden;

@@ -100,10 +100,20 @@ def check_waiting(page, theme, panel_width, screenshots):
     expect(title).to_have_text("Waiting Job")
 
     state = panel.locator("#job-detail-state")
+    channel = panel.locator("#job-detail-channel")
+    expect(channel).to_have_attribute("title", channel.inner_text())
+    original = channel.inner_text()
+    channel.evaluate("node => node.textContent = '#' + 'long-channel'.repeat(10)")
+    label, pill = channel.bounding_box(), state.bounding_box()
+    assert label["x"] + label["width"] <= pill["x"] < close["x"] - pill["width"]
+    assert abs(pill["y"] + pill["height"] / 2 - close["y"] - close["height"] / 2) < 1
+    channel.evaluate("(node, text) => node.textContent = text", original)
     state.press("ArrowDown")
     state_list = panel.get_by_role("listbox", name="State")
     expect(state_list.get_by_role("option")).to_have_text(["To Do", "Active", "Closed"])
     expect(state_list.get_by_role("option", name="Active")).to_be_focused()
+    menu = state_list.bounding_box()
+    assert header["x"] <= menu["x"] and menu["x"] + menu["width"] <= header["x"] + header["width"]
     capture("3-state-dropdown")
     page.keyboard.press("Escape")
     expect(state).to_be_focused()
