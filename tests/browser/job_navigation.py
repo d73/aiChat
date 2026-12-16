@@ -19,7 +19,7 @@ def check(page, url):
     def connect(socket):
         sockets.append(socket)
         socket.send(json.dumps({"type": "settings", "data": {
-            "username": "Reviewer", "channels": ["general", "work"],
+            "username": "Derek", "channels": ["general", "work"],
             "ui_prefs": {"sidebar_mode": "sidebar", "channel_attention": "highlight"},
         }}))
         socket.send(json.dumps({"type": "history_complete", "has_more": {}}))
@@ -34,12 +34,12 @@ def check(page, url):
     expect(side).to_be_visible()
     page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; }")
     jobs = [
-        {"id": 4, "channel": "general", "status": "open", "title": "Ordinary To Do"},
+        {"id": 4, "channel": "general", "status": "open", "title": "Ordinary To Do", "assignee": "codex", "waiting_on": "agy"},
         {"id": 1, "channel": "general", "status": "done", "title": "Another wait", "assignee": "long-agent-name", "waiting_on": "worker"},
-        {"id": 2, "channel": "work", "status": "open", "title": "Review", "assignee": "agent", "waiting_on": "Reviewer"},
+        {"id": 2, "channel": "work", "status": "open", "title": "Review", "assignee": "claude", "waiting_on": "Derek"},
         {"id": 3, "channel": "work", "status": "done", "title": "Decision",
          "decision_cards": [{"message_id": 17, "message_uid": "decision"}]},
-    ] + [{"id": i, "channel": "work", "status": "archived", "title": "Closed", "waiting_on": "Reviewer"}
+    ] + [{"id": i, "channel": "work", "status": "archived", "title": "Closed", "waiting_on": "Derek"}
          for i in range(10, 115)]
     sockets[-1].send(json.dumps({"type": "jobs", "data": jobs}))
     work = side.get_by_role("group", name="Jobs in #work")
@@ -49,14 +49,49 @@ def check(page, url):
     highlighted = side.locator(".sidebar-job-open.needs-you")
     expect(highlighted).to_have_count(2)
     expect(waiting).to_have_css("animation-name", "channel-needs-you-pulse")
-    assert "Waiting on Reviewer" in waiting.get_attribute("aria-label")
+    assert "Waiting on Derek" in waiting.get_attribute("aria-label")
     other = side.locator('[data-job-id="1"]')
-    expect(waiting.locator('.sidebar-job-operator')).to_have_text('Reviewer')
+    expect(waiting.locator('.sidebar-job-operator')).to_have_text('Derek')
     assert 'Assigned: long-agent-name · Waiting on: worker' in other.get_attribute('data-hint')
     for index in (1, 2, 3):
         column = '.sidebar-job-people > span:nth-child(' + str(index) + ')'
         assert waiting.locator(column).bounding_box()['x'] == other.locator(column).bounding_box()['x']
-    assert other.locator(column).evaluate("el => el.style.color === getColor('worker')")
+    def status(**agents):
+        sockets[-1].send(json.dumps({"type": "status", "data": agents}))
+
+    claude = waiting.locator('[data-job-agent="claude"]')
+    worker = other.locator('[data-job-agent="worker"]')
+    codex = side.locator('[data-job-agent="codex"]')
+    derek = waiting.locator('.sidebar-job-operator')
+    for font in ("roboto", "helvetica", "montserrat", "avenir", "mono", "default"):
+        page.evaluate('''async font => {
+            document.body.dataset.chatFont = font;
+            document.body.offsetWidth;
+            await document.fonts.ready;
+        }''', font)
+        for item in (claude, codex, derek):
+            assert item.evaluate("el => el.scrollWidth <= el.clientWidth"), (font, item.inner_text())
+    gaps = waiting.locator('.sidebar-job-people').evaluate('''el => {
+        const [name, arrow, target] = [...el.children].map(child => child.getBoundingClientRect());
+        return [arrow.left - name.right, target.left - arrow.right];
+    }''')
+    assert gaps == [6, 6], gaps
+    online = {"available": True, "color": "#00aa88", "busy": True}
+    offline = {"available": False, "color": "#00aa88"}
+    other.focus()
+    status(claude=offline, worker=online, paused=False)
+    expect(claude).to_have_css("color", "rgb(163, 163, 163)")
+    expect(worker).to_have_css("color", "rgb(0, 170, 136)")
+    status(claude=online, worker=offline)
+    expect(claude).to_have_css("color", "rgb(0, 170, 136)")
+    expect(worker).to_have_css("color", "rgb(163, 163, 163)")
+    expect(other).to_be_focused()
+    status(worker=online)
+    expect(worker).to_have_css("color", "rgb(0, 170, 136)")
+    status(worker={**online, "quota_pause": {"reason": "quota"}})
+    expect(claude).to_have_css("color", "rgb(163, 163, 163)")
+    expect(worker).to_have_css("color", "rgb(163, 163, 163)")
+    expect(waiting.locator('.sidebar-job-operator')).to_have_text('Derek')
     mode = page.locator("#setting-channel-attention")
     for value, count, animation in [
         ("off", 0, "none"), ("flash", 2, "channel-needs-you-blink"),
@@ -110,7 +145,7 @@ def check(page, url):
     expect(cards).to_have_count(2)
     expect(page.locator('#jobs-list .job-card[data-id="1"]')).to_have_count(0)
     sockets[-1].send(json.dumps({"type": "job", "action": "message", "data": {
-        "job_id": 1, "message": {"id": 23, "sender": "worker", "text": "@Reviewer please check"},
+        "job_id": 1, "message": {"id": 23, "sender": "worker", "text": "@Derek please check"},
     }}))
     expect(page.locator("#job-filter-count")).to_have_text("(3)")
     expect(highlighted).to_have_count(3)
