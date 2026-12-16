@@ -37,7 +37,7 @@ class JobMessagePinTests(TestCase):
 
         self.events = []
         self.jobs.on_change(lambda action, data: self.events.append((action, data, self.path.read_bytes())))
-        handlers = JobWriteHandlers(
+        self.handlers = JobWriteHandlers(
             get_store=lambda: self.channel_store,
             get_jobs=lambda: self.jobs,
             get_registry=lambda: None,
@@ -51,7 +51,8 @@ class JobMessagePinTests(TestCase):
             broadcast=Mock(),
         )
         app = FastAPI()
-        app.include_router(build_router(handlers, missing_job=missing_job))
+        app.include_router(build_router(self.handlers, missing_job=missing_job))
+        self.app = app
         self.client = self.enterContext(TestClient(app, client=("127.0.0.1", 50000)))
         self.headers = {"x-session-token": "test-session"}
 
@@ -122,6 +123,61 @@ class JobMessagePinTests(TestCase):
         self.assertNotIn("pin_state", message)
         self.assertEqual(self.pin("done").status_code, 404)
         self.assertEqual(self.events, [])
+
+    def pinned_upload_message(self):
+        self.channel_store.upload_dir = self.root / "uploads"
+        self.channel_store.upload_dir.mkdir()
+        upload = self.channel_store.upload_dir / "job-message.png"
+        upload.write_bytes(b"test upload")
+        message = self.jobs.add_message(
+            self.job["id"], "operator", "Pinned message",
+            attachments=[{"url": f"/uploads/{upload.name}"}],
+        )
+        msg_id = message["id"]
+        self.assertEqual(self.pin("todo", msg_id).status_code, 200)
+        self.events.clear()
+        return msg_id, upload
+
+    def test_delete_requires_operator_before_job_store_access(self):
+        msg_id, upload = self.pinned_upload_message()
+        job_id = self.job["id"]
+        url = f"/api/jobs/{job_id}/messages/{msg_id}"
+        remote = self.enterContext(TestClient(self.app, client=("192.0.2.1", 50001)))
+        cases = [
+            ("no session", self.client, {}),
+            ("invalid session", self.client, {"x-session-token": "invalid"}),
+            ("nonlocal client", remote, self.headers),
+            ("agent credentials", self.client, {**self.headers, "x-agent-token": "fixture-agent"}),
+            ("forwarded identity", self.client, {**self.headers, "forwarded": "for=127.0.0.1"}),
+        ]
+        before = self.path.read_bytes()
+        messages = self.jobs.get_messages(job_id)
+        with patch.object(self.handlers, "get_jobs", side_effect=AssertionError("unexpected JobStore access")):
+            for name, client, headers in cases:
+                with self.subTest(name=name):
+                    response = client.delete(url, headers=headers)
+                    self.assertEqual(response.status_code, 403, response.text)
+                    self.assertEqual(response.json(), {"error": "operator access required"})
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.jobs.get_messages(job_id), messages)
+        self.assertEqual(self.events, [])
+        self.assertEqual(upload.read_bytes(), b"test upload")
+
+    def test_operator_delete_soft_deletes_and_clears_pin(self):
+        msg_id, upload = self.pinned_upload_message()
+        job_id = self.job["id"]
+        url = f"/api/jobs/{job_id}/messages/{msg_id}"
+        response = self.client.delete(url, headers=self.headers)
+        payload = {"job_id": job_id, "message_id": msg_id}
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {"ok": True, **payload})
+        message = JobStore(self.path).get_messages(job_id)[msg_id]
+        self.assertTrue(message["deleted"])
+        self.assertEqual(message["text"], "")
+        self.assertEqual(message["attachments"], [])
+        self.assertNotIn("pin_state", message)
+        self.assertFalse(upload.exists())
+        self.assertEqual(self.events, [("message_delete", payload, self.path.read_bytes())])
 
     def transition(self, job, event, operation_id):
         return self.jobs.transition_job(

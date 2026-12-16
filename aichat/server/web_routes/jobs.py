@@ -431,8 +431,10 @@ class JobWriteHandlers:
             return JSONResponse({"error": "Job message not found"}, status_code=404)
         return target
 
-    async def delete_job_message(self, job_id: int, msg_id: int):
+    async def delete_job_message(self, job_id: int, msg_id: int, request: Request):
         """Soft-delete a message in a job thread."""
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "operator access required"}, status_code=403)
         result = self.get_jobs().delete_message(job_id, msg_id)
         if result is None:
             return self.missing_job(job_id)
