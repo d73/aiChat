@@ -171,7 +171,7 @@ class JobDecisionCardTests(unittest.TestCase):
         with (patch.object(self.messages, "_rewrite", side_effect=OSError("Card write failed")),
               self.assertLogs("aichat.jobs.jobs", level="ERROR")):
             closed = self.browser_close(job).json()
-            deletion = self.browser.delete(f"/api/jobs/{job['id']}?permanent=true")
+            deletion = self.browser.delete(f"/api/jobs/{job['id']}?permanent=true", headers=self.operator)
             self.assertEqual(deletion.status_code, 503)
             self.assertIn("Retry deletion", deletion.json()["error"])
             self.assertEqual(self.jobs.get(job["id"])["lifecycle"]["core_id"], CLOSED)
