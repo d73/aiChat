@@ -1,4 +1,4 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js?v=7';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=8';
 import { createMentions } from './mentions.js?v=2';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js?v=2';
@@ -19,11 +19,14 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         const input = document.getElementById('input');
 
         input.addEventListener('keydown', (e) => {
-            if (menus.handleMenuKey(e)) return;
-            if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                sendMessage();
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key !== 'Enter') {
+                menus.handleMenuKey(e);
+                return;
             }
+            window.ComposerSettings.enter(e, input, () => {
+                if (!menus.handleMenuKey(e)) sendMessage();
+            });
         });
 
         // Auto-resize + slash menu + mention menu + send button state

@@ -156,10 +156,9 @@ export function createJobDetail({
         const input = document.getElementById('jobs-conv-input-text');
         if (!input) return;
         input.addEventListener('keydown', (e) => {
-            if (e.isComposing) return;
-            if (e.key === 'Enter' && !e.shiftKey && !jobMentionVisible) {
-                e.preventDefault();
-                sendJobMessage();
+            if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Enter' && !jobMentionVisible) {
+                window.ComposerSettings.enter(e, input, sendJobMessage);
                 return;
             }
             if (e.key === 'Tab' && !jobMentionVisible && activeJobId) {
@@ -828,14 +827,18 @@ export function createJobDetail({
             openJobRecipientMenu(0);
         });
         const handlePickerKeys = (e) => {
-            if (!jobMentionVisible || e.isComposing) return;
+            if (!jobMentionVisible || e.isComposing || e.keyCode === 229) return;
             const items = menu.children;
             if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
                 e.preventDefault();
                 const step = e.key === 'ArrowUp' ? -1 : 1;
                 highlightJobMention(menu, (jobMentionIndex + step + items.length) % items.length);
                 items[jobMentionIndex]?.scrollIntoView({ block: 'nearest' });
-            } else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+            } else if (e.key === 'Enter' && e.target === input) {
+                window.ComposerSettings.enter(e, input, () => {
+                    if (items[jobMentionIndex]) chooseJobMention(items[jobMentionIndex].dataset.name);
+                });
+            } else if (e.key === 'Tab' || e.key === 'Enter') {
                 e.preventDefault();
                 if (items[jobMentionIndex]) chooseJobMention(items[jobMentionIndex].dataset.name);
             }

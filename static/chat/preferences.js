@@ -8,6 +8,8 @@ const UI_PREF_STORAGE = {
     job_filters: 'aichat-job-filters',
     sidebar_mode: 'dchatroom-channel-sidebar-mode',
     channel_attention: 'dchatroom-channel-attention',
+    attention_color: 'aichat-attention-color',
+    composer_shortcuts: 'aichat-composer-shortcuts',
 };
 function collectUiPrefs() {
     const out = {};
@@ -57,6 +59,7 @@ function applyUiPrefs(p) {
     if (!_dirtyUiPrefs.has('job_filters')) window.Jobs?.applyFilters?.(p.job_filters);
     alertControls.refresh();
     applyUserColor();
+    window.ComposerSettings?.refresh();
     if (window.ChannelAttention) window.ChannelAttention.apply();
     // Edits made while disconnected stay local (see the dirty-key check above); send them now.
     if (_dirtyUiPrefs.size) saveUiPrefs();

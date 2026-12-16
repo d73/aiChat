@@ -18,17 +18,17 @@
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="/static/channel-presence.css?v=14">
+    <link rel="stylesheet" href="/static/channel-presence.css?v=15">
     <link rel="stylesheet" href="/static/timeline.css?v=13">
     <link rel="stylesheet" href="/static/composer.css?v=2">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=9">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=10">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=2">
     <link rel="stylesheet" href="/static/style.css?v=294">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=252">
+    <link rel="stylesheet" href="/static/jobs.css?v=253">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -469,6 +469,15 @@
                                     </div>
                                 </div>
                             </div>
+                            <h3 class="settings-subgroup-heading">Composer shortcuts</h3>
+                            <div class="settings-field">
+                                <label for="setting-send-key">Send message</label>
+                                <select id="setting-send-key"></select>
+                            </div>
+                            <div class="settings-field">
+                                <label for="setting-newline-key">New line</label>
+                                <select id="setting-newline-key"></select>
+                            </div>
                             <section id="visible-controls" aria-labelledby="visible-controls-title">
                                 <div class="visible-controls-heading">
                                     <h3 id="visible-controls-title">Visible controls</h3>
@@ -526,6 +535,11 @@
                                     <option value="highlight">Highlight</option>
                                     <option value="flash">Flash</option>
                                 </select>
+                            </div>
+                            <div class="settings-field">
+                                <label for="setting-attention-color">Highlight color</label>
+                                <input type="color" id="setting-attention-color" value="#fbbf24">
+                                <button type="button" class="side-panel-icon" id="setting-attention-color-reset" data-hint="Reset highlight color" aria-label="Reset highlight color"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg></button>
                             </div>
                             <div class="settings-field">
                                 <label for="setting-mention-alerts">Mention alerts</label>
@@ -821,7 +835,7 @@
                 </div>
             </div>
             <div id="composer-hints" class="input-hint">
-                Enter to send &middot; Shift+Enter for newline &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
+                <span id="shortcut-hints">Enter to send &middot; Shift+Enter for newline</span> &middot; Paste or drop files &middot; Mic for voice &middot; Type / or @ for autocomplete
             </div>
         </footer>
         <div id="system-readonly-note" hidden>
@@ -854,7 +868,7 @@
         <label><input type="checkbox" value="archived">Closed</label>
         <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
     </div>
-    <script src="/static/jobs.js?v=268"></script>
+    <script src="/static/jobs.js?v=269"></script>
     <script src="/static/system-channel.js?v=7"></script>
     <script src="/static/channels.js?v=243"></script>
     <script src="/static/rules-transfer.js?v=2"></script>
@@ -865,11 +879,12 @@
     <script src="/static/header-toolbar.js?v=6"></script>
     <script src="/static/visible-controls.js?v=1"></script>
     <script src="/static/timeline.js?v=14"></script>
-    <script type="module" src="/static/composer/index.js?v=12"></script>
+    <script type="module" src="/static/composer/index.js?v=13"></script>
     <script src="/static/presence-ui.js?v=4"></script>
     <script src="/static/web-port-settings.js?v=1"></script>
     <script src="/static/chat/state.js?v=1"></script>
-    <script src="/static/chat/preferences.js?v=2"></script>
+    <script src="/static/chat/preferences.js?v=3"></script>
+    <script src="/static/composer-settings.js?v=1"></script>
     <script src="/static/chat/mentions.js?v=1"></script>
     <script src="/static/chat/sender.js?v=1"></script>
     <script src="/static/chat/render.js?v=2"></script>
