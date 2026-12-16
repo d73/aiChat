@@ -22,6 +22,9 @@ class QuietHandler(SimpleHTTPRequestHandler):
 
 def check(page, url):
     errors = []
+    deletes = []
+    page.add_init_script("window.__SESSION_TOKEN__ = 'fixture-token'")
+
     page.on("pageerror", lambda error: errors.append(str(error)))
 
     def main_message(message_id, text="Main timeline message"):
@@ -61,7 +64,8 @@ def check(page, url):
                 return
             return route.fulfill(json=threads[job_id])
         if route.request.method == "DELETE" and path.startswith("jobs/"):
-            return route.fulfill(json={})
+            deletes.append((path, route.request.headers.get("x-session-token")))
+            return route.fulfill(status=503 if len(deletes) == 1 else 200, json={})
         route.fulfill(json=[] if path.endswith("messages") or path == "roles" else {})
 
     page.route("**/api/**", api)
@@ -364,7 +368,62 @@ def check(page, url):
     expect_bottom()
     emit("delete", {"id": 41})
     expect(viewport).to_be_hidden()
-    page.evaluate("""() => deleteArchiveIds([44], document.createElement('div'))""")
+    # Exercise both entry points on a long, narrow board. Only fixture requests can be sent.
+    page.evaluate("""() => {
+        Hub.emit('jobs', {data: [
+            {id: 42, title: 'Open', status: 'open'},
+            {id: 44, title: 'Archived', status: 'archived'},
+            ...Array.from({length: 105}, (_, i) => ({
+                id: i + 100, title: 'Long closed title '.repeat(6), status: 'archived',
+                channel: 'very-long-channel-name', uid: 'fixture-' + i,
+            })),
+        ]});
+    }""")
+    page.set_viewport_size({"width": 480, "height": 760})
+    if page.locator(".jobs-group-header.archived.collapsed").count():
+        page.locator(".jobs-group-header.archived").click()
+    expect(page.locator("#jobs-list .archive-trash-zone")).to_have_count(0)
+    expect(page.locator('.job-card[data-id="42"] .job-trash-btn')).to_have_count(0)
+    buttons = page.locator("#jobs-list .job-trash-btn")
+    expect(buttons).to_have_count(106)
+    modal = page.locator("#delete-job-modal")
+    for index in (0, 52, 105):
+        button = buttons.nth(index)
+        button.scroll_into_view_if_needed()
+        expect(button).to_be_visible()
+        assert button.bounding_box()["width"] == 24
+        if index == 0:
+            button.tap()
+            modal.locator(".delete-job-cancel").click()
+        elif index == 52:
+            button.press("Enter")
+            page.keyboard.press("Escape")
+        else:
+            button.click()
+            modal.click(position={"x": 4, "y": 4})
+        expect(modal).to_be_hidden()
+        expect(viewport).to_be_hidden()
+    assert not deletes
+    middle = buttons.nth(52)
+    middle.click()
+    chosen = middle.get_attribute("aria-label").split("#")[1]
+    position = page.locator("#jobs-list").evaluate("list => list.scrollTop")
+    page.evaluate("renderJobsList()")
+    modal.locator(".delete-job-confirm").click()
+    expect(modal.get_by_role("alert")).to_contain_text("Could not delete")
+    expect(buttons).to_have_count(106)
+    modal.locator(".delete-job-confirm").evaluate("button => { button.click(); button.click(); }")
+    expect(buttons).to_have_count(105)
+    assert deletes == [(f"jobs/{chosen}?permanent=true", "fixture-token")] * 2
+    assert page.locator("#jobs-list").evaluate("list => list.scrollTop") == position
+    page.set_viewport_size({"width": 1280, "height": 760})
+    open_job(44, 301)
+    page.locator("#job-detail-state").click()
+    page.locator("#job-detail-state-options").get_by_role("option", name="Delete").click()
+    expect(modal.locator(".delete-job-target")).to_contain_text("#44")
+    modal.locator(".delete-job-confirm").click()
+    expect(viewport).to_be_hidden()
+    assert deletes[2:] == [("jobs/44?permanent=true", "fixture-token")]
     for job_id, first_message_id in [(41, 1), (44, 301)]:
         emit("create", {"id": job_id, "title": "Fresh Job", "status": "open"})
         open_job(job_id, first_message_id)
@@ -381,7 +440,7 @@ def main():
             browser = playwright.chromium.launch(
                 headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
-            page = browser.new_page(viewport={"width": 1280, "height": 760}, reduced_motion="reduce")
+            page = browser.new_page(has_touch=True, viewport={"width": 1280, "height": 760}, reduced_motion="reduce")
             page.set_default_timeout(8000)
             check(page, f"http://127.0.0.1:{server.server_port}/static/index.html")
             browser.close()
