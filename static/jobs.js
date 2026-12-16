@@ -21,8 +21,8 @@
 let jobsData = []; // all jobs from server
 let activeJobId = null; // read by the classic attachment picker
 let jobUnread = {}; // { job_id: unread_message_count }
-let pendingDeleteJobId = null;
-let archiveDeleteBatchIds = null; // Set<number> while client-side archive delete animation is active
+let pendingDelete = null;
+
 let jobReorderMute = null; // { ids:Set<number>, channel, status, until:number, suppressed:boolean }
 let jobReorderMuteTimer = null;
 const pendingWatchdogActions = new Set();
@@ -46,7 +46,7 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=5').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=6').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -55,7 +55,7 @@ const jobsBoardReady = import('./jobs/board.js?v=5').then(({ createJobsBoard }) 
         openJobConversation,
         reorderJobWithinGroup,
         changeJobStatus: changeJobStatusFromBoard,
-        deleteArchiveIds,
+        deleteJobPermanent,
     });
     jobsBoard.initialize();
     return jobsBoard;
@@ -81,7 +81,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=8').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=9').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => { activeJobId = id; },
@@ -555,9 +555,6 @@ function handleJobEvent(action, data) {
     // Re-render list if visible
     const panel = document.getElementById('jobs-panel');
     if (panel && !panel.classList.contains('hidden') && !activeJobId) {
-        if (action === 'delete' && archiveDeleteBatchIds && archiveDeleteBatchIds.has(Number(data.id))) {
-            return;
-        }
         if (suppressListRender) return;
         renderJobsList();
     }
@@ -781,16 +778,19 @@ function appendJobWatchdogAlert(el, msg) {
 // ---------------------------------------------------------------------------
 
 function showDeleteJobModal(jobId) {
+    const job = jobsData.find(item => item.id === jobId);
+    if (pendingDelete || !window.SESSION_TOKEN || job?.status !== 'archived') return;
     let modal = document.getElementById('delete-job-modal');
     if (!modal) {
         modal = document.createElement('div');
         modal.id = 'delete-job-modal';
         modal.className = 'delete-job-modal hidden';
         modal.innerHTML = `
-            <div class="delete-job-dialog">
-                <h3 class="delete-job-title">Delete Job Permanently?</h3>
+            <div class="delete-job-dialog" role="alertdialog" aria-modal="true" aria-labelledby="delete-job-title" aria-describedby="delete-job-target">
+                <h3 id="delete-job-title" class="delete-job-title">Delete Job Permanently?</h3>
                 <p class="delete-job-subtitle">This removes the job and its messages permanently. This cannot be undone.</p>
-                <div class="delete-job-target"></div>
+                <div id="delete-job-target" class="delete-job-target"></div>
+                <p class="delete-job-error" role="alert"></p>
                 <div class="delete-job-actions">
                     <button class="delete-job-cancel">Cancel</button>
                     <button class="delete-job-confirm">Delete</button>
@@ -799,34 +799,34 @@ function showDeleteJobModal(jobId) {
         modal.addEventListener('click', (e) => {
             if (e.target === modal) closeDeleteJobModal();
         });
+        window.addEventListener('keydown', event => {
+            if (!pendingDelete) return;
+            if (event.key === 'Escape') {
+                event.preventDefault();
+                event.stopPropagation();
+                closeDeleteJobModal();
+            } else if (event.key === 'Tab') {
+                event.preventDefault();
+                const cancel = modal.querySelector('.delete-job-cancel');
+                (document.activeElement === cancel ? modal.querySelector('.delete-job-confirm') : cancel).focus();
+            }
+        }, true);
+        modal.querySelector('.delete-job-cancel').onclick = closeDeleteJobModal;
+        modal.querySelector('.delete-job-confirm').onclick = confirmDeleteJobPermanent;
         document.body.appendChild(modal);
     }
-
-    pendingDeleteJobId = jobId;
-    const job = jobsData.find(a => a.id === jobId);
-    const target = modal.querySelector('.delete-job-target');
-    if (target) {
-        const title = job?.title || `Job #${jobId}`;
-        target.textContent = title;
-    }
-
-    const cancelBtn = modal.querySelector('.delete-job-cancel');
-    const confirmBtn = modal.querySelector('.delete-job-confirm');
-    const newCancel = cancelBtn.cloneNode(true);
-    cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
-    const newConfirm = confirmBtn.cloneNode(true);
-    confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
-    newCancel.addEventListener('click', closeDeleteJobModal);
-    newConfirm.addEventListener('click', confirmDeleteJobPermanent);
-
+    pendingDelete = { jobId, uid: job.uid, trigger: document.activeElement, busy: false };
+    modal.querySelector('.delete-job-target').textContent = '#' + jobId + ' · ' + job.title;
+    modal.querySelector('.delete-job-error').textContent = '';
     modal.classList.remove('hidden');
-    requestAnimationFrame(() => newConfirm.focus());
+    modal.querySelector('.delete-job-cancel').focus();
 }
 
 function closeDeleteJobModal() {
-    const modal = document.getElementById('delete-job-modal');
-    if (modal) modal.classList.add('hidden');
-    pendingDeleteJobId = null;
+    if (!pendingDelete || pendingDelete.busy) return;
+    document.getElementById('delete-job-modal').classList.add('hidden');
+    pendingDelete.trigger?.focus({ preventScroll: true });
+    pendingDelete = null;
 }
 
 // Breadcrumb navigation
@@ -848,70 +848,43 @@ async function deleteJobPermanent(jobId) {
 }
 
 async function confirmDeleteJobPermanent() {
-    const jobId = pendingDeleteJobId;
-    if (!jobId) return;
-    closeDeleteJobModal();
+    const target = pendingDelete;
+    if (!target || target.busy) return;
+    const modal = document.getElementById('delete-job-modal');
+    const error = modal.querySelector('.delete-job-error');
+    const { jobId, uid } = target;
+    const matches = item => item.id === jobId && item.uid === uid;
+    if (!window.SESSION_TOKEN || jobsData.find(matches)?.status !== 'archived') {
+        error.textContent = 'This Job is no longer available for deletion.';
+        return;
+    }
+    target.busy = true;
+    error.textContent = '';
+    const confirm = modal.querySelector('.delete-job-confirm');
+    confirm.disabled = true;
     try {
         const response = await fetch(`/api/jobs/${jobId}?permanent=true`, {
             method: 'DELETE',
             headers: { 'X-Session-Token': window.SESSION_TOKEN },
         });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        jobDetail?.forgetJobScroll(jobId);
-        jobsData = jobsData.filter(a => a.id !== jobId);
-        renderJobsList();
-    } catch (e) {
-        console.error('Failed to delete job:', e);
+        if (!response.ok) throw new Error('Delete failed');
+    } catch {
+        error.textContent = 'Could not delete this Job. Please try again.';
+        return;
+    } finally {
+        target.busy = false;
+        confirm.disabled = false;
     }
+    closeDeleteJobModal();
+    const list = document.getElementById('jobs-list');
+    const position = list.scrollTop;
+    jobDetail?.forgetJobScroll(jobId);
+    jobsData = jobsData.filter(item => !matches(item));
+    renderJobsList();
+    list.scrollTop = position;
+    updateJobsBadge();
 }
 
-// ---------------------------------------------------------------------------
-// Archive trash helpers
-// ---------------------------------------------------------------------------
-
-async function deleteArchiveIds(ids, trashZone) {
-    const normalizedIds = [...new Set(
-        (ids || []).map(id => Number(id)).filter(id => Number.isFinite(id))
-    )];
-    if (normalizedIds.length === 0) return;
-    const board = jobsBoard ?? await jobsBoardReady;
-    if (!board) return;
-    const prevTops = board.captureCardTops();
-    archiveDeleteBatchIds = new Set(normalizedIds);
-    const itemsContainer = trashZone.closest('.jobs-group-items');
-    if (itemsContainer) {
-        for (const id of normalizedIds) {
-            const el = itemsContainer.querySelector(`.job-card[data-id="${id}"]`);
-            if (el) el.classList.add('archive-removing');
-        }
-    }
-    trashZone.classList.add('chomping');
-    const deletedIds = [];
-    for (const id of normalizedIds) {
-        try {
-            const resp = await fetch(`/api/jobs/${id}?permanent=true`, {
-                method: 'DELETE',
-                headers: { 'X-Session-Token': window.SESSION_TOKEN },
-            });
-            if (resp.ok) deletedIds.push(id);
-        } catch (err) { console.error('Failed to delete job:', err); }
-    }
-    if (deletedIds.length > 0) {
-        const deletedSet = new Set(deletedIds);
-        jobsData = jobsData.filter(a => !deletedSet.has(Number(a.id)));
-        for (const id of deletedIds) {
-            jobDetail?.forgetJobScroll(id);
-            delete jobUnread[id];
-        }
-        renderJobsList();
-        board.animateReflow(prevTops);
-        updateJobsBadge();
-    }
-    setTimeout(() => { trashZone.classList.remove('chomping'); }, 500);
-    setTimeout(() => { archiveDeleteBatchIds = null; }, 1200);
-}
-
-// ---------------------------------------------------------------------------
 // Unread badge helpers
 // ---------------------------------------------------------------------------
 

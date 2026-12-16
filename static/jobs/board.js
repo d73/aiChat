@@ -8,7 +8,7 @@ import { openWaitTarget } from './waiting.js';
 // list presentation, filters, selection, drag state and focus restoration.
 export function createJobsBoard({
     getJobs, getUnread, attentionReasons = () => [], normalizeRecipient, openJobConversation,
-    reorderJobWithinGroup, changeJobStatus, deleteArchiveIds,
+    reorderJobWithinGroup, changeJobStatus, deleteJobPermanent,
 }) {
     let _draggedJobId = null;
     let _draggedJobStatus = null;
@@ -384,7 +384,7 @@ export function createJobsBoard({
                 e.preventDefault();
             });
             itemsContainer.addEventListener('drop', async (e) => {
-                if (e.target.closest('.job-card') || e.target.closest('.archive-trash-zone')) return;
+                if (e.target.closest('.job-card')) return;
                 const draggedStatus = _draggedJobStatus;
                 const draggedId = _draggedJobId;
                 _clearJobReorderTargets(itemsContainer);
@@ -396,36 +396,6 @@ export function createJobsBoard({
                 if (String(lastCard.dataset.id) === String(draggedId)) return;
                 await reorderJobWithinGroup(group.key, draggedId, lastCard.dataset.id, true);
             });
-
-            // Add trash zone at the bottom of archived group — always visible
-            if (group.key === 'archived' && itemsInner.querySelector('.archive-selectable')) {
-                const trashZone = document.createElement('div');
-                trashZone.className = 'archive-trash-zone visible';
-                trashZone.innerHTML = `<svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="archive-trash-hint">Drag here to delete</span>`;
-
-                // Click to delete selected items
-                trashZone.addEventListener('click', async () => {
-                    const selected = [...itemsContainer.querySelectorAll('.archive-selected')];
-                    if (selected.length === 0) return;
-                    await deleteArchiveIds(selected.map(c => c.dataset.id), trashZone);
-                });
-
-                // Drag-and-drop support
-                trashZone.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; trashZone.classList.add('hover'); _clearJobReorderTargets(itemsInner); });
-                trashZone.addEventListener('dragleave', () => { trashZone.classList.remove('hover'); });
-                trashZone.addEventListener('drop', async (e) => {
-                    e.preventDefault();
-                    trashZone.classList.remove('hover');
-                    itemsContainer.classList.remove('archive-drag-active');
-                    document.body.classList.remove('archive-no-select');
-                    let ids;
-                    try { ids = JSON.parse(e.dataTransfer.getData('application/x-archive-ids')); } catch { return; }
-                    if (!ids || ids.length === 0) return;
-                    await deleteArchiveIds(ids, trashZone);
-                });
-
-                itemsInner.appendChild(trashZone);
-            }
 
             itemsContainer.appendChild(itemsInner);
             list.appendChild(itemsContainer);
@@ -530,6 +500,8 @@ export function createJobsBoard({
                 ${jobWatchdogBadge(a)}
                 ${idleLabel(a, presentation, escape)}
                 ${unreadHtml}
+                ${a.status === 'archived' ? `<button type="button" class="job-trash-btn"
+                    aria-label="Delete job #${id}" ${window.SESSION_TOKEN ? '' : 'disabled'}>×</button>` : ''}
             </div>
             <button type="button" class="job-title job-open" aria-label="${openLabel}">${title}</button>
             ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}
@@ -551,43 +523,15 @@ export function createJobsBoard({
         card.addEventListener('dragstart', (e) => {
             if (!editableOrder) return;
             hideCardTooltip();
-            let ids = [card.dataset.id];
-            if (group.key === 'archived') {
-                const selected = [...itemsContainer.querySelectorAll('.archive-selected')].map(c => c.dataset.id);
-                // If dragging one of the selected cards, drag the whole selection.
-                if (selected.length > 0 && selected.includes(card.dataset.id)) {
-                    ids = selected;
-                }
-            }
-
             _draggedJobId = card.dataset.id;
             _draggedJobStatus = group.key;
 
             e.dataTransfer.setData('application/x-job-id', String(card.dataset.id));
             e.dataTransfer.setData('application/x-job-status', group.key);
-            e.dataTransfer.setData('application/x-job-multi', ids.length > 1 ? '1' : '0');
-            e.dataTransfer.setData('application/x-archive-ids', JSON.stringify(ids));
             e.dataTransfer.effectAllowed = 'move';
 
             card.classList.add('reorder-dragging');
-            if (group.key === 'archived') {
-                card.classList.remove('archive-holding');
-                document.body.classList.add('archive-no-select');
-                ids.forEach(id => {
-                    const el = itemsContainer.querySelector(`.job-card[data-id="${id}"]`);
-                    if (el) el.classList.add('archive-dragging');
-                });
-                itemsContainer.classList.add('archive-drag-active');
-
-                const trash = itemsContainer.querySelector('.archive-trash-zone');
-                if (trash) {
-                    trash.classList.add('drop-ready');
-                    const hint = trash.querySelector('.archive-trash-hint');
-                    if (hint) hint.textContent = ids.length > 1 ? `Drop to delete ${ids.length} jobs` : 'Drop to delete job';
-                }
-            } else {
-                itemsContainer.classList.add('job-reorder-active');
-            }
+            itemsContainer.classList.add('job-reorder-active');
         });
         card.addEventListener('dragover', (e) => {
             if (!editableOrder) return;
@@ -616,16 +560,9 @@ export function createJobsBoard({
         card.addEventListener('dragend', () => {
             _draggedJobId = null;
             _draggedJobStatus = null;
-            document.body.classList.remove('archive-no-select');
             card.classList.remove('reorder-dragging');
-            itemsContainer.classList.remove('job-reorder-active', 'archive-drag-active');
-            itemsContainer.querySelectorAll('.archive-dragging').forEach(c => c.classList.remove('archive-dragging'));
+            itemsContainer.classList.remove('job-reorder-active');
             _clearJobReorderTargets(itemsContainer);
-            const trash = itemsContainer.querySelector('.archive-trash-zone');
-            if (trash) {
-                trash.classList.remove('drop-ready', 'hover');
-                updateArchiveTrashHint(itemsContainer);
-            }
             if (_pendingJobReflowTimer) {
                 clearTimeout(_pendingJobReflowTimer);
                 _pendingJobReflowTimer = null;
@@ -633,27 +570,14 @@ export function createJobsBoard({
             _flushPendingJobReflow();
         });
 
-        // Archived cards: shift+click for multi-select
-        if (editableOrder && group.key === 'archived') {
-            card.classList.add('archive-selectable');
-            const clearHoldState = () => card.classList.remove('archive-holding');
-            card.addEventListener('pointerdown', (e) => {
-                if (e.button !== 0) return;
-                card.classList.add('archive-holding');
+        const remove = card.querySelector('.job-trash-btn');
+        if (remove) {
+            remove.addEventListener('pointerdown', event => event.stopPropagation());
+            remove.addEventListener('click', event => {
+                event.stopPropagation();
+                hideCardTooltip();
+                deleteJobPermanent(a.id);
             });
-            card.addEventListener('pointerup', clearHoldState);
-            card.addEventListener('pointercancel', clearHoldState);
-            card.addEventListener('mouseleave', clearHoldState);
-            const origOnclick = card.onclick;
-            card.onclick = (e) => {
-                if (e.shiftKey) {
-                    e.stopPropagation();
-                    card.classList.toggle('archive-selected');
-                    updateArchiveTrashHint(itemsContainer);
-                    return;
-                }
-                origOnclick(e);
-            };
         }
         return card;
     }
@@ -706,20 +630,6 @@ export function createJobsBoard({
                 setTimeout(cleanup, 300);
             }
         }, 20);
-    }
-
-    function updateArchiveTrashHint(container) {
-        const trash = container.querySelector('.archive-trash-zone');
-        if (!trash) return;
-        const count = container.querySelectorAll('.archive-selected').length;
-        const hint = trash.querySelector('.archive-trash-hint');
-        if (count > 0) {
-            trash.classList.add('has-selection');
-            hint.textContent = `Delete ${count} selected`;
-        } else {
-            trash.classList.remove('has-selection');
-            hint.textContent = 'Drag here to delete';
-        }
     }
 
     function focusJob(jobId, options) {

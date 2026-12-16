@@ -606,8 +606,9 @@ export function createJobDetail({
         dot.title = state?.label || 'State';
         stateButton.textContent = state?.label || 'State';
         stateButton.setAttribute('aria-label', state ? `State: ${state.label}` : 'State');
+        const stateChanged = stateButton.dataset.state !== state?.value;
         stateButton.dataset.state = state?.value || '';
-        stateButton.disabled = !window.SESSION_TOKEN || state?.value === 'archived';
+        stateButton.disabled = !window.SESSION_TOKEN;
 
         const people = headerPeople();
         const person = people.find(({ name }) => name === job.assignee);
@@ -622,7 +623,8 @@ export function createJobDetail({
         else waiting.removeAttribute('aria-description');
 
         for (const button of [stateButton, assignee, waiting]) {
-            if (button.disabled && button.getAttribute('aria-expanded') === 'true') {
+            if ((button.disabled || (button === stateButton && stateChanged))
+                    && button.getAttribute('aria-expanded') === 'true') {
                 closeHeaderPicker();
                 document.querySelector('.jobs-back-btn').focus({ preventScroll: true });
             }
@@ -680,9 +682,18 @@ export function createJobDetail({
             }));
         }
 
-        addPicker('job-detail-state', () => ({
-            options: jobStates, selected: getJob(activeJobId)?.status,
-        }), option => toggleJobStatus(option.value));
+        addPicker('job-detail-state', () => {
+            const selected = getJob(activeJobId)?.status;
+            const options = selected === 'archived' && window.SESSION_TOKEN
+                ? [...jobStates, { value: 'delete', label: 'Delete' }] : jobStates;
+            return { options, selected };
+        }, option => {
+            if (option.value !== 'delete') return toggleJobStatus(option.value);
+            closeHeaderPicker();
+            document.getElementById('job-detail-state').focus({ preventScroll: true });
+            window.deleteJobPermanent(activeJobId);
+            return true;
+        });
         addPicker('job-detail-assignee', () => ({
             options: headerPeople().map(({ name, label }) => ({ label, value: name })),
             selected: getJob(activeJobId)?.assignee,
