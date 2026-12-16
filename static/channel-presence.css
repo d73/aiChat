@@ -942,12 +942,16 @@ body.channels-in-sidebar #channel-bar {
 .sidebar-job-people {
     grid-column: 2 / -1;
     display: grid;
-    grid-template-columns: 7.5ch 14px minmax(0, 1fr);
+    grid-template-columns: 5.7ch auto minmax(0, 1fr);
+    column-gap: 6px;
     align-items: center;
     font-weight: 600;
 }
 .sidebar-job-people > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sidebar-job-people > :nth-child(2) { text-align: center; }
+body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch auto minmax(0, 1fr); }
+.sidebar-job-people .unavailable { color: #a3a3a3; }
+:root[data-theme="light"] .sidebar-job-people .unavailable { color: #626262; }
 .sidebar-job-operator {
     justify-self: start; max-width: 100%; box-sizing: border-box;
     border-radius: 1em; padding-inline: 5px;

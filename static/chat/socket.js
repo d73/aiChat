@@ -282,6 +282,7 @@ function connectWebSocket() {
     socket.onclose = (e) => {
         if (ws !== socket) return;
         window.HeaderToolbar.resetActivityRevision();
+        window.updateSidebarAgents?.({});
         receivedColorSettings = false;
         latestAgentColorRevision = -1;
         colorRequest = null;

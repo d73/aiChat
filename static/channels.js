@@ -260,6 +260,28 @@ function renderChannelSidebar() {
 const expandedClosedJobs = new Set();
 const sidebarJobSignatures = new WeakMap();
 
+// Status messages are complete snapshots. Update names in place to preserve keyboard focus.
+let sidebarAgents = new Map();
+
+function paintSidebarAgent(item) {
+    const name = item.dataset.jobAgent;
+    const color = sidebarAgents.get(name);
+    item.classList.toggle('unavailable', !color);
+    item.style.color = color ? window.agentColorOverride?.(name) || color : '';
+}
+
+function updateSidebarAgents(status) {
+    sidebarAgents = new Map();
+    for (const [name, info] of Object.entries(status)) {
+        if (info?.available && !info.quota_pause) {
+            sidebarAgents.set(name.toLowerCase(), info.color || getColor(name));
+        }
+    }
+    document.querySelectorAll('.sidebar-job-people [data-job-agent]').forEach(paintSidebarAgent);
+}
+
+Hub.on('status', event => updateSidebarAgents(event.data));
+
 function sidebarJobRow(job) {
     const row = document.createElement('div');
     row.className = 'sidebar-job';
@@ -291,7 +313,13 @@ function sidebarJobRow(job) {
             const item = document.createElement('span');
             item.textContent = name;
             if (operator) item.className = 'sidebar-job-operator';
-            else if (name) item.style.color = getColor(name);
+            else if (name) {
+                if (name.toLowerCase() === window.username?.toLowerCase()) item.style.color = getColor(name);
+                else {
+                    item.dataset.jobAgent = name.toLowerCase();
+                    paintSidebarAgent(item);
+                }
+            }
             return item;
         };
         people.append(person(job.assignee, false));
