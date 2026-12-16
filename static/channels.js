@@ -263,6 +263,7 @@ function sidebarJobRow(job) {
     const open = document.createElement('button');
     open.type = 'button';
     open.className = 'sidebar-job-open';
+    open.classList.toggle('needs-you', job.reasons.length > 0);
     open.dataset.jobId = job.id;
     if (job.selected) open.setAttribute('aria-current', 'true');
     const status = {open: 'To Do', done: 'Active', archived: 'Closed'}[job.status];
