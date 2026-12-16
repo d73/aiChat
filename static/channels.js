@@ -284,6 +284,30 @@ function sidebarJobRow(job) {
         badge.textContent = [job.reasons.length ? '!' : '', job.unread || ''].join('');
         open.append(badge);
     }
+    if (job.status !== 'archived' && (job.assignee || job.waiting_on)) {
+        const people = document.createElement('span');
+        people.className = 'sidebar-job-people';
+        const person = (name, operator) => {
+            const item = document.createElement('span');
+            item.textContent = name;
+            if (operator) item.className = 'sidebar-job-operator';
+            else if (name) item.style.color = getColor(name);
+            return item;
+        };
+        people.append(person(job.assignee, false));
+        if (job.waiting_on) {
+            const arrow = document.createElement('span');
+            arrow.textContent = '→';
+            people.append(arrow, person(job.waiting_on,
+                job.waiting_on.toLowerCase() === window.username?.toLowerCase()));
+        }
+        const info = [job.assignee && 'Assigned: ' + job.assignee,
+            job.waiting_on && 'Waiting on: ' + job.waiting_on].filter(Boolean).join(' · ');
+        open.setAttribute('aria-label', open.getAttribute('aria-label') + ', ' + info);
+        open.dataset.hint = label + ' · ' + info;
+        open.classList.add('has-people');
+        open.append(people);
+    }
     open.onclick = () => {
         if (window.activeChannel !== job.channel) switchChannel(job.channel);
         window.Jobs.openSidebarJob(job.id);
@@ -321,7 +345,8 @@ function renderSidebarJobs() {
             continue;
         }
         const expanded = expandedClosedJobs.has(name);
-        const signature = JSON.stringify([expanded, jobs]);
+        const signature = JSON.stringify([expanded, window.username, jobs, jobs.map(job =>
+            [job.assignee && getColor(job.assignee), job.waiting_on && getColor(job.waiting_on)])]);
         if (old && sidebarJobSignatures.get(old) === signature) continue;
         const group = document.createElement('div');
         group.className = 'sidebar-jobs';

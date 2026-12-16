@@ -35,8 +35,8 @@ def check(page, url):
     page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; }")
     jobs = [
         {"id": 4, "channel": "general", "status": "open", "title": "Ordinary To Do"},
-        {"id": 1, "channel": "general", "status": "done", "title": "Another wait", "waiting_on": "worker"},
-        {"id": 2, "channel": "work", "status": "open", "title": "Review", "waiting_on": "Reviewer"},
+        {"id": 1, "channel": "general", "status": "done", "title": "Another wait", "assignee": "long-agent-name", "waiting_on": "worker"},
+        {"id": 2, "channel": "work", "status": "open", "title": "Review", "assignee": "agent", "waiting_on": "Reviewer"},
         {"id": 3, "channel": "work", "status": "done", "title": "Decision",
          "decision_cards": [{"message_id": 17, "message_uid": "decision"}]},
     ] + [{"id": i, "channel": "work", "status": "archived", "title": "Closed", "waiting_on": "Reviewer"}
@@ -50,6 +50,13 @@ def check(page, url):
     expect(highlighted).to_have_count(2)
     expect(waiting).to_have_css("animation-name", "channel-needs-you-pulse")
     assert "Waiting on Reviewer" in waiting.get_attribute("aria-label")
+    other = side.locator('[data-job-id="1"]')
+    expect(waiting.locator('.sidebar-job-operator')).to_have_text('Reviewer')
+    assert 'Assigned: long-agent-name · Waiting on: worker' in other.get_attribute('data-hint')
+    for index in (1, 2, 3):
+        column = '.sidebar-job-people > span:nth-child(' + str(index) + ')'
+        assert waiting.locator(column).bounding_box()['x'] == other.locator(column).bounding_box()['x']
+    assert other.locator(column).evaluate("el => el.style.color === getColor('worker')")
     mode = page.locator("#setting-channel-attention")
     for value, count, animation in [
         ("off", 0, "none"), ("flash", 2, "channel-needs-you-blink"),
@@ -66,6 +73,7 @@ def check(page, url):
     closed.press("Enter")
     expect(work.locator(".job-trash-btn")).to_have_count(105)
     expect(highlighted).to_have_count(2)  # All 105 closed Jobs stay unmarked.
+    expect(work.locator('[data-job-id="10"] .sidebar-job-people')).to_have_count(0)
     expect(closed).to_be_focused()
     closed.click()
     expect(work.locator(".job-trash-btn")).to_have_count(0)
