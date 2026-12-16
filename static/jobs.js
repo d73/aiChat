@@ -292,12 +292,12 @@ function refreshJobFilter() {
         if (box.checked) selected.push(box.parentElement.textContent.trim());
     }
     for (const button of jobFilterButtons) {
-        const label = 'Filter Jobs: ' + selected.join(', ');
+        const sidebar = button.classList.contains('sidebar-icon');
+        const names = sidebar ? selected.map(name => name.replace(/ \(\d+\)$/, '')) : selected;
+        const label = 'Filter Jobs: ' + names.join(', ');
         button.setAttribute('aria-label', label);
-        const badge = button.querySelector('.sidebar-filter-count');
-        if (badge) {
-            badge.hidden = !jobFilters.size;
-            badge.textContent = jobFilters.size ? String(jobFilters.size) : '';
+        if (sidebar) {
+            button.toggleAttribute('data-filtered', jobFilters.size > 0);
             button.dataset.hint = label;
         } else {
             button.textContent = 'Filter: ' + (selected.length > 1 ? selected.length + ' filters' : selected[0]);
