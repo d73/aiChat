@@ -140,6 +140,24 @@ def check_channels(page, url, mode, screenshots=None):
     assert container.locator(entry).evaluate_all("rows => rows.map(row => row.dataset.channel)") == [
         "general", "work", "zeta",
     ]
+    if sidebar:
+        zeta = container.locator(f'{entry}[data-channel="zeta"]')
+        page.evaluate("window.channelUnread.zeta = 3; window.renderChannelTabs()")
+        badge = zeta.locator(".channel-sidebar-row-unread")
+        expect(badge).to_have_text("3")
+        page.mouse.move(0, 0)
+        idle = badge.bounding_box()
+        zeta.hover()
+        expect(zeta.locator(".channel-sidebar-row-actions")).to_have_css("opacity", "1")
+        hovered = badge.bounding_box()
+        assert (idle["x"], idle["y"]) == (hovered["x"], hovered["y"]), (idle, hovered)
+        assert zeta.evaluate("""row => {
+            const badge = row.querySelector('.channel-sidebar-row-unread').getBoundingClientRect();
+            const actions = row.querySelector('.channel-sidebar-row-actions').getBoundingClientRect();
+            return actions.right <= badge.left;
+        }""")
+        page.mouse.move(0, 0)
+        page.evaluate("window.channelUnread.zeta = 0; window.renderChannelTabs()")
     send({"type": "message", "data": {
         "id": 55, "type": "chat", "sender": "codex", "text": "@Reviewer please review",
         "channel": "work", "timestamp": time.time(),
