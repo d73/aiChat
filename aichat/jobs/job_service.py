@@ -25,6 +25,7 @@ class JobRepository(Protocol):
         expected_scope: dict | None = None,
         recipient: str | None = None,
         verified_operator: bool = False,
+        reply: dict | None = None,
     ) -> dict | None: ...
 
 
@@ -86,10 +87,11 @@ class JobService:
         attachments: list | None,
         msg_type: str,
         verified_operator: bool = False,
+        reply: dict | None = None,
     ) -> dict | None:
         return self.post_message_sync(
             job_id, sender, text, attachments=attachments, msg_type=msg_type,
-            verified_operator=verified_operator,
+            verified_operator=verified_operator, reply=reply,
         )
 
     def post_message_sync(
@@ -103,6 +105,7 @@ class JobService:
         context: JobPostContext | None = None,
         on_saved: Callable[[], None] | None = None,
         verified_operator: bool = False,
+        reply: dict | None = None,
     ) -> dict | None:
         message = self._repository.add_message(
             job_id,
@@ -114,6 +117,7 @@ class JobService:
             recipient_identity=context.recipient_identity if context else None,
             expected_scope=context.expected_scope if context else None,
             recipient=context.recipient if context else None,
+            **({"reply": reply} if reply is not None else {}),
             **({"verified_operator": True} if verified_operator else {}),
         )
         if message is not None:

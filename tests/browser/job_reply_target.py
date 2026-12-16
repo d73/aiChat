@@ -712,6 +712,7 @@ def check_job_message_toolbar(page, url, screenshots):
     pin_calls = []
     delete_calls = []
     pending_delete = []
+    reject_reply = [True]
 
     def api(route):
         path = route.request.url.split("?", 1)[0]
@@ -721,6 +722,9 @@ def check_job_message_toolbar(page, url, screenshots):
             job_id = int(job_id)
             if msg_id is None and route.request.method == "GET":
                 return route.fulfill(json=messages[job_id])
+            if msg_id is None and route.request.method == "POST" and reject_reply:
+                reject_reply.clear()
+                return route.fulfill(status=409, json={"error": "unavailable"})
             if is_pin:
                 body = route.request.post_data_json
                 pin_calls.append((job_id, int(msg_id), body))
@@ -872,14 +876,29 @@ def check_job_message_toolbar(page, url, screenshots):
     row.hover()
     reply.click()
     composer.fill("Sent from this Job")
+    panel.locator("#job-send").click()
+    expect(panel.locator(".job-reply-error")).to_have_text("Cannot reply: original message is unavailable.")
+    expect(composer).to_have_value("Sent from this Job")
+    expect(preview).to_be_visible()
     with page.expect_request(lambda request:
             request.method == "POST" and request.url.endswith("/api/jobs/42/messages")) as sent:
         panel.locator("#job-send").click()
     assert sent.value.post_data_json["text"] == "Sent from this Job"
-    assert "reply_to" not in sent.value.post_data_json
+    assert sent.value.post_data_json["reply_to"] == 0
+    assert sent.value.post_data_json["reply_job_uid"] == "first-job"
     expect(preview).to_be_hidden()
     expect(composer).to_have_value("")
 
+    page.evaluate("""() => Hub.emit('job', {action: 'message', data: {job_id: 42,
+        message: {id: 2, sender: 'user', text: 'linked', reply_to: 0}}})""")
+    quote = panel.locator(".job-reply-quote")
+    expect(quote).to_contain_text("First message")
+    quote.click()
+    expect(row).to_be_focused()
+    page.evaluate("""() => Hub.emit('job', {action: 'message', data: {job_id: 42,
+        message: {id: 3, sender: 'user', text: 'nested', reply_to: 2}}})""")
+    page.evaluate("""() => Hub.emit('job', {action: 'message_delete', data: {job_id: 42, message_id: 2}})""")
+    expect(panel.locator(".job-reply-unavailable")).to_have_text("Original message unavailable")
     row.hover()
     delete.click()
     expect(actions.get_by_text("Delete?", exact=True)).to_be_visible()

@@ -129,6 +129,14 @@ class AssignmentConflict(ValueError):
     """The Job no longer allows the requested assignment decision."""
 
 
+class InvalidJobReply(ValueError):
+    """The request did not supply a valid reply pair."""
+
+
+class UnavailableJobReply(ValueError):
+    """The selected source no longer belongs to this conversation."""
+
+
 class JobPinConflict(ValueError):
     """The supplied Job identity is stale or the Job is closed."""
 
@@ -1922,6 +1930,7 @@ class JobStore:
                     expected_scope: dict | None = None, *,
                     recipient: str | None = None,
                     verified_operator: bool = False,
+                    reply: dict | None = None,
                     archived_resolution: str | None = None,
                     archived_metadata: dict | None = None) -> dict | None:
         """Add a message to a job's conversation. Returns the message."""
@@ -1934,8 +1943,19 @@ class JobStore:
                         raise AssignmentConflict("This Job assignment is fenced by a quota handoff.")
                     if expected_scope and any(a.get(key) != value for key, value in expected_scope.items()):
                         return None
+                    if reply is not None:
+                        parent_id = reply.get("reply_to")
+                        source = reply.get("reply_job_uid")
+                        if type(parent_id) is not int or parent_id < 0 or not isinstance(source, str) or not source:
+                            raise InvalidJobReply("reply_to and reply_job_uid must identify a Job message")
+                        if source != a["uid"] or not any(
+                            item["id"] == parent_id and not item.get("deleted") for item in a["messages"]
+                        ):
+                            raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
                                             time_str=time_str, attachments=attachments)
+                    if reply is not None:
+                        msg["reply_to"] = parent_id
                     if msg_type != "chat":
                         msg["type"] = msg_type
                     if msg_type == "suggestion" and archived_resolution in ("accepted", "dismissed"):
@@ -2231,6 +2251,7 @@ class JobStore:
                 updated_messages = list(msgs)
                 updated_messages[index] = {**msg, "deleted": True, "text": "", "attachments": [], "updated_at": now}
                 updated_messages[index].pop("pin_state", None)
+                updated_messages[index].pop("reply_to", None)
                 self._save_job_update_locked(a, {"messages": updated_messages, "updated_at": now})
                 self._remove_unreferenced_uploads_locked([msg])
                 payload = {"job_id": job_id, "message_id": msg_id}
