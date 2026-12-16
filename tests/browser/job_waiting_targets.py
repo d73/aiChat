@@ -84,7 +84,7 @@ def check_waiting(page, theme, panel_width, screenshots):
     back = panel.get_by_role("button", name="Back to Jobs")
     expect(back).to_be_focused()
     expect(back).to_have_text("")
-    expect(back).to_have_attribute("title", "Back to Jobs (Esc)")
+    expect(back).to_have_attribute("data-hint", "Back to Jobs (Esc)")
     expect(back).to_have_attribute("aria-keyshortcuts", "Escape")
     expect(panel.locator("#job-detail-id")).to_have_text("#10")
     expect(panel.locator("#job-detail-status")).to_have_class("job-status-dot done")
@@ -106,7 +106,7 @@ def check_waiting(page, theme, panel_width, screenshots):
 
     state = panel.locator("#job-detail-state")
     channel = panel.locator("#job-detail-channel")
-    expect(channel).to_have_attribute("title", channel.inner_text())
+    expect(channel).to_have_attribute("data-hint", channel.inner_text())
     original = channel.inner_text()
     channel.evaluate("node => node.textContent = '#' + 'long-channel'.repeat(10)")
     label, pill = channel.bounding_box(), state.bounding_box()

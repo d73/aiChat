@@ -46,7 +46,7 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=9').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=10').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -82,7 +82,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=10').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=11').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => {
@@ -145,7 +145,7 @@ window._messageRenderers['job_created'] = function (el, msg) {
         el.dataset.hiddenReason = 'no-job-data';
     }
     if (actId) {
-        el.innerHTML = `<span class="job-breadcrumb-link" onclick="openJobFromBreadcrumb(${actId})" title="Open job">
+        el.innerHTML = `<span class="job-breadcrumb-link" onclick="openJobFromBreadcrumb(${actId})">
             <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" style="vertical-align:-2px;margin-right:4px;opacity:0.6"><rect x="2" y="1" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="9" y="8" width="5" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
             New job: <em>${window.escapeHtml(msg.text.replace('Job created: ', ''))}</em></span>`;
     } else {
@@ -298,7 +298,7 @@ function refreshJobFilter() {
         if (badge) {
             badge.hidden = !jobFilters.size;
             badge.textContent = jobFilters.size ? String(jobFilters.size) : '';
-            button.title = label;
+            button.dataset.hint = label;
         } else {
             button.textContent = 'Filter: ' + (selected.length > 1 ? selected.length + ' filters' : selected[0]);
         }
@@ -458,14 +458,14 @@ function refreshJobAttention(newRequests = [], { render = true } = {}) {
         if (button === back && mainJob) {
             const channel = document.getElementById('main-job-return').textContent;
             back.setAttribute('aria-label', 'Back to ' + channel);
-            back.title = 'Back to ' + channel + ' (Esc)';
+            back.dataset.hint = 'Back to ' + channel + ' (Esc)';
             back.classList.remove('needs-you');
             back.removeAttribute('aria-description');
             continue;
         }
         const text = ids.length ? `${base} — ${label} needs your input` : base;
         button.classList.toggle('needs-you', ids.length > 0);
-        button.title = button === back || !ids.length ? tooltip : text;
+        button.dataset.hint = button === back || !ids.length ? tooltip : text;
         button.setAttribute('aria-label', button === back ? base : text);
         if (button === back && ids.length) button.setAttribute('aria-description', `${label} needs your input`);
         else button.removeAttribute('aria-description');
@@ -814,10 +814,10 @@ function updateJobWatchdogHeader(job, reset = false) {
     badge.hidden = job.watchdog?.stalled !== true;
     button.hidden = !window.SESSION_TOKEN || !job.watchdog || job.status !== 'done';
     const until = job.watchdog?.snoozed_until;
-    button.title = until > Date.now() / 1000
+    button.dataset.hint = until > Date.now() / 1000
         ? 'Snooze watchdog (snoozed until ' + new Date(until * 1000).toLocaleString() + ')'
         : 'Snooze watchdog';
-    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-label', button.dataset.hint);
     controls.hidden = button.hidden;
     if (reset || button.hidden) {
         controls.querySelector('[role="status"]').textContent = '';

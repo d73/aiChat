@@ -66,7 +66,7 @@ window.SystemChannel = (() => {
         icon.innerHTML = lock;
         button.insertBefore(icon, before);
         button.setAttribute('aria-label', '#system, read-only');
-        button.title = '#system is read-only';
+        button.dataset.hint = '#system is read-only';
     }
 
     function addRelated(container, label, activate, href) {
@@ -116,7 +116,7 @@ window.SystemChannel = (() => {
         const { button, list } = groupParts.get(group);
         list.hidden = !expanded;
         button.setAttribute('aria-expanded', String(expanded));
-        button.title = `${expanded ? 'Hide' : 'Show'} ${list.children.length} events`;
+        button.dataset.hint = `${expanded ? 'Hide' : 'Show'} ${list.children.length} events`;
     }
 
     function createRegistrationGroup() {

@@ -110,7 +110,7 @@ def check_picker(page, directory, setting, screenshot_dir):
             expect(trigger).to_be_focused()
             open_picker(trigger)
             expect(reviewer).to_have_attribute("aria-pressed", "true")
-            expect(reviewer).to_have_attribute("title", "Click to clear role")
+            expect(reviewer).to_have_attribute("data-hint", "Click to clear role")
             if screenshot_dir:
                 picker.screenshot(path=screenshot_dir / f"job181-{prefix}-selected.png")
             reviewer.press("Escape")

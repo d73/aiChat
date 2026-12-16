@@ -184,11 +184,11 @@ async function appendConfiguredRoleChips(container, agentName, close) {
         const workerSubtype = title?.toLowerCase();
         const awaitingGrant = ['builder', 'qa', 'support'].includes(workerSubtype) && workerSubtype !== grant;
         const activeChip = awaitingGrant ? null : chips.get(title);
-        if (awaitingGrant && chips.has(title)) chips.get(title).title = 'Click to verify worker subtype';
+        if (awaitingGrant && chips.has(title)) chips.get(title).dataset.hint = 'Click to verify worker subtype';
         if (activeChip) {
             activeChip.classList.add('active');
             activeChip.setAttribute('aria-pressed', 'true');
-            activeChip.title = 'Click to clear role';
+            activeChip.dataset.hint = 'Click to clear role';
         }
         for (const chip of chips.values()) chip.disabled = false;
         if (document.activeElement === container) {
@@ -267,12 +267,12 @@ function showPillPopover(pillEl, opts) {
                 <label class="pill-popover-label">Color</label>
                 <div class="pill-popover-colors">
                     ${swatches.map(c =>
-                        `<button class="color-swatch ${current === c.toLowerCase() ? 'active' : ''}" data-color="${c}" style="background:${c}" title="${c}"></button>`
+                        `<button class="color-swatch ${current === c.toLowerCase() ? 'active' : ''}" data-color="${c}" style="background:${c}" aria-label="${c}" data-hint="${c}"></button>`
                     ).join('')}
                 </div>
                 <div class="pill-popover-color-custom">
-                    <input type="color" class="pill-popover-color-input ${!matchesSwatch ? 'active' : ''}" value="${colorInputVal}" title="Pick custom color" />
-                    <button class="pill-popover-color-reset" title="Reset to default">Reset</button>
+                    <input type="color" class="pill-popover-color-input ${!matchesSwatch ? 'active' : ''}" value="${colorInputVal}" aria-label="Pick custom color" data-hint="Pick custom color" />
+                    <button class="pill-popover-color-reset">Reset</button>
                 </div>
             </div>`;
         })()}
@@ -572,7 +572,7 @@ function _syncBubbleRolePills(agentName) {
         const btn = msg.querySelector('.bubble-role');
         if (!btn || !senderEl || senderEl.textContent !== agentName) return;
         btn.textContent = pillText;
-        btn.title = role || 'Set role';
+        btn.dataset.hint = role || 'Set role';
         btn.classList.toggle('has-role', !!role);
     });
 }

@@ -146,7 +146,7 @@ def check_callers(page, url, screenshot_dir, label, baseline_marked=None):
     entity_row = page.locator("#message-14 .msg-text")
     expect(entity_row.locator("code")).to_have_text("&copy;")
     assert (entity_row.text_content() or "").startswith("\u00a9 \u00a0\u2014 \u00a9 ")
-    expect(entity_row.get_by_role("link", name="label")).to_have_attribute("title", "\u00a9")
+    expect(entity_row.get_by_role("link", name="label")).to_have_attribute("data-hint", "\u00a9")
     screenshot("entities", page.locator("#message-14 .chat-bubble"))
 
     for msg_id, separator, scope in [(15, "\n\n", "li > p"), (16, "\n", "li")]:

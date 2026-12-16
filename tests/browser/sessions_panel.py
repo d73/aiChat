@@ -105,11 +105,11 @@ def check_sessions(page, url):
     expect(bar.locator(".session-waiting")).to_have_text("Paused")
     end = bar.get_by_role("button", name="End Session")
     end.press("Enter")
-    bar.get_by_title("Cancel").press("Enter")
+    bar.get_by_role("button", name="Cancel").press("Enter")
     expect(bar.locator("#session-end-confirm")).to_have_count(0)
     end.press("Enter")
     with page.expect_event("dialog") as end_error:
-        bar.get_by_title("Confirm end session").press("Enter")
+        bar.get_by_role("button", name="Confirm end session").press("Enter")
     assert end_error.value.message == "Session could not be ended"
     expect(bar.locator("#session-end-confirm")).to_have_count(0)
 

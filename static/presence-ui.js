@@ -183,13 +183,14 @@ window.createPresenceUi = function createPresenceUi({
             pill.tabIndex = 0;
             const reorderable = Boolean(pillKey(name));
             if (reorderable) pill.dataset.reorderable = '';
-            pill.title = reorderable ? `@${name} · Drag to reorder` : `@${name}`;
+            pill.dataset.baseTitle = reorderable ? `@${name} · Drag to reorder` : '';
+            pill.dataset.hint = pill.dataset.baseTitle;
             const unknown = document.createElement('span');
             unknown.className = 'status-unknown';
             unknown.textContent = 'ⓘ';
-            unknown.title = 'Activity unknown · screen unavailable';
+            unknown.dataset.hint = 'Activity unknown · screen unavailable';
             unknown.setAttribute('role', 'img');
-            unknown.setAttribute('aria-label', unknown.title);
+            unknown.setAttribute('aria-label', unknown.dataset.hint);
             unknown.hidden = true;
             pill.appendChild(unknown);
             // Left-click to toggle pill popover (rename + role + color)
@@ -222,8 +223,7 @@ window.createPresenceUi = function createPresenceUi({
             pill.classList.remove('available', 'working', 'offline', 'quota-paused');
             const quota = info.quota_pause;
             pill.classList.toggle('quota-paused', Boolean(quota));
-            if (!pill.dataset.baseTitle) pill.dataset.baseTitle = pill.title;
-            pill.title = pill.dataset.baseTitle;
+            pill.dataset.hint = pill.dataset.baseTitle;
             const label = pill.querySelector('.status-quota-retry');
             if (label) label.remove();
             if (quota) {
@@ -236,8 +236,8 @@ window.createPresenceUi = function createPresenceUi({
                 retryLabel.className = 'status-quota-retry';
                 retryLabel.textContent = retry || 'Quota paused';
                 pill.appendChild(retryLabel);
-                pill.title = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
-                pill.setAttribute('aria-label', `${info.label || name} · ${pill.title}`);
+                pill.dataset.hint = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
+                pill.setAttribute('aria-label', `${info.label || name} · ${pill.dataset.hint}`);
             } else {
                 pill.removeAttribute('aria-label');
             }

@@ -27,7 +27,7 @@ window.MessageToolbar = (() => {
         ];
         return buttons.map(([action, className, label, icon]) =>
             '<button type="button" class="' + className + '" data-message-action="' + action
-            + '" title="' + label + '" aria-label="' + label + '"'
+            + '" data-hint="' + label + '" aria-label="' + label + '"'
             + (action === 'pin' && pinDisabled ? ' disabled' : '') + '>'
             + messageActionIcon(icon) + '</button>'
         ).join('');
@@ -45,7 +45,7 @@ window.MessageToolbar = (() => {
     function paintPin(button, state) {
         if (!button) return;
         const { label, icon } = pinAction(state);
-        button.title = label;
+        button.dataset.hint = label;
         button.setAttribute('aria-label', label);
         button.innerHTML = messageActionIcon(icon);
     }
@@ -175,7 +175,7 @@ window.MessageHeaders = (() => {
                 stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M2 6h11M8.5 1.5 13 6l-4.5 4.5"/>
             </svg><span class="sr-only">to</span>
-            <span class="message-header-recipients" title="${names}">${visible}</span>${more}`;
+            <span class="message-header-recipients">${visible}</span>${more}`;
     }
 
     function metadataMarkup(msg, escapeHtml, timeClass = 'msg-time') {
@@ -268,9 +268,9 @@ window.DecisionMailIndicators = (() => {
         }
         const status = provenance ? badge.dataset.provenance : state.status;
         const label = provenance?.label ?? deliveryLabel(state);
-        if (badge.dataset.status === status && badge.title === label) return;
+        if (badge.dataset.status === status && badge.dataset.hint === label) return;
         badge.dataset.status = status;
-        badge.title = label;
+        badge.dataset.hint = label;
         badge.setAttribute('aria-label', label);
         if (provenance) badge.tabIndex = 0;
         else badge.removeAttribute('tabindex');
@@ -491,7 +491,7 @@ window.createChatTimeline = function createChatTimeline({
                 ${status === 'accepted' ? '<div class="proposal-status-resolved">Accepted</div>' : ''}
                 ${status === 'dismissed' ? '<div class="proposal-status-resolved">Dismissed</div>' : ''}
             </div>
-            <div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${window.MessageToolbar.icon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${window.MessageToolbar.icon('delete')}</button></div>`;
+            <div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" data-hint="Reply" aria-label="Reply">${window.MessageToolbar.icon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" data-hint="Delete" aria-label="Delete">${window.MessageToolbar.icon('delete')}</button></div>`;
         if (hasJobLink) {
             const link = document.createElement('a');
             link.href = `/?job=${meta.job_id}`;
@@ -530,7 +530,7 @@ window.createChatTimeline = function createChatTimeline({
                     <div class="proposal-status-resolved">${status === 'activated' ? 'Activated' : status === 'drafted' ? 'Added to drafts' : 'Dismissed'}</div>
                 `}
             </div>
-            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" title="Reply" aria-label="Reply">${window.MessageToolbar.icon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" title="Delete" aria-label="Delete">${window.MessageToolbar.icon('delete')}</button></div>` : ''}`;
+            ${!isPending ? `<div class="msg-actions"><button class="reply-btn" onclick="startReply(${msg.id}, event)" data-hint="Reply" aria-label="Reply">${window.MessageToolbar.icon('reply')}</button><button class="delete-btn" onclick="deleteClick(${msg.id}, event)" data-hint="Delete" aria-label="Delete">${window.MessageToolbar.icon('delete')}</button></div>` : ''}`;
     }
 
     function renderSystem(el, msg) {
@@ -544,7 +544,7 @@ window.createChatTimeline = function createChatTimeline({
                 const quote = document.createElement('button');
                 quote.type = 'button';
                 quote.className = 'reply-quote';
-                quote.title = 'Jump to status request';
+                quote.dataset.hint = 'Jump to status request';
                 quote.textContent = request.dataset.rawText || 'Status request';
                 quote.addEventListener('click', () => scrollToMessage(msg.reply_to));
                 card.appendChild(quote);
@@ -603,7 +603,7 @@ window.createChatTimeline = function createChatTimeline({
         const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
         const roleLabel = escapeHtml(senderRole || 'choose a role');
         const roleTitle = escapeHtml(senderRole || 'Set role').replaceAll('"', '&quot;');
-        const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this)" title="${roleTitle}">${roleLabel}</button>` : '';
+        const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this)" data-hint="${roleTitle}">${roleLabel}</button>` : '';
         // Inline decision choices (if present)
         let choicesHtml = '';
         const meta = msg.metadata || {};

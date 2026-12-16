@@ -114,7 +114,7 @@ def check_browser(page, directory, screenshot):
         expected = ["settings-toggle", "help-btn", *DEFAULT_ORDER[1:-1]]
         wait_for_order(page, expected)
         expect(settings_button).to_be_focused()
-        expect(settings_button).to_have_attribute("title", "Settings")
+        expect(settings_button).to_have_attribute("data-hint", "Settings")
         expect(settings_button).to_have_attribute("aria-controls", "settings-bar")
         expect(jobs.locator("#jobs-badge")).to_have_count(1)
         expect(page.locator("#header-toolbar-order-status")).to_have_text("Settings moved to position 1 of 7.")

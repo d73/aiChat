@@ -56,7 +56,7 @@ test('double-click selects only the target, persists per channel, and preserves 
         ['@all', 'workers', 'leaders', '@agy', '@claude', '@codex']);
     const workers = container.children[1];
     const leaders = container.children[2];
-    assert.equal(leaders.title, 'Leaders: @agy, @claude');
+    assert.equal(leaders.dataset.hint, 'Leaders: @agy, @claude');
     assert.equal(workers.dataset.role, 'workers');
     button('agy').onclick();
     assert.equal(leaders.attrs['aria-pressed'], 'false');
@@ -96,7 +96,7 @@ test('double-click selects only the target, persists per channel, and preserves 
     });
     const roleButton = alias => container.children.find(c => c.dataset.role === alias);
     const groupedLeaders = roleButton('leaders');
-    assert.equal(groupedLeaders.title, 'Leaders: @agy, @claude');
+    assert.equal(groupedLeaders.dataset.hint, 'Leaders: @agy, @claude');
     assert.deepEqual(container.querySelectorAll('.mention-role-toggle').map(c => c.dataset.role), ['leaders']);
     assert.equal(groupedLeaders.attrs['aria-pressed'], 'false');
     groupedLeaders.onclick();

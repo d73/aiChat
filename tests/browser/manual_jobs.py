@@ -274,7 +274,7 @@ def check_watchdog(page, url):
     held_snooze.pop().fulfill(json=job)
     expect(detail.get_by_text("Watchdog snoozed.")).to_be_visible()
     expect(detail.get_by_text("Stalled", exact=True)).to_be_visible()
-    expect(snooze).to_have_attribute("title", re.compile("snoozed until"))
+    expect(snooze).to_have_attribute("data-hint", re.compile("snoozed until"))
 
     job["watchdog"] = {**job["watchdog"], "stalled": False}
     send("job", action="update", data=job)

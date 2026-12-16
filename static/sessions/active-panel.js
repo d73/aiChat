@@ -181,10 +181,10 @@ export function createActiveSessionPanel(hub, store) {
         confirmWrap.id = 'session-end-confirm';
         confirmWrap.className = 'session-inline-confirm';
         confirmWrap.innerHTML = `
-            <button class="session-inline-confirm-yes ch-confirm-yes" title="Confirm end session">
+            <button class="session-inline-confirm-yes ch-confirm-yes" aria-label="Confirm end session" data-hint="Confirm end session">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             </button>
-            <button class="session-inline-confirm-no ch-confirm-no" title="Cancel">
+            <button class="session-inline-confirm-no ch-confirm-no" aria-label="Cancel" data-hint="Cancel">
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
             </button>
         `;

@@ -7,7 +7,7 @@
     const idleInput = document.getElementById('idle-away-minutes');
     const idleStatus = document.getElementById('idle-away-status');
     const idleError = document.getElementById('idle-away-error');
-    const awayOffLabel = awayButton.title;
+    const awayOffLabel = awayButton.dataset.hint;
     const modifierKeys = new Set(['Alt', 'AltGraph', 'CapsLock', 'Control', 'Meta', 'NumLock', 'ScrollLock', 'Shift']);
     let awayOn = null;
     let awaySettingsReceived = false;
@@ -60,7 +60,7 @@
             }
             awayOn = away.on;
             awayButton.setAttribute('aria-pressed', String(awayOn));
-            awayButton.title = awayOn ? 'Turn off Away' : awayOffLabel;
+            awayButton.dataset.hint = awayOn ? 'Turn off Away' : awayOffLabel;
             awayBanner.hidden = !awayOn;
         }
         if (pendingAway && pendingAway.id === requestId) {
@@ -204,7 +204,7 @@
             button.setAttribute('aria-keyshortcuts', 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
         }
         window.setupHorizontalReorder(toolbar, {
-            label: button => button === awayButton ? 'Away' : button.title,
+            label: button => button === awayButton ? 'Away' : button.dataset.hint,
             previewLabel: false,
             wrap: true,
             status,

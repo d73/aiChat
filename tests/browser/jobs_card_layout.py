@@ -134,7 +134,7 @@ def check_board(page, url, mode, width, screenshots):
         expect(card.locator(".job-status-dot.done")).to_be_visible()
         expect(card.locator(".job-assignment-manual")).to_have_text("Assigned: available-worker")
         expect(panel.locator('.job-card[data-id="5"] .job-idle')).to_have_text("11m")
-        expect(panel.locator('.job-card[data-id="5"] .job-idle')).to_have_attribute("title", re.compile("created"))
+        expect(panel.locator('.job-card[data-id="5"] .job-idle')).to_have_attribute("data-hint", re.compile("created"))
         panel.locator(".jobs-group-header.archived").click()
     if width == 260:
         pills = card.locator(".job-assignment").all()
@@ -149,7 +149,7 @@ def check_board(page, url, mode, width, screenshots):
     page.evaluate("() => { window.jobsTestNow += 1000; window.idleTick.callback(); }")
     expect(idle).to_have_text("6m")
     expect(idle).to_have_attribute("datetime", timestamp(NOW - 359).isoformat(timespec="milliseconds").replace("+00:00", "Z"))
-    expect(idle).to_have_attribute("title", re.compile("Idle 6 min · last message"))
+    expect(idle).to_have_attribute("data-hint", re.compile("Idle 6 min · last message"))
     expect(title).to_be_focused()
     assert page.evaluate("window.cardBeforeIdleTick === document.querySelector('.job-card[data-id=\"14\"]')")
 

@@ -176,7 +176,7 @@ def check(page, url):
     assert main_state["badge"] == "1", main_state
 
     expect(jump).to_have_accessible_name("Jump to latest")
-    expect(jump).to_have_attribute("title", "Jump to latest")
+    expect(jump).to_have_attribute("data-hint", "Jump to latest")
     expect(jump).to_be_visible()
     expect(badge).to_be_hidden()
     expect(status).to_be_empty()

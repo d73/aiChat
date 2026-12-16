@@ -1,5 +1,5 @@
 import { comparePersonOptions } from '../composer/menus.js';
-import { createVoiceInput } from '../composer/voice.js?v=3';
+import { createVoiceInput } from '../composer/voice.js?v=4';
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js?v=2';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=2';
@@ -50,7 +50,7 @@ function createHeaderListbox(trigger, getOptions, selectOption, onOpen) {
             option.dataset.value = value;
             option.textContent = label;
             if (description) {
-                option.title = description;
+                option.dataset.hint = description;
                 option.setAttribute('aria-description', description);
             }
             if (disabled) option.setAttribute('aria-disabled', 'true');
@@ -134,7 +134,7 @@ export function createJobDetail({
     replyPreview.className = 'job-message-reply';
     replyPreview.hidden = true;
     replyPreview.innerHTML = '<span class="job-message-reply-text"></span>'
-        + '<button type="button" title="Cancel reply" aria-label="Cancel reply">×</button>';
+        + '<button type="button" data-hint="Cancel reply" aria-label="Cancel reply">×</button>';
     const jobDraftMentions = new Map(); // range of the mention inserted by a Job pill
     const jobAttachmentDrafts = new Map();
     let jobOpenRequest = 0;
@@ -297,10 +297,10 @@ export function createJobDetail({
         }
         if (selected) {
             nameEl.textContent = selected.label || selected.name;
-            btn.title = `Choose reply target (currently ${selected.label || selected.name})`;
+            btn.dataset.hint = `Choose reply target (currently ${selected.label || selected.name})`;
         } else {
             nameEl.textContent = 'none';
-            btn.title = 'Choose reply target';
+            btn.dataset.hint = 'Choose reply target';
         }
         btn.classList.toggle('no-target', !selected);
         btn.classList.remove('hidden');
@@ -615,11 +615,11 @@ export function createJobDetail({
         document.getElementById('job-detail-id').textContent = `#${job.id}`;
         if (!title.querySelector('input')) title.textContent = job.title;
         channel.textContent = job.channel ? `#${job.channel}` : '';
-        channel.title = channel.textContent;
+        channel.dataset.hint = channel.textContent;
         channel.hidden = !job.channel;
         channel.href = `#${encodeURIComponent(job.channel || '')}`;
         dot.className = `job-status-dot ${state?.value || ''}`;
-        dot.title = state?.label || 'State';
+        dot.dataset.hint = state?.label || 'State';
         stateButton.textContent = state?.label || 'State';
         stateButton.setAttribute('aria-label', state ? `State: ${state.label}` : 'State');
         const stateChanged = stateButton.dataset.state !== state?.value;
@@ -634,7 +634,7 @@ export function createJobDetail({
         waiting.textContent = `Waiting On: ${wait.label}`;
         waiting.dataset.state = wait.warning ? 'warning' : '';
         waiting.disabled = !window.SESSION_TOKEN || !jobIsActive(job);
-        waiting.title = wait.description || '';
+        waiting.dataset.hint = wait.description || '';
         if (wait.description) waiting.setAttribute('aria-description', wait.description);
         else waiting.removeAttribute('aria-description');
 

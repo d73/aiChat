@@ -22,7 +22,6 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
     const muteBanner = document.getElementById('away-banner-muted');
     const muteError = document.getElementById('away-mute-error');
     const attentionSound = document.getElementById('setting-attention-sound');
-    const attentionSoundTitle = attentionSound?.title || '';
     let away = false;
     let savedMute = null;
     let muted = false;
@@ -62,13 +61,13 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
             muteBanner.textContent = muted ? ' · Muted' : '';
             muteBanner.hidden = !muted;
         }
-        if (attentionSound) attentionSound.title = muted ? 'Muted while Away' : attentionSoundTitle;
+        if (attentionSound) updatePreviewTitle(attentionSound);
         for (const select of document.querySelectorAll('.sound-select')) updatePreviewTitle(select);
     }
 
     function updatePreviewTitle(select) {
-        if (muted) select.title = 'Muted while Away';
-        else select.removeAttribute('title');
+        if (muted) select.dataset.hint = 'Muted while Away';
+        else delete select.dataset.hint;
     }
 
     // Keep the stored 'highlight' value for the original Glow mode.
@@ -172,9 +171,7 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
         for (const name of agents) {
             const row = document.createElement('div');
             row.className = 'sound-row';
-            row.title = name === 'default'
-                ? 'Notification sound for agents without their own choice. Synced across browsers.'
-                : 'Notification sound for messages from this agent; "Use default" follows the Default sound. Synced across browsers.';
+            if (name === 'default') row.dataset.hint = 'Notification sound for agents without their own choice. Synced across browsers.';
             const label = document.createElement('span');
             label.className = 'sound-label';
             label.textContent = name === 'default' ? 'Default sound'

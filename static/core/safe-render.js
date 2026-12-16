@@ -45,7 +45,7 @@ function renderLink(token, parent, doc) {
     const link = doc.createElement('a');
     if (href === null) link.dataset.blockedHref = '1';
     else link.href = href;
-    if (token.title) link.title = decodeText(token.title, true);
+    if (token.title) link.dataset.hint = decodeText(token.title, true);
     appendTokens(token.tokens, link, doc);
     parent.append(link);
 }
@@ -169,7 +169,7 @@ function appendToken(token, parent, doc) {
             } else {
                 const image = doc.createElement('img');
                 image.alt = alt;
-                if (token.title) image.title = decodeText(token.title, true);
+                if (token.title) image.dataset.hint = decodeText(token.title, true);
                 image.src = src;
                 parent.append(image);
             }

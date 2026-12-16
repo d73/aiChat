@@ -172,7 +172,7 @@ def check_escape_shortcut(page):
     back = conversation.get_by_role("button", name="Back to Jobs")
     recipient = conversation.locator("#job-reply-target-btn")
     picker = conversation.locator("#job-mention-menu")
-    expect(back).to_have_attribute("title", "Back to Jobs (Esc)")
+    expect(back).to_have_attribute("data-hint", "Back to Jobs (Esc)")
     expect(back.locator("kbd")).to_have_count(0)
 
     draft.fill("  Draft for Job #42\nSecond line  ")
@@ -312,9 +312,7 @@ def check_assignment_pills(page, url):
     expect(other_row.get_by_role("button")).to_have_count(1)
 
     assigned.hover()
-    assert "Open Job and mention c2" in assigned.evaluate(
-        "(button) => getComputedStyle(button, '::after').content"
-    )
+    expect(page.locator(".app-hint")).to_contain_text("Open Job and mention c2")
     row.locator(".job-status-dot").click()
     expect(composer).to_have_value("@prime start this job")
     expect(recipient).to_have_text("Prime")
@@ -336,9 +334,7 @@ def check_assignment_pills(page, url):
     expect(plain).to_be_focused()
     page.keyboard.press("Tab")
     expect(assigned).to_be_focused()
-    assert "Open Job and mention c2" in assigned.evaluate(
-        "(button) => getComputedStyle(button, '::after').content"
-    )
+    expect(page.locator(".app-hint")).to_contain_text("Open Job and mention c2")
     page.keyboard.press("Enter")
     expect(composer).to_have_value("@c2 Please check with @claude.\nSecond line.")
     expect(composer).to_be_focused()
@@ -497,9 +493,9 @@ def check_job_voice_typing(page, url):
     first_job.click()
     draft.fill("First draft")
     expect(job_mic).to_be_visible(timeout=3000)
-    expect(job_mic).to_have_attribute("title", "Voice typing (local speech-to-text)")
+    expect(job_mic).to_have_attribute("data-hint", "Voice typing (local speech-to-text)")
     job_mic.click()
-    expect(job_mic).to_have_attribute("title", "Stop voice typing")
+    expect(job_mic).to_have_attribute("data-hint", "Stop voice typing")
     expect(draft).to_be_focused()
     expect(channel_mic).to_have_attribute("aria-pressed", "false")
     expect(job_mic).to_have_attribute("aria-pressed", "true")
@@ -631,7 +627,7 @@ def check_recipient_colors(page, url, screenshot_dir):
         expect(pill.locator(".job-reply-target-name")).to_have_text(label)
         expect(pill).to_have_attribute("aria-expanded", "false")
         tooltip = "Choose reply target" if name == "none" else f"Choose reply target (currently {label})"
-        expect(pill).to_have_attribute("title", tooltip)
+        expect(pill).to_have_attribute("data-hint", tooltip)
         color = agent.get("color", "var(--accent)")
         assert pill.evaluate("(element) => element.style.getPropertyValue('--agent-color')") == agent.get("color", "")
         assert_css(pill, "color", "var(--text)")
@@ -804,7 +800,7 @@ def check_job_message_toolbar(page, url, screenshots):
     row.hover()
     expect(actions).to_have_css("opacity", "1")
     expect(actions.locator('button')).to_have_count(4)
-    expect(pin).to_have_attribute("title", "Pin message")
+    expect(pin).to_have_attribute("data-hint", "Pin message")
     capture("toolbar-hover")
 
     copy.click()
@@ -817,7 +813,7 @@ def check_job_message_toolbar(page, url, screenshots):
     expect(page.get_by_text("Could not copy message.", exact=True)).to_be_visible()
 
     pin.click()
-    expect(pin).to_have_attribute("title", "Mark pinned message done")
+    expect(pin).to_have_attribute("data-hint", "Mark pinned message done")
     expect(row).to_have_class(re.compile(r"\bjob-msg-pin-todo\b"))
     pin.focus()
     page.keyboard.press("Tab")
@@ -826,21 +822,21 @@ def check_job_message_toolbar(page, url, screenshots):
     check_pin_strip("var(--accent)")
     capture("pinned-focus")
     pin.click()
-    expect(pin).to_have_attribute("title", "Unpin message")
+    expect(pin).to_have_attribute("data-hint", "Unpin message")
     expect(row).to_have_css("opacity", "0.6")
     check_pin_strip("var(--online)")
     capture("pinned-done")
     back.click()
     second.click()
     expect(row).to_contain_text("Second message")
-    expect(pin).to_have_attribute("title", "Pin message")
+    expect(pin).to_have_attribute("data-hint", "Pin message")
     assert not channel.evaluate("element => element.classList.contains('msg-todo')")
     back.click()
     first.click()
-    expect(pin).to_have_attribute("title", "Unpin message")
+    expect(pin).to_have_attribute("data-hint", "Unpin message")
     row.hover()
     pin.click()
-    expect(pin).to_have_attribute("title", "Pin message")
+    expect(pin).to_have_attribute("data-hint", "Pin message")
     assert pin_calls == [
         (42, 0, {"job_uid": "first-job", "state": state}) for state in ("todo", "done", None)
     ]
@@ -848,11 +844,11 @@ def check_job_message_toolbar(page, url, screenshots):
     page.evaluate("""() => Hub.emit('job', {action: 'message_pin', data: {
         job_id: 42, job_uid: 'stale', message_id: 0, state: 'todo'
     }})""")
-    expect(pin).to_have_attribute("title", "Pin message")
+    expect(pin).to_have_attribute("data-hint", "Pin message")
     page.evaluate("""() => Hub.emit('job', {action: 'message_pin', data: {
         job_id: 42, job_uid: 'first-job', message_id: 0, state: 'todo'
     }})""")
-    expect(pin).to_have_attribute("title", "Mark pinned message done")
+    expect(pin).to_have_attribute("data-hint", "Mark pinned message done")
 
     row.hover()
     reply.click()

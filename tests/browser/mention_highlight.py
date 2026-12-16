@@ -18,7 +18,6 @@ from side_panel_restore import mock_markdown
 from side_panels import QuietHandler, mock_chat_routes
 
 
-TOOLTIP = "Highlight messages that directly mention you. Synced across browsers."
 STORAGE_KEY = "dchatroom-mention-alerts"
 
 
@@ -129,8 +128,8 @@ def check_highlights(page, url, screenshots):
     expect(mention).to_have_value("highlight")
     expect(mention).to_be_enabled()
     assert mention.locator("option").all_text_contents() == ["Off", "Highlight"]
-    expect(mention).to_have_attribute("title", TOOLTIP)
-    expect(mention.locator("..")).to_have_attribute("title", TOOLTIP)
+    assert mention.get_attribute("data-hint") is None
+    assert mention.locator("..").get_attribute("data-hint") is None
     expect(page.get_by_text("Highlight messages that directly mention you.", exact=False)).to_have_count(0)
     page.wait_for_function("localStorage.getItem('dchatroom-mention-alerts') === 'highlight'")
     expect_direct_mention(chat)
