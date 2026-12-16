@@ -15,7 +15,7 @@ export function comparePersonOptions(first, second) {
         || first.name.localeCompare(second.name, 'en');
 }
 
-export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage }) {
+export function createMenus({ state, orderedAgentEntries, escapeHtml, restartVoiceAfterEdit, sendMessage }) {
     // --- Slash command menu ---
 
     let slashMenuIndex = 0;
@@ -79,7 +79,7 @@ export function createMenus({ orderedAgentEntries, escapeHtml, restartVoiceAfter
         const agents = [];
         for (const [name, cfg] of orderedAgentEntries()) {
             if (cfg.state === 'pending') continue;
-            agents.push({ name, label: cfg.label || name, color: cfg.color });
+            agents.push({ name, label: cfg.label || name, color: state?.colorOverrides?.[name] || cfg.color });
         }
         agents.sort(comparePersonOptions);
         return [{ name: 'all', label: 'all', color: 'var(--accent)' }, ...agents];

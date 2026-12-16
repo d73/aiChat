@@ -544,6 +544,33 @@ def check_job_voice_typing(page, url):
     assert not errors, errors
 
 
+def check_recipient_color_override(page, url):
+    """The Job recipient menu and pill use the same colour override as the agent pills."""
+    page.route("https://cdn.jsdelivr.net/**",
+               lambda route: route.fulfill(body="window.marked = {setOptions() {}, parse: text => text};"))
+    page.route_web_socket(re.compile(r"/ws\\?"), lambda _: None)
+    page.route("**/api/**", lambda route: route.fulfill(
+        json=[] if route.request.url.endswith(("/messages", "/roles")) else {},
+    ))
+    page.goto(url)
+    page.evaluate("""() => {
+        agentConfig = {codex: {label: 'Codex', color: '#10a37f'}, agy: {label: 'Agy', color: '#00bfa5'}};
+        colorOverrides = {codex: '#ff00aa'};
+        Hub.emit('jobs', {data: [{id: 42, title: 'Colors', status: 'open', messages: []}]});
+    }""")
+    page.locator("#jobs-toggle").click()
+    page.get_by_role("button", name="Job #42: Colors", exact=True).click()
+    pill = page.locator("#job-reply-target-btn")
+    menu = page.locator("#job-mention-menu")
+    pill.click()
+    expect(menu.get_by_role("option", name="Codex", exact=True).locator(".mention-dot")).to_have_css(
+        "background-color", "rgb(255, 0, 170)")
+    expect(menu.get_by_role("option", name="Agy", exact=True).locator(".mention-dot")).to_have_css(
+        "background-color", "rgb(0, 191, 165)")
+    menu.get_by_role("option", name="Codex", exact=True).click()
+    assert pill.evaluate("el => el.style.getPropertyValue('--agent-color')") == "#ff00aa"
+
+
 def check_recipient_colors(page, url, screenshot_dir):
     agents = {
         "agy": {"label": "Agy", "color": "#00bfa5"},
@@ -908,6 +935,7 @@ def main():
                 browser.new_page(viewport={"width": 1280, "height": 760}, reduced_motion="reduce"),
                 url, args.color_screenshots,
             )
+            check_recipient_color_override(browser.new_page(viewport={"width": 1280, "height": 760}), url)
             check_job_message_toolbar(
                 browser.new_page(viewport={"width": 1280, "height": 900}, color_scheme="dark"),
                 url, args.toolbar_screenshots,

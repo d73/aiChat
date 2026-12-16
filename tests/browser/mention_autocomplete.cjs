@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const presence = fs.readFileSync('static/presence-ui.js', 'utf8');
 const part = fs.readFileSync('static/composer/menus.js', 'utf8').replaceAll('export ', '');
-function setup(text) {
+function setup(text, colorOverrides) {
   let keydown, scrolled = [];
   const input = {value:text, selectionStart:text.length, style:{}, scrollHeight:0, setAttribute(){}, removeAttribute(){}, addEventListener(type, fn) {if(type === 'keydown') keydown=fn;}, focus(){}, setSelectionRange(a){this.selectionStart=a;}};
   const menu = {children:[], classList:{add(){},remove(){}}, set innerHTML(v){this.children=[];}, appendChild(row){this.children.push(row);}, querySelectorAll(){return this.children;}};
@@ -12,7 +12,7 @@ function setup(text) {
   const ctx = vm.createContext({ document, window: {} });
   vm.runInContext(presence, ctx);
   vm.runInContext(part, ctx);
-  const state = { agentConfig: { c10: {}, zeta: {}, c2: {}, agy: {}, c1: {}, pending: { state: 'pending' } } };
+  const state = { colorOverrides, agentConfig: { c10: {}, zeta: { color: '#111111' }, c2: {}, agy: { color: '#222222' }, c1: {}, pending: { state: 'pending' } } };
   const { orderedAgentEntries } = ctx.window.createPresenceUi({ readAgents: () => state.agentConfig });
   const menus = ctx.createMenus({
     state, orderedAgentEntries,
@@ -41,3 +41,9 @@ test('escape cancels and ordinary mentions use the same sorted menu',()=>{
   assert.equal(s.key('ArrowUp'),true);assert.equal(s.key('Escape'),true);assert.equal(s.input.value,'hello @');
 });
 
+test('agent dots use the same colour override as the agent pills', () => {
+  const s = setup('hello @', { zeta: '#abcdef' });
+  const dot = name => s.menu.children.find(r => r.dataset.name === name).innerHTML;
+  assert.match(dot('zeta'), /background: #abcdef/);
+  assert.match(dot('agy'), /background: #222222/);
+});
