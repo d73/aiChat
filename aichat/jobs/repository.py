@@ -1,0 +1,1372 @@
+import json
+import logging
+import os
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import contextmanager
+from copy import deepcopy
+from dataclasses import asdict, replace
+from itertools import chain
+from pathlib import Path
+from typing import TYPE_CHECKING, Callable
+
+from aichat.common.attachment_storage import upload_references
+from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+from aichat.common.decision_cards import ordinary_decision
+from aichat.common.rotation import (
+    ARCHIVE_READ_ERRORS,
+    DAY,
+    JOB_ARCHIVE_NAME,
+    archive_entries,
+    archive_records,
+    archived_attachment_messages,
+    archived_id,
+    check_archive_unchanged,
+    eligible_job_archives,
+    job_expiry_journal,
+    open_regular_file,
+    recover_rotation,
+    regular_file,
+    rotation_pending,
+)
+from aichat.jobs.job_lifecycle import (
+    ACTIVE,
+    AGENT_CLOSE_KINDS,
+    CLOSED,
+    LEGACY_STATUS,
+    TODO,
+    core_status,
+    new_lifecycle,
+    next_lifecycle,
+    read_lifecycle,
+    validate_lifecycle,
+)
+from aichat.jobs.job_reopen import ReopenConflict, create_request, record_decision
+from aichat.jobs.job_watchdog import (
+    WatchdogConflict,
+    eligible,
+    public_state,
+    reset_state,
+)
+
+from .assignment import (
+    MAX_JOB_BODY_LENGTH,
+    AssignmentConflict,
+)
+from .guard import (
+    _GUARD_HISTORY_KEY,
+    _WAKE_GENERATION_START,
+    _guard_generation,
+)
+from .waiting import (
+    _WAIT_TARGET,
+    _WAIT_WAKES,
+    WaitPermissionError,
+    _waiting_on_history,
+)
+
+if TYPE_CHECKING:
+    from aichat.server.store import MessageStore
+
+log = logging.getLogger("aichat.jobs.jobs")
+
+_PUBLIC_JOB_FIELDS = frozenset({
+    "id", "uid", "type", "title", "body", "status", "lifecycle", "channel",
+    "created_by", "assignee", "waiting_on", "anchor_msg_id", "source_msg_id", "messages",
+    "created_at", "updated_at", "sort_order", "proposal_writer", "proposal_author",
+    "proposal_author_identity", "lifecycle_events", "imported_lifecycle_events", "reopen_requests", "assignment",
+    "waiting_on_events", "decision_cards", "handoff_policy", "quota_pause_card", "quota_pause_history",
+})
+
+_DETACHED_OPTIONAL_JOB_FIELDS = (
+    "decision_cards",
+    "lifecycle_events",
+    "waiting_on_events",
+    "reopen_requests",
+    "assignment",
+    "imported_lifecycle_events",
+    "handoff_policy",
+    "quota_pause_card",
+    "quota_pause_history",
+)
+
+
+class InvalidJobReply(ValueError):
+    """The request did not supply a valid reply pair."""
+
+
+class UnavailableJobReply(ValueError):
+    """The selected source no longer belongs to this conversation."""
+
+
+class DecisionReconciliationPending(OSError):
+    """A closed Job's decision cards still need to be written before deletion."""
+
+
+class JobRepository:
+    def __init__(self, path: str, *, history_next_id: Callable[[], int] | None = None,
+                 message_store: "MessageStore | None" = None, boot_id: str | None = None,
+                 wait_identity: Callable[[str], str | None] | None = None,
+                 record_event=lambda *_args, **_fields: None,
+                 notify_decision_closed=lambda _card: None, known_handoff_identity=lambda _identity: False):
+        self._path = Path(path)
+        self._message_store = message_store
+        self._boot_id = boot_id or uuid.uuid4().hex
+        self._wait_identity = wait_identity
+        self._record_event = record_event
+        self._notify_decision_closed = notify_decision_closed
+        self._known_handoff_identity = known_handoff_identity
+        self._quota_fallback = lambda _job: None
+        self._quota_state = None
+        self._quota_fallback_views = {}
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        recover_rotation(self._path, self._path.parent / "archive")
+        self._id_path = self._path.with_name(self._path.name + ".next-id")
+        self._jobs: list[dict] = []
+        self._warned_guard_history: set[int] = set()
+        self._next_id = 1
+        self._lock = threading.Lock()
+        self._callbacks: list = []  # (action, job) on any change
+        marker = self._read_next_id_marker()
+        if marker is not None:
+            self._next_id = max(self._next_id, marker)
+        self._load()
+        self._pending_decision_closures = {
+            job["id"] for job in self._jobs if self._closed_decision_owner(job)
+        }
+        if marker is None and history_next_id is not None:
+            self._next_id = max(self._next_id, history_next_id())
+            self._write_text(self._id_path, str(self._next_id))
+
+    def _read_next_id_marker(self) -> int | None:
+        if not self._id_path.exists():
+            return None
+        try:
+            marker = int(self._id_path.read_text(encoding="utf-8"))
+            if marker < 1:
+                raise ValueError("next ID must be positive")
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"Cannot read Job ID marker {self._id_path.resolve()}: {exc}") from exc
+        return marker
+
+    def _load(self):
+        if not self._path.exists():
+            return
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+            if not isinstance(raw, list):
+                raise ValueError("expected a JSON list of jobs")
+            needs_save = False
+            for job in raw:
+                needs_save |= self._load_job(job)
+            self._jobs = raw
+            self._next_id = max(self._next_id, max((job["id"] for job in raw), default=0) + 1)
+            reordered = self._ensure_sort_orders_locked()
+            if needs_save or reordered:
+                self._save()
+        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Cannot load jobs from {self._path.resolve()}: {exc}. The file was not changed.") from exc
+
+    @staticmethod
+    def _load_job(job: dict) -> bool:
+        """Load the canonical record and report whether it needs a stable ID."""
+        if not isinstance(job, dict):
+            raise ValueError("expected a Job record")
+        if "status" in job:
+            raise ValueError("unexpected stored Job status; use the lifecycle field only")
+        job["lifecycle"] = read_lifecycle(job.get("lifecycle"))
+
+        missing_uid = not isinstance(job.get("uid"), str) or not job["uid"]
+        if missing_uid:
+            job["uid"] = str(uuid.uuid4())
+        job["status"] = LEGACY_STATUS[job["lifecycle"]["core_id"]]
+        return missing_uid
+
+    def _save(self):
+        try:
+            self._write_text(self._path, self._archive_job_lines(self._jobs))
+        except OSError as exc:
+            raise OSError(exc.errno, f"Could not save jobs: {exc}", str(self._path.resolve())) from exc
+
+    def archive_for_id(self, job_id):
+        with self._lock:
+            return archived_id(self._path.parent / "archive", "jobs", job_id)
+
+    def resolve_message(self, job_id, index, resolution):
+        with self._lock:
+            job = next((job for job in self._jobs if job["id"] == job_id), None)
+            if job is None:
+                return None
+            messages = job["messages"]
+            if not 0 <= index < len(messages):
+                raise IndexError(index)
+            message = {**messages[index], "resolved": resolution}
+            updated = [*messages]
+            updated[index] = message
+            self._save_job_update_locked(job, {"messages": updated, "updated_at": time.time()})
+            return message.get("sender_identity"), job.get("channel", "general")
+
+    def rotate(self, limits, now):
+        with self._lock:
+            recover_rotation(self._path, self._path.parent / "archive")
+            if not self._path.is_file():
+                return None
+            cutoff = now - limits.max_days * DAY
+            eligible = sorted(
+                (job for job in self._jobs if job["lifecycle"]["core_id"] == CLOSED
+                 and job["id"] not in self._pending_decision_closures),
+                key=lambda job: (self._last_update(job) or 0, job["id"]),
+            )
+            archived = [job for job in eligible
+                        if (updated := self._last_update(job)) is not None and updated < cutoff]
+            ids = {job["id"] for job in archived}
+            if self._path.stat().st_size >= limits.max_bytes:
+                # Each indented array entry contributes its bytes and a comma/newline.
+                sizes = {job["id"]: len(self._archive_job_entry(job).encode("utf-8")) + 2
+                         for job in self._jobs if job["id"] not in ids}
+                live_bytes = sum(sizes.values()) + 2 if sizes else 3
+                for job in eligible:
+                    if live_bytes < limits.max_bytes and archived:
+                        break
+                    if job["id"] in sizes:
+                        live_bytes -= sizes[job["id"]]
+                        archived.append(job)
+                        ids.add(job["id"])
+            if not archived:
+                return None
+            live = [job for job in self._jobs if job["id"] not in ids]
+            dates = [updated for job in archived if (updated := self._last_update(job)) is not None]
+            self._write_text(self._id_path, str(self._next_id))
+            result = archive_records(
+                self._path, "jobs", dates, ids,
+                lambda: (line.encode("utf-8") for line in self._archive_job_lines(archived)),
+                lambda: self._archive_job_lines(live),
+                lambda: self._write_text(self._path, self._archive_job_lines(live)), now,
+            )
+            self._jobs = live
+            return result
+
+    def expire_archives(self, now):
+        with self._lock:
+            directory = self._path.parent / "archive"
+            if rotation_pending(self._path):
+                log.warning("Deferred Job ZIP expiry while a rotation transaction is pending")
+                return
+            for journal in archive_entries(directory):
+                if journal.name.startswith(".") and journal.name.endswith(".expiry.json"):
+                    name = journal.name[1:-len(".expiry.json")]
+                    if JOB_ARCHIVE_NAME.fullmatch(name) and not os.path.lexists(directory / name):
+                        self._finish_archive_expiry(journal, name, retry=True)
+            for archive, info, ids, paths in eligible_job_archives(directory, now):
+                journal = job_expiry_journal(archive)
+                try:
+                    if paths and self._message_store is not None:
+                        if os.path.lexists(journal):
+                            regular_file(journal)
+                        self._write_text(journal, json.dumps({
+                            "ids": ids, "paths": paths,
+                            "upload_root": str(self._message_store.upload_dir.resolve()),
+                        }))
+                    check_archive_unchanged(archive, info)
+                    archive.unlink()
+                except ARCHIVE_READ_ERRORS:
+                    log.warning("Could not expire Job ZIP %s", archive.name)
+                    continue
+                removed = 0
+                if paths and self._message_store is not None:
+                    removed = self._finish_archive_expiry(journal, archive.name)
+                log.warning("Expired Job ZIP %s (Job IDs %s, %d uploads removed)", archive.name, ids, removed)
+
+    def _finish_archive_expiry(self, journal, archive_name, *, retry=False):
+        """Retry cleanup only after the ZIP is gone, using current references."""
+        removed = 0
+        try:
+            with open_regular_file(journal, regular_file(journal)) as stream:
+                pending = json.load(stream)
+            ids, paths = pending["ids"], pending["paths"]
+            if (not isinstance(ids, list) or not ids or any(type(job_id) is not int or job_id < 1 for job_id in ids)
+                    or not isinstance(paths, list) or not paths
+                    or not all(isinstance(path, str) for path in paths)):
+                raise ValueError("Invalid Job ZIP expiry journal")
+            if (self._message_store is None
+                    or str(self._message_store.upload_dir.resolve()) != pending["upload_root"]):
+                raise ValueError("Upload directory changed since archive expiry")
+            removed, complete = self._remove_upload_paths_locked(paths, strict=True)
+            if complete:
+                journal.unlink()
+            if retry and removed:
+                log.warning("Cleaned uploads for expired Job ZIP %s (Job IDs %s, %d uploads removed)",
+                            archive_name, ids, removed)
+        except (*ARCHIVE_READ_ERRORS, sqlite3.Error):
+            log.warning("Deferred attachment cleanup for expired Job ZIP %s", archive_name)
+        return removed
+
+    @staticmethod
+    def _last_update(job):
+        for field in ("updated_at", "created_at"):
+            value = job.get(field)
+            if type(value) in (int, float) and 0 < value < 253402300800:
+                return value
+        return None
+
+    @staticmethod
+    def _archive_job_entry(job):
+        record = {key: value for key, value in job.items() if key != "status"}
+        return "\n".join("  " + line for line in json.dumps(record, indent=2, ensure_ascii=False).split("\n"))
+
+    @classmethod
+    def _archive_job_lines(cls, jobs):
+        if not jobs:
+            yield "[]\n"
+            return
+        yield "[\n"
+        yield cls._archive_job_entry(jobs[0])
+        for job in jobs[1:]:
+            yield ",\n"
+            yield cls._archive_job_entry(job)
+        yield "\n]\n"
+
+    def _next_sort_order_locked(self, status: str) -> int:
+        max_order = 0
+        for a in self._jobs:
+            if a.get("status") != status:
+                continue
+            try:
+                max_order = max(max_order, int(a.get("sort_order", 0)))
+            except (TypeError, ValueError):
+                continue
+        return max_order + 1
+
+    def _ensure_sort_orders_locked(self):
+        max_by_group: dict[str, int] = {}
+        changed = False
+        for a in self._jobs:
+            key = a.get("status", "open")
+            try:
+                cur = int(a.get("sort_order", 0))
+            except (TypeError, ValueError):
+                cur = 0
+            if cur > 0:
+                max_by_group[key] = max(max_by_group.get(key, 0), cur)
+
+        for a in self._jobs:
+            key = a.get("status", "open")
+            try:
+                cur = int(a.get("sort_order", 0))
+            except (TypeError, ValueError):
+                cur = 0
+            if cur <= 0:
+                next_order = max_by_group.get(key, 0) + 1
+                a["sort_order"] = next_order
+                max_by_group[key] = next_order
+                changed = True
+        return changed
+
+    def on_change(self, callback):
+        """Register a callback(action, job) on any change.
+        action: 'create', 'update', 'message', 'message_delete', 'message_pin'."""
+        self._callbacks.append(callback)
+
+    def _fire(self, action: str, job: dict):
+        for cb in self._callbacks:
+            try:
+                cb(action, job)
+            except Exception:
+                pass
+
+    def _snapshot(self, job, can_read=None):
+        public = {key: value for key, value in job.items() if key in _PUBLIC_JOB_FIELDS}
+        public.setdefault("waiting_on", None)
+        public["watchdog"] = public_state(job, time.time())
+        public["lifecycle"] = deepcopy(job["lifecycle"])
+        for field in _DETACHED_OPTIONAL_JOB_FIELDS:
+            if field in public:
+                public[field] = deepcopy(public[field])
+        if (fallback := self._quota_fallback(job)) and job["lifecycle"]["core_id"] != CLOSED:
+            public["quota_fallback"] = {"episode": fallback["episode"], "name": fallback["name"]}
+        if offer := job.get("_quota_offer"):
+            public["quota_offer"] = {key: offer[key] for key in ("assignment_id", "assignee_identity_id", "state")}
+        wait = job.get(_WAIT_TARGET)
+        if wait and wait["kind"] == "server_restart":
+            public["wait_target"] = {"kind": "server_restart"}
+        elif wait and wait["kind"] == "job":
+            target = next((item for item in self._jobs if item["uid"] == wait["target_uid"]), None)
+            projection = {"kind": "job", "status": wait["status"]}
+            if target is not None and (can_read is None or can_read(target)):
+                projection["job_id"] = target["id"]
+            public["wait_target"] = projection
+        return public
+
+    def list_all(self, channel: str | None = None,
+                 status: str | None = None, *, can_read=None) -> list[dict]:
+        """List jobs, optionally filtered by channel and/or status."""
+        if status:
+            core = core_status(status)
+            if core is None:
+                return []
+            status = LEGACY_STATUS[core]
+        with self._lock:
+            changed = self._ensure_sort_orders_locked()
+            if changed:
+                self._save()
+            return [
+                self._snapshot(job, can_read) for job in self._jobs
+                if (not channel or job.get("channel") == channel)
+                and (not status or job["status"] == status)
+                and (can_read is None or can_read(job))
+            ]
+
+    def _find_snapshot(self, matches: Callable[[dict], bool], can_read=None) -> dict | None:
+        with self._lock:
+            job = next((item for item in self._jobs if matches(item)), None)
+            return self._snapshot(job, can_read) if job is not None and (can_read is None or can_read(job)) else None
+
+    def get(self, job_id: int, *, can_read=None) -> dict | None:
+        return self._find_snapshot(lambda job: job["id"] == job_id, can_read)
+
+    def get_for_proposal(self, anchor_msg_id: int) -> dict | None:
+        return self._find_snapshot(lambda job: job.get("anchor_msg_id") == anchor_msg_id)
+
+    def get_for_source(self, source_msg_id: int) -> dict | None:
+        return self._find_snapshot(lambda job: job.get("source_msg_id") == source_msg_id)
+
+    def rename_channel(self, old_name: str, new_name: str):
+        with self._lock:
+            changed = [job for job in self._jobs if job.get("channel") == old_name]
+            if not changed:
+                return
+            for job in changed:
+                job["channel"] = new_name
+            try:
+                self._save()
+            except OSError:
+                for job in changed:
+                    job["channel"] = old_name
+                raise
+
+    def create(self, title: str, job_type: str, channel: str,
+               created_by: str, anchor_msg_id: int | None = None,
+               assignee: str | None = None,
+               body: str | None = None,
+               uid: str | None = None,
+               status: str | None = None,
+               created_at: float | None = None,
+               updated_at: float | None = None, *,
+               from_proposal: bool = False,
+               source_msg_id: int | None = None,
+               proposal_writer: str | None = None,
+               proposal_author: str | None = None,
+               proposal_author_identity: str | None = None,
+               archived_lifecycle: dict | None = None,
+               archived_lifecycle_events: list[dict] | None = None,
+               decision_cards: list[dict] | None = None,
+               handoff_policy: dict | None = None) -> dict:
+        """Create a new job. Returns the job dict."""
+        if is_system_channel(channel):
+            raise ValueError(SYSTEM_READ_ONLY)
+        core = core_status("open" if status is None else status)
+        if core is None:
+            raise ValueError(f"unknown Job status: {status!r}")
+        if source_msg_id is not None and (type(source_msg_id) is not int or source_msg_id < 0):
+            raise ValueError("invalid Job source message")
+        lifecycle = new_lifecycle(core)
+        if archived_lifecycle is not None:
+            archived_lifecycle = read_lifecycle(archived_lifecycle)
+            if status is not None and archived_lifecycle["core_id"] != core:
+                raise ValueError("conflicting archived Job status and lifecycle")
+            lifecycle = dict(archived_lifecycle, flags=[], version=0)
+        if archived_lifecycle_events is not None and (
+            not isinstance(archived_lifecycle_events, list)
+            or not all(isinstance(record, dict) for record in archived_lifecycle_events)
+        ):
+            raise ValueError("invalid archived Job lifecycle history")
+        validate_lifecycle(lifecycle)
+        with self._lock, self._quota_lock():
+            if source_msg_id is not None:
+                for existing in self._jobs:
+                    if existing.get("source_msg_id") == source_msg_id:
+                        return self._snapshot(existing)
+            if from_proposal and anchor_msg_id is not None:
+                for existing in self._jobs:
+                    if existing.get("anchor_msg_id") == anchor_msg_id:
+                        return self._snapshot(existing)
+            identity = self._wait_identity(assignee) if assignee and self._wait_identity else None
+            if self._quota_registration_paused(identity):
+                raise AssignmentConflict("A quota-paused agent cannot receive a new assignment.")
+            a = self._new_job_locked(title, job_type, channel, created_by, lifecycle, uid=uid, body=body,
+                                     assignee=assignee, anchor_msg_id=anchor_msg_id,
+                                     created_at=created_at, updated_at=updated_at)
+            if source_msg_id is not None:
+                a["source_msg_id"] = source_msg_id
+            if proposal_writer is not None:
+                a["proposal_writer"] = proposal_writer
+            if from_proposal or proposal_author is not None or proposal_author_identity is not None:
+                a["proposal_author"] = proposal_author
+                a["proposal_author_identity"] = proposal_author_identity
+            if archived_lifecycle_events:
+                a["imported_lifecycle_events"] = deepcopy(archived_lifecycle_events)
+            if decision_cards:
+                a["decision_cards"] = self._validate_decision_cards_locked(a, decision_cards)
+            if handoff_policy is not None:
+                a["handoff_policy"] = self._checked_handoff_policy_locked(handoff_policy, None, 1)
+            self._save_new_job_locked(a)
+            result = self._snapshot(a)
+        self._fire("create", result)
+        return result
+
+    def _validate_decision_cards_locked(self, job, links):
+        if not isinstance(links, list):
+            raise ValueError("decision_cards must be a list")
+        checked = []
+        seen = set()
+        for link in links:
+            if (not isinstance(link, dict) or link.keys() != {"message_id", "message_uid"}
+                    or type(link["message_id"]) is not int or link["message_id"] < 0
+                    or not isinstance(link["message_uid"], str) or not link["message_uid"]):
+                raise ValueError("Each decision card requires a message_id and message_uid")
+            card = self._message_store.get_by_id(link["message_id"]) if self._message_store else None
+            if (not ordinary_decision(card) or card["uid"] != link["message_uid"]
+                    or card.get("channel", "general") != job["channel"]):
+                raise AssignmentConflict("Decision card is stale, unsupported, or in another channel")
+            if card["id"] in seen or any(
+                link in other.get("decision_cards", ()) for other in self._jobs if other is not job
+            ):
+                raise AssignmentConflict("Decision card belongs to another Job or is listed twice")
+            seen.add(card["id"])
+            checked.append(dict(link))
+        return checked
+
+    def set_decision_cards(self, job_id, job_uid, links, *, is_leader):
+        """Replace a To Do Job's decision-card links, including clearing them."""
+        if not is_leader:
+            raise AssignmentConflict("An active registration with the Leader role is required")
+        if type(job_id) is not int or job_id <= 0 or not isinstance(job_uid, str) or not job_uid:
+            raise ValueError("A current Job ID and UID are required")
+        with self._lock:
+            job = next((item for item in self._jobs
+                        if item["id"] == job_id and item["uid"] == job_uid), None)
+            if job is None:
+                return None
+            if job["lifecycle"]["core_id"] != TODO or self._closed_decision_owner(job):
+                raise AssignmentConflict("Decision card links can only be edited during Job setup")
+            checked = self._validate_decision_cards_locked(job, links)
+            if checked == job.get("decision_cards", []):
+                return self._snapshot(job)
+            self._save_job_update_locked(job, {"decision_cards": checked, "updated_at": time.time()})
+            result = self._snapshot(job)
+        self._fire("update", result)
+        return result
+
+    @staticmethod
+    def _closed_decision_owner(job):
+        if job.get("decision_cards") and any(
+            (event.get("after") or {}).get("core_id") == CLOSED
+            for event in job.get("lifecycle_events", ()) if isinstance(event, dict)
+        ):
+            return {"job_id": job["id"], "job_uid": job["uid"]}
+        return None
+
+    @contextmanager
+    def decision_answer_guard(self, message_id):
+        """Serialize choices with the Job close. Acquire the Job lock before the message lock."""
+        with self._lock:
+            owners = [
+                job for job in self._jobs if job["id"] in self._pending_decision_closures
+                and any(link["message_id"] == message_id for link in job["decision_cards"])
+            ]
+            for job in owners:
+                self._reconcile_decision_cards_locked(job)
+            yield lambda card: self._pending_decision_owner(card, owners)
+
+    def _pending_decision_owner(self, card, owners):
+        if (ordinary_decision(card) and not card["metadata"].get("resolved")
+                and not card["metadata"].get("chosen")):
+            link = {"message_id": card["id"], "message_uid": card["uid"]}
+            for job in owners:
+                if card.get("channel", "general") == job["channel"] and link in job["decision_cards"]:
+                    return self._closed_decision_owner(job)
+        return None
+
+    def is_decision_closed_by_job(self, message_id, message_uid):
+        with self.decision_answer_guard(message_id) as pending_owner:
+            card = self._message_store.get_by_id(message_id) if self._message_store else None
+            if not card or card["uid"] != message_uid:
+                return False
+            metadata = card.get("metadata")
+            return bool(isinstance(metadata, dict) and (metadata.get("closed_by_job") or pending_owner(card)))
+
+    def reconcile_decision_cards(self):
+        with self._lock:
+            for job in self._jobs:
+                self._reconcile_decision_cards_locked(job)
+
+    def _reconcile_decision_cards_locked(self, job):
+        if job["id"] not in self._pending_decision_closures or self._message_store is None:
+            return
+        try:
+            cards = self._message_store.close_job_decisions(
+                job["channel"], job["decision_cards"], self._closed_decision_owner(job),
+            )
+        except OSError:
+            log.exception("Could not settle decision cards for Job %s; will retry", job["id"])
+            return
+        self._pending_decision_closures.remove(job["id"])
+        for card in cards:
+            self._notify_decision_closed(card)
+
+    def _new_job_locked(self, title, job_type, channel, created_by, lifecycle, *, uid=None, body=None,
+                        assignee=None, anchor_msg_id=None, created_at=None, updated_at=None):
+        now = time.time()
+        status = LEGACY_STATUS[lifecycle["core_id"]]
+        return {
+            "id": self._next_id,
+            "uid": uid or str(uuid.uuid4()),
+            "type": job_type,
+            "title": title.strip()[:120],
+            "body": (body or "").strip()[:MAX_JOB_BODY_LENGTH],
+            "status": status,
+            "lifecycle": lifecycle,
+            "channel": channel,
+            "created_by": created_by,
+            "assignee": assignee or "",
+            "anchor_msg_id": anchor_msg_id,
+            "messages": [],
+            "created_at": created_at or now,
+            "updated_at": updated_at or now,
+            "sort_order": self._next_sort_order_locked(status),
+        }
+
+    def _save_new_job_locked(self, job):
+        self._next_id += 1
+        self._jobs.append(job)
+        try:
+            self._save()
+        except OSError:
+            self._jobs.pop()
+            self._next_id -= 1
+            raise
+
+    def _save_job_update_locked(self, job, changes, related=()):
+        if ("updated_at" in changes and "_watchdog" not in changes
+                and job["lifecycle"]["core_id"] == ACTIVE and not job.get("_watchdog")):
+            # Preserve the fallback clock for legacy Jobs before an unrelated edit.
+            changes = {"_watchdog": reset_state(job, job["updated_at"]), **changes}
+        self._save_job_updates_locked([(job, changes), *related])
+
+    def _save_job_updates_locked(self, updates):
+        previous = [(job, dict(job)) for job, _ in updates]
+        for job, changes in updates:
+            job.update(changes)
+        try:
+            self._save()
+        except OSError:
+            for job, original in previous:
+                job.clear()
+                job.update(original)
+            raise
+
+    def update_status(self, job_id: int, status: str, *, expected_status: str | None = None,
+                      expected_scope: dict | None = None, cancel: bool = False) -> dict | None:
+        """Adapt legacy status writes to the same guarded lifecycle events."""
+        target = core_status(status)
+        if target is None:
+            return None
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or (expected_scope and any(job.get(key) != value for key, value in expected_scope.items())):
+                return None
+            current = job["lifecycle"]["core_id"]
+            if target == current or (expected_status is not None and core_status(expected_status) != current):
+                if target == current == CLOSED:
+                    self._reconcile_decision_cards_locked(job)
+                return self._snapshot(job)
+            events = {TODO: "return_to_backlog", ACTIVE: "start",
+                      CLOSED: "cancel" if current == TODO or cancel else "complete"}
+            event = events[target]
+            updated = next_lifecycle(job["lifecycle"], event, "human")
+            if updated is None:
+                return None
+            wait_events = []
+            result = self._commit_lifecycle_locked(
+                job, updated, event, "legacy-client", "human", str(uuid.uuid4()), None, wait_events=wait_events,
+            )
+        self._fire("update", result)
+        self._fire_wait_events(wait_events)
+        return result
+
+    def transition_job(self, job_id: int, event: str, *, actor: str, actor_kind: str,
+                       expected_uid: str, expected_version: int, operation_id: str,
+                       reason: str | None = None, flags: list[str] | None = None,
+                       approved_reopen: bool = False,
+                       expected_scope: dict | None = None) -> dict | None:
+        """Commit an authenticated caller's event and its audit entry atomically."""
+        if (not all(isinstance(value, str) and value.strip()
+                    for value in (event, actor, actor_kind, expected_uid, operation_id))
+                or type(expected_version) is not int or expected_version < 0
+                    or (reason is not None and not isinstance(reason, str))
+                    or type(approved_reopen) is not bool):
+            raise ValueError("invalid Job transition request")
+        if actor_kind != "human":
+            return None
+        reason = reason.strip() if reason else None
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or job.get("uid") != expected_uid:
+                return None
+            if expected_scope and any(job.get(key) != value for key, value in expected_scope.items()):
+                return None
+            seen = next((record for record in job.get("lifecycle_events", [])
+                         if record["operation_id"] == operation_id), None)
+            if seen is not None:
+                if (seen["event"], seen["actor"], seen["actor_kind"], seen["before"]["version"],
+                        seen["reason"], seen.get("approved_reopen", False)) != (
+                        event, actor, actor_kind, expected_version, reason, approved_reopen
+                ) or (event == "set_flags" and seen["after"]["flags"] != flags):
+                    raise ValueError("Job operation ID was already used")
+                result = self._snapshot(job)
+                result["lifecycle"] = read_lifecycle(deepcopy(seen["after"]))
+                result["status"] = LEGACY_STATUS[seen["after"]["core_id"]]
+                return result
+            if job["lifecycle"]["version"] != expected_version:
+                return None
+            updated = next_lifecycle(job["lifecycle"], event, actor_kind, reason=reason,
+                                     flags=flags, approved_reopen=approved_reopen)
+            if updated is None:
+                return None
+            wait_events = []
+            result = self._commit_lifecycle_locked(
+                job, updated, event, actor, actor_kind, operation_id, reason, approved_reopen,
+                wait_events=wait_events,
+            )
+        self._fire("update", result)
+        self._fire_wait_events(wait_events)
+        return result
+
+    def close_as_leader(self, job_id: int, *, channel: str | None, actor: dict, is_leader: bool,
+                        expected_version: int, note: str | None = None, quota_episode=None) -> dict | None:
+        """Let a Leader complete one activation, with its audit and note in the same write."""
+        identity_id = actor["identity_id"]
+        if not is_leader and quota_episode is None:
+            raise AssignmentConflict("An active registration with the Leader role is required; ask Derek.")
+        if type(job_id) is not int or job_id <= 0:
+            raise ValueError("job_id must be a positive integer.")
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError("expected_version must be a non-negative integer.")
+        if note is not None and (not isinstance(note, str) or len(note.strip()) > 500):
+            raise ValueError("Job close note must be at most 500 characters.")
+        note = (note or "").strip() or None
+        with self._lock, self._quota_lock():
+            job = next((item for item in self._jobs
+                        if item["id"] == job_id and (channel is None or item["channel"] == channel)), None)
+            if job is None:
+                return None
+            if quota_episode is not None:
+                self._checked_quota_delegate(job, actor, quota_episode, expected_version)
+            elif self._quota_assigner_paused(job, identity_id):
+                raise WaitPermissionError("The assigning leader is quota-paused.")
+            lifecycle = job["lifecycle"]
+            operation_id = f"close:{job['uid']}:{expected_version}"
+            if lifecycle["core_id"] == CLOSED:
+                last_event = job["lifecycle_events"][-1] if job.get("lifecycle_events") else {}
+                if (last_event.get("operation_id") == operation_id and last_event.get("event") == "complete"
+                        and last_event.get("actor_kind") in AGENT_CLOSE_KINDS and last_event.get("actor") == identity_id
+                        and last_event.get("before", {}).get("version") == expected_version):
+                    self._reconcile_decision_cards_locked(job)
+                    return self._snapshot(job)
+                raise AssignmentConflict("already closed")
+            if lifecycle["version"] != expected_version:
+                raise AssignmentConflict(f"Job changed since version {expected_version}; re-read it and call again")
+            assignment = job.get("assignment") or {}
+            if lifecycle["core_id"] != ACTIVE or assignment.get("state") == "pending":
+                raise AssignmentConflict("Only Active Jobs without a pending assignment can be closed through MCP.")
+
+            is_assigner = assignment.get("assigned_by_identity_id") == identity_id
+            actor_kind = "assigning_agent" if is_assigner else "job_leader"
+            waiting_role = "assigning_leader" if is_assigner else "job_leader"
+            if quota_episode is not None:
+                waiting_role = "quota_lifecycle_delegate"
+                note = "Assigning leader quota pause" + (f". {note}" if note else "")
+            updated = next_lifecycle(lifecycle, "complete", actor_kind)
+            now = time.time()
+            name = actor["name"]
+            text = f"Closed as completed by {name}."
+            if note:
+                text += f" {note}"
+            message = {"id": len(job["messages"]), "uid": f"close:{operation_id}", "sender": name,
+                       "sender_identity": identity_id, "text": text, "time": time.strftime("%H:%M:%S"),
+                       "timestamp": now, "attachments": []}
+            wait_events = []
+            result = self._commit_lifecycle_locked(
+                job, updated, "complete", identity_id, actor_kind, operation_id, note,
+                actor_name=name, wait_events=wait_events, changes={
+                    "waiting_on": None,
+                    "waiting_on_events": _waiting_on_history(job, None, actor, waiting_role, now),
+                    "messages": [*job["messages"], message],
+                },
+            )
+        self._fire("update", result)
+        self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
+        self._fire_wait_events(wait_events)
+        return result
+
+    def _commit_lifecycle_locked(self, job, updated, event, actor, actor_kind,
+                                 operation_id, reason, approved_reopen=False, *, reopen_requests=None,
+                                 changes=None, actor_name=None, wait_events=None):
+        changes = dict(changes or {})
+        status = LEGACY_STATUS[updated["core_id"]]
+        if status != job["status"]:
+            changes["sort_order"] = self._next_sort_order_locked(status)
+        now = time.time()
+        record = {"operation_id": operation_id, "event": event, "actor": actor, "actor_kind": actor_kind,
+                  "approved_reopen": approved_reopen,
+                  "time": now, "reason": reason, "before": deepcopy(job["lifecycle"]), "after": deepcopy(updated)}
+        if actor_name is not None:
+            record["actor_name"] = actor_name
+        if reopen_requests is not None:
+            approval = reopen_requests[-1]
+            record["reopen_approval"] = {key: deepcopy(approval[key])
+                                         for key in ("id", "approval_basis", "decisions")}
+            source = approval["decisions"][-1].get("source")
+            if source:
+                record["source"] = source
+            changes["reopen_requests"] = reopen_requests
+        if "assignment" not in changes and updated["core_id"] != TODO and self._assignment_is_pending(job):
+            changes["assignment"] = dict(job["assignment"], state="declined", invalidated=True,
+                                         decline_reason="Job status changed using manual controls")
+        changes.update(status=status, lifecycle=deepcopy(updated), updated_at=now,
+                       lifecycle_events=[*job.get("lifecycle_events", []), record])
+        if event == "reopen" and approved_reopen:
+            changes[_WAKE_GENERATION_START] = len(job["messages"])
+        before, after = job["lifecycle"]["core_id"], updated["core_id"]
+        if after != ACTIVE and job.get("_quota_offer"):
+            changes["_quota_offer"] = None
+        if _GUARD_HISTORY_KEY in job or (before, after) == (TODO, ACTIVE) or CLOSED in (before, after):
+            history = self._guard_history_locked(job)
+            changes[_GUARD_HISTORY_KEY] = asdict(replace(
+                history,
+                activated=history.activated or (before, after) == (TODO, ACTIVE),
+                closed=history.closed or after == CLOSED,
+            ))
+        changes["_watchdog"] = reset_state(job, now) if updated["core_id"] == ACTIVE else None
+        related, messages = [], []
+        if after == CLOSED and before != CLOSED:
+            if _WAIT_TARGET in job:
+                changes[_WAIT_TARGET] = None
+            related, messages = self._resolve_waits_locked(
+                "job", lambda wait: wait["target_uid"] == job["uid"], updated["close_outcome"], now,
+            )
+        self._save_job_update_locked(job, changes, related)
+        if after == CLOSED and before != CLOSED and job.get("decision_cards"):
+            self._pending_decision_closures.add(job["id"])
+            self._reconcile_decision_cards_locked(job)
+        if wait_events is not None:
+            wait_events.extend(self._wait_events_locked(related, messages, updated.get("close_outcome")))
+        return self._snapshot(job)
+
+    def request_reopen(self, job_id, *, expected_uid, expected_version, requester, reason):
+        """Record a reopen request without changing the Job lifecycle."""
+        if not isinstance(reason, str) or not reason.strip():
+            raise ValueError("A reopen request requires a reason")
+        reason = reason.strip()
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or job["uid"] != expected_uid:
+                raise ReopenConflict("Job no longer matches the requested identity")
+            state = job["lifecycle"]
+            if (type(expected_version) is not int or state["version"] != expected_version
+                    or state["core_id"] != CLOSED or state["close_outcome"] != "completed"):
+                raise ReopenConflict("Job is no longer at the requested completed version")
+            requests = job.get("reopen_requests", [])
+            current = requests[-1] if requests else None
+            if current and current["job_version"] == expected_version and current["status"] == "pending":
+                if (current["requester"], current["reason"]) != (requester, reason):
+                    raise ReopenConflict("A reopen request is already pending")
+                return {"request": deepcopy(current), "job": self._snapshot(job)}
+            current = create_request(request_id=str(uuid.uuid4()), job_uid=expected_uid,
+                                     job_version=expected_version, requester=requester,
+                                     reason=reason, now=time.time())
+            self._save_reopen_requests_locked(job, [*requests, current])
+            snapshot = self._snapshot(job)
+        self._fire("update", snapshot)
+        return {"request": deepcopy(current), "job": snapshot}
+
+    def decide_reopen(self, job_id, request_id, *, expected_uid, expected_version, actor, role, decision,
+                      source=None):
+        """Persist an authorized decision and any resulting reopen atomically."""
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or job["uid"] != expected_uid:
+                raise ReopenConflict("Job no longer matches the requested identity")
+            requests = job.get("reopen_requests", [])
+            current = requests[-1] if requests else None
+            if (not current or current["id"] != request_id or current["job_uid"] != expected_uid
+                    or type(expected_version) is not int or current["job_version"] != expected_version):
+                raise ReopenConflict("Reopen request no longer matches the Job")
+            state = job["lifecycle"]
+            try:
+                updated = record_decision(current, actor=actor, role=role, decision=decision,
+                                          now=time.time(), source=source)
+            except ValueError as exc:
+                raise ReopenConflict(str(exc)) from exc
+            if updated is current:
+                if current["status"] == "pending" and state["version"] != expected_version:
+                    raise ReopenConflict("Job has changed since the reopen request")
+                return {"request": deepcopy(current), "job": self._snapshot(job)}
+            if state["version"] != expected_version:
+                raise ReopenConflict("Job has changed since the reopen request")
+            replacement = [*requests[:-1], updated]
+            if updated["status"] == "approved":
+                next_state = next_lifecycle(state, "reopen", "human",
+                                            reason=updated["reason"], approved_reopen=True)
+                if next_state is None:
+                    raise ReopenConflict("Job can no longer be reopened")
+                kind = "human" if role == "owner" else "agent"
+                snapshot = self._commit_lifecycle_locked(
+                    job, next_state, "reopen", actor, kind, request_id, updated["reason"],
+                    approved_reopen=True, reopen_requests=replacement,
+                )
+            else:
+                self._save_reopen_requests_locked(job, replacement)
+                snapshot = self._snapshot(job)
+        self._fire("update", snapshot)
+        if updated["status"] != "pending":
+            self._fire("decision", {"job_id": job_id})
+        return {"request": deepcopy(updated), "job": snapshot}
+
+    def _save_reopen_requests_locked(self, job, requests):
+        original = job.get("reopen_requests")
+        job["reopen_requests"] = requests
+        try:
+            self._save()
+        except OSError:
+            if original is None:
+                job.pop("reopen_requests")
+            else:
+                job["reopen_requests"] = original
+            raise
+
+    def update_title(self, job_id: int, title: str) -> dict | None:
+        with self._lock:
+            for a in self._jobs:
+                if a["id"] == job_id:
+                    self._save_job_update_locked(a, {"title": title.strip()[:120], "updated_at": time.time()})
+                    result = self._snapshot(a)
+                    break
+            else:
+                return None
+        self._fire("update", result)
+        return result
+
+    def update_assignee(self, job_id: int, assignee: str) -> dict | None:
+        with self._lock, self._quota_lock():
+            for a in self._jobs:
+                if a["id"] == job_id:
+                    changes = {"assignee": assignee.strip(), "updated_at": time.time()}
+                    if changes["assignee"] == a["assignee"]:
+                        return self._snapshot(a)
+                    identity = self._wait_identity(changes["assignee"]) if changes["assignee"] and self._wait_identity else None
+                    if self._quota_registration_paused(identity):
+                        raise AssignmentConflict("A quota-paused agent cannot receive a new assignment.")
+                    if a.get("_quota_offer"):
+                        changes["_quota_offer"] = None
+                    if a["lifecycle"]["core_id"] == ACTIVE:
+                        changes["_watchdog"] = reset_state(a, changes["updated_at"])
+                    if self._assignment_is_pending(a):
+                        changes["assignment"] = dict(a["assignment"], state="declined", invalidated=True,
+                                                     decline_reason="Assignee changed using manual controls")
+                    self._save_job_update_locked(a, changes)
+                    result = self._snapshot(a)
+                    break
+            else:
+                return None
+        self._fire("update", result)
+        return result
+
+    def add_message(self, job_id: int, sender: str, text: str,
+                    attachments: list | None = None,
+                    msg_type: str = "chat",
+                    uid: str | None = None,
+                    timestamp: float | None = None,
+                    time_str: str | None = None,
+                    sender_identity: str | None = None,
+                    recipient_identity: str | None = None,
+                    expected_scope: dict | None = None, *,
+                    recipient: str | None = None,
+                    verified_operator: bool = False,
+                    reply: dict | None = None,
+                    archived_resolution: str | None = None,
+                    archived_metadata: dict | None = None) -> dict | None:
+        """Add a message to a job's conversation. Returns the message."""
+        with self._lock:
+            for a in self._jobs:
+                if a["id"] == job_id:
+                    if is_system_channel(a.get("channel")):
+                        return None
+                    if sender_identity and self._quota_fenced_owner(a, sender_identity):
+                        raise AssignmentConflict("This Job assignment is fenced by a quota handoff.")
+                    if expected_scope and any(a.get(key) != value for key, value in expected_scope.items()):
+                        return None
+                    if reply is not None:
+                        parent_id = reply.get("reply_to")
+                        source = reply.get("reply_job_uid")
+                        if type(parent_id) is not int or parent_id < 0 or not isinstance(source, str) or not source:
+                            raise InvalidJobReply("reply_to and reply_job_uid must identify a Job message")
+                        if source != a["uid"] or not any(
+                            item["id"] == parent_id and not item.get("deleted") for item in a["messages"]
+                        ):
+                            raise UnavailableJobReply("Cannot reply: original message is unavailable.")
+                    msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
+                                            time_str=time_str, attachments=attachments)
+                    if reply is not None:
+                        msg["reply_to"] = parent_id
+                    if msg_type != "chat":
+                        msg["type"] = msg_type
+                    if msg_type == "suggestion" and archived_resolution in ("accepted", "dismissed"):
+                        msg["resolved"] = archived_resolution
+                    if isinstance(archived_metadata, dict):
+                        msg["metadata"] = deepcopy(archived_metadata)
+                    if sender_identity:
+                        msg["sender_identity"] = sender_identity
+                    if verified_operator:
+                        msg["verified_operator"] = True
+                    if recipient_identity:
+                        msg["recipient_identity"] = recipient_identity
+                        if recipient:
+                            msg["recipient"] = recipient
+                    now = time.time()
+                    changes = {"messages": [*a["messages"], msg], "updated_at": now}
+                    if (_WAKE_GENERATION_START not in a and a["lifecycle"]["core_id"] != CLOSED
+                            and _guard_generation(a) is not None):
+                        # A legacy reopened Job lacks a provable boundary for its
+                        # prior messages. Establish it with its first new post.
+                        changes[_WAKE_GENERATION_START] = len(a["messages"])
+                    reset = (a["lifecycle"]["core_id"] == ACTIVE and sender != "system"
+                             and msg_type not in ("system", "join", "leave", "heartbeat"))
+                    was_stalled = reset and public_state(a, now)["stalled"]
+                    if reset:
+                        changes["_watchdog"] = reset_state(a, now)
+                    self._save_job_update_locked(a, changes)
+                    if was_stalled:
+                        updated = self._snapshot(a)
+                    result_msg = dict(msg)
+                    result_msg["job_id"] = job_id
+                    break
+            else:
+                return None
+        self._fire("message", {"job_id": job_id, "message": result_msg})
+        if was_stalled:
+            self._fire("update", updated)
+        return result_msg
+
+    def tick_watchdog(self, job_id, now, operator, plan, publish):
+        """Advance one stage while serialized with edits to the Job."""
+        message = None
+        alert = None
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or not eligible(job, operator):
+                return False
+            state = job.get("_watchdog") or reset_state(job, job["updated_at"])
+            snooze = state.get("snoozed_until")
+            if snooze is not None and now < snooze:
+                return False
+            alert = state.get("pending") or plan(self._snapshot(job), state)
+            if alert is None and snooze is None:
+                return False
+            updated = dict(state)
+            updated.pop("snoozed_until", None)
+            if alert is not None:
+                if alert["stage"] == "worker":
+                    message = self._watchdog_job_message_locked(job, alert, now)
+                else:
+                    # Commit the decision before touching the separately persisted channel log.
+                    if not state.get("pending"):
+                        self._save_job_update_locked(job, {"_watchdog": dict(state, pending=alert)})
+                    publish(dict(alert, channel=job["channel"]))
+                    updated.pop("pending", None)
+                if alert["identity"]:
+                    updated["wake"] = alert
+                updated.update(stage=alert["stage"], sent_at=now)
+            changes = {"_watchdog": updated}
+            if message is not None:
+                changes["messages"] = [*job["messages"], message]
+            self._save_job_update_locked(job, changes)
+            result = self._snapshot(job)
+        if message is not None:
+            self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
+        self._fire("update", result)
+        if alert is not None:
+            action = "watchdog_exhausted" if alert["stage"] == "operator" else "watchdog_nudge"
+            cycle_key = alert["uid"].rsplit("-", 1)[0]
+            self._record_event(f"{cycle_key}:{action}", category="jobs", action=action,
+                               actor="watchdog", job_id=job_id)
+        return alert is not None
+
+    def deliver_watchdog_wake(self, job_id, operator, wake):
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None or not eligible(job, operator):
+                return
+            state = job.get("_watchdog") or {}
+            alert = state.get("wake")
+            if alert is None:
+                return
+            wake(dict(alert, channel=job["channel"]))
+            updated = dict(state)
+            del updated["wake"]
+            self._save_job_update_locked(job, {"_watchdog": updated})
+
+    def pending_watchdog_wake_uids(self):
+        with self._lock:
+            return {
+                wake["uid"] for job in self._jobs
+                if (wake := (job.get("_watchdog") or {}).get("wake"))
+            } | {wake["uid"] for job in self._jobs for wake in job.get(_WAIT_WAKES, ())} | {
+                offer["assignment_id"] for job in self._jobs if (offer := job.get("_quota_offer"))
+            }
+
+    def watchdog_action(self, job_id, now, operator, action, minutes, reping):
+        message = None
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if job is None:
+                return None
+            if not eligible(job, operator):
+                raise WatchdogConflict("Watchdog actions require an Active Job that is not waiting on the operator.")
+            state = job.get("_watchdog") or reset_state(job, job["updated_at"])
+            if action == "snooze":
+                snoozed_until = now + 60 * minutes
+                key = f"watchdog:{job['uid']}:{state.get('cycle', 'legacy')}:snooze:{snoozed_until}"
+                self._save_job_update_locked(job, {"_watchdog": dict(state, snoozed_until=snoozed_until)})
+            else:
+                alert = reping(self._snapshot(job))
+                key = alert["uid"]
+                message = self._watchdog_job_message_locked(job, alert, now)
+                changes = {"_watchdog": dict(state, wake=alert), "messages": [*job["messages"], message]}
+                self._save_job_update_locked(job, changes)
+            result = self._snapshot(job)
+        if message is not None:
+            self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
+        self._fire("update", result)
+        self._record_event(key, category="jobs", action=f"watchdog_{action}", actor="operator", job_id=job_id)
+        return result
+
+    def _watchdog_job_message_locked(self, job, alert, now):
+        message = self._new_message(len(job["messages"]), "system", alert["text"],
+                                    uid=alert["uid"], timestamp=now)
+        message.update(type="system", metadata=alert["metadata"])
+        if alert["identity"]:
+            message.update(recipient=alert["target"], recipient_identity=alert["identity"])
+        return message
+
+    def channel_activity(self) -> dict[str, float]:
+        """Epoch timestamp of the newest real reply in each channel's job threads.
+
+        Deleted replies and automated (system) notices don't count as activity."""
+        latest: dict[str, float] = {}
+        with self._lock:
+            for job in self._jobs:
+                channel = job.get("channel", "general")
+                for m in job.get("messages", []):
+                    ts = m.get("timestamp")
+                    if m.get("deleted") or m.get("sender") == "system" or m.get("type") == "system":
+                        continue
+                    if isinstance(ts, (int, float)) and ts > latest.get(channel, 0):
+                        latest[channel] = ts
+        return latest
+
+    def get_messages(self, job_id: int) -> list[dict] | None:
+        """Get all messages for a job."""
+        with self._lock:
+            for a in self._jobs:
+                if a["id"] == job_id:
+                    return list(a["messages"])
+            return None
+
+    def _remove_unreferenced_uploads_locked(self, removed_messages):
+        """Collect uploads after persisting deletion, with Jobs locked before chat."""
+        self._remove_upload_paths_locked(dict.fromkeys(upload_references(removed_messages)))
+
+    def _remove_upload_paths_locked(self, removed_paths, *, strict=False):
+        if not removed_paths or self._message_store is None:
+            return 0, not removed_paths
+
+        try:
+            root = self._message_store.upload_dir.resolve()
+        except (OSError, RuntimeError, ValueError) as exc:
+            log.warning("Could not resolve upload directory for Job attachment cleanup: %s", exc)
+            return 0, False
+
+        def resolve_upload(relative_path, *, reference=False):
+            relative = Path(relative_path)
+            if relative.anchor or ":" in relative_path:
+                return None
+            candidate = root / relative
+            try:
+                resolved = candidate.resolve()
+                if resolved != root and resolved.is_relative_to(root):
+                    return candidate, resolved
+            except (OSError, RuntimeError, ValueError):
+                if strict and reference:
+                    raise
+            return None
+
+        candidates = {}
+        for relative_path in removed_paths:
+            upload = resolve_upload(relative_path)
+            if upload is None:
+                log.warning("Refused to delete unsafe Job attachment path %r", relative_path)
+            else:
+                candidate, resolved = upload
+                candidates[candidate] = resolved
+        if not candidates:
+            return 0, True
+
+        job_messages = (msg for job in self._jobs for msg in job.get("messages", ()))
+        removed, complete = 0, True
+        with self._message_store.locked_attachment_messages() as chat_messages:
+            archived_jobs = archived_attachment_messages(self._path.parent / "archive", "jobs")
+            archived_chat = self._message_store.archived_attachment_messages()
+            try:
+                messages = chain(job_messages, chat_messages, archived_jobs, archived_chat)
+                referenced = {
+                    upload[1] for path in set(upload_references(messages, strict=strict))
+                    if (upload := resolve_upload(path, reference=True)) is not None
+                }
+            except ARCHIVE_READ_ERRORS as exc:
+                log.warning("Retained Job uploads because references could not be checked (%s)", type(exc).__name__)
+                return 0, False
+            for candidate, resolved in candidates.items():
+                if resolved not in referenced:
+                    try:
+                        if strict:
+                            if candidate != resolved:
+                                raise ValueError("Linked or noncanonical upload path")
+                            regular_file(candidate)
+                        candidate.unlink()
+                        removed += 1
+                    except FileNotFoundError:
+                        pass
+                    except (OSError, ValueError) as exc:
+                        complete = False
+                        log.warning("Could not delete Job attachment %s (%s)", candidate.name, type(exc).__name__)
+        return removed, complete
+
+    def delete_message(self, job_id: int, msg_id: int) -> dict | None:
+        """Soft-delete a message from a job conversation by message id."""
+        with self._lock:
+            for a in self._jobs:
+                if a["id"] != job_id:
+                    continue
+                msgs = a.get("messages", [])
+                hit = self._find_message(msgs, msg_id)
+                if hit is None:
+                    return None
+                index, msg = hit
+                if msg.get("deleted"):
+                    return {"job_id": job_id, "message_id": msg_id}
+                now = time.time()
+                updated_messages = list(msgs)
+                updated_messages[index] = {**msg, "deleted": True, "text": "", "attachments": [], "updated_at": now}
+                updated_messages[index].pop("pin_state", None)
+                updated_messages[index].pop("reply_to", None)
+                self._save_job_update_locked(a, {"messages": updated_messages, "updated_at": now})
+                self._remove_unreferenced_uploads_locked([msg])
+                payload = {"job_id": job_id, "message_id": msg_id}
+                break
+            else:
+                return None
+        self._fire("message_delete", payload)
+        return payload
+
+    def delete(self, job_id: int) -> dict | None:
+        """Permanently delete a job."""
+        with self._lock:
+            for i, a in enumerate(self._jobs):
+                if a["id"] == job_id:
+                    if a["lifecycle"]["core_id"] != CLOSED:
+                        return None
+                    self._reconcile_decision_cards_locked(a)
+                    if job_id in self._pending_decision_closures:
+                        raise DecisionReconciliationPending("Linked decision cards have not been saved. Retry deletion later.")
+                    # Save the allocation floor before removing its evidence from jobs.json.
+                    self._write_text(self._id_path, str(self._next_id))
+                    removed = self._jobs.pop(i)
+                    try:
+                        related, messages = self._resolve_waits_locked(
+                            "job", lambda wait: wait["target_uid"] == removed["uid"], "deleted", time.time(),
+                        )
+                        self._save_job_updates_locked(related)
+                    except OSError:
+                        self._jobs.insert(i, removed)
+                        raise
+                    self._remove_unreferenced_uploads_locked(removed.get("messages", ()))
+                    result = self._snapshot(removed)
+                    wait_events = self._wait_events_locked(related, messages, "deleted")
+                    break
+            else:
+                return None
+        self._fire("delete", result)
+        self._fire_wait_events(wait_events)
+        return result
+
+    def reorder(self, status: str, ordered_ids: list[int]) -> list[dict]:
+        """Reorder jobs within a status group by explicit id order (top to bottom)."""
+        core = core_status(status)
+        if core is None:
+            return []
+        status = LEGACY_STATUS[core]
+        with self._lock:
+            self._ensure_sort_orders_locked()
+            group = [
+                a for a in self._jobs
+                if a.get("status") == status
+            ]
+            if not group:
+                return []
+
+            by_id = {int(a["id"]): a for a in group}
+            ordered: list[int] = []
+            seen = set()
+            for raw in ordered_ids:
+                try:
+                    aid = int(raw)
+                except (TypeError, ValueError):
+                    continue
+                if aid in by_id and aid not in seen:
+                    ordered.append(aid)
+                    seen.add(aid)
+
+            if not ordered:
+                return []
+
+            existing_sorted = sorted(
+                group,
+                key=lambda x: (int(x.get("sort_order", 0) or 0), float(x.get("updated_at", 0) or 0)),
+                reverse=True,
+            )
+            for a in existing_sorted:
+                aid = int(a["id"])
+                if aid not in seen:
+                    ordered.append(aid)
+
+            changed: list[dict] = []
+            n = len(ordered)
+            for idx, aid in enumerate(ordered):
+                item = by_id.get(aid)
+                if not item:
+                    continue
+                new_order = n - idx
+                old_order = int(item.get("sort_order", 0) or 0)
+                if old_order != new_order:
+                    item["sort_order"] = new_order
+                    changed.append(self._snapshot(item))
+
+            if changed:
+                self._save()
+
+        for item in changed:
+            self._fire("update", item)
+        return changed
