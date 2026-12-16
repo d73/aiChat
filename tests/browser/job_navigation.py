@@ -45,9 +45,27 @@ def check(page, url):
     work = side.get_by_role("group", name="Jobs in #work")
     expect(work.locator(".sidebar-job-open")).to_have_count(2)
     expect(page.locator("#job-filter-count")).to_have_text("(2)")
+    waiting = work.locator('[data-job-id="2"]')
+    highlighted = side.locator(".sidebar-job-open.needs-you")
+    expect(highlighted).to_have_count(2)
+    expect(waiting).to_have_css("animation-name", "channel-needs-you-pulse")
+    assert "Waiting on Reviewer" in waiting.get_attribute("aria-label")
+    mode = page.locator("#setting-channel-attention")
+    for value, count, animation in [
+        ("off", 0, "none"), ("flash", 2, "channel-needs-you-blink"),
+        ("highlight", 2, "channel-needs-you-pulse"),
+    ]:
+        mode.evaluate("(el, value) => { el.value = value; el.dispatchEvent(new Event('change')); }", value)
+        expect(highlighted).to_have_count(count)
+        expect(waiting).to_have_css("animation-name", animation)
+    page.emulate_media(reduced_motion="reduce")
+    expect(waiting).to_have_css("animation-name", "none")
+    assert waiting.evaluate("el => getComputedStyle(el).boxShadow !== 'none'")
+    page.emulate_media(reduced_motion="no-preference")
     closed = work.get_by_role("button", name="Closed (105)")
     closed.press("Enter")
     expect(work.locator(".job-trash-btn")).to_have_count(105)
+    expect(highlighted).to_have_count(2)  # All 105 closed Jobs stay unmarked.
     expect(closed).to_be_focused()
     closed.click()
     expect(work.locator(".job-trash-btn")).to_have_count(0)
@@ -85,6 +103,8 @@ def check(page, url):
         "job_id": 1, "message": {"id": 23, "sender": "worker", "text": "@Reviewer please check"},
     }}))
     expect(page.locator("#job-filter-count")).to_have_text("(3)")
+    expect(highlighted).to_have_count(3)
+    expect(side.locator('[data-job-id="1"] .sidebar-job-badge')).to_have_text("!1")
     expect(cards).to_have_count(3)
     list_trigger = page.locator("#jobs-list-view .job-filter-trigger")
     list_trigger.press("Space")
@@ -141,11 +161,19 @@ def check(page, url):
     expect(page.locator(".jobs-back-btn")).to_have_accessible_name("Back to #work")
     panel_box = page.locator("#jobs-panel").bounding_box()
     assert panel_box["width"] >= page.viewport_size["width"] - side.bounding_box()["width"] - 4, panel_box
-    expect(work.locator('[aria-current="true"]')).to_have_count(1)
+    expect(waiting).to_have_attribute("aria-current", "true")
+    expect(waiting).to_have_css("animation-name", "none")
+    expect(highlighted).to_have_count(2)
     page.keyboard.press("Escape")
     expect(page.locator("#timeline")).to_be_visible()
     expect(page.locator("#chat-composer")).to_be_visible()
     expect(work.locator('[data-job-id="2"]')).to_be_focused()
+    page.evaluate("""Hub.emit('message_update', {message: {
+        id: 17, uid: 'decision', channel: 'work', type: 'decision',
+        metadata: {choices: ['Yes', 'No'], resolved: true}
+    }})""")
+    expect(highlighted).to_have_count(1)
+    expect(work.locator('[data-job-id="3"]')).to_have_css("animation-name", "none")
     side.locator("#sidebar-show-jobs").click()
     expect(cards).to_have_count(109)
     list_trigger.click()
