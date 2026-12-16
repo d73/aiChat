@@ -1,4 +1,4 @@
-"""Regression tests for the path-link helpers in static/chat.js (runs the real functions under Node)."""
+"""Regression tests for the path-link helpers in static/chat/render.js (runs the real functions under Node)."""
 import json
 import shutil
 import subprocess
@@ -6,7 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 
-CHAT_JS = Path(__file__).resolve().parent.parent / "static" / "chat.js"
+CHAT_JS = Path(__file__).resolve().parent.parent / "static" / "chat" / "render.js"
 RUNNER = r"""
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[1], 'utf8');

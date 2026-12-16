@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const src = fs.readFileSync('static/chat.js', 'utf8');
+const src = require('./chat-source.cjs');
 const timeline = fs.readFileSync('static/timeline.js', 'utf8');
 const section = timeline.slice(timeline.indexOf('window.MessageToolbar ='),
   timeline.indexOf('// Shared display-only projection'));

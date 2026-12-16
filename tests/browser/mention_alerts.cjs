@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const root = path.join(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'static/mention-alerts.js'), 'utf8');
-const chat = fs.readFileSync(path.join(root, 'static/chat.js'), 'utf8');
+const chat = require('./chat-source.cjs');
 const matcherStart = chat.indexOf('function mentionsUser(text) {');
 const matcher = chat.slice(matcherStart, chat.indexOf('\nfunction ', matcherStart + 1));
 

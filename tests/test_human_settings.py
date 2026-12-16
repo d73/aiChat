@@ -11,7 +11,7 @@ class HumanSettingsStaticTests(unittest.TestCase):
         self.assertIn('id="setting-user-color-reset"', html)
 
     def test_color_wiring_and_no_own_send_sound(self):
-        js = (STATIC / "chat.js").read_text(encoding="utf-8")
+        js = "\n".join(path.read_text(encoding="utf-8") for path in [STATIC / "chat.js", *sorted((STATIC / "chat").glob("*.js"))])
         self.assertIn("setupUserColorSetting();", js)
         self.assertIn("dchatroom-user-color", js)
         # audio is only for @mentions of you: no sound for your own messages

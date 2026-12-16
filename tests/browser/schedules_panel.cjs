@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8');
+const source = require('./chat-source.cjs');
 const panelCode = source.slice(source.indexOf('function handleScheduleEvent('), source.indexOf('// --- Schedule popover ---'));
 // Shared helper that keeps the five right-hand slide-out panels mutually exclusive.
 const sidePanelCode = source.slice(source.indexOf('// All right-hand slide-out panels'), source.indexOf('function toggleSettings()'));

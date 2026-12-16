@@ -3,7 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const chat = fs.readFileSync(path.join(__dirname, '..', 'static', 'chat.js'), 'utf8');
+const chat = require('./browser/chat-source.cjs');
 function section(start, end) {
     return chat.slice(chat.indexOf(start), chat.indexOf(end, chat.indexOf(start)));
 }

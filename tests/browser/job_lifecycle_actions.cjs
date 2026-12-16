@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '../../static');
 const jobs = fs.readFileSync(path.join(root, 'jobs.js'), 'utf8');
-const chat = fs.readFileSync(path.join(root, 'chat.js'), 'utf8');
+const chat = require('./chat-source.cjs');
 const between = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const boardModule = import('../../static/jobs/board.js');
 const presentationModule = import('../../static/jobs/presentation.js');

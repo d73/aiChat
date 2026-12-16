@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../../static/chat.js'), 'utf8');
+const source = require('./chat-source.cjs');
 const start = source.indexOf('const COLOR_CACHE_KEY');
 const code = source.slice(start, source.indexOf('let schedulesList', start));
 const makeStorage = (entries = []) => {
