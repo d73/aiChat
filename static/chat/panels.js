@@ -12,6 +12,7 @@ function setSidePanelOpen(name, opening, { remember = false } = {}) {
     const panel = document.getElementById(SIDE_PANELS[name]);
     if (!panel) return;
     const wasOpen = !panel.classList.contains('hidden');
+    if (name === 'jobs' && wasOpen) window.Jobs?.resetMainJob?.();
     if (opening) closeSidePanels(name);
     if (!opening && name === 'jobs' && wasOpen) {
         window.Jobs?.stopVoice?.();
