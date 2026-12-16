@@ -5,6 +5,7 @@ const UI_PREF_STORAGE = {
     user_color: 'dchatroom-user-color',
     attention_style: 'dchatroom-attention-style',
     attention_sound: 'dchatroom-attention-sound',
+    job_filters: 'aichat-job-filters',
     sidebar_mode: 'dchatroom-channel-sidebar-mode',
     channel_attention: 'dchatroom-channel-attention',
 };
@@ -14,6 +15,13 @@ function collectUiPrefs() {
         let v = null;
         try { v = localStorage.getItem(sk); } catch (e) {}
         if (v === null || v === '') continue;
+        if (k === 'job_filters') {
+            try {
+                const filters = JSON.parse(v);
+                if (Array.isArray(filters)) out[k] = filters;
+            } catch {}
+            continue;
+        }
         if (k === 'sounds') { try { out[k] = JSON.parse(v) || {}; } catch (e) {} } else out[k] = v;
     }
     return out;
@@ -43,9 +51,10 @@ function applyUiPrefs(p) {
         if (_dirtyUiPrefs.has(k)) continue;  // keep unsent local edits
         try {
             if (p[k] === undefined) localStorage.removeItem(sk);
-            else localStorage.setItem(sk, k === 'sounds' ? JSON.stringify(p[k]) : String(p[k]));
+            else localStorage.setItem(sk, (k === 'sounds' || k === 'job_filters') ? JSON.stringify(p[k]) : String(p[k]));
         } catch (e) {}
     }
+    if (!_dirtyUiPrefs.has('job_filters')) window.Jobs?.applyFilters?.(p.job_filters);
     alertControls.refresh();
     applyUserColor();
     if (window.ChannelAttention) window.ChannelAttention.apply();
