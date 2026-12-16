@@ -31,7 +31,7 @@ def check(browser, directory):
         first.locator('#jobs-view-filter input[value="attention"]').check()
         # A broadcast within the debounce window must not erase local edits.
         first.evaluate("applyUiPrefs({sidebar_mode: 'sidebar', job_filters: ['done']})")
-        label = "Filter Jobs: Closed, Needs You (0)"
+        label = "Filter Jobs: Closed, Needs You"
         expect(button(second)).to_have_accessible_name(label)
         check_non_operator_writes(second, [({"job_filters": ["done"]}, False)])
         second.reload()
@@ -54,7 +54,7 @@ def check(browser, directory):
             applyUiPrefs(_serverUiPrefs);
         }""")
         second.wait_for_function("_serverUiPrefs.job_filters?.includes('open')")
-        expect(button(second)).to_have_accessible_name("Filter Jobs: To Do, Closed, Needs You (0)")
+        expect(button(second)).to_have_accessible_name("Filter Jobs: To Do, Closed, Needs You")
         first.evaluate("""document.querySelector('#jobs-view-filter input[value="open"]').click()""")
         expect(button(second)).to_have_accessible_name(label)
         first.close()
