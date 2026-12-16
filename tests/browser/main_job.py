@@ -1,0 +1,128 @@
+"""Exercise main Job detail isolation against isolated WebSocket and HTTP fixtures."""
+import json
+import os
+from functools import partial
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+
+from playwright.sync_api import expect, sync_playwright
+from side_panels import QuietHandler, mock_chat_routes
+
+
+def check(page, url):
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script("if (!sessionStorage.getItem('guest')) window.__SESSION_TOKEN__='fixture-token'")
+    sockets = []
+
+    def connect(socket):
+        sockets.append(socket)
+        socket.send(json.dumps({"type": "settings", "data": {
+            "username": "Reviewer", "channels": ["general", "work"],
+            "ui_prefs": {"sidebar_mode": "sidebar", "channel_attention": "highlight"},
+        }}))
+        socket.send(json.dumps({"type": "history_complete", "has_more": {}}))
+
+    mock_chat_routes(page, connect)
+    posts, uploads, delayed = [], [], []
+    jobs = [{"id": n, "uid": f"job-{n}", "title": f"Thread {n}", "channel": "general",
+             "status": "done"} for n in (41, 42)]
+
+    def messages(route):
+        if route.request.method == "POST":
+            posts.append((route.request.url, route.request.post_data_json))
+            delayed.append(route)
+        else:
+            job_id = route.request.url.split("/")[-2]
+            route.fulfill(json=[{"id": 7, "sender": "claude", "text": f"Thread {job_id} message", "time": "12:00"}])
+
+    page.route("**/api/jobs/*/messages", messages)
+    page.route("**/api/upload", lambda route: uploads.append(route))
+    page.goto(url)
+    side = page.locator("#channel-sidebar")
+    expect(side).to_be_visible()
+    page.evaluate("""async jobs => {
+        await jobDetailReady;
+        await jobsBoardReady;
+        for (let id = 1; id < 50; id++) {
+            appendMessage({id, sender: 'claude', text: 'Channel text ' + id, channel: 'general'});
+        }
+        Hub.emit('jobs', {data: jobs});
+        startReply(7);
+    }""", jobs)
+    channel = page.locator("#input")
+    channel.fill("channel draft")
+    page.evaluate("document.getElementById('timeline').scrollTop = 130")
+    before = page.locator("#timeline").evaluate("el => el.scrollTop")
+    assert before > 0
+    first = side.locator('[data-job-id="41"]')
+    second = side.locator('[data-job-id="42"]')
+    first.click()
+    back = page.locator(".jobs-back-btn")
+    expect(back).to_have_accessible_name("Back to #general")
+    composer = page.locator("#jobs-conv-input-text")
+    expect(composer).to_be_visible()
+    expect(channel).to_be_hidden()
+    assert page.locator("#chat-composer #job-send, #chat-composer #job-waiting-toggle").count() == 0
+    composer.fill("Job A draft")
+    with page.expect_request("**/api/upload"):
+        page.evaluate("() => { void uploadJobImage(new File(['sample'], 'draft.txt')); }")
+    second.click()
+    row = page.locator('.job-msg[data-msg-id="7"]')
+    expect(row).to_contain_text("Thread 42 message")
+    uploads.pop().fulfill(json={"name": "draft.txt", "url": "/uploads/draft.txt", "kind": "file", "size": 6})
+    expect(page.locator("#job-send")).to_be_enabled()
+    expect(page.locator("#job-attachments")).to_be_empty()
+    composer.fill("Job B draft")
+    row.hover()
+    row.get_by_role("button", name="Reply", exact=True).click()
+    expect(page.locator(".job-message-reply")).to_contain_text("Thread 42 message")
+    page.keyboard.press("Escape")
+    expect(page.locator(".job-message-reply")).to_be_hidden()
+    expect(composer).to_be_visible()
+    row.hover()
+    row.get_by_role("button", name="Reply", exact=True).click()
+    with page.expect_request("**/api/jobs/42/messages"):
+        page.locator("#job-send").click()
+    first.click()
+    expect(row).to_contain_text("Thread 41 message")
+    delayed.pop().fulfill(json={"ok": True})
+    assert len(posts) == 1 and posts[0][0].endswith("/api/jobs/42/messages")
+    body = posts[0][1]
+    assert body["reply_to"] == 7 and body["reply_job_uid"] == "job-42"
+    assert body["attachments"] == [] and body["text"].endswith("Job B draft")
+    expect(composer).to_have_value("Job A draft")
+    expect(page.locator("#job-attachments")).to_contain_text("draft.txt")
+    expect(page.locator(".job-message-reply")).to_be_hidden()
+    back.click()
+    expect(channel).to_be_visible()
+    expect(channel).to_have_value("channel draft")
+    expect(page.locator("#reply-preview")).to_contain_text("Channel text 7")
+    expect(page.locator("#attachments")).to_be_empty()
+    expect(first).to_be_focused()
+    assert abs(page.locator("#timeline").evaluate("el => el.scrollTop") - before) < 2
+    first.click()
+    expect(composer).to_have_value("Job A draft")
+    side.locator('.channel-sidebar-row[data-channel="general"]').click()
+    expect(channel).to_be_visible()
+    expect(channel).to_have_value("channel draft")
+    assert not errors, errors
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[2]
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root))) as server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with sync_playwright() as pw:
+                browser = pw.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
+                for width in (1100, 650):
+                    page = browser.new_page(viewport={"width": width, "height": 740})
+                    page.set_default_timeout(5000)
+                    check(page, f"http://127.0.0.1:{server.server_port}/static/index.html")
+                    page.close()
+                browser.close()
+        finally:
+            server.shutdown()
+    print("PASS: main Job drafts, matching IDs, delayed upload and send, channel return")

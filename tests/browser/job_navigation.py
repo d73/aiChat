@@ -136,9 +136,16 @@ def check(page, url):
     expect(page.locator("#job-detail-id")).to_have_text("#2")
     expect(page.locator("#jobs-conv-input-text")).to_be_visible()
     assert page.evaluate("window.activeChannel") == "work"
+    expect(page.locator("#timeline")).to_be_hidden()
+    expect(page.locator("#chat-composer")).to_be_hidden()
+    expect(page.locator(".jobs-back-btn")).to_have_accessible_name("Back to #work")
+    panel_box = page.locator("#jobs-panel").bounding_box()
+    assert panel_box["width"] >= page.viewport_size["width"] - side.bounding_box()["width"] - 4, panel_box
+    expect(work.locator('[aria-current="true"]')).to_have_count(1)
     page.keyboard.press("Escape")
-    expect(page.locator("#jobs-list-view")).to_be_visible()
-    page.evaluate("closeSidePanel('jobs')")
+    expect(page.locator("#timeline")).to_be_visible()
+    expect(page.locator("#chat-composer")).to_be_visible()
+    expect(work.locator('[data-job-id="2"]')).to_be_focused()
     side.locator("#sidebar-show-jobs").click()
     expect(cards).to_have_count(109)
     list_trigger.click()

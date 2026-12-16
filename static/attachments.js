@@ -89,5 +89,6 @@ async function uploadFiles(files, job = false) {
         const error = job ? await uploadJobImage(file, destination) : await uploadImage(file, destination);
         if (error) errors.push(error);
     }
+    if (job && destination !== activeJobId) return;
     document.getElementById(job ? 'job-attachment-status' : 'attachment-status').textContent = errors.join(' ');
 }

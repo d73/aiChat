@@ -17,6 +17,7 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
                 .map(item => item.getAsFile()).filter(Boolean);
             if (files.length) {
                 e.preventDefault();
+                if (!isJobFocused && document.body.classList.contains('main-job')) return;
                 await uploadFiles(files, isJobFocused);
             }
         });
@@ -58,6 +59,7 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
             const target = document.elementFromPoint(e.clientX, e.clientY) || e.target;
             const inJob = target.closest('#jobs-panel') &&
                 !document.getElementById('jobs-conversation-view').classList.contains('hidden');
+            if (!inJob && document.body.classList.contains('main-job')) return;
             await uploadFiles(Array.from(files), Boolean(inJob));
         });
     }

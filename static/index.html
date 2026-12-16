@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=250">
+    <link rel="stylesheet" href="/static/jobs.css?v=251">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -193,6 +193,7 @@
                         <div class="jobs-detail-meta job-card-header">
                             <button type="button" class="side-panel-icon jobs-back-btn" onclick="jobsBack()" title="Back to Jobs (Esc)" aria-label="Back to Jobs" aria-keyshortcuts="Escape">
                                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H4m0 0 6-6m-6 6 6 6"/></svg>
+                                <span id="main-job-return"></span>
                             </button>
                             <span id="job-detail-status" class="job-status-dot"></span>
                             <span id="job-detail-id" class="job-id"></span>
@@ -843,7 +844,7 @@
     <script src="/static/core.js?v=223"></script>
     <script src="/static/store.js?v=223"></script>
     <script type="module" src="/static/sessions.js?v=226"></script>
-    <script src="/static/attachments.js?v=6"></script>
+    <script src="/static/attachments.js?v=7"></script>
     <script src="/static/action-errors.js?v=1"></script>
     <script src="/static/alert-controls.js?v=3"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
@@ -855,9 +856,9 @@
         <label><input type="checkbox" value="archived">Closed</label>
         <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
     </div>
-    <script src="/static/jobs.js?v=263"></script>
+    <script src="/static/jobs.js?v=264"></script>
     <script src="/static/system-channel.js?v=6"></script>
-    <script src="/static/channels.js?v=238"></script>
+    <script src="/static/channels.js?v=239"></script>
     <script src="/static/rules-transfer.js?v=1"></script>
     <script src="/static/rules-panel.js?v=231"></script>
     <script src="/static/mention-alerts.js?v=6"></script>
@@ -866,7 +867,7 @@
     <script src="/static/header-toolbar.js?v=5"></script>
     <script src="/static/visible-controls.js?v=1"></script>
     <script src="/static/timeline.js?v=13"></script>
-    <script type="module" src="/static/composer/index.js?v=10"></script>
+    <script type="module" src="/static/composer/index.js?v=11"></script>
     <script src="/static/presence-ui.js?v=3"></script>
     <script src="/static/web-port-settings.js?v=1"></script>
     <script src="/static/chat/state.js?v=1"></script>
@@ -877,7 +878,7 @@
     <script src="/static/chat/history.js?v=1"></script>
     <script src="/static/chat/socket.js?v=1"></script>
     <script src="/static/chat/settings.js?v=1"></script>
-    <script src="/static/chat/panels.js?v=1"></script>
+    <script src="/static/chat/panels.js?v=2"></script>
     <script src="/static/chat/roles.js?v=1"></script>
     <script src="/static/chat/agents.js?v=1"></script>
     <script src="/static/chat/message-actions.js?v=1"></script>

@@ -138,7 +138,7 @@ export function createJobDetail({
     const jobDraftMentions = new Map(); // range of the mention inserted by a Job pill
     const jobAttachmentDrafts = new Map();
     let jobOpenRequest = 0;
-    let jobUploads = 0;
+    const jobUploads = new Map();
     let jobMentionVisible = false;
     let jobMentionIndex = 0;
     let jobMentionStart = -1;
@@ -355,6 +355,8 @@ export function createJobDetail({
             }
         }
         setJobInput(jobInput, draft);
+        document.getElementById('job-send').disabled = jobUploads.has(jobId);
+        document.getElementById('job-attachment-status').textContent = '';
         renderJobAttachments();
         // Prepare content while conv view is still hidden
         // Set header — click to edit title inline
@@ -385,6 +387,11 @@ export function createJobDetail({
         }
 
         document.getElementById('jobs-conv-message-content').replaceChildren();
+        if (document.body.classList.contains('main-job')) {
+            listView.classList.add('hidden');
+            convView.classList.remove('hidden');
+            jobInput.placeholder = 'Message Job #' + jobId + '…';
+        }
         const messages = await thread.load(jobId);
         if (activeJobId !== jobId || request !== jobOpenRequest) return;
         if (reveal) {
@@ -429,7 +436,7 @@ export function createJobDetail({
         const reply = messageReply;
         const text = draft.trim();
         const attachments = jobAttachmentDrafts.get(jobId) ?? [];
-        if (jobUploads > 0 || (!text && attachments.length === 0)) return;
+        if (jobUploads.has(jobId) || (!text && attachments.length === 0)) return;
         closeJobMentionMenu();
         const explicitTargets = _extractJobMentionTargets(text);
         const hasBroadcastMention = /@(?:all|both)\b/i.test(text);
@@ -489,22 +496,31 @@ export function createJobDetail({
         if (!activeJobId) return;
         if (jobId !== activeJobId) return `${file.name}: job changed. Please attach the file again.`;
         const status = document.getElementById('job-attachment-status');
-        jobUploads++;
+        const uid = getJob(jobId)?.uid;
+        jobUploads.set(jobId, (jobUploads.get(jobId) || 0) + 1);
         document.getElementById('job-send').disabled = true;
         status.textContent = `Uploading ${file.name}…`;
         try {
             const data = await uploadAttachment(file);
-            if (jobId !== activeJobId) throw new Error('Job changed. Please attach the file again.');
+            const job = getJob(jobId);
+            if (!job || job.uid !== uid) return;
+            // An upload can finish after the operator has left this thread.
+            // Keep it with the initiating draft, never the next composer.
             const attachments = jobAttachmentDrafts.get(jobId) ?? [];
             jobAttachmentDrafts.set(jobId, [...attachments, data]);
-            renderJobAttachments();
-            status.textContent = '';
+            if (activeJobId === jobId) {
+                renderJobAttachments();
+                status.textContent = '';
+            }
         } catch (error) {
-            status.textContent = `${file.name}: ${error.message}`;
+            if (activeJobId !== jobId) return;
+            status.textContent = file.name + ': ' + error.message;
             return status.textContent;
         } finally {
-            jobUploads--;
-            document.getElementById('job-send').disabled = jobUploads > 0;
+            const pending = jobUploads.get(jobId) - 1;
+            if (pending) jobUploads.set(jobId, pending);
+            else jobUploads.delete(jobId);
+            document.getElementById('job-send').disabled = jobUploads.has(activeJobId);
         }
     }
 
@@ -1009,6 +1025,7 @@ export function createJobDetail({
     }
 
     function showJobsListView() {
+        document.getElementById('jobs-conv-input-text').placeholder = 'Message...';
         clearMessageReply();
         stopVoice();
         thread.cancelDelete();
@@ -1025,6 +1042,7 @@ export function createJobDetail({
     }
 
     function jobsBack() {
+        if (window.Jobs?.closeMainJob?.()) return;
         const jobId = activeJobId;
         showJobsListView();
         restoreBoardFocus(jobId);
@@ -1079,7 +1097,7 @@ export function createJobDetail({
     }
 
     function forgetJobScroll(jobId) {
-        if (activeJobId === jobId) showJobsListView();
+        if (activeJobId === jobId && !window.Jobs?.closeMainJob?.()) showJobsListView();
         scroll.forget(jobId);
     }
 

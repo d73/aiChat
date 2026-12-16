@@ -282,7 +282,7 @@ function sidebarJobRow(job) {
     }
     open.onclick = () => {
         if (window.activeChannel !== job.channel) switchChannel(job.channel);
-        window.openJobFromBreadcrumb(job.id);
+        window.Jobs.openSidebarJob(job.id);
     };
     row.append(open);
     if (job.status === 'archived' && window.SESSION_TOKEN) {
@@ -413,7 +413,7 @@ function _buildSidebarRow(name, group) {
 
     row.onclick = (e) => {
         if (e.target.closest('.channel-sidebar-row-actions')) return;
-        if (name !== window.activeChannel) switchChannel(name);
+        switchChannel(name);
     };
 
     return row;
@@ -477,6 +477,7 @@ function _sidebarConfirmDelete(name, row, label) {
 // ---------------------------------------------------------------------------
 
 function switchChannel(name) {
+    window.Jobs?.closeMainJob?.();
     if (name === window.activeChannel) return;
     cancelFolderClicks();
     const focusedList = document.activeElement?.closest('#channel-tabs, #channel-sidebar-list');

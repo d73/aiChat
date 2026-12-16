@@ -82,10 +82,18 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=9').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=10').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
-        onActiveJobChange: id => { activeJobId = id; refreshSidebarJobs(); },
+        onActiveJobChange: id => {
+            activeJobId = id;
+            if (mainJob && id) {
+                mainJob.id = id;
+                const channel = jobsData.find(job => job.id === id)?.channel || 'general';
+                document.getElementById('main-job-return').textContent = '#' + channel;
+            }
+            refreshSidebarJobs();
+        },
         markJobRead,
         renderJobsList,
         restoreBoardFocus: jobId => withJobsBoard(board => {
@@ -340,6 +348,47 @@ for (const button of jobFilterButtons) {
 }
 refreshJobFilter();
 
+// Keep one Job thread and composer. Only sidebar entries expand their
+// existing panel into the center, without changing the saved panel preference.
+let mainJob = null;
+
+function openSidebarJob(id) {
+    const job = jobsData.find(item => item.id === id);
+    if (!job) return;
+    if (!mainJob) {
+        window.setSidePanelOpen('jobs', true);
+        mainJob = { scroll: document.getElementById('timeline').scrollTop };
+        document.body.classList.add('main-job');
+        document.getElementById('jobs-panel').setAttribute('role', 'main');
+    }
+    mainJob.id = id;
+    const requested = mainJob;
+    return withJobDetail(detail => {
+        if (requested !== mainJob || requested.id !== id) return;
+        return detail.openJobConversation(id);
+    });
+}
+
+function restoreChannelView() {
+    if (!mainJob) return;
+    const { scroll } = mainJob;
+    mainJob = null;
+    document.body.classList.remove('main-job');
+    document.getElementById('jobs-panel').removeAttribute('role');
+    document.getElementById('main-job-return').textContent = '';
+    document.getElementById('timeline').scrollTop = scroll;
+    refreshJobAttention([], { render: false });
+}
+
+function closeMainJob() {
+    if (!mainJob) return false;
+    const { id } = mainJob;
+    window.setSidePanelOpen('jobs', false);
+    const entry = document.querySelector('.sidebar-job-open[data-job-id="' + id + '"]');
+    (entry || document.getElementById('input')).focus({ preventScroll: true });
+    return true;
+}
+
 document.getElementById('sidebar-show-jobs').onclick = () => {
     window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
     jobDetail?.showJobsListView();
@@ -362,6 +411,7 @@ function refreshSidebarJobs() {
 }
 
 function toggleJobsPanel(options) {
+    if (mainJob) closeMainJob();
     window.toggleSidePanel('jobs', () => {
         jobDetail?.showJobsListView();
         const targets = jobAttention.attentionJobs();
@@ -383,6 +433,14 @@ function refreshJobAttention(newRequests = [], { render = true } = {}) {
     const label = ids.map(id => `#${id}`).join(', ');
     for (const [button, base, tooltip] of [[toggle, 'Jobs', 'Jobs'], [back, 'Back to Jobs', 'Back to Jobs (Esc)']]) {
         if (!button) continue;
+        if (button === back && mainJob) {
+            const channel = document.getElementById('main-job-return').textContent;
+            back.setAttribute('aria-label', 'Back to ' + channel);
+            back.title = 'Back to ' + channel + ' (Esc)';
+            back.classList.remove('needs-you');
+            back.removeAttribute('aria-description');
+            continue;
+        }
         const text = ids.length ? `${base} — ${label} needs your input` : base;
         button.classList.toggle('needs-you', ids.length > 0);
         button.title = button === back || !ids.length ? tooltip : text;
@@ -1107,6 +1165,12 @@ window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
+    openSidebarJob, closeMainJob,
+    resetMainJob() {
+        if (!mainJob) return;
+        restoreChannelView();
+        jobDetail?.showJobsListView();
+    },
     sidebarItems: () => jobsData.filter(jobMatchesFilter).map(job => ({
         id: job.id, channel: job.channel || 'general', title: job.title,
         status: job.status, unread: jobUnread[job.id] || 0,
