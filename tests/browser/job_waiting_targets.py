@@ -94,6 +94,11 @@ def check_waiting(page, theme, panel_width, screenshots):
     assert 0 <= header["x"] + header["width"] - close["x"] - close["width"] <= 16
     capture("2-active-job")
     title = panel.locator("#jobs-conv-title")
+    arrow = back.bounding_box()
+    assert arrow["x"] < panel.locator("#job-detail-status").bounding_box()["x"]
+    assert abs(arrow["y"] + arrow["height"] / 2 - close["y"] - close["height"] / 2) < 1
+    assert title.bounding_box()["y"] >= arrow["y"] + arrow["height"]
+    assert title.evaluate("el => el.parentElement.childElementCount === 1")
     title.press("Enter")
     expect(title.get_by_role("textbox")).to_be_focused()
     title.get_by_role("textbox").press("Escape")
