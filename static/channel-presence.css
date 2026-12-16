@@ -705,8 +705,15 @@
 .channel-sidebar-row:is(:hover, :focus-within, .confirm-delete) .channel-sidebar-row-actions {
     max-width: 84px;
     margin-inline-start: 0;
+    /* The unread badge owns the last column, so actions stop one slot (16px badge + 6px gap) short of it. */
+    margin-inline-end: 22px;
     opacity: 1;
     pointer-events: auto;
+}
+
+/* A row with a badge already fills that column. */
+.channel-sidebar-row:has(.channel-sidebar-row-unread) .channel-sidebar-row-actions {
+    margin-inline-end: 0;
 }
 
 .channel-sidebar-row-actions button {

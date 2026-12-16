@@ -156,6 +156,11 @@ def check_channels(page, url, mode, screenshots=None):
             const actions = row.querySelector('.channel-sidebar-row-actions').getBoundingClientRect();
             return actions.right <= badge.left;
         }""")
+        # Actions on a row without a badge stop before the badge column instead of overlapping it.
+        work.hover()
+        expect(work.locator(".channel-sidebar-row-actions")).to_have_css("margin-inline-end", "22px")
+        work_actions = work.locator(".channel-sidebar-row-actions").bounding_box()
+        assert work_actions["x"] + work_actions["width"] <= idle["x"], (work_actions, idle)
         page.mouse.move(0, 0)
         page.evaluate("window.channelUnread.zeta = 0; window.renderChannelTabs()")
     send({"type": "message", "data": {
