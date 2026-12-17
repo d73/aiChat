@@ -116,6 +116,7 @@ class ManagedTests(unittest.TestCase):
         session.state = dict(state="working", busy=True, activity="running_tests")
         trigger = SimpleNamespace(
             _registry=SimpleNamespace(get_instance=lambda _: {"identity_id": name}),
+            on_leave=Mock(return_value=False),
             quota_pause=lambda _: None,
         )
         label = session.label()
@@ -125,6 +126,9 @@ class ManagedTests(unittest.TestCase):
         self.assertFalse(mcp_bridge.report_managed_status(name, "Working · private\nargument"))
         self.assertEqual(mcp_bridge.managed_status(name), label)
         self.assertTrue(AgentTrigger.is_available(trigger, name))
+        trigger.on_leave.return_value = True
+        self.assertFalse(AgentTrigger.is_available(trigger, name))
+        trigger.on_leave.return_value = False
 
         session.state.update(activity="waiting_for_approval", needsInput=True)
         self.assertEqual(session.label(), "Waiting for approval")
