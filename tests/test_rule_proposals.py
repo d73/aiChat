@@ -218,6 +218,29 @@ class RuleProposalTests(unittest.TestCase):
         self.assertEqual(("Derek", "human"), (message["sender"], message["sender_kind"]))
         app._record_operator_activity.assert_awaited_once()
 
+    def test_failed_rule_changes_preserve_memory_and_epoch(self):
+        rules, _ = self.stores
+        rule = rules.propose("Original", "user", initial_status="active")
+        before = rules.get(rule["id"]), rules.epoch
+        with patch.object(rules, "_write_snapshot", side_effect=OSError):
+            for change in (rules.activate, rules.deactivate, rules.make_draft, rules.delete):
+                with self.assertRaises(OSError):
+                    change(rule["id"])
+                self.assertEqual(before, (rules.get(rule["id"]), rules.epoch))
+
+    def test_invalid_rule_ids_do_not_mutate_or_disconnect(self):
+        rules = Mock()
+        self.stack.enter_context(patch.object(app, "rules", rules))
+        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
+            for value in (True, 1.5, [], {}, None, "bad", 0):
+                socket.send_json({"type": "rule_delete", "id": value})
+                self.assertEqual("rule_error", socket.receive_json()["type"])
+            rules.delete.assert_not_called()
+            socket.send_json({"type": "decision_delete", "id": "2"})
+            socket.send_json({"type": "rule_edit", "id": False})
+            self.assertEqual("rule_error", socket.receive_json()["type"])
+            rules.delete.assert_called_once_with(2)
+
     def test_browser_rule_roles_persist_and_follow_status_changes(self):
         rules_path = self.tmp_path / "rules.json"
         rules_path.write_text(json.dumps([

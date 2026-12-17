@@ -129,15 +129,23 @@ class RuleStore:
                 return index
         return None
 
-    def _save_snapshot(self, rule: dict) -> dict:
-        self._save()
-        return dict(rule)
+    def _commit_change(self, index: int, updated: dict | None, bump: bool) -> dict:
+        """Publish only persisted changes. Caller holds the store lock."""
+        rules = self._rules.copy()
+        if updated is None:
+            result = rules.pop(index)
+        else:
+            rules[index] = result = updated
+        epoch = self._epoch + int(bump)
+        self._write_snapshot(rules, epoch)
+        self._rules, self._epoch = rules, epoch
+        return dict(result)
 
     # --- Reads ---
 
     def list_all(self) -> list[dict]:
         with self._lock:
-            return list(self._rules)
+            return [dict(rule) for rule in self._rules]
 
     def get(self, rule_id: int) -> dict | None:
         with self._lock:
@@ -268,10 +276,8 @@ class RuleStore:
             index = self._find_index(rule_id)
             if index is None:
                 return None
-            rule = self._rules[index]
-            rule["status"] = "active"
-            self._bump_epoch()
-            result = self._save_snapshot(rule)
+            rule = dict(self._rules[index], status="active")
+            result = self._commit_change(index, rule, True)
         self._fire("activate", result)
         return result
 
@@ -280,13 +286,11 @@ class RuleStore:
             index = self._find_index(rule_id)
             if index is None:
                 return None
-            rule = self._rules[index]
+            rule = dict(self._rules[index])
             was_active = rule.get("status") == "active"
             rule["status"] = "draft"
             rule.pop("archived_at", None)
-            if was_active:
-                self._bump_epoch()
-            result = self._save_snapshot(rule)
+            result = self._commit_change(index, rule, was_active)
         self._fire("edit", result)
         return result
 
@@ -295,13 +299,11 @@ class RuleStore:
             index = self._find_index(rule_id, statuses=("active", "proposed", "draft"))
             if index is None:
                 return None
-            rule = self._rules[index]
+            rule = dict(self._rules[index])
             was_active = rule.get("status") == "active"
             rule["status"] = "archived"
             rule["archived_at"] = time.time()
-            if was_active:
-                self._bump_epoch()
-            result = self._save_snapshot(rule)
+            result = self._commit_change(index, rule, was_active)
         self._fire("deactivate", result)
         return result
 
@@ -339,10 +341,7 @@ class RuleStore:
             index = self._find_index(rule_id)
             if index is None:
                 return None
-            removed = self._rules.pop(index)
-            if removed.get("status") == "active":
-                self._bump_epoch()
-            result = self._save_snapshot(removed)
+            result = self._commit_change(index, None, self._rules[index].get("status") == "active")
         self._fire("delete", result)
         return result
 

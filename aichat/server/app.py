@@ -1838,6 +1838,33 @@ class Application(AppContext):
             raise ValueError("Message ID out of range.")
         return message_id
 
+    def _apply_rule_change(self, event: dict) -> None:
+        kind = event["type"]
+        value = event.get("id")
+        if type(value) not in (int, str) or not str(value).isascii() or not str(value).isdigit():
+            raise ValueError("Invalid rule ID.")
+        rid = int(str(value))
+        if rid < 1:
+            raise ValueError("Invalid rule ID.")
+        if kind in ("decision_approve", "rule_activate"):
+            if not self.rules.activate(rid):
+                raise ValueError("Rule no longer exists. Refresh the page.")
+        elif kind in ("decision_unapprove", "rule_deactivate"):
+            self.rules.deactivate(rid)
+        elif kind == "rule_make_draft":
+            self.rules.make_draft(rid)
+        elif kind in ("decision_edit", "rule_edit"):
+            text = event.get("text") or event.get("decision")
+            reason = event.get("reason")
+            if any(field is not None and not isinstance(field, str) for field in (text, reason)):
+                raise ValueError("Invalid rule text or reason.")
+            self.rules.edit(
+                rid, text=text, reason=reason,
+                **({"roles": event["roles"]} if "roles" in event else {}),
+            )
+        elif kind in ("decision_delete", "rule_delete"):
+            self.rules.delete(rid)
+
     async def websocket_endpoint(self, websocket: WebSocket):
         async with self._websockets.connection(
             websocket,
@@ -1898,10 +1925,26 @@ class Application(AppContext):
                     "decision_approve", "rule_activate", "decision_unapprove", "rule_deactivate",
                     "rule_make_draft", "decision_edit", "rule_edit", "decision_delete", "rule_delete",
                     "rule_remind",
-                ) and not is_operator():
-                    await self._send_ws_frame(websocket, json.dumps({
-                        "type": "rule_error", "error": "Operator authorization required.",
-                    }))
+                ):
+                    if not is_operator():
+                        await self._send_ws_frame(websocket, json.dumps({
+                            "type": "rule_error", "error": "Operator authorization required.",
+                        }))
+                        continue
+                    if event_type == "rule_remind":
+                        await rule_routes.remind_rules(self.rules, self._broadcast)
+                        continue
+                    try:
+                        self._apply_rule_change(event)
+                    except ValueError as exc:
+                        await self._send_ws_frame(websocket, json.dumps({
+                            "type": "rule_error", "error": str(exc),
+                        }))
+                    except OSError:
+                        log.exception("Could not save rule")
+                        await self._send_ws_frame(websocket, json.dumps({
+                            "type": "rule_error", "error": "Could not save the rule.",
+                        }))
                     continue
 
                 if event.get("type") == "message":
@@ -2032,58 +2075,6 @@ class Application(AppContext):
                             sender_identity=agent["identity_id"],
                             sender_base=agent["base"],
                         )
-                    continue
-
-                elif event.get("type") in ("decision_approve", "rule_activate"):
-                    rid = event.get("id")
-                    if rid is not None:
-                        if not self.rules.activate(int(rid)):
-                            await self._send_ws_frame(websocket, json.dumps({
-                                "type": "rule_error", "error": "Rule no longer exists. Refresh the page.",
-                            }))
-                    continue
-
-                elif event.get("type") in ("decision_unapprove", "rule_deactivate"):
-                    rid = event.get("id")
-                    if rid is not None:
-                        self.rules.deactivate(int(rid))
-                    continue
-
-                elif event.get("type") == "rule_make_draft":
-                    rid = event.get("id")
-                    if rid is not None:
-                        self.rules.make_draft(int(rid))
-                    continue
-
-                elif event.get("type") in ("decision_edit", "rule_edit"):
-                    rid = event.get("id")
-                    if rid is not None:
-                        try:
-                            self.rules.edit(
-                                int(rid),
-                                text=event.get("text") or event.get("decision"),
-                                reason=event.get("reason"),
-                                **({"roles": event["roles"]} if "roles" in event else {}),
-                            )
-                        except ValueError as exc:
-                            await self._send_ws_frame(websocket, json.dumps({
-                                "type": "rule_error", "error": str(exc),
-                            }))
-                        except OSError:
-                            log.exception("Could not save rule %s", rid)
-                            await self._send_ws_frame(websocket, json.dumps({
-                                "type": "rule_error", "error": "Could not save the rule.",
-                            }))
-                    continue
-
-                elif event.get("type") in ("decision_delete", "rule_delete"):
-                    rid = event.get("id")
-                    if rid is not None:
-                        self.rules.delete(int(rid))
-                    continue
-
-                elif event.get("type") == "rule_remind":
-                    await rule_routes.remind_rules(self.rules, self._broadcast)
                     continue
 
                 elif event.get("type") == "load_earlier":
