@@ -171,6 +171,7 @@ class DecisionMailStore:
         with self._lock:
             if self._enabled_at is None:
                 self._commit(self._entries, self._resolved, self._cursor, enabled_at=now)
+                return now
             return self._enabled_at
 
     def entries(self) -> tuple[DecisionMailEntry, ...]:

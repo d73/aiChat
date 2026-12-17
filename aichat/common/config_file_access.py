@@ -47,6 +47,8 @@ def _windows_access(source, target, *, copy):
         try:
             # AI records that Windows processed inheritance. Compare the actual
             # ACEs and protection flags, even when Windows drops that history.
+            if output.value is None:
+                raise OSError("Windows returned an empty security descriptor")
             owner_group, _, dacl = output.value.partition("D:")
             flags, ace_start, aces = dacl.partition("(")
             return owner_group, flags.replace("AI", ""), ace_start + aces
@@ -72,8 +74,9 @@ def _windows_access(source, target, *, copy):
 def _posix_access(path):
     info = path.stat()
     acl = None
-    if hasattr(os, "listxattr") and "system.posix_acl_access" in os.listxattr(path):
-        acl = os.getxattr(path, "system.posix_acl_access")
+    list_attrs = getattr(os, "listxattr", None)
+    if list_attrs is not None and "system.posix_acl_access" in list_attrs(path):
+        acl = getattr(os, "getxattr")(path, "system.posix_acl_access")
     return info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode), acl
 
 

@@ -71,7 +71,7 @@ def validate_role_groups(settings: object) -> dict[str, str]:
 def configure_role_groups(settings: object) -> None:
     global _role_groups, _configured_titles
     groups = {} if settings is None else validate_role_groups(settings)
-    titles = None if settings is None else tuple(sorted(
+    titles = None if not isinstance(settings, dict) else tuple(sorted(
         (validate_role_label(value) for labels in settings.values() for value in labels),
         key=normalize_role,
     ))

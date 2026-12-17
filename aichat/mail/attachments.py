@@ -96,7 +96,7 @@ def _read_png(path, root, remaining, *, capture=None):
 
 def verify_card_pngs(card: dict, uploads: Path) -> tuple[VerifiedPng, ...]:
     """Resolve only the exact card's server-owned PNG upload references."""
-    records = card.get("attachments")
+    records: list[dict] | None = card.get("attachments")
     if records is None or records == []:
         return ()
     if not isinstance(records, list):
@@ -166,10 +166,10 @@ def _room_url(parts, origin):
 def resolve_decision_pngs(card, text, uploads, *, room_origin=None):
     """Resolve only stored attachments and explicit links into the room's upload namespace."""
     text = _MARKDOWN_PNG_LINK.sub(r"\1", text)
-    records = card.get("attachments")
+    records: list[dict] | None = card.get("attachments")
     if records is not None and (not isinstance(records, list) or not all(isinstance(record, dict) for record in records)):
         raise AttachmentHold("invalid")
-    records = list(records or ())
+    records = list(records) if records is not None else []
     seen_urls = {record["url"].casefold() for record in records if isinstance(record.get("url"), str)}
     for match in _LINK.finditer(text):
         try:

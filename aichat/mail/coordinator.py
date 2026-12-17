@@ -293,6 +293,9 @@ class DecisionMailCoordinator:
                           job_id=receipt.job_id)
 
     def _poll(self, now, should_stop):
+        matches_reply = self.matches_reply
+        if matches_reply is None:
+            return
         inbound, cursor = self.transport.fetch_since(self.store.cursor)
         entries = self.store.entries()
         for message in inbound:
@@ -303,7 +306,7 @@ class DecisionMailCoordinator:
             matches = [
                 entry for entry in entries if entry.thread_id
                 and self.store.get(entry.msg_id) is not None
-                and self.matches_reply(entry, message)
+                and matches_reply(entry, message)
             ]
             if len(matches) != 1:
                 continue

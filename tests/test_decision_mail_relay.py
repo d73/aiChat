@@ -103,6 +103,19 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         path.write_bytes(content)
         return path, {"url": f"/uploads/{path.name}", "name": name}
 
+    def test_disappearing_request_cannot_issue_a_send_claim(self):
+        from unittest.mock import patch
+
+        self.activate()
+        self.decision()
+        self.coordinator.tick()
+        task, = self.coordinator.store.relay_tasks()
+        with patch.object(self.coordinator, "_lookup", return_value=task), \
+                patch.object(self.coordinator.store, "get", return_value=None):
+            result = self.coordinator.claim(self.leader, task.task_id)
+        self.assertFalse(result["ok"])
+        self.assertNotIn("to", result)
+
     def test_chat_answer_after_queue_blocks_claim(self):
         self.activate()
         card = self.decision()

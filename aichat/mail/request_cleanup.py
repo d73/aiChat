@@ -67,7 +67,7 @@ class DecisionRequestCleanup:
             if (
                 isinstance(before, dict) and isinstance(after, dict)
                 and before.get("core_id") != CLOSED and after.get("core_id") == CLOSED
-                and type(at) in (int, float) and isfinite(at)
+                and (type(at) is int or type(at) is float) and isfinite(at)
             ):
                 return at, job["lifecycle"]["version"]
         return None

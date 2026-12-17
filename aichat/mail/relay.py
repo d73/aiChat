@@ -334,8 +334,10 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 if request is None:
                     return _error("Gmail cleanup is no longer current")
                 return {**result, **self.cleanup.claim(task, request)}
-            marker = self._marker(task)
             entry = self.store.get(task.msg_id) if task.kind == "send" else None
+            if task.kind == "send" and entry is None:
+                return _error("Decision request is no longer available")
+            marker = self._marker(task, entry)
             thread_id = entry.thread_id if entry is not None else task.reply_thread_id
             labels = {"add": [], "remove": []}
             if task.kind == "send":
@@ -355,7 +357,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     result["legacy_subject_prefix"] = legacy_prefix(entry.ref)
                 return {**result, "kind": "reconcile", "target_kind": task.kind}
             files = ()
-            if task.kind == "send":
+            if entry is not None:
                 card = self.messages.get_by_id(task.msg_id)
                 files = self._verify_snapshot(task, card, identity_id)
                 if files is None:
@@ -377,7 +379,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if files:
                 result["attachments"] = [asdict(item) for item in files]
             guard = nullcontext(True)
-            if task.kind == "send":
+            if entry is not None:
                 if not self.send_scope_is_current(entry):
                     return _error("Decision was answered before a send claim could be issued")
                 guard = self.messages.decision_send_guard(entry.msg_id, entry.message_uid)
@@ -390,9 +392,10 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                     "reply_message_id": task.reply_message_id,
                 }
 
-    def _marker(self, task):
+    @staticmethod
+    def _marker(task, entry):
         if task.kind == "send":
-            return f"Ref: {self.store.get(task.msg_id).token}"
+            return f"Ref: {entry.token}"
         digest = sha256(task.reply_message_id.encode("utf-8")).hexdigest()
         return f"aiChat-Receipt: D{task.msg_id}-{digest}"
 
@@ -526,6 +529,8 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if not _valid_id(message_id) or not _valid_id(thread_id):
             return _error("Invalid Gmail identifiers")
         entry = self.store.get(task.msg_id) if task.kind == "send" else None
+        if task.kind == "send" and entry is None:
+            return _error("Decision request is no longer available")
         expected_thread = entry.thread_id if entry is not None else task.reply_thread_id
         if expected_thread is not None and expected_thread != thread_id:
             return _error("Wrong Gmail thread")
@@ -536,7 +541,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
         if kind == "sent" and task.attempted_claim != task.claim_id:
             return _error("Send was not started by this claim")
         if kind == "found_sent":
-            if not self._sent_evidence(task, payload):
+            if not self._sent_evidence(task, payload, entry):
                 return _error("Sent result does not match the claim")
             subject = payload["subject"]
             expected = self._expected_subject(task, entry)
@@ -553,7 +558,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             if entry is not None and entry.expected_subject is None:
                 entry = replace(entry, expected_subject=subject)
         now = self.clock()
-        if task.kind == "send":
+        if entry is not None:
             entry = replace(
                 entry, thread_id=thread_id, sent_message_ids=(message_id,),
                 emailed_at=now, send_pending=False, pending_label=False, updated_at=now,
@@ -570,7 +575,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
             task.task_id, entry=entry, sent_id=message_id, expires_at=now + RETENTION_SECONDS,
             cleanup_request=request,
         )
-        if task.kind == "send":
+        if task.kind == "send" and entry is not None:
             self._record_mail_event(entry, "sent")
             self._notify(entry.msg_id)
         return {"ok": True}
@@ -579,7 +584,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
     def _expected_subject(task, entry):
         return entry.expected_subject if entry is not None else confirmation_subject(task.subject)
 
-    def _sent_evidence(self, task, payload):
+    def _sent_evidence(self, task, payload, entry):
         labels = payload.get("label_ids")
         subject = payload.get("subject")
         plaintext = payload.get("plaintext")
@@ -589,7 +594,7 @@ class DecisionMailRelayCoordinator(DecisionMailCoordinator):
                 or safe_received_subject(subject) is None):
             return False
         lines = _new_lines(plaintext, exact=True)
-        if self._marker(task) not in lines:
+        if self._marker(task, entry) not in lines:
             return False
         if task.kind == "send":
             return payload.get("is_first") is True
