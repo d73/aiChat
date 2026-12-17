@@ -1,0 +1,230 @@
+import asyncio
+from datetime import datetime, timezone
+import json
+import unittest
+from unittest.mock import AsyncMock, Mock
+from zoneinfo import ZoneInfoNotFoundError
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from aichat.server.ai_usage import PROVIDER_IDS, UsageCoordinator
+from aichat.server.ai_usage_probes import parse_antigravity, parse_claude, parse_codex
+from aichat.server.operator_auth import verify_operator
+from aichat.server.security import SecurityMiddleware, is_local_client
+from aichat.server.web_routes.ai_usage import build_router
+
+_EPOCH = 1767225600
+
+
+def _quota(used, reset=None):
+    return {"usedPercent": used, "resetsAt": reset}
+
+
+class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.clock = _EPOCH
+        self.calls = []
+        self.failures = set()
+        self.readings = {
+            "claude": {"fiveHour": _quota(25)},
+            "codex": {"weekly": _quota(50)},
+            "antigravity": {"weekly": _quota(40)},
+        }
+        self.wait = None
+        self.started = asyncio.Event()
+
+        def probe(provider):
+            async def collect():
+                self.calls.append(provider)
+                self.started.set()
+                if self.wait is not None:
+                    await self.wait.wait()
+                if provider in self.failures:
+                    raise OSError("synthetic output must not escape")
+                return self.readings[provider]
+            return collect
+
+        self.probes = {provider: probe(provider) for provider in PROVIDER_IDS}
+        self.coordinator = UsageCoordinator(self.probes, lambda: self.clock)
+        self.addAsyncCleanup(self.coordinator.close)
+
+    async def test_initial_checks_are_coalesced_and_future_requests_reuse_the_local_cache(self):
+        empty = await self.coordinator.snapshot()
+        self.assertIsNone(empty["attemptedAt"])
+        self.assertTrue(all(provider["state"] == "unknown" for provider in empty["providers"].values()))
+        self.wait = asyncio.Event()
+        left = asyncio.create_task(self.coordinator.check())
+        right = asyncio.create_task(self.coordinator.check())
+        await asyncio.wait_for(self.started.wait(), 1)
+        self.assertIsNone((await self.coordinator.snapshot())["attemptedAt"])
+        self.wait.set()
+        self.assertEqual(["refreshed", "refreshed"], await asyncio.gather(left, right))
+        self.assertCountEqual(PROVIDER_IDS, self.calls)
+        view = (await self.coordinator.snapshot())["providers"]
+        self.assertEqual((75, 50, 60), (100 - view["claude"]["fiveHour"]["usedPercent"],
+                                       100 - view["codex"]["weekly"]["usedPercent"],
+                                       100 - view["antigravity"]["weekly"]["usedPercent"]))
+        self.clock += 299
+        self.assertEqual("up_to_date", await self.coordinator.check())
+        self.assertEqual(3, len(self.calls))
+        self.clock += 1
+        self.readings["codex"]["weekly"] = _quota(60)
+        self.assertEqual("refreshed", await self.coordinator.check())
+        self.assertEqual(6, len(self.calls))
+        self.assertEqual(_quota(60), (await self.coordinator.snapshot())["providers"]["codex"]["weekly"])
+
+    async def test_earlier_reset_and_failure_backoff_retain_only_current_windows(self):
+        self.readings["codex"]["fiveHour"] = _quota(55, _EPOCH + 10)
+        self.assertEqual("refreshed", await self.coordinator.check())
+        self.clock += 9
+        self.assertEqual("up_to_date", await self.coordinator.check())
+        self.clock += 1
+        self.failures.add("codex")
+        self.assertEqual("partial", await self.coordinator.check())
+        provider = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertEqual("stale", provider["state"])
+        self.assertEqual(_EPOCH, provider["observedAt"])
+        self.assertEqual(_quota(50), provider["weekly"])
+        self.assertIsNone(provider["fiveHour"])
+        self.assertNotIn("noFiveHourLimit", provider)
+        self.clock += 59
+        self.assertEqual("backoff", await self.coordinator.check())
+        self.assertEqual(6, len(self.calls))
+        self.clock += 1
+        self.failures.update(PROVIDER_IDS)
+        self.assertEqual("unavailable", await self.coordinator.check())
+        self.assertEqual(9, len(self.calls))
+        self.assertEqual(self.clock, (await self.coordinator.snapshot())["attemptedAt"])
+        self.assertEqual(_EPOCH, (await self.coordinator.snapshot())["providers"]["codex"]["observedAt"])
+
+    async def test_codex_no_limit_distinguishes_absent_valid_and_expired_five_hour(self):
+        await self.coordinator.check()
+        view = (await self.coordinator.snapshot())["providers"]
+        self.assertTrue(view["codex"]["noFiveHourLimit"])
+        self.assertNotIn("noFiveHourLimit", view["antigravity"])
+        self.clock += 300
+        self.readings["codex"]["fiveHour"] = _quota(0, self.clock + 1)
+        await self.coordinator.check()
+        provider = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertEqual(_quota(0, self.clock + 1), provider["fiveHour"])
+        self.assertNotIn("noFiveHourLimit", provider)
+        self.clock += 1
+        provider = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertIsNone(provider["fiveHour"])
+        self.assertNotIn("noFiveHourLimit", provider)
+
+    async def test_malformed_provider_readings_remain_unavailable_and_never_escape(self):
+        self.readings["codex"] = {"weekly": _quota(float("nan")), "raw": "sensitive fixture"}
+        self.readings["claude"] = {"fiveHour": _quota(101)}
+        self.readings["antigravity"] = {"weekly": _quota(40, -1)}
+        self.assertEqual("unavailable", await self.coordinator.check())
+        self.clock += 59
+        self.assertEqual("backoff", await self.coordinator.check())
+        self.assertEqual(3, len(self.calls))
+        view = await self.coordinator.snapshot()
+        self.assertTrue(all(provider["state"] == "error" for provider in view["providers"].values()))
+        self.assertNotIn("sensitive fixture", json.dumps(view))
+        self.clock += 1
+        self.readings["codex"] = {"weekly": _quota(50)}
+        self.assertEqual("partial", await self.coordinator.check())
+        self.assertEqual(6, len(self.calls))
+
+    async def test_new_coordinator_starts_empty_and_canceled_caller_does_not_cancel_shared_check(self):
+        self.wait = asyncio.Event()
+        first = asyncio.create_task(self.coordinator.check())
+        await asyncio.wait_for(self.started.wait(), 1)
+        first.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(self.coordinator.check())
+        self.wait.set()
+        self.assertEqual("refreshed", await second)
+        self.assertEqual(3, len(self.calls))
+        another = UsageCoordinator(self.probes, lambda: self.clock)
+        self.addAsyncCleanup(another.close)
+        self.assertIsNone((await another.snapshot())["attemptedAt"])
+        self.assertEqual("unknown", (await another.snapshot())["providers"]["codex"]["state"])
+
+    async def test_shutdown_cancels_inflight_checks(self):
+        self.wait = asyncio.Event()
+        task = asyncio.create_task(self.coordinator.check())
+        await asyncio.wait_for(self.started.wait(), 1)
+        await self.coordinator.close()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual("unavailable", await self.coordinator.check())
+
+
+class ProbeParserTests(unittest.TestCase):
+    def test_provider_parser_fixtures(self):
+        now = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
+        try:
+            parsed = parse_claude("Current session: 25% used · 2h elapsed · resets Dec 31, 7:00 pm (America/Los_Angeles)", now)
+        except ZoneInfoNotFoundError:
+            self.fail("IANA time zone data is missing")
+        self.assertEqual({"fiveHour": _quota(25, _EPOCH + 3 * 3600)}, parsed)
+        self.assertEqual({"weekly": _quota(50)}, parse_codex({"rateLimits": {
+            "primary": {"windowDurationMins": 10080, "usedPercent": 50, "resetsAt": None},
+            "secondary": None,
+        }}))
+        self.assertEqual({"weekly": _quota(40)}, parse_antigravity(json.dumps({
+            "status": "SUCCESS", "command": {"data": {"groups": [
+                {"name": "Other", "buckets": [{"window": "weekly", "remaining_fraction": 0.01}]},
+                {"name": "Gemini Models", "buckets": [{"window": "weekly", "remaining_fraction": 0.6}]},
+            ]}},
+        })))
+
+
+class MiddlewareTests(unittest.TestCase):
+    def test_only_authenticated_callers_can_trigger_and_only_operator_can_read(self):
+        from unittest.mock import AsyncMock
+
+        coordinator = Mock()
+        coordinator.check = AsyncMock(return_value="up_to_date")
+        coordinator.snapshot = AsyncMock(return_value={"attemptedAt": None, "providers": {}})
+        app = FastAPI()
+        session = "fixture-browser-session"
+        agents = {"registered": {"name": "fixture"}}
+        app.add_middleware(SecurityMiddleware, port=8300, session_token=session, resolve_agent=agents.get,
+                           ready_path="/api/ready", plugin_asset_prefix="/api/plugins/assets/")
+
+        def operator(request):
+            return verify_operator(request, {}, session, room_username="fixture", is_host_interface=is_local_client)
+
+        def agent(request):
+            bearer = request.headers.get("authorization", "")
+            return agents.get(bearer.removeprefix("Bearer "))
+
+        app.include_router(build_router(coordinator, operator, agent))
+        browser = {"X-Session-Token": session}
+        registered = {"Authorization": "Bearer registered"}
+        client = TestClient(app, base_url="http://127.0.0.1:8300", client=("127.0.0.1", 10200))
+        base = "/api/ai-usage"
+        refresh = base + "/refresh"
+        for method, url, headers in [
+            ("GET", base, {}), ("GET", base, registered), ("GET", base, {**registered, **browser}),
+            ("POST", refresh, {}), ("POST", refresh, {"Authorization": "Bearer revoked"}),
+            ("POST", refresh, {**registered, "Origin": "http://outside.example"}),
+            ("POST", refresh, {**browser, "Origin": "http://outside.example"}),
+            ("GET", refresh, registered), ("POST", refresh + "/", registered),
+            ("POST", refresh + "-other", registered),
+        ]:
+            with self.subTest(method=method, url=url, headers=headers):
+                self.assertEqual(403, client.request(method, url, headers=headers).status_code)
+        self.assertEqual(400, client.post(refresh, headers=browser, json={"force": True}).status_code)
+        self.assertEqual(400, client.post(refresh, headers=registered, json={"manual": False}).status_code)
+        self.assertEqual(400, client.post(refresh + "?path=option", headers=registered).status_code)
+        coordinator.check.assert_not_awaited()
+        coordinator.snapshot.assert_not_awaited()
+        response = client.get(base, headers=browser)
+        self.assertEqual((200, "no-store"), (response.status_code, response.headers["cache-control"]))
+        coordinator.snapshot.assert_awaited_once()
+        for headers in (browser, registered):
+            response = client.post(refresh, headers=headers, json={})
+            self.assertEqual({"status": "up_to_date"}, response.json())
+            self.assertEqual("no-store", response.headers["cache-control"])
+        self.assertEqual(2, coordinator.check.await_count)
+        del agents["registered"]
+        self.assertEqual(403, client.post(refresh, headers=registered).status_code)
+        self.assertEqual(2, coordinator.check.await_count)

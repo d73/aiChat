@@ -25,7 +25,7 @@
     <link rel="stylesheet" href="/static/composer.css?v=2">
     <link rel="stylesheet" href="/static/settings-panels.css?v=10">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=2">
-    <link rel="stylesheet" href="/static/style.css?v=294">
+    <link rel="stylesheet" href="/static/style.css?v=295">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
@@ -38,8 +38,10 @@
         <header>
             <div class="header-left">
                 <img src="/static/favicon.svg?v=2" alt="aiChat" class="header-logo">
-                <h1 id="room-title">aiChat</h1>
-                <span class="subtitle" id="room-subtitle"></span>
+                <div id="ai-usage-rings" class="ai-usage-rings" role="group" aria-label="AI usage quotas"></div>
+                <span id="ai-usage-order-status" class="visually-hidden" role="status"></span>
+                <h1 id="room-title" class="visually-hidden">aiChat</h1>
+                <span class="subtitle visually-hidden" id="room-subtitle"></span>
             </div>
             <div id="away-banner" role="status" hidden>
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor">
@@ -905,5 +907,6 @@
     <script src="/static/chat/composer.js?v=1"></script>
     <script src="/static/chat/message-list.js?v=1"></script>
     <script src="/static/chat.js?v=337"></script>
+    <script src="/static/ai-usage-rings.js?v=1"></script>
 </body>
 </html>
