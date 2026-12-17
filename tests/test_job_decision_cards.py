@@ -22,9 +22,7 @@ from aichat.server.web_routes.jobs import JobWriteHandlers, build_router
 
 class JobDecisionCardTests(unittest.TestCase):
     def setUp(self):
-        workspace = Path(__file__).resolve().parents[2]
-        temp = workspace if workspace.name.casefold() == "temp" else workspace / "Temp"
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=temp)))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.events = Mock()
         self.load_stores()
         missing = lambda *_: JSONResponse({}, status_code=404)

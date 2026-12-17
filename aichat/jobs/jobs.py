@@ -5,13 +5,25 @@ import time as time
 from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 
 from .assignment import (
-    MAX_ASSIGNMENT_SUMMARY_LENGTH, MAX_JOB_BODY_LENGTH, AssignmentConflict, Assignments,
+    MAX_ASSIGNMENT_SUMMARY_LENGTH,
+    MAX_JOB_BODY_LENGTH,
+    AssignmentConflict,
     authorize_assigning_leader,
 )
-from .guard import GuardHistory, JobGuardContext
-from .pins import JobPinConflict, MessagePins
-from .repository import DecisionReconciliationPending, InvalidJobReply, JobRepository, UnavailableJobReply
-from .waiting import MAX_WAIT_CHAIN, WaitPermissionError, Waiting, normalize_waiting_on, parse_wait_target
+from .guard import JobGuardContext
+from .pins import JobPinConflict
+from .repository import (
+    DecisionReconciliationPending,
+    InvalidJobReply,
+    JobRepository,
+    UnavailableJobReply,
+)
+from .waiting import (
+    MAX_WAIT_CHAIN,
+    WaitPermissionError,
+    normalize_waiting_on,
+    parse_wait_target,
+)
 
 __all__ = [
     "InvalidJobReply", "UnavailableJobReply",
@@ -21,7 +33,7 @@ __all__ = [
 ]
 
 
-class JobStore(Assignments, Waiting, MessagePins, GuardHistory, JobRepository):
+class JobStore(JobRepository):
     """Keep the public API and the existing atomic-write failure boundary."""
 
     @staticmethod

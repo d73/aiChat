@@ -2,7 +2,13 @@
 
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, TypedDict
+
+
+class _PostOptions(TypedDict, total=False):
+    reply: dict
+    verified_operator: bool
+    authenticated_agent_identity: str
 
 
 class JobRepository(Protocol):
@@ -110,6 +116,13 @@ class JobService:
         verified_operator: bool = False,
         reply: dict | None = None,
     ) -> dict | None:
+        options: _PostOptions = {}
+        if reply is not None:
+            options["reply"] = reply
+        if verified_operator:
+            options["verified_operator"] = True
+        if context and context.sender_is_agent and context.sender_identity:
+            options["authenticated_agent_identity"] = context.sender_identity
         message = self._repository.add_message(
             job_id,
             sender,
@@ -120,10 +133,7 @@ class JobService:
             recipient_identity=context.recipient_identity if context else None,
             expected_scope=context.expected_scope if context else None,
             recipient=context.recipient if context else None,
-            **({"reply": reply} if reply is not None else {}),
-            **({"verified_operator": True} if verified_operator else {}),
-            **({"authenticated_agent_identity": context.sender_identity}
-               if context and context.sender_is_agent and context.sender_identity else {}),
+            **options,
         )
         if message is not None:
             # JobStore persists and fires its callback before any mention wake is queued.
@@ -164,8 +174,8 @@ class JobService:
         for target in dict.fromkeys(targets):
             if context and context.recipient_identity and target != context.recipient:
                 continue
+            instance = registry.get_instance(target) if registry else None
             if registry:
-                instance = registry.get_instance(target)
                 if instance and instance.get("state") == "pending":
                     continue
                 if context and instance and instance["identity_id"] == context.sender_identity:

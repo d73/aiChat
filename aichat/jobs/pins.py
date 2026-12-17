@@ -3,11 +3,14 @@ from aichat.jobs.job_lifecycle import (
     CLOSED,
 )
 
+from .contracts import JobStorage
+
+
 class JobPinConflict(ValueError):
     """The supplied Job identity is stale or the Job is closed."""
 
 
-class MessagePins:
+class MessagePins(JobStorage):
     @staticmethod
     def _find_message(messages, message_id):
         for index, message in enumerate(messages):

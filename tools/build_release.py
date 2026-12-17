@@ -41,6 +41,7 @@ DISTRIBUTION = (
     "aichat/jobs/job_watchdog.py",
     "aichat/jobs/jobs.py",
     "aichat/jobs/assignment.py",
+    "aichat/jobs/contracts.py",
     "aichat/jobs/guard.py",
     "aichat/jobs/pins.py",
     "aichat/jobs/repository.py",

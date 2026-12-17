@@ -27,7 +27,7 @@ def new_lifecycle(core=TODO):
             "flags": [], "close_outcome": None, "version": 0}
 
 
-def read_lifecycle(state):
+def read_lifecycle(state) -> dict:
     """Normalize legacy workflow fields while checking the stored Job state."""
     if not isinstance(state, dict):
         raise ValueError("invalid Job lifecycle")

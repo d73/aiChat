@@ -5,6 +5,8 @@ import sqlite3
 import threading
 import time
 import uuid
+from abc import abstractmethod
+from collections.abc import Iterable
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
@@ -58,11 +60,14 @@ from .assignment import (
 from .guard import (
     _GUARD_HISTORY_KEY,
     _WAKE_GENERATION_START,
+    GuardHistory,
     _guard_generation,
 )
+from .pins import MessagePins
 from .waiting import (
     _WAIT_TARGET,
     _WAIT_WAKES,
+    Waiting,
     WaitPermissionError,
     _waiting_on_history,
 )
@@ -105,7 +110,12 @@ class DecisionReconciliationPending(OSError):
     """A closed Job's decision cards still need to be written before deletion."""
 
 
-class JobRepository:
+class JobRepository(Waiting, MessagePins, GuardHistory):
+    @staticmethod
+    @abstractmethod
+    def _write_text(path: Path, text: str | Iterable[str]) -> None:
+        """Persist a complete snapshot or raise OSError."""
+
     def __init__(self, path: str, *, history_next_id: Callable[[], int] | None = None,
                  message_store: "MessageStore | None" = None, boot_id: str | None = None,
                  wait_identity: Callable[[str], str | None] | None = None,
@@ -527,7 +537,7 @@ class JobRepository:
                     or not isinstance(link["message_uid"], str) or not link["message_uid"]):
                 raise ValueError("Each decision card requires a message_id and message_uid")
             card = self._message_store.get_by_id(link["message_id"]) if self._message_store else None
-            if (not ordinary_decision(card) or card["uid"] != link["message_uid"]
+            if (card is None or not ordinary_decision(card) or card["uid"] != link["message_uid"]
                     or card.get("channel", "general") != job["channel"]):
                 raise AssignmentConflict("Decision card is stale, unsupported, or in another channel")
             if card["id"] in seen or any(
@@ -1009,8 +1019,8 @@ class JobRepository:
                         raise AssignmentConflict("This Job assignment is fenced by a quota handoff.")
                     if expected_scope and any(a.get(key) != value for key, value in expected_scope.items()):
                         return None
+                    parent_id = reply.get("reply_to") if reply is not None else None
                     if reply is not None:
-                        parent_id = reply.get("reply_to")
                         source = reply.get("reply_job_uid")
                         if type(parent_id) is not int or parent_id < 0 or not isinstance(source, str) or not source:
                             raise InvalidJobReply("reply_to and reply_job_uid must identify a Job message")
@@ -1023,7 +1033,7 @@ class JobRepository:
                                 raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
                                             time_str=time_str, attachments=attachments)
-                    if reply is not None:
+                    if parent_id is not None:
                         msg["reply_to"] = parent_id
                     if msg_type != "chat":
                         msg["type"] = msg_type
@@ -1110,7 +1120,7 @@ class JobRepository:
                 if alert["identity"]:
                     updated["wake"] = alert
                 updated.update(stage=alert["stage"], sent_at=now)
-            changes = {"_watchdog": updated}
+            changes: dict = {"_watchdog": updated}
             if message is not None:
                 changes["messages"] = [*job["messages"], message]
             self._save_job_update_locked(job, changes)

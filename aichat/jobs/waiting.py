@@ -8,6 +8,9 @@ from aichat.jobs.job_lifecycle import (
 )
 from aichat.jobs.job_watchdog import reset_state
 
+from .assignment import AssignmentConflict, Assignments, authorize_assigning_leader
+from .contracts import WaitPermissionError as WaitPermissionError
+
 MAX_WAIT_CHAIN = 50
 _WAIT_TARGET = "_wait_target"
 _WAIT_WAKES = "_wait_wakes"
@@ -21,10 +24,6 @@ def normalize_waiting_on(value: str | None) -> str | None:
         if re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?", name):
             return "Derek" if name == "derek" else name
     raise ValueError("waiting_on must be an agent chat ID, Derek, or null")
-
-
-class WaitPermissionError(ValueError):
-    """The caller cannot change the current or requested wait target."""
 
 
 def parse_wait_target(value):
@@ -43,13 +42,13 @@ def _waiting_on_history(job, waiting_on, actor, role, now):
     return [*job.get("waiting_on_events", []), entry]
 
 
-class Waiting:
+class Waiting(Assignments):
     def _person_wait_reply_changes(self, job, sender, verified_operator, authenticated_agent_identity, now):
         waiting_on = job.get("waiting_on")
         target = job.get(_WAIT_TARGET)
         if not waiting_on or (target and (target["kind"], target.get("name")) != ("person", waiting_on)):
             return {}
-        changes = {"waiting_on": None, _WAIT_TARGET: None}
+        changes: dict = {"waiting_on": None, _WAIT_TARGET: None}
         if waiting_on == "Derek":
             return changes if verified_operator else {}
         if (sender != waiting_on or not authenticated_agent_identity or self._wait_identity is None
@@ -87,8 +86,6 @@ class Waiting:
     def update_waiting_on(self, job_id: int, waiting_on: str | None, *, agent: dict | None = None,
                           is_leader: bool = False, is_operator: bool = False,
                           quota_episode=None, expected_version=None) -> dict | None:
-        from .assignment import AssignmentConflict, authorize_assigning_leader
-
         waiting_on = normalize_waiting_on(waiting_on)
         with self._lock, self._quota_lock():
             job = next((item for item in self._jobs if item["id"] == job_id), None)
@@ -103,6 +100,7 @@ class Waiting:
             typed = current_wait and current_wait["kind"] != "person"
             if typed and not delegated:
                 self._authorize_typed_wait(job, agent, is_leader, is_operator)
+            role = None
             if agent is not None:
                 if job["lifecycle"]["core_id"] != ACTIVE:
                     raise AssignmentConflict(
@@ -128,22 +126,20 @@ class Waiting:
                 return self._snapshot(job)
             now = time.time()
             target = {"kind": "person", "name": waiting_on, "wait_id": uuid.uuid4().hex} if waiting_on else None
-            changes = {"waiting_on": waiting_on, _WAIT_TARGET: target, "updated_at": now}
+            changes: dict = {"waiting_on": waiting_on, _WAIT_TARGET: target, "updated_at": now}
             if job["lifecycle"]["core_id"] == ACTIVE:
                 changes["_watchdog"] = reset_state(job, now)
-            if agent is not None:
+            if agent is not None and role is not None:
                 changes["waiting_on_events"] = _waiting_on_history(job, waiting_on, agent, role, now)
                 if delegated:
                     changes["waiting_on_events"][-1]["reason"] = "Assigning leader quota pause"
-                    changes["lifecycle"] = dict(job["lifecycle"], version=expected_version + 1)
+                    changes["lifecycle"] = dict(job["lifecycle"], version=job["lifecycle"]["version"] + 1)
             self._save_job_update_locked(job, changes)
             result = self._snapshot(job)
         self._fire("update", result)
         return result
 
     def set_wait_target(self, job_id, value, *, can_read, agent=None, is_leader=False, is_operator=False):
-        from .assignment import AssignmentConflict
-
         kind, target_id = parse_wait_target(value)
         with self._lock:
             job = next((item for item in self._jobs if item["id"] == job_id), None)
@@ -177,8 +173,6 @@ class Waiting:
         return result
 
     def _validate_wait_chain_locked(self, owner_uid, target_uid):
-        from .assignment import AssignmentConflict
-
         links = {}
         incoming = {}
         for job in self._jobs:
