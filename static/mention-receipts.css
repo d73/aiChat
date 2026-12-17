@@ -26,7 +26,7 @@
     cursor: pointer;
 }
 .mention-receipts button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-.mention-receipts button:disabled { opacity: .7; cursor: default; }
+.mention-receipts button[aria-disabled="true"] { opacity: .7; cursor: default; }
 
 [data-theme="light"] .mention-receipts {
     --receipt-ok: #006658;
@@ -34,7 +34,7 @@
     --receipt-error: #a52024;
 }
 .mention-receipts [data-state="seen"], .mention-receipts [data-state="replied"] { color: var(--receipt-ok); }
-.mention-receipts [role="status"] { color: var(--receipt-alert); }
+.mention-receipts [role="status"], .mention-receipts .receipt-attention { color: var(--receipt-alert); }
 .mention-receipts [data-state="error"] { color: var(--receipt-error); }
 .mention-receipts .receipt-detail {
     display: flex;

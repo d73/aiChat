@@ -23,7 +23,7 @@
         el.type = 'button';
         el.addEventListener('click', event => {
             event.stopPropagation();
-            action();
+            if (el.getAttribute('aria-disabled') !== 'true') action();
         });
         return el;
     }
@@ -39,7 +39,7 @@
             if (!response.ok) throw new Error();
             const status = (await response.json()).pending ? 'pending' : 'done';
             requests.set(row.key, status);
-            if (row.warning === 'not_delivered') {
+            if (status === 'pending' || row.warning === 'not_delivered') {
                 setTimeout(() => {
                     if (requests.get(row.key) === status) {
                         requests.delete(row.key);
@@ -72,7 +72,9 @@
         const summary = info.all || rows.length > 3;
         if (summary) {
             if (info.open) {
-                host.append(node('span', alerts.length ? alerts.length + (alerts.length === 1 ? ' needs attention' : ' need attention') : rows.length + ' recipients'));
+                const count = node('span', alerts.length ? alerts.length + (alerts.length === 1 ? ' needs attention' : ' need attention') : rows.length + ' recipients');
+                if (alerts.length) count.className = 'receipt-attention';
+                host.append(count);
             } else {
                 for (const state of new Set(states)) {
                     const count = states.filter(s => s === state).length;
@@ -92,9 +94,12 @@
             if (alerts.length) {
                 const bulk = button('Resend unread', () => {
                     info.open = true;
-                    alerts.filter(r => !['pending', 'done'].includes(requests.get(r.key))).forEach(resend);
+                    alerts.filter(r => !['sending', 'pending', 'done'].includes(requests.get(r.key))).forEach(resend);
                 });
-                bulk.disabled = alerts.every(r => ['sending', 'pending', 'done'].includes(requests.get(r.key)));
+                bulk.dataset.action = 'bulk';
+                if (alerts.every(r => ['sending', 'pending', 'done'].includes(requests.get(r.key)))) {
+                    bulk.setAttribute('aria-disabled', 'true');
+                }
                 host.append(bulk);
             }
         }
@@ -119,13 +124,17 @@
                 const action = button(({ sending: 'Resending…', error: 'Retry', pending: 'Already queued',
                     done: 'Reminder queued' })[status] || 'Resend', () => resend(row));
                 action.dataset.action = row.key;
-                action.disabled = !!status && status !== 'error';
+                if (status && status !== 'error') action.setAttribute('aria-disabled', 'true');
                 action.setAttribute('aria-label', action.textContent + ' @' + row.name);
                 line.append(' ', action);
             }
             host.append(line);
         });
-        if (focused) Array.from(host.querySelectorAll('button')).find(b => b.dataset.action === focused)?.focus({preventScroll:true});
+        if (focused) {
+            const replacement = Array.from(host.querySelectorAll('button')).find(b => b.dataset.action === focused);
+            const fallback = host.querySelector('[data-action="details"]') || host;
+            (replacement || fallback).focus({preventScroll: true});
+        }
     }
 
     function render() {
@@ -173,6 +182,7 @@
     function attach(parent, msg, job = '') {
         const host = document.createElement('div');
         host.className = 'mention-receipts';
+        host.tabIndex = -1;
         host.setAttribute('aria-live', 'off');
         metadata.set(host, {key: keyOf(job, msg.channel, msg.id), all: /@all\b/i.test(msg.text || ''), open: false});
         parent.append(host);

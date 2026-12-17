@@ -22,6 +22,7 @@ def check(browser, theme, width, output):
     page.add_script_tag(path="static/mention-receipts.js")
     page.evaluate("""async () => {
         window.__SESSION_TOKEN__ = 'fixture';
+        const deliveryDeadline = Date.now() + 50;
         const rows = ['queued', 'seen', 'delivered', 'on_leave', 'quota_paused', 'sent'].map((state, i) => ({
             key: String(i), name: ['codex','claude','agy','pat','qwen','agy'][i],
             message: i === 5 ? 2 : 1, channel: 'general', state,
@@ -29,13 +30,18 @@ def check(browser, theme, width, output):
             remaining: i === 5 ? .05 : -1, reason: i === 5 ? 'offline' : ''
         }));
         window.fetch = async (_, options) => options.method === 'POST'
-            ? new Response('{}', {status: 409}) : new Response(JSON.stringify(rows));
+            ? new Response('{}', {status: 409})
+            : new Response(JSON.stringify(rows.map(row => row.warning === 'not_delivered'
+                ? {...row, remaining: (deliveryDeadline - Date.now()) / 1000} : row)));
         document.querySelectorAll('.chat-bubble').forEach((el, i) =>
             MentionReceipts.attach(el, {id: i+1, text: i ? '@agy' : '@all'}));
         await MentionReceipts.refresh();
     }""")
     page.get_by_text("Not delivered", exact=False).wait_for(timeout=2000)
     details = page.get_by_role("button", name="Details", exact=False)
+    assert details.get_attribute("aria-expanded") == "false"
+    if output:
+        page.screenshot(path=str(output / f"receipts-{theme}-{width}-collapsed.png"), full_page=True)
     details.click()
     assert details.get_attribute("aria-expanded") == "true"
     assert page.get_by_text("Quota paused", exact=False).count() == 1
@@ -43,20 +49,55 @@ def check(browser, theme, width, output):
     assert page.evaluate("Array.from(document.querySelectorAll('.mention-receipts')).every(e=>e.scrollWidth<=e.clientWidth+1)")
     if output:
         page.screenshot(path=str(output / f"receipts-{theme}-{width}.png"), full_page=True)
-    page.get_by_role("button", name="Resend @agy").last.click()
+    page.get_by_role("button", name="Resend @agy").last.press("Enter")
     retry = page.get_by_role("button", name="Retry @agy")
     retry.wait_for(timeout=2000)
+    assert retry.evaluate("button => button === document.activeElement")
+    if output:
+        page.screenshot(path=str(output / f"receipts-{theme}-{width}-retry.png"), full_page=True)
     page.evaluate("""() => {
         const fetchReceipts = window.fetch;
-        window.fetch = async (url, options) => options.method === 'POST'
-            ? new Response('{"ok":true,"pending":true}') : fetchReceipts(url, options);
+        window.resendCount = 0;
+        window.fetch = async (url, options) => {
+            if (options.method !== 'POST') return fetchReceipts(url, options);
+            window.resendCount++;
+            return new Response(JSON.stringify({ok: true, pending: !window.reminderAccepted}));
+        };
     }""")
-    retry.click()
+    retry.press("Enter")
     queued = page.get_by_role("button", name="Already queued @agy")
     queued.wait_for(timeout=2000)
     assert queued.is_disabled()
+    assert queued.evaluate("button => button === document.activeElement")
+    queued.press("Enter")
+    assert page.evaluate("window.resendCount") == 1
     page.clock.fast_forward(30001)
-    assert page.get_by_role("button", name="Resend @agy").last.is_enabled()
+    resend = page.get_by_role("button", name="Resend @agy")
+    assert resend.last.is_enabled()
+    assert resend.last.evaluate("button => button === document.activeElement")
+
+    details.press("Enter")
+    bulk = page.get_by_role("button", name="Resend unread", exact=True)
+    bulk.press("Enter")
+    queued.wait_for(timeout=2000)
+    assert details.get_attribute("aria-expanded") == "true"
+    assert bulk.is_disabled()
+    assert bulk.evaluate("button => button === document.activeElement")
+    bulk.press("Enter")
+    assert page.evaluate("window.resendCount") == 2
+    page.clock.fast_forward(30001)
+    assert bulk.is_enabled()
+    assert resend.first.is_enabled()
+    assert bulk.evaluate("button => button === document.activeElement")
+
+    page.evaluate("window.reminderAccepted = true")
+    resend.first.press("Enter")
+    reminder = page.get_by_role("button", name="Reminder queued @agy")
+    reminder.wait_for(timeout=2000)
+    page.clock.fast_forward(30001)
+    assert reminder.is_disabled()
+    assert reminder.evaluate("button => button === document.activeElement")
+    assert page.evaluate("window.resendCount") == 3
     assert not errors, errors
     page.close()
 
