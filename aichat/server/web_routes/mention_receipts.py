@@ -3,6 +3,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from aichat.server import mcp_bridge
+from aichat.server.agent_status import WORKING_ACTIVITY_LABELS
 from aichat.server.mention_history import project
 
 
@@ -14,7 +15,7 @@ def reason_for(agents, instance):
         return "quota_paused"
     if not mcp_bridge.is_online(name):
         return "offline"
-    if mcp_bridge.managed_status(name) == "Working":
+    if mcp_bridge.managed_status(name) in ("Working", *WORKING_ACTIVITY_LABELS.values()):
         return "busy"
     if not agents.is_available(name):
         return "unavailable"

@@ -289,6 +289,34 @@ class MentionRecoveryTests(unittest.TestCase):
         self.assertEqual("seen", client.get(url).json()[0]["state"])
         self.assertNotIn("@worker work", (self.root / "mention_receipts.json").read_text())
 
+    def test_working_receipts_are_queued_with_leave_and_quota_precedence(self):
+        from aichat.server.agent_status import WORKING_ACTIVITY_LABELS
+
+        history = self.trigger.mentions.history
+        history.clock = lambda: 0
+        self.send()
+        history.clock = lambda: 1
+        client = self.receipt_client()
+        url = "/api/mention-receipts"
+
+        with (patch.object(mcp_bridge, "is_online", return_value=True),
+              patch.object(mcp_bridge, "managed_status", return_value="Idle") as status):
+            row, = client.get(url).json()
+            self.assertEqual(("", "sent"), (row["reason"], row["state"]))
+
+            for label in ("Working", *WORKING_ACTIVITY_LABELS.values()):
+                with self.subTest(label=label):
+                    status.return_value = label
+                    row, = client.get(url).json()
+                    self.assertEqual(("busy", "queued"), (row["reason"], row["state"]))
+
+            with patch.object(self.trigger, "quota_pause", return_value={"reason": "quota"}):
+                row, = client.get(url).json()
+                self.assertEqual(("quota_paused", "quota_paused"), (row["reason"], row["state"]))
+                with patch.object(self.trigger, "on_leave", return_value=True):
+                    row, = client.get(url).json()
+                    self.assertEqual(("on_leave", "on_leave"), (row["reason"], row["state"]))
+
     def test_named_agent_on_leave_has_no_warning_or_wake(self):
         self.registry.seed({"codex": {"status": "on_leave"}})
         history = self.trigger.mentions.history
