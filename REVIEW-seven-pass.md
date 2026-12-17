@@ -23,3 +23,11 @@
 
 ### Phase 6 regression and recovery
 - Important · aichat/server/archive.py:504, aichat/server/rules.py:253. Returning detached proposals exposed an archive caller that mutated a returned ID. A second import duplicated rules. Replaced the private mutation and multiple writes with a single locked restore that preserves identity, role audience and status. Invalid audiences count as conflicts and never become global rules. All 18 archive and 34 rule tests passed after correction.
+
+## 7. Hardening and verification
+
+- Important · aichat/server/rules.py:253 and aichat/server/archive.py:504. Keep identity, scope, status and epoch together on import. Re-import must skip duplicates and malformed role lists must never broaden an audience. Fixed. Clean checkout of 7e2677a ran 1,292 tests in 313 seconds with 16 skips and no failures. The later merge adds only Codex2's report.
+- Pre-existing · aichat/server/app.py:200,207 and aichat/server/context.py:30. Dispatch before initialization would encounter absent services. Model the ready lifecycle separately and test early startup and shutdown before narrowing access. This spans service wiring outside the changed stores.
+- Pre-existing · aichat/jobs/assignment.py:52,61 and aichat/jobs/waiting.py:90. Mixins rely on members provided by JobStore at runtime. A standalone mixin lacks those members. Define a shared interface and verify the assignment and wait permission tests before changing inheritance.
+- Pre-existing · aichat/common/config_file_access.py:75 and aichat/server/run.py:169. Check platform-specific file access on POSIX and startup bindings on Windows. A Windows-only analysis cannot validate both.
+- Pre-existing · [Pyright locations](REVIEW-pyright.md). The changed production modules pass. Package-wide checking still reports 405 diagnostics across 32 files, identical to b558066. This gate remains open. Separately verify lifecycle, mixin and platform contracts before enabling a zero-error CI requirement. No diagnostics were suppressed.
