@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path, PureWindowsPath
@@ -18,6 +19,12 @@ COMMANDS = {"codex": "C:/bin/codex.exe", "claude": "C:/bin/claude.exe",
 
 
 class TeamLauncherTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise the mocked Windows process calls on Unix runners too.
+        if sys.platform != "win32":
+            self.enterContext(patch.object(subprocess, "CREATE_NEW_CONSOLE", 0x10, create=True))
+            self.enterContext(patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True))
+
     def test_process_detection_covers_wrappers_native_and_node_shims(self):
         processes = [
             {"Name": "python.exe", "CommandLine": 'python "C:/a path/wrapper.py" codex'},
@@ -459,6 +466,7 @@ class TeamLauncherTests(unittest.TestCase):
             self.assertEqual(asyncio.run(app.get_launcher_registrations()),
                              {"registered_bases": ["codex"]})
 
+    @unittest.skipUnless(sys.platform == "win32", "requires native msvcrt locking")
     def test_startup_lock_rejects_overlap_and_releases(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(team.tempfile, "gettempdir", return_value=folder):
             with team.startup_lock():

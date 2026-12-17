@@ -296,9 +296,10 @@ class BootProcessTests(LocalServerTestCase):
         self.assertEqual(self.actions(), ["ready", "stopped"])
 
         with socket.socket() as blocker:
-            blocker.bind(("127.0.0.1", web))
+            # The previous listener can still be in TIME_WAIT on Unix.
+            blocker.bind(("127.0.0.1", 0))
             blocker.listen()
-            failed, _ = self.start_boot(web, mcp)
+            failed, _ = self.start_boot(blocker.getsockname()[1], mcp)
             self.assertNotEqual(failed.wait(timeout=12), 0)
         self.assertEqual(self.actions(), ["ready", "stopped"])
 

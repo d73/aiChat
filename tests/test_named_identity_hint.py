@@ -13,9 +13,7 @@ class StopWatcher(BaseException):
 class IdentityHintTests(unittest.TestCase):
     def test_first_trigger_hint_depends_on_explicit_name_and_slot(self):
         for slot, requested, expects_hint in [(2, "c2", False), (2, None, True), (1, None, False)]:
-            with self.subTest(slot=slot, requested=requested), tempfile.TemporaryDirectory(
-                dir=r"C:\Users\DL\Documents\Github\Temp"
-            ) as directory:
+            with self.subTest(slot=slot, requested=requested), tempfile.TemporaryDirectory() as directory:
                 queue = Path(directory) / "queue"
                 queue.write_text('{"channel":"dchatroom"}\n', encoding="utf-8")
                 prompts = []

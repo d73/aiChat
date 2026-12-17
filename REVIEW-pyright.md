@@ -1,4 +1,21 @@
-# Pyright diagnostics by file
+# Pyright baseline by file
+
+The findings below record the original review. The cleanup branch cleared the package diagnostics on all three Pyright platform targets. The Checks workflow reruns the package check and test suites on each operating system.
+
+## Reproduce the checks
+
+Use a clean Python 3.13 environment and Node 24. From the checkout root, run
+
+```sh
+python -m pip install -r requirements.txt -c tests/constraints.txt pytest==9.0.3
+npx --yes pyright@1.1.414 aichat
+node --test tests/frontend_foundation.test.mjs
+python -m pytest -q --tb=short tests
+```
+
+For the loopback suites, set AICHAT_RUN_PARITY to 1 and AICHAT_PARITY_TEMP to an existing writable scratch directory before running pytest. The tests use temporary data and child servers. CI enables both options. Native Windows locking coverage runs on Windows.
+
+## Original diagnostics
 
 All 405 diagnostics below are pre-existing. Pyright 1.1.414 produced identical messages at the same locations on b558066 and 7e2677a after normalizing the checkout directory. These are static findings. See phase 7 for the risk assessment and recommended changes.
 
