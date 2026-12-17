@@ -104,7 +104,7 @@ def check_panels(page, url, screenshots):
         grip.press("ArrowRight")
         expect(grip).to_have_attribute("aria-valuenow", "624")
         panel.evaluate("""panel => {
-            localStorage.removeItem('dchatroom-side-panel-width-' + panel.id);
+            localStorage.removeItem('aichat-side-panel-width-' + panel.id);
             panel.style.removeProperty('--panel-size');
         }""")
 
@@ -294,7 +294,7 @@ def check_panels(page, url, screenshots):
     page.locator("#settings-toggle").click()
     expect(profile.locator("summary")).to_be_focused()
     assert all(not section.evaluate("section => section.open") for section in sections)
-    page.evaluate("localStorage.setItem('dchatroom-settings-open-section', 'appearance')")
+    page.evaluate("localStorage.setItem('aichat-settings-open-section', 'appearance')")
     page.reload()
     sockets[-1].send(json.dumps({"type": "settings", "data": {"font": "avenir"}}))
     expect(page.locator("body")).to_have_attribute("data-chat-font", "avenir")
@@ -398,7 +398,7 @@ def check_font_scale(page, url, screenshots):
     expect(page.locator("#input")).to_have_css("font-size", "13px")
     page.evaluate("""() => {
         agentConfig = {codex: {label: 'Codex', color: '#60a5fa'}};
-        channelList = ['general', 'dchatroom'];
+        channelList = ['general', 'aichat'];
         renderChannelTabs();
         const message = {id: 401, type: 'chat', sender: 'Codex', sender_kind: 'agent',
             channel: 'general', time: '04:20', text: 'The Job review found one item to follow up.'};
@@ -687,7 +687,7 @@ def check_themes(page, url, screenshots):
     sockets[-1].send(json.dumps({"type": "settings", "data": saved}))
     expect(root).to_have_attribute("data-theme", "dark")
     expect(palette.get_by_role("radio", name="Nordic")).to_be_checked()
-    assert page.evaluate("JSON.parse(localStorage.getItem('dchatroom-theme'))") == {
+    assert page.evaluate("JSON.parse(localStorage.getItem('aichat-theme'))") == {
         "theme_mode": "dark", "theme_palette": "blue",
     }
     expect(page.locator("#input")).to_have_css("font-size", "18px")
@@ -699,7 +699,7 @@ def check_themes(page, url, screenshots):
     expect(root).to_have_attribute("data-palette", "blue")
     page.unroute(chat_script)
 
-    page.evaluate("localStorage.setItem('dchatroom-theme', '{invalid')")
+    page.evaluate("localStorage.setItem('aichat-theme', '{invalid')")
     page.reload()
     expect(root).to_have_attribute("data-theme", "dark")
     expect(root).to_have_attribute("data-palette", "indigo")

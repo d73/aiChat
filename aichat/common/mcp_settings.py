@@ -7,19 +7,20 @@ import stat
 import tempfile
 
 SERVER_NAME = "aichat"
-LEGACY_SERVER_NAME = "dchatroom"
 
 
-def migrate_room_key(servers, path: Path) -> bool:
+def migrate_room_key(servers, path: Path, previous_name: str) -> bool:
     """Rename the room's entry once all entries in this file agree."""
-    if LEGACY_SERVER_NAME not in servers:
+    if not previous_name or previous_name == SERVER_NAME:
+        raise ValueError("Choose a distinct previous MCP name")
+    if previous_name not in servers:
         return False
-    legacy = servers[LEGACY_SERVER_NAME]
+    legacy = servers[previous_name]
     if SERVER_NAME in servers and servers[SERVER_NAME] != legacy:
         raise ValueError(str(path))
     if SERVER_NAME not in servers:
         servers[SERVER_NAME] = legacy
-    del servers[LEGACY_SERVER_NAME]
+    del servers[previous_name]
     return True
 
 

@@ -1,6 +1,6 @@
 # Run: powershell -NoProfile -File windows\test_server_ctl.ps1
 . "$PSScriptRoot\server_ctl_lib.ps1"
-$root = 'C:\Apps\dchatroom'
+$root = 'C:\Apps\aichat'
 $fail = 0
 function Check($name, $got, $want) { if ($got -ne $want) { Write-Host "FAIL $name (got $got, want $want)"; $script:fail++ } else { Write-Host "ok   $name" } }
 function P($exe, $cmd) { @{ ExecutablePath = $exe; CommandLine = $cmd } }
@@ -13,7 +13,7 @@ Check 'unrelated abs run.py'             (Test-OwnsServer (P 'C:\Python\python.e
 Check 'other_run.py'                     (Test-OwnsServer (P $venvPy 'python other_run.py') $root) $false
 Check 'relative run.py, system python'   (Test-OwnsServer (P 'C:\Python\python.exe' 'python scripts/run.py') $root) $false
 Check 'relative run.py, other venv'      (Test-OwnsServer (P 'C:\OtherApp\.venv\Scripts\python.exe' 'python scripts/run.py') $root) $false
-Check 'sibling dir prefix (dchatroom2)' (Test-OwnsServer (P 'C:\Apps\dchatroom2\.venv\Scripts\python.exe' 'python scripts/run.py') $root) $false
+Check 'sibling dir prefix (aichat2)' (Test-OwnsServer (P 'C:\Apps\aichat2\.venv\Scripts\python.exe' 'python scripts/run.py') $root) $false
 Check 'run.py only as arg of another script' (Test-OwnsServer (P $venvPy "python C:\OtherApp\worker.py $root\scripts\run.py") $root) $false
 Check 'python -m http.server --directory run.py' (Test-OwnsServer (P 'C:\Python\python.exe' "python -m http.server --directory $root\scripts\run.py") $root) $false
 Check 'python -c with run.py arg'        (Test-OwnsServer (P $venvPy "python -c print(1) $root\scripts\run.py") $root) $false

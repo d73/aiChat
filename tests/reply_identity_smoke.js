@@ -10,7 +10,7 @@ function section(start, end) {
 
 const mentionsSource = fs.readFileSync(path.join(__dirname, '..', 'static', 'composer', 'mentions.js'), 'utf8').replace('export ', '');
 const repliesSource = fs.readFileSync(path.join(__dirname, '..', 'static', 'composer', 'replies.js'), 'utf8').replace('export ', '');
-const storage = new Map([['dchatroom-channel-mentions', JSON.stringify({ work: { agents: ['build-agent'], ts: Date.now() } })]]);
+const storage = new Map([['aichat-channel-mentions', JSON.stringify({ work: { agents: ['build-agent'], ts: Date.now() } })]]);
 const message = { dataset: { sender: 'c7', rawText: 'Earlier message' } };
 const preview = {};
 const chips = ['build-agent', 'c7'].map(name => ({
@@ -70,7 +70,7 @@ context.applyAgentConfig({
     'new-builder': roster['build-agent'],
 });
 assert.deepEqual([...mentions.activeMentions], ['new-builder']);
-assert.deepEqual(JSON.parse(storage.get('dchatroom-channel-mentions')).work.agents, ['new-builder']);
+assert.deepEqual(JSON.parse(storage.get('aichat-channel-mentions')).work.agents, ['new-builder']);
 assert.match(preview.innerHTML, /new-builder/);
 
 context.applyAgentConfig({ c7: roster.c7 });

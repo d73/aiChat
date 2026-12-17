@@ -18,12 +18,12 @@ def _read(path: Path) -> str:
         raise ValueError(str(path)) from None
 
 
-def _rewrite(path: Path, source: str) -> str:
+def _rewrite(path: Path, source: str, previous_name: str) -> str:
     body = source.removeprefix("\ufeff")
     bom = "\ufeff" if body != source else ""
     if path.suffix.casefold() == ".json":
         data = read_json_settings(source, path)
-        if migrate_room_key(data.get("mcpServers", {}), path):
+        if migrate_room_key(data.get("mcpServers", {}), path, previous_name):
             output = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
             if "\r\n" in body:
                 output = output.replace("\n", "\r\n")
@@ -32,7 +32,7 @@ def _rewrite(path: Path, source: str) -> str:
     if path.suffix.casefold() == ".toml":
         try:
             data = tomlkit.parse(body)
-            if migrate_room_key(data.get("mcp_servers", {}), path):
+            if migrate_room_key(data.get("mcp_servers", {}), path, previous_name):
                 return bom + tomlkit.dumps(data)
             return source
         except (ValueError, TypeError, AttributeError, tomlkit.exceptions.TOMLKitError):
@@ -40,7 +40,7 @@ def _rewrite(path: Path, source: str) -> str:
     raise ValueError(str(path))
 
 
-def migrate(paths: list[Path], journal: Path, *, action: str) -> list[Path]:
+def migrate(paths: list[Path], journal: Path, *, action: str, previous_name: str) -> list[Path]:
     """Rehearse offline. The journal must live in a private, git-ignored directory."""
     files = list(dict.fromkeys(path.resolve() for path in paths))
     journal = journal.resolve()
@@ -63,7 +63,7 @@ def migrate(paths: list[Path], journal: Path, *, action: str) -> list[Path]:
         raise ValueError(str(journal))
     else:
         originals = {str(path): _read(path) for path in files}
-        changes = {name: [source, _rewrite(Path(name), source)] for name, source in originals.items()}
+        changes = {name: [source, _rewrite(Path(name), source, previous_name)] for name, source in originals.items()}
 
     current = {path: _read(path) for path in files}
     for path, source in current.items():
@@ -89,11 +89,12 @@ def migrate(paths: list[Path], journal: Path, *, action: str) -> list[Path]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("plan", "apply", "rollback"))
+    parser.add_argument("--previous-name", required=True)
     parser.add_argument("--journal", type=Path, required=True, help="Path inside a private, git-ignored directory.")
     parser.add_argument("files", type=Path, nargs="+")
     args = parser.parse_args()
     try:
-        for path in migrate(args.files, args.journal, action=args.action):
+        for path in migrate(args.files, args.journal, action=args.action, previous_name=args.previous_name):
             print(path)
     except OSError as error:
         print(error.filename or args.journal, file=sys.stderr)

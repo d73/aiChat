@@ -105,7 +105,7 @@ function Confirm-Ready([int]$Port) {
         try {
             if ([int]$response.StatusCode -ne 200) { return $false }
             $ready = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
-            return ($ready.service -ceq 'dchatroom' -and $ready.ready -eq $true)
+            return ($ready.service -ceq 'aichat' -and $ready.ready -eq $true)
         } finally { $response.Dispose() }
     } catch {
         return $false
@@ -125,13 +125,13 @@ function Get-StartupStatus([int]$Port, [switch]$Reserve) {
     try {
         $request = [System.Net.Http.HttpRequestMessage]::new(
             [System.Net.Http.HttpMethod]::Get, "http://127.0.0.1:${Port}/startup/status")
-        if ($Reserve) { $request.Headers.Add('X-DChatroom-Startup-Reserve', '1') }
+        if ($Reserve) { $request.Headers.Add('X-AiChat-Startup-Reserve', '1') }
         try { $response = $client.SendAsync($request).GetAwaiter().GetResult() }
         finally { $request.Dispose() }
         try {
             if ([int]$response.StatusCode -ne 200) { return }
             $status = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
-            if ($status.service -ceq 'dchatroom' -and $status.generation -cmatch '^[a-f0-9]{48}$' -and
+            if ($status.service -ceq 'aichat' -and $status.generation -cmatch '^[a-f0-9]{48}$' -and
                 $status.state -cin @('starting', 'ready', 'failed')) { $status }
         } finally { $response.Dispose() }
     } catch {

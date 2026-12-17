@@ -1,7 +1,7 @@
 /* Visual indicator for direct mentions, with a browser cache of the room preference. */
 (function () {
     'use strict';
-    const key = 'dchatroom-mention-alerts';
+    const key = 'aichat-mention-alerts';
     const candidates = new WeakMap();
     const candidateSelector = '.chat-bubble, .job-msg';
     let cachedMode;

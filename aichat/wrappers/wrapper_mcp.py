@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from aichat.common.config_loader import configured_port
-from aichat.common.mcp_settings import SERVER_NAME, migrate_room_key, read_json_settings, write_settings
+from aichat.common.mcp_settings import SERVER_NAME, read_json_settings, write_settings
 
 
 # ---------------------------------------------------------------------------
@@ -20,7 +20,6 @@ def _load_mcp_settings(path: Path) -> dict:
     except UnicodeError:
         raise ValueError(str(path)) from None
     settings = read_json_settings(source, path)
-    migrate_room_key(settings.get("mcpServers", {}), path)
     return settings
 
 
@@ -182,7 +181,6 @@ def apply_mcp_inject(
     launch_args: list[str] = []
     inject_env: dict[str, str] = {}
     settings_path: Path | None = None
-    config_dir = instance_config_dir(data_dir) / "provider-config"
     transport = inject_cfg.get("mcp_transport", "http")
     server_url = get_server_url(mcp_cfg or {}, transport)
 
@@ -214,7 +212,7 @@ def apply_mcp_inject(
         merge_project = inject_cfg.get("mcp_merge_project", False)
         project_servers = _read_project_mcp_servers(project_dir) if (merge_project and project_dir) else {}
         settings_path = _write_json_mcp_settings(
-            config_dir / f"{instance_name}-settings.json",
+            instance_config_dir(data_dir) / "provider-config" / f"{instance_name}-settings.json",
             server_url, token=token, http_key=http_key, project_servers=project_servers,
         )
         inject_env[env_var] = str(settings_path)
@@ -225,7 +223,7 @@ def apply_mcp_inject(
         merge_project = inject_cfg.get("mcp_merge_project", False)
         project_servers = _read_project_mcp_servers(project_dir) if (merge_project and project_dir) else {}
         settings_path = _write_claude_mcp_config(
-            config_dir / f"{instance_name}-mcp.json",
+            instance_config_dir(data_dir) / "provider-config" / f"{instance_name}-mcp.json",
             server_url, token=token, project_servers=project_servers,
         )
         launch_args = [flag, str(settings_path)]

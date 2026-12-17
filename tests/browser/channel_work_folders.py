@@ -23,7 +23,7 @@ def folder_title(path):
 
 def check_open(page, url, mode, screenshots):
     if mode == "sidebar":
-        page.add_init_script("localStorage.setItem('dchatroom-channel-sidebar-mode', 'sidebar')")
+        page.add_init_script("localStorage.setItem('aichat-channel-sidebar-mode', 'sidebar')")
     path = r"C:\Projects\linked & literal"
     settings = {"channels": ["general", "system", "termgrid", "other"]}
     links = {
@@ -171,14 +171,14 @@ def check_open(page, url, mode, screenshots):
 
 def check_popover(page, url, mode, screenshots):
     if mode == "sidebar":
-        page.add_init_script("localStorage.setItem('dchatroom-channel-sidebar-mode', 'sidebar')")
+        page.add_init_script("localStorage.setItem('aichat-channel-sidebar-mode', 'sidebar')")
     git = r"C:\Projects\termgrid"
     flat = r"C:\Projects\notes"
     missing = r"C:\Projects\missing-repo"
-    settings = {"channels": ["general", "system", "dchatroom", "termgrid", "other"]}
+    settings = {"channels": ["general", "system", "aichat", "termgrid", "other"]}
     links = {
         "general": {"path": None, "revision": "general"},
-        "dchatroom": {"path": flat, "revision": "dchatroom"},
+        "aichat": {"path": flat, "revision": "aichat"},
         "termgrid": {"path": git, "revision": "termgrid-first"},
         "other": {"path": None, "revision": "other"},
     }
@@ -459,7 +459,7 @@ def check_popover(page, url, mode, screenshots):
         field.fill(r"C:\Projects\late")
     expect(field).to_be_editable()
     late = pending.pop(0)
-    settings["channels"] = ["general", "system", "dchatroom", "renamed", "other"]
+    settings["channels"] = ["general", "system", "aichat", "renamed", "other"]
     links["renamed"] = {"path": None, "revision": "renamed"}
     links.pop("termgrid")
     sockets[0].send(json.dumps({"type": "channel_renamed", "old_name": "termgrid",

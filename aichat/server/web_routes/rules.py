@@ -133,7 +133,7 @@ def add_routes(
         except RuleTextError as exc:
             return _text_errors(exc.errors)
         return PlainTextResponse(
-            text, headers={"Content-Disposition": 'attachment; filename="dchatroom-rules.txt"'},
+            text, headers={"Content-Disposition": 'attachment; filename="aichat-rules.txt"'},
         )
 
     async def preview_import(request: Request):

@@ -73,7 +73,7 @@ def _verified_zip(temp, member, write_payload, metadata):
     with zipfile.ZipFile(temp, "x", zipfile.ZIP_DEFLATED) as archive:
         with archive.open(member, "w", force_zip64=True) as stream:
             expected = write_payload(stream)
-        manifest = dict(metadata, product="dchatroom", rotation_version=1,
+        manifest = dict(metadata, product="aichat", rotation_version=1,
                         member=member, sha256=expected)
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
     with temp.open("r+b") as stream:
@@ -163,7 +163,7 @@ def _verify_published_archive(path, source, live_digest):
         manifest = _read_archive_manifest(archive, member)
         if not isinstance(manifest, dict) or any(
             manifest.get(key) != value for key, value in {
-                "kind": kind, "member": member, "product": "dchatroom", "rotation_version": 1,
+                "kind": kind, "member": member, "product": "aichat", "rotation_version": 1,
             }.items()
         ):
             raise ValueError("Rotation archive manifest failed verification")
@@ -391,7 +391,7 @@ def eligible_job_archives(directory, now):
                     if archive.namelist() != [member, "manifest.json"]:
                         raise ValueError("Unexpected Job ZIP members")
                     manifest = json.loads(archive.read("manifest.json"))
-                    if (manifest["product"] != "dchatroom" or manifest["kind"] != "jobs"
+                    if (manifest["product"] != "aichat" or manifest["kind"] != "jobs"
                             or type(manifest["rotation_version"]) is not int
                             or manifest["rotation_version"] != 1 or manifest["member"] != member):
                         raise ValueError("Unexpected rotation archive format")

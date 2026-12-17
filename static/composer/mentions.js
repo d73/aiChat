@@ -4,7 +4,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
 
     // Sticky @-mention selection, remembered per channel in this browser only. Entries expire
     // after a day so a forgotten tag can't keep waking an agent.
-    const MENTIONS_KEY = 'dchatroom-channel-mentions';
+    const MENTIONS_KEY = 'aichat-channel-mentions';
     const MENTIONS_TTL_MS = 24 * 60 * 60 * 1000;
     const _mentionTs = Object.create(null);  // channel -> last time its selection changed (ms)
     function loadChannelMentions() {

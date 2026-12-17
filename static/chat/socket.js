@@ -168,7 +168,7 @@ function handleServerEvent(event) {
         // Update active channel if we were on the renamed one
         if (activeChannel === event.old_name) {
             window._setActiveChannel(event.new_name);
-            localStorage.setItem('dchatroom-channel', event.new_name);
+            localStorage.setItem('aichat-channel', event.new_name);
             Store.set('activeChannel', event.new_name);
         }
         filterMessagesByChannel();

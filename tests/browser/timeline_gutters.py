@@ -26,7 +26,7 @@ def verify(page, url, width, screenshots, before):
         socket.on_message(lambda _: None)
 
     if width == 1440:
-        page.add_init_script("localStorage.setItem('dchatroom-channel-sidebar-mode', 'sidebar')")
+        page.add_init_script("localStorage.setItem('aichat-channel-sidebar-mode', 'sidebar')")
     mock_chat_routes(page, connect)
     page.route("**/api/sessions/active?*", lambda route: route.fulfill(
         body="null", content_type="application/json",

@@ -81,7 +81,7 @@ def verify_sidebar_lock(page, sidebar):
 def verify(page, url, marked):
     sockets, frames, errors = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.add_init_script("localStorage.setItem('dchatroom-channel-attention', 'highlight')")
+    page.add_init_script("localStorage.setItem('aichat-channel-attention', 'highlight')")
     page.route("https://cdn.jsdelivr.net/npm/marked/**", lambda route: route.fulfill(
         body=marked, content_type="application/javascript",
     ))
@@ -208,7 +208,7 @@ def verify(page, url, marked):
 def verify_registration_groups(page, url, marked):
     sockets, requests, errors = [], [], []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.add_init_script("localStorage.setItem('dchatroom-channel', 'system')")
+    page.add_init_script("localStorage.setItem('aichat-channel', 'system')")
     page.route("https://cdn.jsdelivr.net/npm/marked/**", lambda route: route.fulfill(
         body=marked, content_type="application/javascript",
     ))

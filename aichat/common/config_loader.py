@@ -145,12 +145,7 @@ def apply_cli_overrides(argv: list[str] | None = None) -> None:
 
 
 def app_env(name: str, env=None) -> str | None:
-    """Read a canonical app setting with a fallback for pre-rename launchers."""
-    if env is None:
-        env = os.environ
-    if name in env:
-        return env[name]
-    return env.get("DCHATROOM_" + name.removeprefix("AICHAT_"))
+    return (os.environ if env is None else env).get(name)
 
 
 def _apply_env_overrides(config: dict) -> None:
@@ -214,7 +209,6 @@ def load_config(root: Path | None = None) -> dict:
 
     The managed restart controller can commit a web-only local override.
     AICHAT_* environment variables still take precedence over file settings.
-    The legacy DCHATROOM_* spelling is read only when AICHAT_* is absent.
     """
     root = root or ROOT
     config_path = config_file(root, DEFAULT_CONFIG)

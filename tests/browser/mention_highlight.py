@@ -18,7 +18,7 @@ from side_panel_restore import mock_markdown
 from side_panels import QuietHandler, mock_chat_routes
 
 
-STORAGE_KEY = "dchatroom-mention-alerts"
+STORAGE_KEY = "aichat-mention-alerts"
 
 
 def message(id_, text, sender="Claude"):
@@ -68,7 +68,7 @@ def check_highlights(page, url, screenshots):
     mock_chat_routes(page, connect)
     page.route("**/api/jobs/42/messages", lambda route: route.fulfill(json=job_history))
     page.add_init_script("""(() => {
-        const key = 'dchatroom-mention-alerts';
+        const key = 'aichat-mention-alerts';
         if (localStorage.getItem(key) === null) localStorage.setItem(key, 'browser');
         window.sounds = [];
         window.notificationCalls = 0;
@@ -106,7 +106,7 @@ def check_highlights(page, url, screenshots):
         card.get_by_role("button", name=job["title"]).click()
 
     def storage():
-        return page.evaluate("localStorage.getItem('dchatroom-mention-alerts')")
+        return page.evaluate("localStorage.getItem('aichat-mention-alerts')")
 
     def expect_direct_mention(bubble, direct=True):
         expect(bubble).to_be_visible()
@@ -131,7 +131,7 @@ def check_highlights(page, url, screenshots):
     assert mention.get_attribute("data-hint") is None
     assert mention.locator("..").get_attribute("data-hint") is None
     expect(page.get_by_text("Highlight messages that directly mention you.", exact=False)).to_have_count(0)
-    page.wait_for_function("localStorage.getItem('dchatroom-mention-alerts') === 'highlight'")
+    page.wait_for_function("localStorage.getItem('aichat-mention-alerts') === 'highlight'")
     expect_direct_mention(chat)
     for id_ in (2, 3, 4):
         expect_direct_mention(page.locator(f"#message-{id_} .chat-bubble"), direct=False)

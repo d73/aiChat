@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="dchatroom-startup-generation" content="__STARTUP_GENERATION__">
+  <meta name="aichat-startup-generation" content="__STARTUP_GENERATION__">
   <title>Starting aiChat…</title>
   <style>
     :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; color: #f4f7ff; background: #111827; }
@@ -84,7 +84,7 @@
     </section>
   </main>
   <script>
-    const generation = document.querySelector('meta[name="dchatroom-startup-generation"]').content;
+    const generation = document.querySelector('meta[name="aichat-startup-generation"]').content;
     const tab = location.hash.slice(1);
     if (tab) history.replaceState(null, '', '/startup');
     const loading = document.getElementById('loading');
@@ -111,13 +111,13 @@
       try {
         const response = await fetch('/startup/status', {
           cache: 'no-store', credentials: 'same-origin', redirect: 'error',
-          headers: {'X-DChatroom-Startup-Tab': tab}, signal: AbortSignal.timeout(1500),
+          headers: {'X-AiChat-Startup-Tab': tab}, signal: AbortSignal.timeout(1500),
         });
         if (response.ok) {
           const state = await response.json();
           if (state.generation === generation) {
             if (state.state === 'ready') {
-              sessionStorage.setItem('dchatroom-launcher-tab', tab);
+              sessionStorage.setItem('aichat-launcher-tab', tab);
               location.replace('/');
               return;
             }

@@ -92,7 +92,7 @@ def build_router(
             )
         except Exception as exc:
             return JSONResponse({"error": f"export failed: {exc}"}, status_code=500)
-        filename = f"dchatroom-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
+        filename = f"aichat-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
         return Response(
             content=zip_bytes,
             media_type="application/zip",

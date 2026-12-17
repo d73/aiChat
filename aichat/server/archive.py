@@ -144,7 +144,7 @@ def build_export(store, jobs_store, rules_store, summary_store,
         "schema_version": SCHEMA_VERSION,
         "archive_id": str(uuid.uuid4()),
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "product": "dchatroom",
+        "product": "aichat",
         "app_version": app_version,
         "counts": {
             "messages": len(messages_lines),

@@ -31,7 +31,7 @@ LONG_OUTCOME = (
 
 def seed_events(directory):
     job_id = seed(directory)
-    log = directory / "data" / "dchatroom_log.jsonl"
+    log = directory / "data" / "messages.jsonl"
     store = MessageStore(log)
     decision = store.add("operator", "Choose the proposed wording", msg_type="decision")
     for category, action in EVENTS.items():

@@ -282,7 +282,7 @@ class BootProcessTests(LocalServerTestCase):
         if self.events.exists():
             rows = [json.loads(line) for line in self.events.read_text(encoding="utf-8").splitlines()]
             return [row["action"] for row in rows]
-        history = self.temp / "system-room" / "dchatroom_log.jsonl"
+        history = self.temp / "system-room" / "messages.jsonl"
         rows = [json.loads(line) for line in history.read_text(encoding="utf-8").splitlines()]
         return [row["system_event"]["action"] for row in rows if "system_event" in row]
 

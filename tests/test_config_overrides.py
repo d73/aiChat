@@ -176,7 +176,7 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(config["mcp"]["http_port"], 8210)
 
     def test_data_dir_absolute_path_preserved(self):
-        abs_path = str(Path("/tmp/test-dchatroom").resolve())
+        abs_path = str(Path("/tmp/test-aichat").resolve())
         os.environ["AICHAT_DATA_DIR"] = abs_path
         config = config_loader.load_config(ROOT)
         self.assertEqual(config["server"]["data_dir"], abs_path)
@@ -206,7 +206,7 @@ class ConfigOverrideTests(unittest.TestCase):
         self.assertEqual(config["server"]["port"], 8338)
 
     def test_all_overrides_applied_together(self):
-        abs_data = str(Path("/tmp/proj-a/.dchatroom").resolve())
+        abs_data = str(Path("/tmp/proj-a/.aichat").resolve())
         abs_uploads = str(Path("/tmp/proj-a/uploads").resolve())
         os.environ["AICHAT_DATA_DIR"] = abs_data
         os.environ["AICHAT_PORT"] = "8310"
@@ -285,7 +285,7 @@ class CliOverrideExtractionTests(unittest.TestCase):
         self.assertEqual(os.environ["AICHAT_UPLOAD_DIR"], "/tmp/proj-uploads")
 
     def test_pass_through_separator_ignores_later_flags(self):
-        # `-- --port 9999` belongs to the agent CLI, not dchatroom.
+        # `-- --port 9999` belongs to the agent CLI, not aichat.
         # Flags AFTER `--` must NOT leak into the env.
         argv = [
             "wrapper.py", "claude",
@@ -299,7 +299,7 @@ class CliOverrideExtractionTests(unittest.TestCase):
         self.assertNotIn("AICHAT_DATA_DIR", os.environ)
 
     def test_pass_through_alone_ignores_everything(self):
-        # If dchatroom flags appear ONLY after `--`, none are applied.
+        # If aichat flags appear ONLY after `--`, none are applied.
         argv = [
             "wrapper.py", "claude",
             "--",

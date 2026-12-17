@@ -175,7 +175,7 @@ class PluginHost:
         known_tools = set(core_tools)
         for plugin_id, entry in entries.items():
             phase = "configuration"
-            module_name = f"_dchatroom_plugin_{uuid4().hex}"
+            module_name = f"_aichat_plugin_{uuid4().hex}"
             try:
                 if not _ID.fullmatch(plugin_id):
                     raise RegistrationError("use a lowercase plugin ID with letters, digits, and underscores")

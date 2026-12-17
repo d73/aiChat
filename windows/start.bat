@@ -9,7 +9,6 @@ if not exist ".venv\Scripts\python.exe" (
 )
 if /i "%~1"=="--no-pause" goto quiet
 if "%AICHAT_NO_PAUSE%"=="1" goto quiet
-if not defined AICHAT_NO_PAUSE if "%DCHATROOM_NO_PAUSE%"=="1" goto quiet
 ".venv\Scripts\python.exe" -m aichat.server.windows_start
 set "RESULT=%ERRORLEVEL%"
 goto report

@@ -67,11 +67,11 @@ def check_board(page, url, mode, width, screenshots):
         ],
     }
     closed = {
-        "id": 6, "uid": "job-6", "title": "Expand aiChat channel names", "channel": "dchatroom",
+        "id": 6, "uid": "job-6", "title": "Expand aiChat channel names", "channel": "aichat",
         "status": "archived", "created_at": NOW - 3600, "messages": [],
     }
     todo = {
-        "id": 12, "uid": "job-12", "title": "Prepare release notes", "channel": "dchatroom",
+        "id": 12, "uid": "job-12", "title": "Prepare release notes", "channel": "aichat",
         "status": "open", "created_at": NOW - 440, "messages": [],
     }
     jobs = [job, fallback, closed, todo]

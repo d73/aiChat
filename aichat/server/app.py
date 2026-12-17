@@ -676,7 +676,7 @@ class Application(AppContext):
 
         data_dir = cfg.get("server", {}).get("data_dir", "./data")
         Path(data_dir).mkdir(parents=True, exist_ok=True)
-        log_path = Path(data_dir) / "dchatroom_log.jsonl"
+        log_path = Path(data_dir) / "messages.jsonl"
         self.store = message_store = MessageStore(str(log_path))
 
         def record_event(key, **fields):
@@ -1422,7 +1422,7 @@ class Application(AppContext):
         if schedule.get("one_shot"):
             delivery_uid = str(uuid.uuid5(
                 uuid.NAMESPACE_URL,
-                f"dchatroom:one-shot:{schedule['id']}:{schedule.get('created_at')}",
+                f"aichat:one-shot:{schedule['id']}:{schedule.get('created_at')}",
             ))
             return self.require_store().add(sender, text, channel=channel, sender_kind="human", uid=delivery_uid, once=True)
         return self.require_store().add(sender, text, channel=channel, sender_kind="human")

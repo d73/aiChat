@@ -139,7 +139,7 @@ def verify(page, url, marked):
         "type": "message", "text": "@c2 unsent draft", "sender": "user",
         "channel": "general", "attachments": [attachment],
     }, sent()
-    stored = page.evaluate("JSON.parse(localStorage.getItem('dchatroom-channel-mentions'))")
+    stored = page.evaluate("JSON.parse(localStorage.getItem('aichat-channel-mentions'))")
     assert stored["general"]["agents"] == ["c2"], stored
     slash_menu = page.locator("#slash-menu")
     input_box.fill("/")

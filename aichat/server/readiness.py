@@ -14,8 +14,8 @@ from aichat.server.security import is_loopback_client
 WEB_READY_PATH = "/api/ready"
 _MCP_READY_PATH = "/_internal/ready"
 _MCP_COMPONENT = "mcp_http"
-_CHALLENGE_HEADER = "X-DChatroom-Readiness-Challenge"
-_PROOF_HEADER = "X-DChatroom-Readiness-Proof"
+_CHALLENGE_HEADER = "X-AiChat-Readiness-Challenge"
+_PROOF_HEADER = "X-AiChat-Readiness-Proof"
 _HEX = re.compile(r"[0-9a-f]{64}")
 _PROBE_TIMEOUT = 1.0
 

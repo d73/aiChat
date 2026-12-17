@@ -106,11 +106,11 @@ def running_agents(processes, commands, unrelated=None):
             # Executable names alone also match Desktop, IDE, and unrelated CLI sessions.
             attached = False
             if name == "codex":
-                attached = bool(re.search(r'(?<![\w.])mcp_servers\.(?:aichat|dchatroom)\.url\s*=', line))
+                attached = bool(re.search(r'(?<![\w.])mcp_servers\.aichat\.url\s*=', line))
             elif name == "claude":
                 attached = bool(re.search(
-                    r'--mcp-config(?:=|\s+)(?:"[^"\r\n]*(?:aichat|dchatroom)/[^"\r\n]*\.json"|'
-                    r'[^\s"]*(?:aichat|dchatroom)/[^\s"]*\.json(?:\s|$))', line))
+                    r'--mcp-config(?:=|\s+)(?:"[^"\r\n]*aichat/[^"\r\n]*\.json"|'
+                    r'[^\s"]*aichat/[^\s"]*\.json(?:\s|$))', line))
             # Agy uses a settings file without CLI arguments: only its wrapper proves membership.
             if wrapper or ((native or node_cli) and attached):
                 running.add(name)
@@ -183,7 +183,7 @@ def _server_ready(url, warning):
             if response.status != 200:
                 return False
             payload = json.loads(response.read(4096))
-            ready = (isinstance(payload, dict) and payload.get("service") == "dchatroom"
+            ready = (isinstance(payload, dict) and payload.get("service") == "aichat"
                      and payload.get("ready") is True)
             if ready:
                 degraded = payload.get("degraded")

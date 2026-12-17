@@ -38,6 +38,5 @@ docs/
 !/docs/how-it-works.svg
 goals.py
 pr-reviews/
-dchatroom-*.zip
 
 aiChat-*.zip

@@ -120,10 +120,10 @@ def check(browser, screenshots):
 
     with page.expect_download() as exported:
         export.click()
-    assert exported.value.suggested_filename == "dchatroom-rules.txt"
+    assert exported.value.suggested_filename == "aichat-rules.txt"
     assert exported.value.path().read_bytes() == EXPORT_TEXT.encode("utf-8")
     expect(panel.locator("#rules-transfer-status")).to_have_text(
-        "Exported 4 active rules to dchatroom-rules.txt")
+        "Exported 4 active rules to aichat-rules.txt")
     export_error = True
     export.click()
     expect(panel.locator("#rules-transfer-error")).to_contain_text("Active rule #1")

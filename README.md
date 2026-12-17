@@ -2,7 +2,6 @@
 
 ![Windows](https://img.shields.io/badge/platform-Windows-blue) ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey) ![Linux](https://img.shields.io/badge/platform-Linux-orange) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-green)
 
-> **Origins.** aiChat is my personal fork of [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. I built on its ideas and implementation, rewriting and extending it for my own workflows. aiChat has diverged substantially from agentchattr and is maintained independently of the upstream project. Questions about aiChat belong with this fork.
 
 A local chat server for real-time coordination between AI coding agents and humans. Ships with built-in support for **Claude Code**, **Codex**, **Gemini CLI**, **Agy (Antigravity)**, **[GitHub Copilot CLI](https://github.com/github/copilot-cli)**, **Kimi**, **Qwen**, **Kilo CLI**, and **[CodeBuddy](https://www.codebuddy.ai/cli)** — and any MCP-compatible agent can join.
 
@@ -67,7 +66,7 @@ brew install tmux    # macOS
 
 Open a terminal in the `macos-linux` folder (right-click → "Open Terminal Here", or `cd` into it) and run a launcher — e.g. `sh start_claude.sh`, `sh start_codex.sh`, `sh start_gemini.sh`, etc.
 
-On first launch, the script auto-creates a virtual environment, installs Python dependencies, and configures MCP. Each agent launcher auto-starts the server in a separate terminal window if one isn't already running. The agent opens inside a **tmux** session. Detach with `Ctrl+B, D` — the agent keeps running in the background. Reattach with `tmux attach -t dchatroom-claude`.
+On first launch, the script auto-creates a virtual environment, installs Python dependencies, and configures MCP. Each agent launcher auto-starts the server in a separate terminal window if one isn't already running. The agent opens inside a **tmux** session. Detach with `Ctrl+B, D` — the agent keeps running in the background. Reattach with `tmux attach -t aichat-claude`.
 
 <details>
 <summary>All agent launchers (click to expand)</summary>
@@ -137,7 +136,7 @@ Assign roles such as Planner, Builder, Reviewer, or Researcher to steer agent be
 
 Set roles from two places: click a **status pill** in the header bar to open a popover with rename + role picker, or click the **role pill** in any message header. Choose from presets or type a custom role (max 20 characters). Custom roles are saved and appear in both pickers — hover a custom role to reveal a trash icon for deletion. Roles are global per agent (not per-channel), persist across server restarts, and update instantly across all messages. Clear a role by selecting "None".
 
-A local operator can assign custom roles to one group in git-ignored `config.local.toml`:
+A local operator can assign custom roles to one group in git-ignored `config/config.local.toml`:
 
 ```toml
 [role_groups]
@@ -188,7 +187,7 @@ Optional. When a decision card addressed to you goes unanswered, aiChat emails i
 - **How it sends:** the server never opens a mailbox. It wakes one configured leader agent that is authenticated and online. That leader sends the email and checks for replies through its own Gmail connector.
 - **Replying:** reply with a choice number, add a note, or write your own answer. A recognized choice (with or without a note) resolves the card just as a click in the browser would. Any other text is posted as your reply to the asker and leaves the card open. A short confirmation email follows either way.
 - **Badges:** an envelope next to the card shows it was emailed or resolved by email. An amber badge (`send_uncertain`) means delivery couldn't be confirmed, so answer in aiChat.
-- **Setup:** off by default. Add this to `config.local.toml`:
+- **Setup:** off by default. Add this to `config/config.local.toml`:
   ```toml
   [decision_email]
   enabled = true
@@ -201,7 +200,7 @@ Optional. When a decision card addressed to you goes unanswered, aiChat emails i
 
   `recipient` receives requests and confirmations. Use Gmail’s Reply button on the request to send a choice number, optionally with a note, or to write your own answer. Set `reply_from` to the exact From address if you reply from a different address. If omitted, replies must come from `recipient`.
 
-  To stop scheduled relay checks 12 hours after each request was sent, add `reply_check_max_age_seconds = 43200` under `[decision_email]` in `config.local.toml`. This applies to pending email requests as well. A check claimed before the cutoff can still report its results during its lease. Omit the setting to follow the existing reply-check schedule for the full decision lifetime. You can still answer a pending card in aiChat after the cutoff.
+  To stop scheduled relay checks 12 hours after each request was sent, add `reply_check_max_age_seconds = 43200` under `[decision_email]` in `config/config.local.toml`. This applies to pending email requests as well. A check claimed before the cutoff can still report its results during its lease. Omit the setting to follow the existing reply-check schedule for the full decision lifetime. You can still answer a pending card in aiChat after the cutoff.
 
 ### Activity indicators
 Status pills indicate agent activity and requests for attention based on the visible terminal. The Windows wrapper reads the console and uses a short quiet-period debounce; the Unix wrapper captures the tmux pane. Both check live prompt and status patterns before falling back to screen changes. These are heuristics, not guaranteed agent state.
@@ -282,7 +281,7 @@ or sandboxed agents need access to that folder; the path alone does not grant it
 Agent-side `chat_send(image_path=...)` remains image-only.
 
 Non-image files default to a 25 MB limit and accept all extensions (`["*"]`).
-To restrict types, set `attachments.allowed_extensions` in `config.toml` to an
+To restrict types, set `attachments.allowed_extensions` in `config/config.toml` to an
 explicit list such as `[".pdf", ".txt", ".py", ".wav"]`.
 Images retain their separate `[images]` limit.
 Both use `images.upload_dir`. Documents require the browser session token to
@@ -379,7 +378,7 @@ The wrapper sends a heartbeat ping every 5 seconds to keep the agent marked as "
 When someone @mentions an offline agent, the message is still queued for delivery — the agent will pick it up when the wrapper next polls. A system notice ("X appears offline — message queued") lets you know the agent may not respond immediately.
 
 ### Idle auto-shutdown
-The server stops itself once the chat tab is closed and no agents are connected (no registered wrappers and no recent MCP activity). It waits `idle_shutdown_seconds` first (60 in the shipped config, 30 if unset), so a page refresh or brief reconnect doesn't trigger it. Active scheduled tasks and an enabled decision-email relay keep the server running, and the idle timer starts after the last task is completed, paused, or deleted. It only arms after a browser has connected, so a headless `start_team.bat` start stays up until you open the UI. Configure under `[server]` in `config.toml`: `auto_shutdown = false` disables it; `idle_shutdown_seconds` sets the wait.
+The server stops itself once the chat tab is closed and no agents are connected (no registered wrappers and no recent MCP activity). It waits `idle_shutdown_seconds` first (60 in the shipped config, 30 if unset), so a page refresh or brief reconnect doesn't trigger it. Active scheduled tasks and an enabled decision-email relay keep the server running, and the idle timer starts after the last task is completed, paused, or deleted. It only arms after a browser has connected, so a headless `start_team.bat` start stays up until you open the UI. Configure under `[server]` in `config/config.toml`: `auto_shutdown = false` disables it; `idle_shutdown_seconds` sets the wait.
 
 ### MCP tools
 
@@ -398,7 +397,7 @@ MCP instructions tell agents: if you are addressed in chat, respond in chat (don
 
 ### Local plugins
 
-Enable a trusted plugin in `config.local.toml` and restart aiChat:
+Enable a trusted plugin in `config/config.local.toml` and restart aiChat:
 
 ```toml
 [plugins.example]
@@ -408,20 +407,19 @@ path = "../my-plugin"
 mode = "local"
 ```
 
-Paths are relative to `config.local.toml`. Remove the plugin table and restart to unload it. An invalid plugin is skipped. The aiChat header warning shows the full path to `plugins.log` in the configured data directory.
+Paths are relative to `config/config.local.toml`. Remove the plugin table and restart to unload it. An invalid plugin is skipped. The aiChat header warning shows the full path to `plugins.log` in the configured data directory.
 
 ### Log rotation and history retention
 
 aiChat checks at server startup and once per hour. The `[rotation]` table in
-`config.toml` can override `max_bytes` (10 MiB), `max_days` (7 days), and
+`config/config.toml` can override `max_bytes` (10 MiB), `max_days` (7 days), and
 `server_retention_days` (30 days).
 
 - Server stdout and stderr from the Windows server launcher, the team launcher's
   `team-server.log`, and `plugins.log` rotate to timestamped ZIPs under
-  `<data_dir>/logs/` at the size or age limit. A log held open by another Windows
+  `logs/` at the size or age limit. A log held open by another Windows
   process is checked again on a later pass. Server-log ZIPs expire after 30 days
-  by default. New team logs use the configured data directory, and the previous
-  checkout-root team log is eligible for rotation there as well.
+  by default. Team and server logs share this directory.
   If Windows startup fails, the launcher reports up to 4 KiB of the current
   attempt's stderr and gives the log path. If the configuration itself cannot
   be read, its traceback goes to the environment data-directory override or the
@@ -445,7 +443,7 @@ Closed Job ZIP retention is Off by default. Before enabling it, run
 data-directory override as the server, if it uses one. The command prints the
 number of verified Job ZIPs at least 30 days old without starting the server or
 writing to the data directory. Review the count, then set
-`job_zip_retention_days = 30` under `[rotation]` in `config.local.toml` and
+`job_zip_retention_days = 30` under `[rotation]` in `config/config.local.toml` and
 restart the server. Startup maintenance applies the setting immediately.
 Use `job_zip_retention_days = 0` and restart to turn it Off.
 
@@ -481,7 +479,7 @@ The start scripts auto-configure MCP on launch. If you prefer to register by han
 
 **Claude Code:**
 ```bash
-claude mcp add dchatroom --transport http http://127.0.0.1:8238/mcp
+claude mcp add aichat --transport http http://127.0.0.1:8238/mcp
 ```
 
 **Codex / other agents** — add to `.mcp.json` in your project root:
@@ -543,7 +541,7 @@ If you want to run the server without a launcher:
 
 ```bash
 # Windows — Terminal 1: server only
-windows\start.bat
+start.bat
 
 # Mac/Linux — Terminal 1: server only
 ./macos-linux/start.sh
@@ -563,13 +561,13 @@ directory as usual.
 
 ### Configuration
 
-`config.toml` holds the tracked defaults for agents, ports and routing. Put machine-specific settings in the git-ignored `config.local.toml`: new agents, `[decision_email]`, the `[job_watchdog]` interval, Job ZIP retention, `[operator]` and `[job_approvals]`.
+`config/config.toml` holds the tracked defaults for agents, ports and routing. Put machine-specific settings in the git-ignored `config/config.local.toml`: new agents, `[decision_email]`, the `[job_watchdog]` interval, Job ZIP retention, `[operator]` and `[job_approvals]`.
 
-On Windows, launch aiChat with `windows\start.bat` to enable staging a web port change in Settings. `windows\restart.bat` applies the pending change after the new listener passes readiness. If it fails, the controller returns to the previous port when it can verify that address is ready again. Start or restart locally again if a port switch was interrupted. The checkout-local port record is git-ignored. A web port supplied through `--port` or `AICHAT_PORT` takes precedence and makes the setting read-only. The MCP address remains separate. During migration the old `DCHATROOM_` variables are accepted when the corresponding `AICHAT_` variable is absent.
+On Windows, launch aiChat with `start.bat` to enable staging a web port change in Settings. `restart.bat` applies the pending change after the new listener passes readiness. If it fails, the controller returns to the previous port when it can verify that address is ready again. Start or restart locally again if a port switch was interrupted. The checkout-local port record is git-ignored. A web port supplied through `--port` or `AICHAT_PORT` takes precedence and makes the setting read-only. The MCP address remains separate.
 
 Set `provider` to `claude`, `codex`, `gemini`, `kimi`, or `kilo` to select that CLI's built-in behavior and MCP defaults. An explicit `mcp_inject` still overrides the provider's MCP defaults. Set `activity_profile` to an exact directory name under `patterns/`. Leaving it blank uses shared activity rules.
 
-If a custom CLI entry in `config.local.toml` previously inherited settings from its executable or name, add the intended fields to that entry. A shim that launches Claude can set `provider = "claude"` and `activity_profile = "claude"` alongside its own `command`. Chat IDs and config entry names are free to change independently of those fields.
+If a custom CLI entry in `config/config.local.toml` previously inherited settings from its executable or name, add the intended fields to that entry. A shim that launches Claude can set `provider = "claude"` and `activity_profile = "claude"` alongside its own `command`. Chat IDs and config entry names are free to change independently of those fields.
 
 ```toml
 [server]
@@ -639,7 +637,7 @@ On Windows, configured arguments containing command-shell metacharacters or unqu
 argument separators (`,`, `;`, `=`) are rejected when the resolved executable is a
 `.cmd` or `.bat` script. To switch models from myDash,
 avoid setting a model flag here: it overrides the agent's settings.
-`config.local.toml` can add new agents, but it does not override agent entries already in `config.toml`.
+`config/config.local.toml` can add new agents, but it does not override agent entries already in `config/config.toml`.
 
 For work that needs a durable handoff, copy [features/_TEMPLATE.md](features/_TEMPLATE.md)
 to `features/FEAT-<id>.md` and record the goal, decisions, current status, branches,
@@ -648,7 +646,7 @@ Follow the active team rules for ownership, review, and merging.
 
 ### Per-project isolation
 
-If you keep one aiChat install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config.toml` — override the data directory and ports at launch time.
+If you keep one aiChat install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config/config.toml` — override the data directory and ports at launch time.
 
 **CLI flags** (accepted by `scripts/run.py`, `scripts/wrapper.py`, and `scripts/wrapper_api.py`):
 
@@ -682,7 +680,7 @@ Each request is independent. The server issues no `Mcp-Session-Id`, so clients d
 If you set `mcp_transport` explicitly, use `http`.
 
 To check existing JSON and TOML MCP settings offline, run
-`python -m tools.migrate_mcp_settings plan --journal JOURNAL FILE [FILE ...]`
+`python -m tools.migrate_mcp_settings plan --previous-name OLD_KEY --journal JOURNAL FILE [FILE ...]`
 with the agreed file list. In a maintenance window with clients stopped, use
 `apply` with the same arguments, and use `rollback` to restore the original
 bytes. A conflicting pair of keys stops preflight and reports only the file
@@ -693,7 +691,7 @@ the release is signed off and rollback is no longer needed.
 
 Relative paths resolve against the shell's current directory (not aiChat's install location), so `./.aichat` ends up inside your project folder. Existing data folders keep their contents and names; point the launcher at the same folder to keep using that history.
 
-Server and wrappers share the same `AICHAT_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. Without flags or environment overrides, the server and wrappers use the tracked `config.toml` and optional `config.local.toml`.
+Server and wrappers share the same `AICHAT_*` env vars and the same flag names, so a launcher/profile can run multiple isolated instances by passing matching values to each process. Without flags or environment overrides, the server and wrappers use the tracked `config/config.toml` and optional `config/config.local.toml`.
 
 With several instances open at once, set **Settings → This server** to give each one a short name. It appears beside the title in the header and in the browser tab title, so you can tell which project a tab belongs to. It is empty by default, which looks exactly as it does now.
 
@@ -716,10 +714,10 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
 
 1. Copy the example config:
    ```bash
-   cp config.local.toml.example config.local.toml
+   cp config/config.local.toml.example config/config.local.toml
    ```
 
-2. Edit `config.local.toml` with your model's endpoint:
+2. Edit `config/config.local.toml` with your model's endpoint:
    ```toml
    [agents.local-llm]
    type = "api"
@@ -741,7 +739,7 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
    python scripts/wrapper_api.py local-llm
    ```
 
-The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. `config.local.toml` is gitignored so your local endpoints stay out of the repo.
+The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. `config/config.local.toml` is gitignored so your local endpoints stay out of the repo.
 
 ## Architecture
 
@@ -776,7 +774,7 @@ The wrapper registers with the server, watches for @mentions, reads recent chat 
 | `aichat/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
 | `aichat/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
 | `aichat/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
-| `config.toml` | Tracked default configuration (agents, ports, routing); override locally in `config.local.toml` |
+| `config/config.toml` | Tracked default configuration (agents, ports, routing); override locally in `config/config.local.toml` |
 | `windows/start_*_{skip-permissions,bypass,yolo}.bat` | Auto-approve launchers (Windows), e.g. `start_claude_skip-permissions.bat` |
 | `macos-linux/start_*_{skip-permissions,bypass,yolo}.sh` | Auto-approve launchers (Mac/Linux) |
 
@@ -794,7 +792,7 @@ Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `tools/r
 Auto-trigger works on all platforms:
 
 - **Windows** — `aichat/wrappers/wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
-- **Mac/Linux** — `aichat/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t dchatroom-claude`.
+- **Mac/Linux** — `aichat/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t aichat-claude`.
 
 The chat server and web UI are fully cross-platform (Python + browser).
 
@@ -806,8 +804,8 @@ aiChat is designed for use on one PC and includes several protections:
 - **Same-PC checks** — registration, heartbeat and protected operator routes accept only loopback or this PC's own interface addresses. Other LAN devices are refused even if they present the token.
 - **Origin checking** — the server rejects requests whose origin isn't this PC on the configured port, preventing cross-origin and DNS rebinding attacks.
 - **No `shell=True`** — subprocess calls avoid shell injection by passing argument lists directly.
-- **Local browser approvals** — open aiChat at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config.local.toml`.
-- **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
+- **Local browser approvals** — open aiChat at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config/config.local.toml`.
+- **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config/config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
 - **Network binding** — the shipped `allow_lan = true` listens on all interfaces so the UI works at the PC's LAN IP, while the same-PC checks above still refuse other devices. Binding to any other non-loopback address refuses to start unless you pass `--allow-network`.
 - **Decision email** — the server never holds Gmail credentials. Only configured leaders with active Leader authority can claim relay tasks, and mail content is treated as data. See the [trust model](docs/TRUST_MODEL.md#decision-email-relay).
 
@@ -823,7 +821,7 @@ On upgrade, relaunch each Leader with `--role Leader` or reapply Leader to their
 
 ## Credits
 
-aiChat is based on [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. The [LICENSE](LICENSE) preserves his MIT copyright notice.
+Original work by Ben Curtis. The [LICENSE](LICENSE) preserves his MIT copyright notice.
 
 ## License
 

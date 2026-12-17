@@ -56,7 +56,7 @@ def child_environment():
 def status(port, *, reserve=False):
     import http.client
 
-    headers = {"X-DChatroom-Startup-Reserve": "1"} if reserve else {}
+    headers = {"X-AiChat-Startup-Reserve": "1"} if reserve else {}
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=0.35)
     try:
         connection.request("GET", "/startup/status", headers=headers)
@@ -65,7 +65,7 @@ def status(port, *, reserve=False):
             return None
         result = json.loads(response.read(4096))
         if (
-            isinstance(result, dict) and result.get("service") == "dchatroom"
+            isinstance(result, dict) and result.get("service") == "aichat"
             and type(result.get("pid")) is int and result["pid"] > 0
             and isinstance(result.get("generation"), str) and TOKEN.fullmatch(result["generation"])
             and result.get("state") in ("starting", "ready", "failed")

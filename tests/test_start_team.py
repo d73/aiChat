@@ -57,7 +57,7 @@ class TeamLauncherTests(unittest.TestCase):
 
     def test_native_clis_require_explicit_chat_mcp_arguments(self):
         processes = [
-            {"Name": "claude.exe", "CommandLine": 'claude.exe --mcp-config "C:\\a path\\dchatroom\\data\\provider-config\\claude-mcp.json"'},
+            {"Name": "claude.exe", "CommandLine": 'claude.exe --mcp-config "C:\\a path\\aichat\\data\\provider-config\\claude-mcp.json"'},
             {"Name": "codex.exe", "CommandLine": 'codex.exe -c mcp_servers.aichat.url="http://127.0.0.1:1234/mcp"'},
             {"Name": "agy.exe", "CommandLine": 'agy.exe'},
         ]
@@ -272,9 +272,9 @@ class TeamLauncherTests(unittest.TestCase):
         browser.assert_called_once_with(url)
 
     def test_team_launch_reports_only_serving_maintenance_degradation(self):
-        healthy = {"service": "dchatroom", "ready": True}
+        healthy = {"service": "aichat", "ready": True}
         degraded = {**healthy, "degraded": ["data_maintenance"]}
-        not_ready = {"service": "dchatroom", "ready": False, "pending": "registration"}
+        not_ready = {"service": "aichat", "ready": False, "pending": "registration"}
         url = "http://127.0.0.1:8300"
         for status, payload in ((200, healthy), (200, degraded), (503, not_ready)):
             with (
@@ -317,7 +317,7 @@ class TeamLauncherTests(unittest.TestCase):
     def test_each_windows_launch_reports_repeated_degradation_once(self):
         url = "http://127.0.0.1:8300"
         response = Mock(status=200)
-        response.read.return_value = b'{"service":"dchatroom","ready":true,"degraded":["data_maintenance"]}'
+        response.read.return_value = b'{"service":"aichat","ready":true,"degraded":["data_maintenance"]}'
         with (
             patch.object(team.http.client, "HTTPConnection") as connection,
             contextlib.redirect_stderr(io.StringIO()) as visible_output,

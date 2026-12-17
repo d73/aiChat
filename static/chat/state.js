@@ -27,7 +27,7 @@ let lastMessageDate = null;  // track date for dividers (general channel)
 let lastMessageDates = Object.create(null);  // { channel: dateString } for per-channel dividers
 let soundEnabled = false;  // suppress sounds during initial history load
 let activeChannel = 'general';
-try { activeChannel = localStorage.getItem('dchatroom-channel') || activeChannel; } catch {}
+try { activeChannel = localStorage.getItem('aichat-channel') || activeChannel; } catch {}
 
 let channelList = ['general'];
 let _savedInactiveHours = null;   // last idle threshold (hours) received from the server
@@ -35,8 +35,8 @@ let channelUnread = Object.create(null);  // { channelName: count }
 let agentHats = {};  // { agent_name: svg_string }
 window.customRoles = [];  // saved custom roles from settings
 let configuredRoleTitles = null;
-const COLOR_CACHE_KEY = 'dchatroom-color-overrides';
-const COLOR_CHANGES_KEY = 'dchatroom-agent-color-changes';
+const COLOR_CACHE_KEY = 'aichat-color-overrides';
+const COLOR_CHANGES_KEY = 'aichat-agent-color-changes';
 
 function readColorMap(key, session = false) {
     try {

@@ -12,8 +12,8 @@ from agent_pill_order import free_ports, server
 from side_panel_restore import mock_markdown
 
 
-LEFT_KEY = "dchatroom-channel-sidebar-w"
-JOBS_KEY = "dchatroom-side-panel-width-jobs-panel"
+LEFT_KEY = "aichat-channel-sidebar-w"
+JOBS_KEY = "aichat-side-panel-width-jobs-panel"
 
 
 @contextmanager

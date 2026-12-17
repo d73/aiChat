@@ -583,7 +583,7 @@ class WrapperLaunchTests(unittest.TestCase):
                 payload["mcpServers"]["aichat"]["headers"]["Authorization"],
                 "Bearer test_token_abc",
             )
-            # Project servers preserved (minus unauthenticated dchatroom)
+            # Project servers preserved (minus unauthenticated aichat)
             self.assertIn("unity-mcp", payload["mcpServers"])
             # Extra args preserved
             self.assertEqual(args[2], "--debug")
@@ -673,7 +673,7 @@ class WrapperUnixLifecycleTests(unittest.TestCase):
                 agent="claude",
                 no_restart=False,
                 start_watcher=lambda inject_fn: None,
-                session_name="dchatroom-claude-1",
+                session_name="aichat-claude-1",
             )
 
         has_session_checks = [

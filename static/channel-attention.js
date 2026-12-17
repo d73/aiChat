@@ -3,7 +3,7 @@
  * from a person or agent. Off by default; synced across browsers through ui_prefs. */
 (function () {
     'use strict';
-    const STORAGE_KEY = 'dchatroom-channel-attention';
+    const STORAGE_KEY = 'aichat-channel-attention';
     const MODES = ['off', 'highlight', 'flash'];
     const mentionedIn = new Map();        // channel -> id of its newest unread mention of you
     const lastChannelOf = new Map();      // agent name -> channel it last posted in
@@ -49,7 +49,7 @@
 
     // Read markers: the newest message id you have seen per channel, kept in this browser.
     // They let an unread mention survive a reload; they are never sent to the server.
-    const SEEN_KEY = 'dchatroom-channel-seen';
+    const SEEN_KEY = 'aichat-channel-seen';
     let seen = Object.create(null);
     let firstRun = true;
     const newestId = new Map();           // channel -> newest message id loaded this session

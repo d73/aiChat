@@ -212,7 +212,7 @@ class OneShotDeliveryTests(unittest.TestCase):
         delivered, = restarted_messages.get_recent()
         self.assertEqual(delivered["uid"], str(uuid.uuid5(
             uuid.NAMESPACE_URL,
-            f"dchatroom:one-shot:{pending['id']}:{pending['created_at']}",
+            f"aichat:one-shot:{pending['id']}:{pending['created_at']}",
         )))
         self.delivered.assert_called_once()
         self.assertEqual(restarted_schedules.list_all(), [])

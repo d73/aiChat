@@ -188,7 +188,7 @@ class ArchiveRoundTripTests(unittest.TestCase):
             manifest = json.loads(zf.read("manifest.json"))
 
         self.assertEqual(manifest["schema_version"], archive.SCHEMA_VERSION)
-        self.assertEqual(manifest["product"], "dchatroom")
+        self.assertEqual(manifest["product"], "aichat")
         self.assertEqual(
             manifest["counts"],
             {"messages": 2, "jobs": 1, "rules": 2, "summaries": 2},
@@ -488,7 +488,7 @@ class ImportExportApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.headers["content-type"], "application/zip")
         self.assertRegex(response.headers["Content-Disposition"],
-                         r'^attachment; filename="dchatroom-export-\d{8}-\d{6}\.zip"$')
+                         r'^attachment; filename="aichat-export-\d{8}-\d{6}\.zip"$')
 
         with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
             manifest = json.loads(zf.read("manifest.json"))

@@ -9,7 +9,7 @@
     <script>
         // Apply the last server-confirmed theme before the stylesheet paints.
         try {
-            const savedTheme = JSON.parse(localStorage.getItem('dchatroom-theme'));
+            const savedTheme = JSON.parse(localStorage.getItem('aichat-theme'));
             const mode = savedTheme?.theme_mode;
             const palette = savedTheme?.theme_palette;
             if (['dark', 'light', 'auto'].includes(mode) && ['indigo', 'green', 'blue', 'amber'].includes(palette)) {

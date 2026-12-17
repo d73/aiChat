@@ -1,13 +1,13 @@
 // --- Synced UI prefs: server-owned (room settings "ui_prefs"), localStorage is a cache. ---
 // Absent on the server = never initialized, so a client seeds it once; present = authoritative.
 const UI_PREF_STORAGE = {
-    sounds: 'dchatroom-sounds',
-    user_color: 'dchatroom-user-color',
-    attention_style: 'dchatroom-attention-style',
-    attention_sound: 'dchatroom-attention-sound',
+    sounds: 'aichat-sounds',
+    user_color: 'aichat-user-color',
+    attention_style: 'aichat-attention-style',
+    attention_sound: 'aichat-attention-sound',
     job_filters: 'aichat-job-filters',
-    sidebar_mode: 'dchatroom-channel-sidebar-mode',
-    channel_attention: 'dchatroom-channel-attention',
+    sidebar_mode: 'aichat-channel-sidebar-mode',
+    channel_attention: 'aichat-channel-attention',
     attention_color: 'aichat-attention-color',
     composer_shortcuts: 'aichat-composer-shortcuts',
 };
@@ -74,7 +74,7 @@ const alertControls = window.createAlertControls(UI_PREF_STORAGE, saveUiPrefs);
 // --- User color (synced via ui_prefs) ---
 function applyUserColor() {
     let c = '';
-    try { c = localStorage.getItem('dchatroom-user-color') || ''; } catch (e) {}
+    try { c = localStorage.getItem('aichat-user-color') || ''; } catch (e) {}
     if (/^#[0-9a-fA-F]{6}$/.test(c)) document.documentElement.style.setProperty('--user-color', c);
     else document.documentElement.style.removeProperty('--user-color');
     const input = document.getElementById('setting-user-color');
@@ -85,12 +85,12 @@ function setupUserColorSetting() {
     const reset = document.getElementById('setting-user-color-reset');
     if (!input || !reset) return;
     input.addEventListener('input', () => {
-        try { localStorage.setItem('dchatroom-user-color', input.value); } catch (e) {}
+        try { localStorage.setItem('aichat-user-color', input.value); } catch (e) {}
         applyUserColor();
         saveUiPrefs();
     });
     reset.addEventListener('click', () => {
-        try { localStorage.removeItem('dchatroom-user-color'); } catch (e) {}
+        try { localStorage.removeItem('aichat-user-color'); } catch (e) {}
         applyUserColor();
         saveUiPrefs();
     });

@@ -17,7 +17,7 @@ from aichat.server.rules import RuleStore
 from aichat.server.schedules import ScheduleStore
 from aichat.server.store import MessageStore
 
-KEY = "dchatroom-open-side-panel"
+KEY = "aichat-open-side-panel"
 FIXTURES = {
     "jobs": "Remember this Job",
     "schedules": "Remember this schedule",
@@ -34,7 +34,7 @@ def seed(directory):
     jobs.add_message(job["id"], "user", "Loaded linked Job conversation")
     RuleStore(data / "rules.json").propose(FIXTURES["rules"], "user", initial_status="active")
     ScheduleStore(data / "schedules.json").create(FIXTURES["schedules"], ["codex"], interval_seconds=86400)
-    messages = MessageStore(data / "dchatroom_log.jsonl")
+    messages = MessageStore(data / "messages.jsonl")
     pin = messages.add("user", FIXTURES["pins"], channel="general")
     messages.add_todo(pin["id"])
     return job["id"]

@@ -11,7 +11,7 @@ from job_scroll import FixtureServer, QuietHandler
 from side_panels import mock_chat_routes
 
 
-LONG_PATH = r"C:\Users\Example\Documents\Github\Temp\Scratch\worker\dchatroom-job-detail-table-regression-fixture"
+LONG_PATH = r"C:\Users\Example\Documents\Github\Temp\Scratch\worker\aichat-job-detail-table-regression-fixture"
 SPEC = f"""| Field | Value |
 |---|---|
 | Outcome | The web app opens the workspace and shows visible feedback while the backend starts. |

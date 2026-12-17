@@ -12,7 +12,7 @@ from away_ui import open_room
 
 
 URL = "**/api/settings/decision-email-template/verify"
-PATH = r"C:\Users\DL\Documents\Github\Temp\dchatroom test data\decision_email.html"
+PATH = r"C:\Users\DL\Documents\Github\Temp\aichat test data\decision_email.html"
 
 
 def open_away(page):

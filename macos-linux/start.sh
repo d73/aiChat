@@ -57,7 +57,7 @@ def probe(timeout):
         return 2
     except (ValueError, OSError, http.client.HTTPException):
         return 1
-    ready = (isinstance(payload, dict) and payload.get("service") == "dchatroom"
+    ready = (isinstance(payload, dict) and payload.get("service") == "aichat"
              and payload.get("ready") is True)
     if ready:
         degraded = payload.get("degraded")

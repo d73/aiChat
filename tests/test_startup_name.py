@@ -23,7 +23,7 @@ from aichat.server.registry import RuntimeRegistry
 def launcher_listener(*, ready):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
-            payload = b'{"service":"dchatroom","ready":true}' if ready else b'{"service":"other"}'
+            payload = b'{"service":"aichat","ready":true}' if ready else b'{"service":"other"}'
             self.send_response(200)
             self.end_headers()
             self.wfile.write(payload)

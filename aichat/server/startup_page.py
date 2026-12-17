@@ -11,8 +11,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PAGE = "/startup"
 STATUS = "/startup/status"
 CLIENT = "/startup/client"
-TAB_HEADER = "X-DChatroom-Startup-Tab"
-RESERVE_HEADER = "X-DChatroom-Startup-Reserve"
+TAB_HEADER = "X-AiChat-Startup-Tab"
+RESERVE_HEADER = "X-AiChat-Startup-Reserve"
 ROOM_RECONNECT_GRACE = 3.0
 PAGE_HEADERS = {
     "Cache-Control": "no-store",
@@ -25,7 +25,7 @@ PAGE_HEADERS = {
 ROOM_CLIENT_SCRIPT = """
 <script>
 (() => {
-  const tab = sessionStorage.getItem('dchatroom-launcher-tab');
+  const tab = sessionStorage.getItem('aichat-launcher-tab');
   if (!tab) return;
   const address = new URL('/startup/client', location.href);
   address.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -34,7 +34,7 @@ ROOM_CLIENT_SCRIPT = """
     socket = new WebSocket(address);
     socket.addEventListener('open', () => socket.send(tab));
     socket.addEventListener('close', event => {
-      if (event.code === 1008) sessionStorage.removeItem('dchatroom-launcher-tab');
+      if (event.code === 1008) sessionStorage.removeItem('aichat-launcher-tab');
       else if (event.code !== 1000) setTimeout(connect, 1000);
     });
   }
@@ -85,7 +85,7 @@ class StartupPage:
                     reservation = self._tab_key = secrets.token_hex(24)
                     self._reserved_until = now + 5
             status = {
-                "service": "dchatroom", "pid": os.getpid(), "generation": self.generation,
+                "service": "aichat", "pid": os.getpid(), "generation": self.generation,
                 "tab": active, "reconnecting": reconnecting,
                 "state": "failed" if self.failure else "ready" if self.ready() else "starting",
             }

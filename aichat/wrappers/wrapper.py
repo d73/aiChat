@@ -587,7 +587,7 @@ def _prepare_platform_launch(
     else:
         from aichat.wrappers.wrapper_unix import get_activity_checker, run_agent
 
-        session_name = f"dchatroom-{assigned_name}"
+        session_name = f"aichat-{assigned_name}"
         set_activity_checker(get_activity_checker(
             session_name, trigger_flag=trigger_flag, provider=provider, agent_name=activity_profile,
         ))

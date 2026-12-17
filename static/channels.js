@@ -22,7 +22,7 @@ function sortedChannelList() {
 // Groups: active / inactive (idle for N hours) / archived (manual)
 // ---------------------------------------------------------------------------
 
-const GROUPS_OPEN_KEY = 'dchatroom-channel-groups-open';
+const GROUPS_OPEN_KEY = 'aichat-channel-groups-open';
 const _ARCHIVE_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3.5h12v3H2zM3 6.5V13h10V6.5M6.5 9h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const _RESTORE_ICON = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M2 3.5h12v3H2zM3 6.5V13h10V6.5M8 11.5V8.5M6.5 10L8 8.5 9.5 10" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -553,7 +553,7 @@ function switchChannel(name) {
     if (window._onChannelSwitchMentions) window._onChannelSwitchMentions(prevChannel, name);
     window.channelUnread[name] = 0;
     if (window.ChannelAttention) window.ChannelAttention.clear(name);
-    localStorage.setItem('dchatroom-channel', name);
+    localStorage.setItem('aichat-channel', name);
     filterMessagesByChannel();
     renderChannelTabs();
     if (focusedList) findChannelEntry(focusedList, name)?.focus({ preventScroll: true });
@@ -1172,8 +1172,8 @@ function deleteChannel(name) {
 // Sidebar mode toggle + resize grip
 // ---------------------------------------------------------------------------
 
-const SIDEBAR_MODE_KEY = 'dchatroom-channel-sidebar-mode';
-const SIDEBAR_WIDTH_KEY = 'dchatroom-channel-sidebar-w';
+const SIDEBAR_MODE_KEY = 'aichat-channel-sidebar-mode';
+const SIDEBAR_WIDTH_KEY = 'aichat-channel-sidebar-w';
 
 function setChannelSidebarMode(mode, persist = true) {
     const sidebar = document.getElementById('channel-sidebar');

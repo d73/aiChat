@@ -9,7 +9,7 @@ INSTALL_ROOT = Path(__file__).resolve().parents[1]
 def _instance_folder(data_dir: Path, name: str) -> Path:
     """Keep overrides isolated. A standard data/ directory shares its installation root."""
     data = Path(data_dir).absolute()
-    base = data.parent if data.name == "data" else data
+    base = data.parent if data.name.casefold() == "data" else data
     folder = base / name
     folder.mkdir(parents=True, exist_ok=True)
     return folder

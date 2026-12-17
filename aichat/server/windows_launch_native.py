@@ -102,7 +102,7 @@ def interactive_marker(lock_path):
     # Classification only. This event never substitutes for the checkout lock.
     normalized = os.path.normcase(str(lock_path.resolve()))
     digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
-    handle = _create_event(None, False, False, f"Local\\dchatroom-interactive-{digest}")
+    handle = _create_event(None, False, False, f"Local\\aichat-interactive-{digest}")
     already_running = ctypes.get_last_error() == ALREADY_EXISTS
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())

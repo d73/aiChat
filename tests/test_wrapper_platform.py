@@ -113,7 +113,7 @@ class WrapperPlatformTests(unittest.TestCase):
                     )
                     self.assertIs(backend.get_activity_checker.call_args.args[0], kwargs["pid_holder"])
                 elif selected == "wrapper_unix":
-                    self.assertEqual(kwargs["session_name"], "dchatroom-registered")
+                    self.assertEqual(kwargs["session_name"], "aichat-registered")
                     backend.get_activity_checker.assert_called_once_with(
                         kwargs["session_name"], trigger_flag=[False], provider="claude", agent_name="kimi",
                     )

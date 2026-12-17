@@ -4,7 +4,7 @@
 window.RulesTransfer = (() => {
     const byId = id => document.getElementById(id);
     const exportLabel = 'Export active rules (.txt)';
-    const filename = 'dchatroom-rules.txt';
+    const filename = 'aichat-rules.txt';
     let exporting = false;
     let activeCount = 0;
 

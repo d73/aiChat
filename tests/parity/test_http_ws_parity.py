@@ -74,7 +74,7 @@ class HttpWebSocketParityTests(unittest.TestCase):
     def test_system_channel_reads_and_rejects_ordinary_writes(self):
         data = self.folder / "data"
         data.mkdir()
-        store = MessageStore(data / "dchatroom_log.jsonl")
+        store = MessageStore(data / "messages.jsonl")
         public = store.add("user", "Ordinary chat")
         event = store.append_system_event("boot:fixture", category="server", action="ready")
         with web_server(self.folder) as http, web_socket(http) as ws:

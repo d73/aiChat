@@ -144,7 +144,7 @@ function applySettings(data, appearanceRequestId) {
     if (data.theme_mode || data.theme_palette) renderTheme();
     if (data.theme_mode && data.theme_palette) {
         try {
-            localStorage.setItem('dchatroom-theme', JSON.stringify({
+            localStorage.setItem('aichat-theme', JSON.stringify({
                 theme_mode: data.theme_mode, theme_palette: data.theme_palette,
             }));
         } catch {}
@@ -219,7 +219,7 @@ function applySettings(data, appearanceRequestId) {
         // If active channel was deleted, switch to general
         if (!channelList.includes(activeChannel)) {
             window._setActiveChannel('general');
-            localStorage.setItem('dchatroom-channel', 'general');
+            localStorage.setItem('aichat-channel', 'general');
             Store.set('activeChannel', 'general');
             filterMessagesByChannel();
         }

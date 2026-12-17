@@ -26,8 +26,8 @@ from aichat.server.readiness import McpReadiness
 from aichat.wrappers.mcp_proxy import McpIdentityProxy
 
 ROOT = Path(__file__).resolve().parents[1]
-NOT_READY = {"service": "dchatroom", "ready": False}
-READY = {"service": "dchatroom", "ready": True}
+NOT_READY = {"service": "aichat", "ready": False}
+READY = {"service": "aichat", "ready": True}
 DEGRADED = {**READY, "degraded": ["data_maintenance"]}
 
 
@@ -127,7 +127,7 @@ class ReadinessTests(LocalServerTestCase):
             web, http = [sock.getsockname()[1] for sock in reserve_ports(stack, 2)]
         server = self.start_server("ready", web, http)
         response = self.wait_for_readiness(web, server, 200)
-        self.assertEqual(response.json(), {"service": "dchatroom", "ready": True})
+        self.assertEqual(response.json(), {"service": "aichat", "ready": True})
         self.assertEqual(response.headers["cache-control"], "no-store")
         nonloopback = self.client.get(f"{base_url(web)}/api/ready", headers={"X-Forwarded-For": "192.0.2.1"})
         self.assertEqual(nonloopback.status_code, 403)
@@ -198,7 +198,7 @@ Server.startup = record_startup
 
         repaired = journal.rename(self.temp / "preserved-rotation-journal")
         response = self.wait_for_readiness(web, server, 200)
-        self.assertEqual(response.json(), {"service": "dchatroom", "ready": True})
+        self.assertEqual(response.json(), {"service": "aichat", "ready": True})
         self.assertEqual(repaired.read_text(encoding="utf-8"), evidence)
 
     def test_wrong_instance_on_configured_http_port(self):

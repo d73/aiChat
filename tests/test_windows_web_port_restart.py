@@ -108,7 +108,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
     def check_restart_events(self):
         if not (self.root / "aichat" / "server" / "system_event_producers.py").is_file():
             return
-        journal = self.data_dir / "dchatroom_log.jsonl"
+        journal = self.data_dir / "messages.jsonl"
         actions = [json.loads(line).get("system_event", {}).get("action")
                    for line in journal.read_text("utf-8").splitlines()]
         self.assertEqual(actions.count("restart_requested"), 1, actions)
@@ -319,7 +319,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
 
     def test_controller_lock_and_interrupted_ready_candidate_recover_old_port(self):
         self.stage(self.old, self.new)
-        with (self.root / ".dchatroom-server-control.lock").open("rb"):
+        with (self.root / ".aichat-server-control.lock").open("rb"):
             self.assertIn("lock", self.control("restart", 1).stderr)
         self.assertEqual(self.settings(self.old)["pending_port"], self.new)
         self.interrupted_restart(self.new, pause_before_bind=False)

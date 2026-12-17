@@ -75,7 +75,7 @@ def _owner(root, instances):
 
 def _require_no_journals(data_root):
     from aichat.paths import logs_dir
-    sources = (data_root / "dchatroom_log.jsonl", data_root / "jobs.json",
+    sources = (data_root / "messages.jsonl", data_root / "jobs.json",
                *(logs_dir(data_root) / name for name in SERVER_LOGS))
     if any(rotation_pending(path) for path in sources):
         raise UploadLayoutError("Complete pending rotation recovery at the active upload root before migrating.")

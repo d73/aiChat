@@ -333,7 +333,7 @@ def check_fresh_registrations(page, directory, screenshot):
     late = "alpha"
     settings_path = directory / "config" / "settings.json"
     registry_path = settings_path.with_name("registry.json")
-    journal_path = settings_path.with_name("dchatroom_log.jsonl")
+    journal_path = settings_path.with_name("messages.jsonl")
 
     with server(directory, ports) as url:
         old = {name: register(url, name, name.capitalize())["identity_id"] for name in saved_order}

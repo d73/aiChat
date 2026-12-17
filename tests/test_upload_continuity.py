@@ -31,7 +31,7 @@ class UploadContinuityTests(unittest.TestCase):
         self.data = self.root / "data"
         self.data.mkdir()
         self.current = self.data / "uploads"
-        self.messages = MessageStore(str(self.data / "dchatroom_log.jsonl"))
+        self.messages = MessageStore(str(self.data / "messages.jsonl"))
         self.messages.upload_dir = self.old
         self.jobs = JobStore(str(self.data / "jobs.json"), message_store=self.messages)
         self.config = {"server": {"port": 8300, "data_dir": str(self.data)}}

@@ -18,7 +18,7 @@ from side_panels import QuietHandler, mock_chat_routes
 
 def check_create_layout(page, url, width, theme, screenshots):
     prefs = json.dumps({"theme_mode": theme, "theme_palette": "indigo"})
-    page.add_init_script(f"localStorage.setItem('dchatroom-theme', {json.dumps(prefs)})")
+    page.add_init_script(f"localStorage.setItem('aichat-theme', {json.dumps(prefs)})")
     sockets = []
 
     def connect(socket):
@@ -304,7 +304,7 @@ def main():
                     check_create_layout(page, url, width, theme, args.screenshots)
                     page.close()
             check_rule_roles(browser.new_page(viewport={"width": 900, "height": 740}), url)
-            with TemporaryDirectory(prefix="dchatroom-rules-roles-") as directory:
+            with TemporaryDirectory(prefix="aichat-rules-roles-") as directory:
                 with server(Path(directory), free_ports()) as url:
                     check_saved_roles(browser.new_page(), url)
             browser.close()

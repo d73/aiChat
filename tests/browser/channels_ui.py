@@ -51,15 +51,15 @@ def check_branding_and_preferences(page, url, screenshots):
     expect(subtitle).to_be_visible()
     expect(upstream_controls).to_have_count(0)
     expect(page.locator("#channel-tabs .active")).to_have_attribute("data-channel", "general")
-    assert page.evaluate("localStorage.getItem('dchatroom-channel-sidebar-mode')") is None
+    assert page.evaluate("localStorage.getItem('aichat-channel-sidebar-mode')") is None
     if screenshots:
         page.screenshot(
-            path=screenshots / "dchatroom-header.png", animations="disabled",
+            path=screenshots / "aichat-header.png", animations="disabled",
             clip={"x": 0, "y": 0, "width": page.viewport_size["width"], "height": 86},
         )
     with page.expect_download() as download:
         page.evaluate("exportHistory()")
-    assert download.value.suggested_filename == "dchatroom-export.zip"
+    assert download.value.suggested_filename == "aichat-export.zip"
 
     page.locator('#channel-tabs [data-channel="work"]').click()
     page.locator("#settings-toggle").click()
@@ -67,11 +67,11 @@ def check_branding_and_preferences(page, url, screenshots):
     sidebar_setting.locator("xpath=ancestor::details").locator("summary").click()
     sidebar_setting.select_option("sidebar")
     expect(page.locator('#channel-sidebar-list [data-channel="work"]')).to_be_visible()
-    page.wait_for_function("localStorage.getItem('dchatroom-channel-sidebar-mode') === 'sidebar'")
-    assert page.evaluate("localStorage.getItem('dchatroom-channel')") == "work"
+    page.wait_for_function("localStorage.getItem('aichat-channel-sidebar-mode') === 'sidebar'")
+    assert page.evaluate("localStorage.getItem('aichat-channel')") == "work"
     expect(page.locator("#channel-bar")).to_be_hidden()
     page.wait_for_function("_serverUiPrefs.sidebar_mode === 'sidebar'")
-    page.evaluate("localStorage.removeItem('dchatroom-channel-sidebar-mode')")
+    page.evaluate("localStorage.removeItem('aichat-channel-sidebar-mode')")
     page.reload()
     expect(page.locator("#channel-sidebar-list .active")).to_have_attribute("data-channel", "work")
     expect(page).to_have_title("aiChat - Review server")
@@ -79,7 +79,7 @@ def check_branding_and_preferences(page, url, screenshots):
     expect(subtitle).to_be_visible()
     expect(upstream_controls).to_have_count(0)
     assert settings["ui_prefs"]["sidebar_mode"] == "sidebar"
-    assert page.evaluate("localStorage.getItem('dchatroom-channel-sidebar-mode')") == "sidebar"
+    assert page.evaluate("localStorage.getItem('aichat-channel-sidebar-mode')") == "sidebar"
     assert all("/api/version_check" not in request for request in requests)
 
 

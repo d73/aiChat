@@ -3,7 +3,7 @@ const SIDE_PANELS = {
     jobs: 'jobs-panel', rules: 'rules-panel', schedules: 'schedules-panel',
     settings: 'settings-bar', pins: 'pins-panel',
 };
-const SIDE_PANEL_KEY = 'dchatroom-open-side-panel';
+const SIDE_PANEL_KEY = 'aichat-open-side-panel';
 // A deliberate panel action takes priority over a Job link still loading.
 let sidePanelChosen = false;
 
@@ -114,7 +114,7 @@ function setupSidePanelGrips() {
         const left = panel.id === 'channel-sidebar';
         const direction = left ? 1 : -1;
         const grip = panel.querySelector(left ? '.channel-sidebar-grip' : '.side-panel-grip');
-        const widthKey = left ? SIDEBAR_WIDTH_KEY : 'dchatroom-side-panel-width-' + panel.id;
+        const widthKey = left ? SIDEBAR_WIDTH_KEY : 'aichat-side-panel-width-' + panel.id;
         const property = left ? '--channel-sidebar-w' : '--panel-size';
         let preferred = null;
         try {
@@ -413,7 +413,7 @@ async function exportHistory() {
         const blob = await resp.blob();
         const disposition = resp.headers.get('Content-Disposition') || '';
         const match = disposition.match(/filename="(.+?)"/);
-        const filename = match ? match[1] : 'dchatroom-export.zip';
+        const filename = match ? match[1] : 'aichat-export.zip';
         const a = document.createElement('a');
         a.href = URL.createObjectURL(blob);
         a.download = filename;

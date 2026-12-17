@@ -32,32 +32,33 @@ class MigrateMcpSettingsTests(unittest.TestCase):
         self.journal = self.root / "rollback.json"
 
     def test_preflight_conflict_prevents_any_write(self):
-        self.json_file.write_text('{"mcpServers":{"dchatroom":{"url":"old"}}}', encoding="utf-8")
+        self.json_file.write_text('{"mcpServers":{"former":{"url":"old"}}}', encoding="utf-8")
         self.toml_file.write_text(
-            '[mcp_servers.dchatroom]\nurl = "old"\n[mcp_servers.aichat]\nurl = "other"\n',
+            '[mcp_servers.former]\nurl = "old"\n[mcp_servers.aichat]\nurl = "other"\n',
             encoding="utf-8",
         )
         before = {path: path.read_bytes() for path in (self.json_file, self.toml_file)}
         with self.assertRaises(ValueError) as error:
-            migration.migrate(list(before), self.journal, action="apply")
+            migration.migrate(list(before), self.journal, previous_name="former", action="apply")
         self.assertEqual(str(error.exception), str(self.toml_file))
         self.assertFalse(self.journal.exists())
         self.assertEqual({path: path.read_bytes() for path in before}, before)
 
     def test_generated_settings_stop_on_conflict_and_merge_equal_keys(self):
         self.json_file.write_text(
-            '{"mcpServers":{"dchatroom":{"url":"old"},"aichat":{"url":"other"}}}', encoding="utf-8"
+            '{"mcpServers":{"former":{"url":"old"},"aichat":{"url":"other"}}}', encoding="utf-8"
         )
         before = self.json_file.read_bytes()
         with self.assertRaises(ValueError) as error:
-            _write_json_mcp_settings(self.json_file, "http://example.invalid/mcp")
+            migration.migrate([self.json_file], self.journal, previous_name="former", action="apply")
         self.assertEqual(str(error.exception), str(self.json_file))
         self.assertEqual(self.json_file.read_bytes(), before)
         both = {"url": "old", "trust": False}
         self.json_file.write_text(json.dumps({
-            "mcpServers": {"dchatroom": both, "aichat": both, "other": {"command": "fixture"}},
+            "mcpServers": {"former": both, "aichat": both, "other": {"command": "fixture"}},
             "security": {"folderTrust": {"enabled": False}},
         }), encoding="utf-8")
+        migration.migrate([self.json_file], self.journal, previous_name="former", action="apply")
         _write_json_mcp_settings(self.json_file, "http://example.invalid/mcp")
         result = json.loads(self.json_file.read_bytes())
         self.assertEqual(set(result["mcpServers"]), {"other", "aichat"})
@@ -66,21 +67,21 @@ class MigrateMcpSettingsTests(unittest.TestCase):
 
     def test_toml_preserves_other_settings_and_comments(self):
         self.toml_file.write_bytes(
-            b'# operator\r\n[mcp_servers."dchatroom"]\r\nurl = "fixture" # keep\r\n'
+            b'# operator\r\n[mcp_servers."former"]\r\nurl = "fixture" # keep\r\n'
             b'[mcp_servers.other]\r\ncommand = "other" # separate\r\n'
         )
         before = self.toml_file.read_bytes()
         files = [self.toml_file]
-        self.assertEqual(migration.migrate(files, self.journal, action="plan"), files)
+        self.assertEqual(migration.migrate(files, self.journal, previous_name="former", action="plan"), files)
         self.assertFalse(self.journal.exists())
-        migration.migrate(files, self.journal, action="apply")
+        migration.migrate(files, self.journal, previous_name="former", action="apply")
         result = self.toml_file.read_bytes()
         self.assertEqual(tomlkit.parse(result.decode())["mcp_servers"], {
             "aichat": {"url": "fixture"}, "other": {"command": "other"},
         })
         for comment in (b"# operator", b"# keep", b"# separate"):
             self.assertIn(comment, result)
-        migration.migrate(files, self.journal, action="rollback")
+        migration.migrate(files, self.journal, previous_name="former", action="rollback")
         self.assertEqual(self.toml_file.read_bytes(), before)
 
 
@@ -98,6 +99,7 @@ class SharedMigrationFixtureTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
             files = [root / "clients/claude.json", root / "clients/codex.toml"]
+            previous = next(iter(json.loads(files[0].read_bytes())["mcpServers"].keys() - {"other"}))
             original_clients = {path: path.read_bytes() for path in files}
             source = root / before["checkout"]
             linked = root / before["linkedWorktree"]
@@ -120,7 +122,7 @@ class SharedMigrationFixtureTests(unittest.TestCase):
             conflict_path.write_text(json.dumps(settings), encoding="utf-8")
             conflicted = {path: path.read_bytes() for path in files}
             with self.assertRaises(ValueError) as error:
-                migration.migrate(files, journal, action="apply")
+                migration.migrate(files, journal, previous_name=previous, action="apply")
             self.assertEqual(str(error.exception), str(conflict_path))
             self.assertEqual({path: path.read_bytes() for path in files}, conflicted)
             self.assertFalse(journal.exists())
@@ -135,26 +137,26 @@ class SharedMigrationFixtureTests(unittest.TestCase):
 
             with patch.object(migration, "write_settings", side_effect=interrupt):
                 with self.assertRaisesRegex(OSError, "fixture interruption"):
-                    migration.migrate(files, journal, action="apply")
+                    migration.migrate(files, journal, previous_name=previous, action="apply")
             self.assertNotEqual(files[0].read_bytes(), original_clients[files[0]])
             self.assertEqual(files[1].read_bytes(), original_clients[files[1]])
-            self.assertEqual(migration.migrate(files, journal, action="apply"), [files[1]])
-            self.assertEqual(migration.migrate(files, journal, action="apply"), [])
+            self.assertEqual(migration.migrate(files, journal, previous_name=previous, action="apply"), [files[1]])
+            self.assertEqual(migration.migrate(files, journal, previous_name=previous, action="apply"), [])
             old_json = json.loads(original_clients[files[0]])
             new_json = json.loads(files[0].read_bytes())
-            self.assertEqual(new_json["mcpServers"]["aichat"], old_json["mcpServers"]["dchatroom"])
+            self.assertEqual(new_json["mcpServers"]["aichat"], old_json["mcpServers"][previous])
             self.assertEqual(new_json["mcpServers"]["other"], old_json["mcpServers"]["other"])
             self.assertEqual(new_json["preferences"], old_json["preferences"])
             old_toml = tomlkit.parse(original_clients[files[1]].decode())["mcp_servers"]
             new_toml = tomlkit.parse(files[1].read_text(encoding="utf-8"))["mcp_servers"]
-            self.assertEqual(new_toml["aichat"], old_toml["dchatroom"])
+            self.assertEqual(new_toml["aichat"], old_toml[previous])
             self.assertEqual(new_toml["other"], old_toml["other"])
-            self.assertNotIn("dchatroom", new_toml)
-            self.assertNotIn("dchatroom", new_json["mcpServers"])
+            self.assertNotIn(previous, new_toml)
+            self.assertNotIn(previous, new_json["mcpServers"])
 
             source.rename(target)
             self.git(target, "worktree", "repair", str(linked))
-            canonical_origin = before["origin"].replace("/dChatroom.git", "/aiChat.git")
+            canonical_origin = before["origin"].rsplit("/", 1)[0] + "/aiChat.git"
             self.git(target, "remote", "set-url", "origin", canonical_origin)
             self.git(target, "remote", "set-url", "--push", "origin", canonical_origin)
             self.assertEqual(self.git(target, "remote", "get-url", "origin"), canonical_origin)
@@ -164,11 +166,11 @@ class SharedMigrationFixtureTests(unittest.TestCase):
             self.assertEqual({path: (target / path).read_bytes() for path in original_data}, original_data)
 
             for case in fixture["cases"]:
-                if case["name"] in ("legacy environment input", "canonical environment precedence"):
+                if case["name"] == "canonical environment precedence":
                     with patch.dict(os.environ, case["input"], clear=True):
                         self.assertEqual(load_config(ROOT)["server"]["port"], int(case["expect"].split()[-1]))
 
-            log = target / "data/dchatroom_log.jsonl"
+            log = target / f"data/{previous}_log.jsonl"
             store = MessageStore(str(log))
             self.assertEqual(store.get_by_id(42)["text"], "synthetic room message")
             self.assertEqual(store.add("fixture", "after migration", channel="general")["id"], 43)
@@ -183,7 +185,7 @@ class SharedMigrationFixtureTests(unittest.TestCase):
                 self.git(source, "remote", "set-url", *args, "origin", before["origin"])
                 self.assertEqual(self.git(linked, "remote", "get-url", *args, "origin"), before["origin"])
             self.assertEqual(self.git(linked, "rev-parse", "HEAD"), head)
-            migration.migrate(files, journal, action="rollback")
+            migration.migrate(files, journal, previous_name=previous, action="rollback")
             self.assertEqual({path: path.read_bytes() for path in files}, original_clients)
             self.assertEqual({path: (source / path).read_bytes() for path in original_data}, original_data)
 
