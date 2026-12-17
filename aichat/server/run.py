@@ -404,6 +404,9 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
                         resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
+    from aichat.server.server_controls import ServerControls
+
+    app.state.server_controls = ServerControls(server, ROOT, managed)
     if args.interactive_start and startup is not None:
         run_web_server(server, context.set_shutdown_hook, plugins, sockets=[startup.detach()])
     else:

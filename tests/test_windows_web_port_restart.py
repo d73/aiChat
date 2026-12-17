@@ -84,7 +84,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload).encode()
         request = Request(f"http://127.0.0.1:{port}{path}", data=body, headers=headers, method=method)
-        with urlopen(request, timeout=3) as response:
+        with urlopen(request, timeout=25 if path == "/api/settings/server" else 3) as response:
             return response.read()
 
     def token(self, port):
@@ -113,6 +113,34 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         actions = [json.loads(line).get("system_event", {}).get("action")
                    for line in journal.read_text("utf-8").splitlines()]
         self.assertEqual(actions.count("restart_requested"), 1, actions)
+
+    def test_operator_restarts_then_shuts_down(self):
+        def action(port, name):
+            result = self.request(port, "/api/settings/server", method="POST",
+                                  payload={"action": name}, token=self.token(port))
+            self.assertTrue(json.loads(result)["accepted"])
+
+        self.stage(self.old, self.new)
+        action(self.old, "restart")
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
+            try:
+                self.prove_running(self.new)
+                if self.settings(self.new)["pending_port"] is None:
+                    break
+            except (OSError, AssertionError):
+                pass
+            time.sleep(0.5)
+        else:
+            self.fail("Restart did not commit the staged port")
+        action(self.new, "shutdown")
+        for _ in range(80):
+            with socket.socket() as probe:
+                probe.settimeout(0.25)
+                if probe.connect_ex(("127.0.0.1", self.new)) != 0:
+                    return
+            time.sleep(0.25)
+        self.fail("Shutdown did not close the web listener")
 
     def test_rules_snapshot_before_readiness_and_failed_start_preserves_saved_rules(self):
         fixture = (ROOT / "tests" / "fixtures" / "startup-rules-v1.txt").read_bytes()

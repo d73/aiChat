@@ -2,6 +2,8 @@
 param(
     [Parameter(Mandatory, Position=0)][ValidateSet('stop', 'start', 'restart')][string]$Action,
     [string]$RulesFile,
+    [int]$GracefulPid,
+    [string]$ReadyDirectory,
     [switch]$Interactive,
     [switch]$InteractiveIfConsole
 )
@@ -404,15 +406,28 @@ function Restart-Server($Launch) {
         Restore-Attempt $Launch $Launch.port_state.attempt 'startup_failed'
         return
     }
+    if ($GracefulPid) {
+        # A child controller must survive the parent. Never taskkill its tree.
+        $old = Get-ManagedListener $Launch
+        if ($old.ProcessId -ne $GracefulPid) { throw 'The requesting server changed.' }
+        $parent = Get-Process -Id $GracefulPid -ErrorAction Stop
+        $null = $parent.Handle
+        $marker = Join-Path $ReadyDirectory 'preparing'
+        [IO.File]::WriteAllText($marker, 'ready')
+        [IO.File]::Move($marker, (Join-Path $ReadyDirectory 'ready'))
+        if (-not $parent.WaitForExit(60000)) { throw 'Server did not exit.' }
+    }
     if (-not $Launch.port_state.pending_web_port) {
-        $predecessor = Stop-Server $Launch
+        $predecessor = if ($GracefulPid) {
+            @{ old_port = $Launch.port; old_pid = $GracefulPid }
+        } else { Stop-Server $Launch }
         $null = Start-Server $Launch -Predecessor $predecessor
         return
     }
     if (-not (Confirm-ManagedHost $Launch)) {
         throw 'The current launch overrides the web port. Undo the pending change or restore the original launch options.'
     }
-    $old = Get-ManagedListener $Launch
+    if (-not $GracefulPid) { $old = Get-ManagedListener $Launch }
     $attempt = Invoke-PortState @('begin', "$($Launch.port)", "$($old.ProcessId)", "$($Launch.mcp_port)", $Launch.scope) |
         ConvertFrom-Json
     try {
@@ -420,7 +435,7 @@ function Restart-Server($Launch) {
             $result = 'port_in_use'
             throw "Port $($attempt.new_port) became occupied after it was staged."
         }
-        $null = Stop-VerifiedServer $attempt.old_port $old
+        if (-not $GracefulPid) { $null = Stop-VerifiedServer $attempt.old_port $old }
         $null = Start-Server $Launch -Candidate $attempt.new_port -Predecessor $attempt
         $null = Invoke-PortState @('finish', "$($attempt.new_port)", 'ready')
     } catch {
@@ -485,6 +500,10 @@ try {
 }
 try {
     $launch = Get-LaunchConfig
+    if ($GracefulPid -and ($Action -ne 'restart' -or $launch.port_state.attempt -or
+        -not (Confirm-ManagedHost $launch) -or -not $ReadyDirectory)) {
+        throw 'Graceful restart requires a stable managed launch.'
+    }
     switch ($Action) {
         'stop' { $null = Stop-Server $launch }
         'start' {

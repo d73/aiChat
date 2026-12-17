@@ -1,0 +1,58 @@
+"""Server actions require a local operator and a supported launch."""
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock
+
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from aichat.server.server_controls import ServerControls
+from aichat.server.web_routes.runtime import RuntimeHandlers, build_router
+
+
+class ServerControlTests(unittest.TestCase):
+    def setUp(self):
+        self.server = SimpleNamespace(should_exit=False)
+        self.controls = ServerControls(self.server, Path.cwd(), managed=True)
+        self.controls._prepare_restart = AsyncMock()
+        self.app = FastAPI()
+        self.app.state.server_controls = self.controls
+        handlers = RuntimeHandlers(
+            get_registry=lambda: None, get_agents=lambda: None, get_router=lambda: None,
+            get_room_settings=dict, get_ws_clients=list, get_build_version=str,
+            is_operator=lambda request: request.headers.get("x-session-token") == "operator",
+        )
+        self.app.include_router(build_router(handlers))
+        self.headers = {"x-session-token": "operator"}
+        self.client = TestClient(self.app, client=("127.0.0.1", 1234))
+        self.path = "/api/settings/server"
+
+    def test_reject_unauthorized_and_remote_requests(self):
+        remote = TestClient(self.app, client=("192.0.2.1", 1234))
+        for client, headers in [(self.client, {}), (remote, self.headers)]:
+            self.assertNotIn("server_controls", client.get("/api/settings", headers=headers).json())
+            for action in ("restart", "shutdown"):
+                self.assertEqual(client.post(self.path, headers=headers, json={"action": action}).status_code, 403)
+        self.assertFalse(self.server.should_exit)
+        self.controls._prepare_restart.assert_not_awaited()
+
+    def test_only_supported_actions_and_only_once(self):
+        self.client.headers.update(self.headers)
+        for body in (None, {"action": "stop"}, {"action": "restart", "command": "ignored"}):
+            self.assertEqual(self.client.post(self.path, json=body).status_code, 400)
+        self.controls.managed = False
+        self.assertEqual(self.client.get("/api/settings").json()["server_controls"], ["shutdown"])
+        self.assertEqual(self.client.post(self.path, json={"action": "restart"}).status_code, 409)
+        self.assertEqual(self.client.post(self.path, json={"action": "shutdown"}).status_code, 202)
+        self.assertTrue(self.server.should_exit)
+        self.assertEqual(self.client.post(self.path, json={"action": "shutdown"}).status_code, 409)
+        self.controls._prepare_restart.assert_not_awaited()
+
+    def test_restart_failure_leaves_server_available(self):
+        self.controls._prepare_restart.side_effect = OSError("controller unavailable")
+        with self.assertLogs("aichat.server.web_routes.runtime", level="ERROR"):
+            response = self.client.post(self.path, headers=self.headers, json={"action": "restart"})
+        self.assertEqual(response.status_code, 503)
+        self.assertFalse(self.server.should_exit)
+        self.assertFalse(self.controls.busy)

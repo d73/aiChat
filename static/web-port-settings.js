@@ -15,6 +15,10 @@
     const undo = document.getElementById('web-port-undo');
     const undoLabel = document.getElementById('web-port-undo-label');
 
+    const controls = document.getElementById('server-controls');
+    const buttons = controls.querySelectorAll('button[data-server-action]');
+    const actionStatus = document.getElementById('server-action-status');
+    let controlling = false;
     let confirmed = null;
     let draft = false;
     let saving = false;
@@ -41,7 +45,8 @@
         const shown = confirmed?.pendingPort ?? confirmed?.activePort;
         const hasPending = confirmed?.pendingPort != null;
         const mayEdit = confirmed?.canEdit === true && !confirmed.launchLocked;
-        input.readOnly = !mayEdit || saving;
+        input.readOnly = !mayEdit || saving || controlling;
+        for (const button of buttons) button.disabled = saving || controlling || invalid;
         if ((!draft || !mayEdit) && shown !== undefined) input.value = String(shown);
         input.setAttribute('aria-invalid', String(invalid));
         setText(help, confirmed ? `Running on ${confirmed.activePort}. Whole number, 1024–65535.` : 'Whole number, 1024–65535.');
@@ -54,7 +59,7 @@
         pending.hidden = !hasPending;
         badge.hidden = !hasPending;
         undo.hidden = !mayEdit;
-        undo.disabled = saving;
+        undo.disabled = saving || controlling;
         if (!hasPending) return;
         setText(pendingTitle, `Port ${confirmed.pendingPort} takes effect at the next restart.`);
         setText(active, `aiChat keeps running on ${confirmed.activePort} until then.`);
@@ -117,8 +122,60 @@
         const initialVersion = broadcastVersion;
         fetch('/api/settings', { headers })
             .then(response => response.ok ? response.json() : null)
-            .then(data => applyResponse(data?.web_port, initialVersion))
+            .then(data => {
+                const actions = Array.isArray(data?.server_controls) ? data.server_controls : [];
+                for (const button of buttons) button.hidden = !actions.includes(button.dataset.serverAction);
+                controls.hidden = !controls.querySelector('button:not([hidden])');
+                applyResponse(data?.web_port, initialVersion);
+            })
             .catch(() => {}); // The WebSocket can still provide the effective port for display.
+
+        async function control(action) {
+            if (controlling || saving || invalid) return;
+            const restart = action === 'restart';
+            const next = restart && confirmed?.pendingPort ? pendingUrl(confirmed.pendingPort) : '';
+            const prompt = restart
+                ? 'Restart the aiChat server? Everyone will disconnect briefly.'
+                    + (next ? ' Open ' + next + ' after restart.' : '')
+                : 'Shut down the aiChat server? Everyone will disconnect until you start aiChat again.';
+            if (!window.confirm(prompt)) return;
+            controlling = true;
+            render();
+            let accepted = false;
+            setText(actionStatus, restart ? 'Preparing restart…' : 'Requesting shutdown…');
+            try {
+                const response = await fetch('/api/settings/server', {
+                    method: 'POST',
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action }),
+                });
+                const data = await response.json();
+                if (!response.ok || !data.accepted) {
+                    setText(actionStatus, data.error || 'Server action unavailable.');
+                    if (response.status === 403) controls.hidden = true;
+                    return;
+                }
+                accepted = true;
+                setText(actionStatus, restart ? 'Restart requested. ' : 'Shutdown requested.');
+                if (next) {
+                    const link = document.createElement('a');
+                    link.href = next;
+                    link.textContent = 'Open ' + next;
+                    link.rel = 'noreferrer';
+                    actionStatus.append(link);
+                }
+            } catch {
+                setText(actionStatus, 'Could not confirm the request. Check the server before retrying.');
+            } finally {
+                if (!accepted) {
+                    controlling = false;
+                    render();
+                }
+            }
+        }
+        for (const button of buttons) {
+            button.addEventListener('click', () => void control(button.dataset.serverAction));
+        }
 
         async function save(value) {
             if (input.readOnly || saving) return;
@@ -129,6 +186,7 @@
             saving = true;
             input.readOnly = true;
             undo.disabled = true;
+            for (const button of buttons) button.disabled = true;
             setStatus('Saving…', true);
             const previousVersion = broadcastVersion;
             try {

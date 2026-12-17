@@ -73,7 +73,29 @@ class RuntimeHandlers:
         ports = self.get_web_ports()
         if ports is not None:
             settings = {**settings, "web_port": ports.payload(operator=self.is_operator(request))}
+        controls = getattr(request.app.state, "server_controls", None)
+        if controls and is_loopback_request(request) and self.is_operator(request):
+            settings["server_controls"] = controls.actions
         return settings
+
+    async def control_server(self, request: Request):
+        if not is_loopback_request(request) or not self.is_operator(request):
+            return JSONResponse({"error": "Local operator access required."}, status_code=403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if body not in ({"action": "restart"}, {"action": "shutdown"}):
+            return JSONResponse({"error": "Invalid server action."}, status_code=400)
+        controls = getattr(request.app.state, "server_controls", None)
+        if not controls or body["action"] not in controls.actions:
+            return JSONResponse({"error": "Server action unavailable or already in progress."}, status_code=409)
+        try:
+            await controls.request(body["action"])
+        except OSError:
+            log.exception("Could not prepare aiChat restart")
+            return JSONResponse({"error": "Could not prepare restart. aiChat is still running."}, status_code=503)
+        return JSONResponse({"accepted": True}, status_code=202)
 
     async def edit_web_port(self, request: Request):
         def reject(status, code, message):
@@ -90,6 +112,9 @@ class RuntimeHandlers:
         ports = self.get_web_ports()
         if ports is None:
             return reject(409, "launch_locked", "This launch does not support editing the web port.")
+        controls = getattr(request.app.state, "server_controls", None)
+        if controls and not controls.actions:
+            return reject(409, "server_busy", "Server control in progress.")
         try:
             result = ports.stage(body["port"])
         except WebPortError as error:
@@ -151,6 +176,7 @@ def build_router(handlers: RuntimeHandlers) -> APIRouter:
     router.add_api_route("/api/browser-clients", handlers.get_browser_clients, methods=["GET"])
     router.add_api_route("/api/settings", handlers.get_settings, methods=["GET"])
     router.add_api_route("/api/settings/web-port", handlers.edit_web_port, methods=["PATCH"])
+    router.add_api_route("/api/settings/server", handlers.control_server, methods=["POST"])
     router.add_api_route("/api/platform", get_platform, methods=["GET"])
     router.add_api_route("/api/open-path", open_path, methods=["POST"])
     router.add_api_route("/api/build", handlers.get_build, methods=["GET"])

@@ -20,6 +20,39 @@ from test_windows_web_port_restart import WindowsWebPortRestartTests
 
 
 class BrowserPortRestart(WindowsWebPortRestartTests):
+    def test_server_controls(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
+            page = browser.new_page(viewport={"width": 360, "height": 800})
+            mock_markdown(page)
+            page.goto(f"http://127.0.0.1:{self.old}/")
+            page.wait_for_function("ws?.readyState === WebSocket.OPEN")
+            panel, _ = open_port_settings(page)
+            restart = panel.get_by_role("button", name="Restart", exact=True)
+            shutdown = panel.get_by_role("button", name="Shutdown", exact=True)
+            expect(restart).to_be_visible()
+            expect(shutdown).to_be_visible()
+            self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
+            if os.environ.get("AICHAT_SERVER_SCREENSHOT"):
+                panel.screenshot(path=os.environ["AICHAT_SERVER_SCREENSHOT"])
+            requests = []
+            page.on("request", lambda req: requests.append(req.url) if req.url.endswith("/api/settings/server") else None)
+            for button in (shutdown, restart):
+                page.once("dialog", lambda dialog: dialog.dismiss())
+                button.press("Enter")
+            self.assertEqual(requests, [])
+            self.prove_running(self.old)
+            previous = read_runtime(self.data_dir)["pid"]
+            page.once("dialog", lambda dialog: dialog.accept())
+            with page.expect_response("**/api/settings/server", timeout=30000) as result:
+                restart.click()
+            self.assertEqual(result.value.status, 202)
+            page.wait_for_event("load", timeout=60000)
+            page.wait_for_function("ws?.readyState === WebSocket.OPEN")
+            self.assertNotEqual(previous, read_runtime(self.data_dir)["pid"])
+            self.prove_running(self.old)
+            browser.close()
+
     def test_browser_stage_switch_and_rollback(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
@@ -101,6 +134,7 @@ class BrowserPortRestart(WindowsWebPortRestartTests):
 
 
 if __name__ == "__main__":
-    suite = unittest.TestSuite([BrowserPortRestart("test_browser_stage_switch_and_rollback")])
+    suite = unittest.TestSuite([BrowserPortRestart("test_server_controls"),
+                                BrowserPortRestart("test_browser_stage_switch_and_rollback")])
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     raise SystemExit(not result.wasSuccessful() or bool(result.skipped))

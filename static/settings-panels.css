@@ -430,6 +430,45 @@
     color: var(--text-dim);
     font-size: var(--fs-sm);
 }
+#server-controls:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+}
+#server-controls strong { margin-right: auto; font-weight: 600; }
+#server-controls button:not([hidden]) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 10px;
+    border: 1px solid color-mix(in srgb, currentColor 50%, transparent);
+    border-radius: 7px;
+    color: var(--accent-ink);
+    background: var(--accent-soft);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+#server-controls button[data-server-action="shutdown"]:not([hidden]) {
+    color: var(--danger);
+    background: var(--danger-soft);
+}
+#server-controls button:enabled:hover { border-color: currentColor; }
+#server-controls button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+#server-controls button:disabled { opacity: .6; cursor: default; }
+#server-controls svg {
+    width: 17px;
+    height: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.9;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+#server-action-status:empty { display: none; }
+#server-action-status { overflow-wrap: anywhere; }
 #web-port-settings p { margin: 0; }
 #web-port-error:empty { display: none; }
 #web-port-error {
