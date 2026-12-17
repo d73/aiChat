@@ -14,3 +14,6 @@
 
 ## 5. Risk checks
 - Important · aichat/server/rules.py:187,268,334. Encoding failure on a lone surrogate left an unsaved active record and advanced epoch in memory. Reproduced and fixed both create and edit rollback. Serialize epoch reads with the write lock. All 34 rule tests passed. Atomic UTF-8 writes and original paths remain unchanged.
+
+## 6. Bugs and coverage
+- Pre-existing · requirements.txt:1–4. Broad FastAPI and HTTP client ranges already emit TestClient deprecation warnings. Validate a locked CI combination before changing runtime support. Retain legacy migration in aichat/server/rules.py:68 because list-format input is still supported. The clean starting tree excluded live config.
