@@ -382,13 +382,27 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
     def _fire(self, action: str, job: dict):
         for cb in self._callbacks:
             try:
-                cb(action, job)
+                cb(action, deepcopy(job) if action == "message" else job)
             except Exception:
                 pass
+
+    @staticmethod
+    def _copy_messages(messages: list[dict]) -> list[dict]:
+        """Detach message records without recursively visiting every scalar field."""
+        copies = []
+        for message in messages:
+            item = message.copy()
+            for key, value in message.items():
+                if isinstance(value, (list, dict)):
+                    item[key] = deepcopy(value) if value else value.copy()
+            copies.append(item)
+        return copies
 
     def _snapshot(self, job, can_read=None, *, now=None):
         public = {key: value for key, value in job.items() if key in _PUBLIC_JOB_FIELDS}
         public.setdefault("waiting_on", None)
+        if "messages" in public:
+            public["messages"] = self._copy_messages(public["messages"])
         public["watchdog"] = public_state(job, time.time() if now is None else now)
         public["lifecycle"] = deepcopy(job["lifecycle"])
         for field in _DETACHED_OPTIONAL_JOB_FIELDS:
@@ -444,17 +458,9 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
 
     def rename_channel(self, old_name: str, new_name: str):
         with self._lock:
-            changed = [job for job in self._jobs if job.get("channel") == old_name]
-            if not changed:
-                return
-            for job in changed:
-                job["channel"] = new_name
-            try:
-                self._save()
-            except OSError:
-                for job in changed:
-                    job["channel"] = old_name
-                raise
+            updates = [(job, {"channel": new_name}) for job in self._jobs if job.get("channel") == old_name]
+            if updates:
+                self._save_job_updates_locked(updates)
 
     def create(self, title: str, job_type: str, channel: str,
                created_by: str, anchor_msg_id: int | None = None,
@@ -653,7 +659,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         self._jobs.append(job)
         try:
             self._save()
-        except OSError:
+        except Exception:
             self._jobs.pop()
             self._next_id -= 1
             raise
@@ -666,13 +672,15 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         self._save_job_updates_locked([(job, changes), *related])
 
     def _save_job_updates_locked(self, updates):
-        previous = [(job, dict(job)) for job, _ in updates]
-        for job, changes in updates:
-            job.update(changes)
+        """Keep memory consistent with disk even when encoding fails before replacement."""
+        previous = []
         try:
+            for job, changes in updates:
+                previous.append((job, dict(job)))
+                job.update(changes)
             self._save()
-        except OSError:
-            for job, original in previous:
+        except Exception:
+            for job, original in reversed(previous):
                 job.clear()
                 job.update(original)
             raise
@@ -946,16 +954,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         return {"request": deepcopy(updated), "job": snapshot}
 
     def _save_reopen_requests_locked(self, job, requests):
-        original = job.get("reopen_requests")
-        job["reopen_requests"] = requests
-        try:
-            self._save()
-        except OSError:
-            if original is None:
-                job.pop("reopen_requests")
-            else:
-                job["reopen_requests"] = original
-            raise
+        self._save_job_update_locked(job, {"reopen_requests": requests})
 
     def update_title(self, job_id: int, title: str) -> dict | None:
         with self._lock:
@@ -1032,7 +1031,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                             if not authenticated_agent_identity or authenticated_agent_identity not in permitted:
                                 raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
-                                            time_str=time_str, attachments=attachments)
+                                            time_str=time_str, attachments=deepcopy(attachments))
                     if parent_id is not None:
                         msg["reply_to"] = parent_id
                     if msg_type != "chat":
@@ -1069,7 +1068,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                         changes.update(wait_changes)
                     self._save_job_update_locked(a, changes)
                     publish_update = was_stalled or bool(wait_changes)
-                    result_msg = dict(msg)
+                    result_msg = deepcopy(msg)
                     result_msg["job_id"] = job_id
                     break
             else:
@@ -1213,7 +1212,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
-                    return list(a["messages"])
+                    return self._copy_messages(a["messages"])
             return None
 
     def _remove_unreferenced_uploads_locked(self, removed_messages):
@@ -1330,7 +1329,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                             "job", lambda wait: wait["target_uid"] == removed["uid"], "deleted", time.time(),
                         )
                         self._save_job_updates_locked(related)
-                    except OSError:
+                    except Exception:
                         self._jobs.insert(i, removed)
                         raise
                     self._remove_unreferenced_uploads_locked(removed.get("messages", ()))
@@ -1383,20 +1382,16 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 if aid not in seen:
                     ordered.append(aid)
 
-            changed: list[dict] = []
-            n = len(ordered)
+            updates = []
             for idx, aid in enumerate(ordered):
-                item = by_id.get(aid)
-                if not item:
-                    continue
-                new_order = n - idx
-                old_order = int(item.get("sort_order", 0) or 0)
-                if old_order != new_order:
-                    item["sort_order"] = new_order
-                    changed.append(self._snapshot(item))
-
-            if changed:
-                self._save()
+                item = by_id[aid]
+                new_order = len(ordered) - idx
+                if int(item.get("sort_order", 0) or 0) != new_order:
+                    updates.append((item, {"sort_order": new_order}))
+            if not updates:
+                return []
+            self._save_job_updates_locked(updates)
+            changed = [self._snapshot(job) for job, _ in updates]
 
         for item in changed:
             self._fire("update", item)
