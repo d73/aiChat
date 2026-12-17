@@ -525,7 +525,7 @@ function showCreateRule() {
     const form = document.createElement('form');
     form.className = 'job-create-form';
     form.innerHTML = `
-        <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" maxlength="${RULE_MAX_CHARS}" autofocus>
+        <input type="text" placeholder="Write a short rule agents should follow" class="rule-create-text" aria-label="Rule text" maxlength="${RULE_MAX_CHARS}" autofocus>
         <div class="job-create-actions">
             <button type="button" class="cancel-btn">Cancel</button>
             <button type="button" class="rule-draft-btn cancel-btn">Draft</button>

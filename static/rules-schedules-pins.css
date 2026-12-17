@@ -212,7 +212,7 @@
 #rules-import-drawer button:disabled { opacity: .55; cursor: default; }
 
 .rules-soft-warning {
-    padding: 4px var(--sb-padding);
+    padding: 4px 12px 4px 16px;
     font-size: var(--sb-meta-fs);
     color: var(--text-dim);
     opacity: 0.6;
@@ -226,6 +226,41 @@
     overflow-x: hidden;
     display: flex;
     flex-direction: column;
+}
+
+#rules-list .job-create-form {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px 10px 16px;
+    background: var(--bg-msg-hover);
+    border-bottom: var(--sb-card-border-width) solid var(--border);
+    min-width: 0;
+}
+
+#rules-list .rule-create-text {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding: 6px 8px;
+    background: var(--bg-input);
+    border: var(--sb-card-border-width) solid var(--border);
+    border-radius: var(--sb-card-radius);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--sb-title-fs);
+}
+
+#rules-list .job-create-form .rule-role-editor { margin-block: 0; }
+#rules-list .job-create-form .rule-role-selected > span {
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+}
+#rules-list .job-create-form .rule-role-chip { background: var(--bg-input); }
+
+#rules-list .job-create-form :is(input, button):focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
 }
 
 .rules-centered-hint {

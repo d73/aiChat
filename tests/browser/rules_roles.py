@@ -1,5 +1,6 @@
-"""Exercise rule role groups and edits over the browser WebSocket contract."""
+"""Exercise the Rules panel create form and role flows in headless Chromium."""
 
+import argparse
 import json
 import os
 import re
@@ -13,6 +14,72 @@ from playwright.sync_api import expect, sync_playwright
 
 from agent_pill_order import free_ports, server
 from side_panels import QuietHandler, mock_chat_routes
+
+
+def check_create_layout(page, url, width, theme, screenshots):
+    prefs = json.dumps({"theme_mode": theme, "theme_palette": "indigo"})
+    page.add_init_script(f"localStorage.setItem('dchatroom-theme', {json.dumps(prefs)})")
+    sockets = []
+
+    def connect(socket):
+        sockets.append(socket)
+        socket.send(json.dumps({"type": "history_complete", "has_more": False}))
+
+    mock_chat_routes(page, connect)
+    page.goto(url)
+    page.wait_for_function("ws?.readyState === WebSocket.OPEN")
+    sockets[-1].send(json.dumps({"type": "rules", "data": [
+        {"id": 1, "text": "Keep implementation notes brief.", "status": "active"},
+        {"id": 2, "text": "Review the approved design.", "status": "active",
+         "roles": ["Architect", "Artist", "Builder", "Leader"]},
+    ]}))
+    expect(page.locator("html")).to_have_attribute("data-theme", theme)
+    page.get_by_role("button", name="Rules", exact=True).click()
+    panel = page.locator("#rules-panel")
+    grip = panel.get_by_role("separator")
+    if width == 260:
+        grip.press("Home")
+    expect(panel).to_have_css("width", f"{width}px")
+    expect(panel).to_have_css("margin-right", "0px")
+    panel.locator(".rules-group-header.active").filter(has_text=re.compile(r"All\s*\(1\)")).click()
+
+    add = panel.get_by_role("button", name="Add Rule")
+    add.press("Enter")
+    form = panel.locator(".job-create-form")
+    rule_text = form.get_by_role("textbox", name="Rule text")
+    expect(form).to_have_css("flex-direction", "column")
+    expect(form).to_have_css("padding", "10px 12px 10px 16px")
+    expect(rule_text).to_have_css("box-sizing", "border-box")
+    expect(rule_text).to_have_css("width", f"{form.bounding_box()['width'] - 28:g}px")
+    assert rule_text.bounding_box()["x"] >= panel.bounding_box()["x"] + 16
+    assert rule_text.bounding_box()["x"] >= grip.bounding_box()["x"] + grip.bounding_box()["width"]
+
+    controls = (
+        rule_text,
+        form.get_by_role("textbox", name="Rule role"),
+        form.get_by_role("button", name="Add Architect"),
+    )
+    for control in controls:
+        expect(control).to_be_focused()
+        expect(control).to_have_css("outline-width", "2px")
+        expect(control).to_have_css("outline-style", "solid")
+        assert control.evaluate("element => element.matches(':focus-visible')")
+        if screenshots and control == rule_text:
+            panel.screenshot(path=screenshots / f"rules-create-{theme}-{width}.png")
+        page.keyboard.press("Tab")
+
+    controls[-1].press("Enter")
+    expect(form.get_by_role("button", name="Remove Architect")).to_be_visible()
+    cancel = form.get_by_role("button", name="Cancel")
+    # Keyboard focus on an action uses the same style as the inputs and chips.
+    form.get_by_role("button", name="Activate").press("Shift+Tab")
+    page.keyboard.press("Shift+Tab")
+    expect(cancel).to_be_focused()
+    expect(cancel).to_have_css("outline-width", "2px")
+    if screenshots:
+        panel.screenshot(path=screenshots / f"rules-role-selected-{theme}-{width}.png")
+    cancel.press("Enter")
+    expect(form).to_have_count(0)
 
 
 def check_rule_roles(page, url):
@@ -217,6 +284,11 @@ def check_saved_roles(page, url):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     root = Path(__file__).resolve().parents[2]
     assets = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root)))
     Thread(target=assets.serve_forever, daemon=True).start()
@@ -225,13 +297,18 @@ def main():
             browser = playwright.chromium.launch(
                 headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
             )
-            page = browser.new_page(viewport={"width": 900, "height": 740})
-            check_rule_roles(page, f"http://127.0.0.1:{assets.server_port}/static/index.html")
+            url = f"http://127.0.0.1:{assets.server_port}/static/index.html"
+            for theme in ("dark", "light"):
+                for width in (340, 260):
+                    page = browser.new_page(viewport={"width": 900, "height": 740})
+                    check_create_layout(page, url, width, theme, args.screenshots)
+                    page.close()
+            check_rule_roles(browser.new_page(viewport={"width": 900, "height": 740}), url)
             with TemporaryDirectory(prefix="dchatroom-rules-roles-") as directory:
                 with server(Path(directory), free_ports()) as url:
                     check_saved_roles(browser.new_page(), url)
             browser.close()
-        print("PASS: Rules accordion, rule number prefixes, raw inline edits, drag and drop, and persisted role tags")
+        print("PASS: Rules form layout and keyboard focus, accordion, rule numbering, edits, drag and drop, and role tags")
     finally:
         assets.shutdown()
         assets.server_close()
