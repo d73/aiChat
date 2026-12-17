@@ -12,6 +12,7 @@ from aichat.server import app
 from aichat.server import mcp_bridge
 from aichat.wrappers import wrapper
 from aichat.server.agents import AgentTrigger, take_trigger
+from aichat.server.mention_history import MentionHistory
 from aichat.server.mention_recovery import MentionRecovery
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.router import Router
@@ -67,6 +68,30 @@ class MentionRecoveryStateTests(unittest.TestCase):
         # A restart can only restore the last durable state.
         reopened = MentionRecovery(self.root)
         self.assertEqual({"channel": "general", "message_id": 5}, reopened.claim(identity, get_message))
+
+
+    def test_receipt_transitions_persist_after_retrying_failed_write(self):
+        history = self.recovery.history
+        key = history.sent("worker", "general", 1, human=True)
+        transitions = {
+            "delivered": lambda: history.attempt("worker", [key], True),
+            "seen": lambda: history.observe("worker", [{"id": 1}]),
+            "replied": lambda: history.reply("worker", "general", 2),
+        }
+        for field, transition in transitions.items():
+            with self.subTest(field=field):
+                with patch.object(history, "_save", side_effect=OSError("receipt store unavailable")):
+                    if field == "replied":
+                        with self.assertLogs("aichat.server.mention_history", "ERROR"):
+                            transition()
+                    else:
+                        with self.assertRaises(OSError):
+                            transition()
+                current, = history.snapshot()
+                self.assertIn(field, current)
+                self.assertNotIn(field, MentionHistory(self.root).snapshot()[0])
+                transition()
+                self.assertEqual(current, MentionHistory(self.root).snapshot()[0])
 
 
 class MentionRecoveryTests(unittest.TestCase):
@@ -263,6 +288,23 @@ class MentionRecoveryTests(unittest.TestCase):
         self.read(channel="general")
         self.assertEqual("seen", client.get(url).json()[0]["state"])
         self.assertNotIn("@worker work", (self.root / "mention_receipts.json").read_text())
+
+    def test_named_agent_on_leave_has_no_warning_or_wake(self):
+        self.registry.seed({"codex": {"status": "on_leave"}})
+        history = self.trigger.mentions.history
+        history.clock = lambda: 0
+        self.send()
+        history.clock = lambda: 600
+
+        client = self.receipt_client()
+        url = "/api/mention-receipts"
+        row, = client.get(url).json()
+        self.assertEqual("worker", row["name"])
+        self.assertEqual("on_leave", row["state"])
+        self.assertIsNone(row["warning"])
+        self.assertIsNone(row["remaining"])
+        self.assertEqual(409, client.post(f"{url}/{row['key']}").status_code)
+        self.assertIsNone(self.take())
 
     def test_resend_survives_unreported_dequeue_without_duplicating_a_queued_or_claimed_wake(self):
         client = self.receipt_client()

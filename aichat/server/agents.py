@@ -417,7 +417,9 @@ class AgentTrigger:
         return self._quota_pause(identity_id) if identity_id is not None else None
 
     def on_leave(self, name):
-        config = self._registry.get_base_config(name) or {}
+        instance = self._registry.get_instance(name, include_reclaimable=True)
+        base = instance["base"] if instance else name
+        config = self._registry.get_base_config(base) or {}
         return config.get("status") == "on_leave"
 
     def is_available(self, name: str) -> bool:

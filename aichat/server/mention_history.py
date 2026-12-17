@@ -39,6 +39,7 @@ class MentionHistory:
         self.changed = lambda: None
         self.reads = OrderedDict()
         self.rows = {}
+        self._transitions_dirty = False
         try:
             rows = json.loads(self.path.read_text(encoding="utf8"))
             self.rows = {row["key"]: row for row in rows[-LIMIT:]}
@@ -50,6 +51,7 @@ class MentionHistory:
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.path, json.dumps(list(self.rows.values())[-LIMIT:]))
+        self._transitions_dirty = False
         self.changed()
 
     def sent(self, identity, channel, message, *, human, job="", job_id=None, source="", pending=True):
@@ -94,12 +96,11 @@ class MentionHistory:
                     log.exception("Could not persist mention reply receipt")
 
     def _mark(self, field, matches):
-        dirty = False
         for row in self.rows.values():
             if field not in row and matches(row):
                 row[field] = self.clock()
-                dirty = True
-        if dirty:
+                self._transitions_dirty = True
+        if self._transitions_dirty:
             self._save()
 
     def attempt_channel(self, identity, message_id, accepted, *, receipts=(), pending_retry=False):
@@ -115,17 +116,18 @@ class MentionHistory:
 
     def attempt(self, identity, keys, accepted, *, failed=False):
         with self.lock:
-            dirty = False
+            # Keep acknowledgements in memory during a write failure to prevent
+            # duplicate wakes, and persist them when the acknowledgement is retried.
             for key in keys:
                 row = self.rows.get(key)
                 if row and row["identity"] == identity:
                     if accepted and "delivered" not in row:
                         row["delivered"] = self.clock()
-                        dirty = True
+                        self._transitions_dirty = True
                     if (accepted or failed) and row["pending"]:
                         row["pending"] = False
-                        dirty = True
-            if dirty:
+                        self._transitions_dirty = True
+            if self._transitions_dirty:
                 self._save()
 
     def snapshot(self):
