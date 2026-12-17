@@ -8,6 +8,7 @@ from playwright.sync_api import sync_playwright
 
 def check(browser, theme, width, output):
     page = browser.new_page(viewport={"width": width, "height": 620})
+    page.clock.install()
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.set_content(f"""<html data-theme="{theme}" data-palette="indigo">
@@ -43,7 +44,19 @@ def check(browser, theme, width, output):
     if output:
         page.screenshot(path=str(output / f"receipts-{theme}-{width}.png"), full_page=True)
     page.get_by_role("button", name="Resend @agy").last.click()
-    page.get_by_role("button", name="Retry @agy").wait_for(timeout=2000)
+    retry = page.get_by_role("button", name="Retry @agy")
+    retry.wait_for(timeout=2000)
+    page.evaluate("""() => {
+        const fetchReceipts = window.fetch;
+        window.fetch = async (url, options) => options.method === 'POST'
+            ? new Response('{"ok":true,"pending":true}') : fetchReceipts(url, options);
+    }""")
+    retry.click()
+    queued = page.get_by_role("button", name="Already queued @agy")
+    queued.wait_for(timeout=2000)
+    assert queued.is_disabled()
+    page.clock.fast_forward(30001)
+    assert page.get_by_role("button", name="Resend @agy").last.is_enabled()
     assert not errors, errors
     page.close()
 

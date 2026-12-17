@@ -208,7 +208,7 @@ Status pills indicate agent activity and requests for attention based on the vis
 
 The operator browser shows a receipt for each resolved agent mention in chat and Jobs. Delivery records the wrapper's confirmation that its terminal or managed session accepted the wake. Seen records that the recipient's authenticated read returned the exact message. Replied records a later message from that recipient in the same conversation.
 
-Human mentions warn after 30 seconds without delivery or 120 seconds after delivery without a read. On-leave and quota-paused agents show their state instead. The operator can resend a wake after a warning. If a wake is already queued, Resend keeps that queue entry. After confirmed delivery, automatic recovery stops and the operator can request one reminder.
+Human mentions warn after 30 seconds without delivery or 120 seconds after delivery without a read. On-leave and quota-paused agents show their state instead. Resend keeps a wake that is still queued or was claimed in the last 30 seconds. After that claim expires without confirmation, the operator can resend. After confirmed delivery, automatic recovery stops and the operator can request one reminder.
 
 The room server owns `data/mention_receipts.json` and updates it atomically when routing a mention, receiving wrapper confirmation, recording a read or reply, or reserving a reminder. It stores receipt metadata without chat text and keeps the newest 4,096 records across restarts. Older records expire as new receipts arrive. Channel removal and identity pruning also remove their receipts.
 

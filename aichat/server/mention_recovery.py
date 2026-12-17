@@ -3,6 +3,7 @@
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
@@ -13,6 +14,7 @@ from aichat.common.atomic_io import atomic_write_text
 
 log = logging.getLogger(__name__)
 RECENT_RECEIPTS = 4096
+WAKE_CLAIM_SECONDS = 30
 
 
 @dataclass(frozen=True)
@@ -20,6 +22,7 @@ class PendingMention:
     message_id: int
     terminal_accepted: bool | None = None
     followup_sent: bool = False
+    followup_claimed_at: float | None = None
 
     @property
     def needs_followup(self) -> bool:
@@ -69,7 +72,10 @@ class MentionRecovery:
             self._save_locked({**self._pending, key: PendingMention(message_id)})
 
     def delivered(self, identity: str, messages: list[dict]):
-        self.history.observe(identity, messages)
+        try:
+            self.history.observe(identity, messages)
+        except OSError:
+            log.exception("Could not persist mention read receipt")
         with self._lock:
             pending = self._pending.copy()
             for message in messages:
@@ -145,12 +151,27 @@ class MentionRecovery:
                 else:
                     needs_followup = current.needs_followup
                     if needs_followup:
-                        pending[key] = replace(current, followup_sent=True)
+                        pending[key] = replace(current, followup_sent=True, followup_claimed_at=time.time())
                 if needs_followup:
                     wake = {"channel": channel, "message_id": current.message_id}
                     break
             self._save_if_changed_locked(pending)
             return wake
+
+    def prepare_manual_retry(self, identity, channel, message_id):
+        """Retire an automatic retry unless its wrapper recently claimed it."""
+        with self._lock:
+            key = (identity, channel)
+            current = self._pending.get(key)
+            if not current or current.message_id != message_id:
+                return True
+            claimed_at = current.followup_claimed_at
+            if claimed_at is not None and time.time() - claimed_at < WAKE_CLAIM_SECONDS:
+                return False
+            pending = self._pending.copy()
+            del pending[key]
+            self._save_locked(pending)
+            return True
 
     def rename_channel(self, old_name: str, new_name: str):
         self.history.maintain(channel=old_name, rename=new_name)
@@ -168,9 +189,9 @@ class MentionRecovery:
             self._save_if_changed_locked(pending)
 
     def prune(self, get_identity_ids):
+        retained = get_identity_ids()
+        self.history.maintain(retained=retained)
         with self._lock:
-            retained = get_identity_ids()
-            self.history.maintain(retained=retained)
             pending = {key: mention for key, mention in self._pending.items() if key[0] in retained}
             self._save_if_changed_locked(pending)
             for key in tuple(self._receipts):

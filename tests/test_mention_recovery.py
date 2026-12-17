@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -217,7 +218,7 @@ class MentionRecoveryTests(unittest.TestCase):
         self.trigger.mentions.prune(self.registry.get_identity_ids)
         self.assertEqual([], json.loads(state.read_text()))
 
-    def test_offline_queue_survives_restart_without_replay_and_manual_reminder_is_once(self):
+    def receipt_client(self):
         from aichat.server.web_routes.mention_receipts import build_router
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
@@ -226,39 +227,97 @@ class MentionRecoveryTests(unittest.TestCase):
                                _away_operator=lambda request: request.headers.get("x-test") == "operator")
         api = FastAPI()
         api.include_router(build_router(room))
-        client = self.enterContext(TestClient(api))
+        return self.enterContext(TestClient(api, headers={"x-test": "operator"}))
+
+    def test_offline_queue_survives_restart_without_replay_and_manual_reminder_is_once(self):
+        client = self.receipt_client()
         url = "/api/mention-receipts"
-        headers = {"x-test": "operator"}
         self.trigger.mentions.history.clock = lambda: 0
         with patch.object(mcp_bridge, "is_online", return_value=False):
             message_id = self.send()
             self.trigger.mentions = MentionRecovery(self.root)
             self.trigger.mentions.history.clock = lambda: 31
-            row, = client.get(url, headers=headers).json()
+            row, = client.get(url).json()
             self.assertEqual(("offline", "not_delivered", -1), (row["reason"], row["warning"], row["remaining"]))
             path = url + "/" + row["key"]
-            self.assertEqual(403, client.post(path).status_code)
-            self.assertTrue(client.post(path, headers=headers).json()["pending"])
+            self.assertEqual(403, client.post(path, headers={"x-test": ""}).status_code)
+            self.assertTrue(client.post(path).json()["pending"])
         wake = self.take()
         self.assertEqual([row["key"]], wake["receipts"])
         self.assertIsNone(self.take())
         attempt = dict(message_id=message_id, accepted=True, receipts=wake["receipts"])
         self.exchange([attempt], worker=self.other)
-        self.assertEqual("sent", client.get(url, headers=headers).json()[0]["state"])
+        self.assertEqual("sent", client.get(url).json()[0]["state"])
         self.exchange([attempt])
         self.trigger.mentions = MentionRecovery(self.root)
         self.assertIsNone(self.exchange(ready=True))
         self.trigger.mentions.history.clock = lambda: 150
-        self.assertEqual(409, client.post(path, headers=headers).status_code)
+        self.assertEqual(409, client.post(path).status_code)
         self.trigger.mentions.history.clock = lambda: 151
-        self.assertEqual("delivered", client.get(url, headers=headers).json()[0]["state"])
+        self.assertEqual("delivered", client.get(url).json()[0]["state"])
         for _ in range(2):
-            self.assertEqual(200, client.post(path, headers=headers).status_code)
+            self.assertEqual(200, client.post(path).status_code)
         self.assertEqual([row["key"]], self.take()["receipts"])
         self.assertIsNone(self.take())
         self.read(channel="general")
-        self.assertEqual("seen", client.get(url, headers=headers).json()[0]["state"])
+        self.assertEqual("seen", client.get(url).json()[0]["state"])
         self.assertNotIn("@worker work", (self.root / "mention_receipts.json").read_text())
+
+    def test_resend_survives_unreported_dequeue_without_duplicating_a_queued_or_claimed_wake(self):
+        client = self.receipt_client()
+        self.trigger.mentions.history.clock = lambda: 0
+        self.send()
+        key, = [row["key"] for row in self.trigger.mentions.history.snapshot()]
+        path = f"/api/mention-receipts/{key}"
+        self.trigger.mentions.history.clock = lambda: 600
+        self.assertEqual({"ok": True, "pending": True}, client.post(path).json())
+
+        self.assertEqual([key], self.take()["receipts"])
+        self.assertIsNone(self.take())
+        self.trigger.mentions = MentionRecovery(self.root)
+        self.trigger.mentions.history.clock = lambda: 600
+        self.assertEqual({"ok": True, "pending": True}, client.post(path).json())
+        self.assertIsNone(self.take())
+
+        claim, = (self.root / "identity_triggers" / self.identity).glob("*.claimed")
+        os.utime(claim, (0, 0))
+        self.assertIsNone(self.exchange(ready=True))
+        self.assertEqual({"ok": True, "pending": False}, client.post(path).json())
+        self.assertEqual({"ok": True, "pending": True}, client.post(path).json())
+        self.assertEqual([key], self.take()["receipts"])
+        self.assertIsNone(self.take())
+
+    def test_channel_receipt_write_failure_preserves_saved_message_and_wake(self):
+        history = self.trigger.mentions.history
+        with self.assertLogs("aichat.server.mention_history", "ERROR"), patch.object(
+            history, "_save", side_effect=OSError("receipt store unavailable"),
+        ):
+            message_id = self.send()
+        self.assertEqual("@worker work", self.store.get_by_id(message_id)["text"])
+        wake = self.take()
+        self.assertEqual(message_id, wake["mention_id"])
+        self.assertNotIn("receipts", wake)
+        self.assertEqual([], history.snapshot())
+
+    def test_job_receipt_write_failure_preserves_saved_message_and_wake(self):
+        from aichat.jobs.job_service import JobService
+        from aichat.jobs.jobs import JobStore
+
+        jobs = JobStore(str(self.root / "jobs.json"))
+        job = jobs.create("Receipts", "job", "general", "human")
+        service = JobService(jobs, app.router, self.registry, self.trigger)
+        history = self.trigger.mentions.history
+        with self.assertLogs("aichat.server.mention_history", "ERROR"), patch.object(
+            history, "_save", side_effect=OSError("receipt store unavailable"),
+        ):
+            saved = service.post_message_sync(
+                job["id"], "human", "@worker work", attachments=None, msg_type="chat", verified_operator=True,
+            )
+        self.assertEqual(saved["id"], jobs.get(job["id"])["messages"][-1]["id"])
+        wake = self.take()
+        self.assertEqual(job["id"], wake["job_id"])
+        self.assertNotIn("receipts", wake)
+        self.assertEqual([], history.snapshot())
 
     def test_merged_wake_keeps_all_receipts_and_only_returned_ids_are_seen(self):
         self.send()
@@ -290,13 +349,13 @@ class MentionRecoveryTests(unittest.TestCase):
     def test_unconfirmed_job_attempt_allows_a_manual_retry(self):
         history = self.trigger.mentions.history
         history.clock = lambda: 0
-        key = history.sent(self.identity, "general", 1, job="job-uid", human=True)
+        key = history.sent(self.identity, "general", 1, job="job-uid", job_id=1, human=True)
         self.exchange([dict(accepted=False, receipts=[key])])
         history.clock = lambda: 31
-        publish = Mock(return_value=True)
-        self.assertTrue(history.remind(key, self.identity, publish))
-        self.assertTrue(history.remind(key, self.identity, publish))
-        publish.assert_called_once_with()
+        self.assertEqual("queued", self.trigger.queue_reminder(self.identity, key))
+        self.assertEqual("pending", self.trigger.queue_reminder(self.identity, key))
+        self.assertEqual([key], self.take()["receipts"])
+        self.assertIsNone(self.take())
 
     def test_job_read_is_scoped_filtered_and_monotonic(self):
         from aichat.server.mention_history import project

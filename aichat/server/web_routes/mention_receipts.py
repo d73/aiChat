@@ -70,14 +70,12 @@ def build_router(room):
         if not instance or reason_for(room.agents, instance) in ("on_leave", "quota_paused", "unavailable"):
             return JSONResponse({}, status_code=409)
 
-        def publish():
-            entry = dict(kind="mention", channel=row["channel"], receipts=[key])
-            if row["job"]:
-                entry["job_id"] = row["job_id"]
-            return room.agents.queue_reminder(identity, entry)
-
-        if not history.remind(key, identity, publish):
+        try:
+            result = room.agents.queue_reminder(identity, key)
+        except OSError:
+            return JSONResponse({}, status_code=503)
+        if result is None:
             return JSONResponse({}, status_code=409)
-        return {"ok": True, "pending": row["pending"]}
+        return {"ok": True, "pending": result == "pending"}
 
     return router

@@ -37,7 +37,16 @@
                 method: 'POST', headers: { 'X-Session-Token': window.__SESSION_TOKEN__ }
             });
             if (!response.ok) throw new Error();
-            requests.set(row.key, (await response.json()).pending ? 'pending' : 'done');
+            const status = (await response.json()).pending ? 'pending' : 'done';
+            requests.set(row.key, status);
+            if (row.warning === 'not_delivered') {
+                setTimeout(() => {
+                    if (requests.get(row.key) === status) {
+                        requests.delete(row.key);
+                        render();
+                    }
+                }, 30000);
+            }
             await refresh();
         } catch {
             requests.set(row.key, 'error');

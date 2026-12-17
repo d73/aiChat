@@ -49,7 +49,7 @@ class MentionHistory:
 
     def _save(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(self.path, json.dumps(list(self.rows.values())))
+        atomic_write_text(self.path, json.dumps(list(self.rows.values())[-LIMIT:]))
         self.changed()
 
     def sent(self, identity, channel, message, *, human, job="", job_id=None, source="", pending=True):
@@ -62,9 +62,14 @@ class MentionHistory:
             if scope in self.reads:
                 row["seen"] = now
             self.rows[key] = row
+            try:
+                self._save()
+            except OSError:
+                del self.rows[key]
+                log.exception("Could not persist mention receipt")
+                return None
             if len(self.rows) > LIMIT:
                 del self.rows[next(iter(self.rows))]
-            self._save()
             return key
 
     def observe(self, identity, messages, *, job=""):
@@ -82,8 +87,11 @@ class MentionHistory:
     def reply(self, identity, channel, message, job=""):
         if identity and type(message) is int:
             with self.lock:
-                self._mark("replied", lambda r: r["identity"] == identity and r["channel"] == channel
-                           and r["job"] == job and r["message"] < message)
+                try:
+                    self._mark("replied", lambda r: r["identity"] == identity and r["channel"] == channel
+                               and r["job"] == job and r["message"] < message)
+                except OSError:
+                    log.exception("Could not persist mention reply receipt")
 
     def _mark(self, field, matches):
         dirty = False
@@ -124,31 +132,33 @@ class MentionHistory:
         with self.lock:
             return [dict(row) for row in self.rows.values()]
 
-    def remind(self, key, identity, publish):
-        # Reserve durably before publishing. Never repeat an ambiguous publication.
+    def remind(self, key, identity, publish, is_pending):
         with self.lock:
             row = self.rows.get(key)
             if not row or row["identity"] != identity:
-                return False
+                return None
             view = project(row, self.clock())
             if row.get("reminded"):
-                return True
+                return "queued"
             if view["remaining"] is None or view["remaining"] > 0:
-                return False
-            if row["pending"]:
-                return True
+                return None
+            if is_pending(row):
+                return "pending"
+            if view["state"] == "sent":
+                return "queued" if publish(row) else None
+            # Reserve the one post-delivery reminder before publishing.
             row["reminded"] = True
             try:
                 self._save()
-                if publish():
-                    return True
+                if publish(row):
+                    return "queued"
             except OSError:
                 row.pop("reminded")
                 self._save()
                 raise
             row.pop("reminded")
             self._save()
-            return False
+            return None
 
     def maintain(self, *, channel=None, rename=None, retained=None):
         with self.lock:
