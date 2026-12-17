@@ -45,7 +45,7 @@ from aichat.server.room_settings import (
     DEFAULT_TOOLBAR_ORDER, ROOM_SUBTITLE_MAX as ROOM_SUBTITLE_MAX, THEME_MODES, THEME_PALETTES,
     CHAT_FONTS as CHAT_FONTS, _HEX_COLOR_RE, _MAX_AGENT_PILL_ORDER,
 )
-from aichat.server.registry import RuntimeRegistry, chat_id_format_error, sanitize_chat_id
+from aichat.server.registry import RuntimeRegistry, chat_id_format_error
 from aichat.common.role_labels import PRESET_ROLES, configure_role_groups, configured_role_titles
 from aichat.sessions.session_drafts import store_session_draft
 from aichat.sessions.session_store import SessionStore
@@ -240,6 +240,7 @@ class Application(AppContext):
         self.set_agent_role = self.identity_handlers.set_agent_role
         self.register_agent = self.identity_handlers.register_agent
         self.deregister_agent = self.identity_handlers.deregister_agent
+        self._rename_agent = self.identity_handlers.rename_agent
         self.rename_agent_label = self.identity_handlers.rename_agent_label
         self.heartbeat = self.identity_handlers.heartbeat
         self.identity_router = identity.build_router(self.identity_handlers)
@@ -1755,36 +1756,6 @@ class Application(AppContext):
             )
         elif kind in ("decision_delete", "rule_delete"):
             self.require_rules().delete(rid)
-
-    async def _rename_agent(self, name: str, label: str, *, pending: bool) -> None:
-        registry = self.registry
-        if registry is None:
-            return
-        new_id = sanitize_chat_id(label) or name
-        if new_id == name:
-            if label:
-                registry.set_label(name, label)
-            if pending:
-                registry.confirm_pending(name)
-            return
-
-        result = registry.rename(name, new_id, label)
-        if isinstance(result, str):
-            # A name collision still permits changing the display label.
-            registry.set_label(name, label)
-            if pending:
-                registry.confirm_pending(name)
-            return
-
-        if pending:
-            registry.confirm_pending(new_id)
-        from aichat.server import mcp_bridge
-        mcp_bridge.migrate_identity(name, new_id)
-        self.require_store().rename_sender(name, new_id, result["identity_id"])
-        self._migrate_agent_last_channel(name, new_id)
-        await self._broadcast(json.dumps({
-            "type": "agent_renamed", "old_name": name, "new_name": new_id,
-        }))
 
     async def websocket_endpoint(self, websocket: WebSocket):
         async with self._websockets.connection(

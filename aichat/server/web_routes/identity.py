@@ -19,6 +19,14 @@ from aichat.server.store import MessageStore
 from aichat.sessions.session_engine import SessionEngine
 
 
+@dataclass(frozen=True)
+class RenameResult:
+    new_name: str | None = None
+    warning: str | None = None
+    error: str | None = None
+    status: int = 200
+
+
 @dataclass
 class IdentityHandlers:
     """Identity HTTP endpoints using the current services from the application."""
@@ -274,39 +282,59 @@ class IdentityHandlers:
         return JSONResponse({"ok": True})
 
     async def rename_agent_label(self, name: str, request: Request):
-        """Rename an agent (human-initiated from UI). Changes identity + label."""
+        """Apply the same operator-only rename as the WebSocket handler."""
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "Local operator required"}, status_code=403)
         try:
             body = await request.json()
-        except Exception:
+        except ValueError:
             return JSONResponse({"error": "invalid JSON"}, status_code=400)
-        label = body.get("label", "").strip()
-        if not label:
+        label = body.get("label") if isinstance(body, dict) else None
+        if not isinstance(label, str) or not label.strip():
             return JSONResponse({"error": "label is required"}, status_code=400)
 
-        new_id = sanitize_chat_id(label) or name
+        result = await self.rename_agent(name, label.strip(), pending=False)
+        if result.error:
+            return JSONResponse({"error": result.error}, status_code=result.status)
+        if result.warning:
+            return JSONResponse({"ok": True, "warning": result.warning})
+        if result.new_name:
+            return JSONResponse({"ok": True, "new_name": result.new_name})
+        return JSONResponse({"ok": True})
+
+    async def rename_agent(self, name: str, label: str, *, pending: bool) -> RenameResult:
+        """Apply an authorized rename, preserving the ID on label-only changes."""
         registry = self.get_registry()
         if registry is None:
-            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+            return RenameResult(error="Registry unavailable", status=503)
 
+        new_id = sanitize_chat_id(label) or name
         if new_id == name:
-            # Same ID — label-only change
-            if registry.set_label(name, label):
-                return JSONResponse({"ok": True})
-            return JSONResponse({"error": "not found"}, status_code=404)
+            if label and not registry.set_label(name, label):
+                return RenameResult(error="not found", status=404)
+            if pending:
+                registry.confirm_pending(name)
+            return RenameResult()
 
         result = registry.rename(name, new_id, label)
         if isinstance(result, str):
-            # Rename failed — try label-only as fallback
-            if registry.set_label(name, label):
-                return JSONResponse({"ok": True, "warning": result})
-            return JSONResponse({"error": result}, status_code=400)
+            # A rejected ID can still be used as a display label.
+            if not registry.set_label(name, label):
+                return RenameResult(error=result, status=400)
+            if pending:
+                registry.confirm_pending(name)
+            return RenameResult(warning=result)
 
+        if pending:
+            registry.confirm_pending(new_id)
         from aichat.server import mcp_bridge
         mcp_bridge.migrate_identity(name, new_id)
-        # Update sender on all historical messages
         self.get_store().rename_sender(name, new_id, result["identity_id"])
         self.migrate_agent_last_channel(name, new_id)
-        return JSONResponse({"ok": True, "new_name": new_id})
+        await self.broadcast(json.dumps({
+            "type": "agent_renamed", "old_name": name, "new_name": new_id,
+        }))
+        return RenameResult(new_name=new_id)
 
     async def heartbeat(self, agent_name: str, request: Request):
         """Wrapper calls this to keep presence alive and report activity.

@@ -1,5 +1,6 @@
 """Operator-only room mutations use verified WebSocket connection authority."""
 import copy
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -37,6 +38,7 @@ class WebSocketAuthorityTests(unittest.TestCase):
             mcp_bridge, migrate_identity=Mock(), migrate_cursors_rename=Mock(), migrate_cursors_delete=Mock(),
         ))
         api = FastAPI()
+        api.include_router(app.identity_router)
         api.add_api_websocket_route("/ws", app.websocket_endpoint)
         self.client = self.enterContext(TestClient(api, client=("127.0.0.1", 50000)))
 
@@ -180,6 +182,50 @@ class WebSocketAuthorityTests(unittest.TestCase):
             socket.send_json({"type": "update_settings", "data": {"title": "Changed"}})
             self.assertEqual(socket.receive_json()["data"]["title"], "Changed")
             self.save_settings.assert_called_once()
+
+    def test_http_rename_checks_operator_before_changing_identity(self):
+        url = "/api/label/" + self.agent["name"]
+        token = {"X-Session-Token": "browser-fixture"}
+        for headers in ({}, {**token, "Authorization": "Bearer fixture"},
+                        {**token, "X-Forwarded-For": "127.0.0.1"}):
+            response = self.client.post(url, headers=headers, json={"label": "Worker Two"})
+            self.assertEqual(response.status_code, 403)
+        self.assertEqual(self.registry.resolve_token(self.agent["token"])["name"], self.agent["name"])
+        mcp_bridge.migrate_identity.assert_not_called()
+
+    def test_http_rename_rejects_malformed_labels(self):
+        for body in ([], {"label": 42}, {"label": None}, {"label": "  "}):
+            response = self.client.post("/api/label/" + self.agent["name"], json=body,
+                                        headers={"X-Session-Token": "browser-fixture"})
+            self.assertEqual(response.status_code, 400)
+        mcp_bridge.migrate_identity.assert_not_called()
+
+    def test_http_rename_migrates_and_notifies_once_like_socket(self):
+        old = self.agent["name"]
+        with patch.object(app, "_broadcast", new_callable=AsyncMock) as broadcast, \
+                patch.object(self.store, "rename_sender", wraps=self.store.rename_sender) as history:
+            response = self.client.post("/api/label/" + old, json={"label": " Worker Two "},
+                                        headers={"X-Session-Token": "browser-fixture"})
+            self.assertEqual(response.json(), {"ok": True, "new_name": "worker-two"})
+            history.assert_called_once_with(old, "worker-two", self.agent["identity_id"])
+            mcp_bridge.migrate_identity.assert_called_once_with(old, "worker-two")
+            app._migrate_agent_last_channel.assert_called_once_with(old, "worker-two")
+            broadcast.assert_awaited_once()
+            self.assertEqual(json.loads(broadcast.await_args.args[0]), {
+                "type": "agent_renamed", "old_name": old, "new_name": "worker-two",
+            })
+
+    def test_http_reserved_id_only_updates_label(self):
+        old = self.agent["name"]
+        with patch.object(app, "_broadcast", new_callable=AsyncMock) as broadcast:
+            response = self.client.post("/api/label/" + old, json={"label": "System"},
+                                        headers={"X-Session-Token": "browser-fixture"})
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("warning", response.json())
+            current = self.registry.resolve_token(self.agent["token"])
+            self.assertEqual((current["name"], current["label"]), (old, "System"))
+            broadcast.assert_not_awaited()
+            mcp_bridge.migrate_identity.assert_not_called()
 
     def test_verified_operator_can_rename_agent_and_manage_channels(self):
         with self.connect() as socket:

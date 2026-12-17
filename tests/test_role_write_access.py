@@ -89,6 +89,11 @@ class RoleWriteAccessTests(unittest.TestCase):
                 registry.set_label.assert_not_called()
                 clear_hat.assert_not_called()
 
+                for extra in ({"Forwarded": "for=127.0.0.1"}, {"X-Agent-Token": "fixture"}):
+                    denied = local.post("/api/label/fixture", json={"label": "Fixture"},
+                                        headers={**headers, **extra})
+                    self.assertEqual(denied.status_code, 403)
+                registry.set_label.assert_not_called()
                 label = local.post("/api/label/fixture", json={"label": "Fixture"}, headers=headers)
                 hat = local.delete("/api/hat/fixture", headers=headers)
                 self.assertEqual((label.status_code, label.json()), (200, {"ok": True}))
