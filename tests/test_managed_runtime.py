@@ -106,6 +106,35 @@ class ManagedTests(unittest.TestCase):
             self.assertIn(label,text)
             self.assertFalse(requests)
 
+    def test_public_activity_labels_and_heartbeat_changes(self):
+        from aichat.server.agents import AgentTrigger
+
+        name = "activity-fixture"
+        self.addCleanup(mcp_bridge.purge_identity, name)
+        session = managed.Managed(None)
+        session.observed = time.monotonic()
+        session.state = dict(state="working", busy=True, activity="running_tests")
+        trigger = SimpleNamespace(
+            _registry=SimpleNamespace(get_instance=lambda _: {"identity_id": name}),
+            quota_pause=lambda _: None,
+        )
+        label = session.label()
+        self.assertEqual(label, "Working · running tests")
+        self.assertTrue(mcp_bridge.report_managed_status(name, label))
+        self.assertFalse(mcp_bridge.report_managed_status(name, label))
+        self.assertFalse(mcp_bridge.report_managed_status(name, "Working · private\nargument"))
+        self.assertEqual(mcp_bridge.managed_status(name), label)
+        self.assertTrue(AgentTrigger.is_available(trigger, name))
+
+        session.state.update(activity="waiting_for_approval", needsInput=True)
+        self.assertEqual(session.label(), "Waiting for approval")
+        self.assertTrue(mcp_bridge.report_managed_status(name, session.label()))
+        self.assertFalse(AgentTrigger.is_available(trigger, name))
+        session.state.update(state="idle", busy=False, needsInput=False)
+        self.assertEqual(session.label(), "Idle")
+        session.state["incident"] = "quota"
+        self.assertEqual(session.label(), "Rate-Limited")
+
     def test_wrapper_protocol_arguments(self):
         args, extra = wrapper._parse_wrapper_args(["claude"],["claude","--managed-runtime","--inherit-cwd","--","--model","demo"])
         self.assertTrue(args.managed_runtime)

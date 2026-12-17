@@ -9,6 +9,20 @@ STATUS_COMMAND = re.compile(r"^\s*/status(?:\s|$)", re.IGNORECASE)
 TARGET = re.compile(r"@[\w-]+")
 USAGE = "No status targets matched. Use /status for all agents or /status @agent for one."
 DETAILS_PENDING = "Working · details pending"
+WORKING_ACTIVITY_LABELS = {
+    "running_command": "Working · running command",
+    "reading_files": "Working · reading files",
+    "editing_files": "Working · editing files",
+    "searching": "Working · searching",
+    "running_tests": "Working · running tests",
+}
+WAITING_FOR_APPROVAL = "Waiting for approval"
+MANAGED_STATUS_LABELS = (
+    "Working", "Idle", "Blocked on You", WAITING_FOR_APPROVAL, "Sign-in required",
+    "Rate-Limited", "Status unavailable", "Check prior work",
+    *WORKING_ACTIVITY_LABELS.values(),
+)
+AVAILABLE_MANAGED_STATUSES = (None, "Idle", "Working", *WORKING_ACTIVITY_LABELS.values())
 
 
 def resolve_targets(text, roster, configured):
@@ -105,7 +119,7 @@ def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=Non
             label += " · active Jobs preserved"
         elif not state.online:
             label = "Offline"
-        elif (runtime := (managed or {}).get(name)) and runtime not in ("Working", "Idle"):
+        elif (runtime := (managed or {}).get(name)) not in AVAILABLE_MANAGED_STATUSES:
             label = runtime
         elif work := _work_state(name, jobs, channel, state):
             label = work

@@ -44,6 +44,21 @@ def _waiting_on_history(job, waiting_on, actor, role, now):
 
 
 class Waiting:
+    def _person_wait_reply_changes(self, job, sender, verified_operator, authenticated_agent_identity, now):
+        waiting_on = job.get("waiting_on")
+        target = job.get(_WAIT_TARGET)
+        if not waiting_on or (target and (target["kind"], target.get("name")) != ("person", waiting_on)):
+            return {}
+        changes = {"waiting_on": None, _WAIT_TARGET: None}
+        if waiting_on == "Derek":
+            return changes if verified_operator else {}
+        if (sender != waiting_on or not authenticated_agent_identity or self._wait_identity is None
+                or self._wait_identity(waiting_on) != authenticated_agent_identity):
+            return {}
+        actor = {"name": sender, "identity_id": authenticated_agent_identity}
+        changes["waiting_on_events"] = _waiting_on_history(job, None, actor, "waiting_on_recipient", now)
+        return changes
+
     @staticmethod
     def _quota_fenced_owner(job, identity):
         assignment = job.get("assignment") or {}
