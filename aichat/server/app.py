@@ -15,7 +15,7 @@ import time
 import shutil
 from pathlib import Path
 
-from aichat.paths import INSTALL_ROOT
+from aichat.paths import INSTALL_ROOT, config_dir, logs_dir
 
 from fastapi import FastAPI, WebSocket
 from fastapi.requests import Request
@@ -125,7 +125,7 @@ class Application(AppContext):
         super().__init__()
         self.app.state.context = self
         self.app.exception_handler(OSError)(self.handle_file_error)
-        # Room settings (persisted to data/settings.json)
+        # Room settings (persisted to config/settings.json)
         self.room_settings: dict = {
             "title": "aiChat",
             # Shown beside the title, so several servers can be told apart without
@@ -337,7 +337,7 @@ class Application(AppContext):
 
     def _hats_path(self) -> Path:
         data_dir = self.config.get("server", {}).get("data_dir", "./data")
-        return Path(data_dir) / "hats.json"
+        return config_dir(Path(data_dir)) / "hats.json"
 
     def _save_agent_color_changes(self, changes: dict, seed) -> dict:
         """Persist one client's edits without replacing other clients' overrides."""
@@ -426,7 +426,7 @@ class Application(AppContext):
 
     def _settings_path(self) -> Path:
         data_dir = self.config.get("server", {}).get("data_dir", "./data")
-        return Path(data_dir) / "settings.json"
+        return config_dir(Path(data_dir)) / "settings.json"
 
     def apply_room_subtitle(self, new: dict):
         """Apply a subtitle from a settings payload, if present and usable."""
@@ -713,14 +713,14 @@ class Application(AppContext):
         limits = RotationLimits.from_config(cfg)
         job_store = self.jobs
         data_path = Path(data_dir).resolve()
-        self.app.state.decision_template_path = data_path / DECISION_TEMPLATE_FILENAME
+        self.app.state.decision_template_path = config_dir(data_path) / DECISION_TEMPLATE_FILENAME
 
         def rotate_data():
             job_store.reconcile_decision_cards()
             maintain(data_path, message_store, job_store, limits)
 
         rotate_data()
-        rotation_sources = (log_path, jobs_path, *(data_path / name for name in SERVER_LOGS))
+        rotation_sources = (log_path, jobs_path, *(logs_dir(data_path) / name for name in SERVER_LOGS))
 
         def rotation_journal_pending():
             return any(rotation_pending(source) for source in rotation_sources)
@@ -865,7 +865,7 @@ class Application(AppContext):
         # guard. The existing channel names are the current room scope identifiers.
         def scope_deleted(scope_id):
             try:
-                channels = json.loads((data_path / "settings.json").read_text(encoding="utf-8")).get("channels")
+                channels = json.loads((config_dir(data_path) / "settings.json").read_text(encoding="utf-8")).get("channels")
             except (OSError, ValueError, AttributeError):
                 return False
             return (isinstance(channels, list) and "general" in channels

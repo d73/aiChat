@@ -68,7 +68,7 @@ def check_browser(page, directory, screenshot):
         lambda route: route.fulfill(body="window.marked = {setOptions() {}, parse: text => text};"),
     )
     ports = free_ports()
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
     toolbar = page.get_by_role("group", name="Header actions")
     with server(directory, ports) as url:
         agents = [register(url, name, name.title()) for name in ("zulu", "alpha")]

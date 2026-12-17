@@ -53,7 +53,7 @@ def show_all_from_menu(page):
 
 def check(browser, directory, screenshots):
     job_id = seed(directory)
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
     settings_path.write_text(json.dumps({"hidden_controls": ["clear-chat-btn", "room-menu-button"]}), encoding="utf-8")
     ports = free_ports()
     first = browser.new_page(viewport={"width": 1400, "height": 960})

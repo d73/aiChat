@@ -263,7 +263,7 @@ class TeamLauncherTests(unittest.TestCase):
 
             popen.assert_called_once_with(
                 [team.sys.executable, "-u", str(team.ROOT / "scripts/run.py"), "--capture-server-output", "team",
-                 "--startup-error-log", str(data_dir / team.TEAM_OUTPUT)],
+                 "--startup-error-log", str(team.logs_dir(data_dir) / team.TEAM_OUTPUT)],
                 cwd=team.ROOT, env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             )
         warning = ready.call_args.args[1]
@@ -468,7 +468,7 @@ class TeamLauncherTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "requires native msvcrt locking")
     def test_startup_lock_rejects_overlap_and_releases(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(team.tempfile, "gettempdir", return_value=folder):
+        with tempfile.TemporaryDirectory() as folder, patch.object(team, "ROOT", Path(folder)):
             with team.startup_lock():
                 with self.assertRaisesRegex(RuntimeError, "Another team launcher"):
                     with team.startup_lock():

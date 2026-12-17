@@ -245,7 +245,7 @@ def check_non_operator_writes(page, attempts):
 
 
 def check_room_preference(browser, directory):
-    path = directory / "data" / "settings.json"
+    path = directory / "config" / "settings.json"
     path.parent.mkdir()
     initial_prefs = {"channel_attention": "highlight"}
     path.write_text(json.dumps({"ui_prefs": initial_prefs}), encoding="utf-8")
@@ -343,7 +343,7 @@ def check_room_preference(browser, directory):
 
 
 def check_first_save_failure(browser, directory):
-    path = directory / "data" / "settings.json"
+    path = directory / "config" / "settings.json"
     path.parent.mkdir()
     initial_prefs = {"channel_attention": "highlight"}
     path.write_text(json.dumps({"ui_prefs": initial_prefs}), encoding="utf-8")

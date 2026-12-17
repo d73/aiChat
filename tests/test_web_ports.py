@@ -78,6 +78,7 @@ class WebPortTests(unittest.TestCase):
         self.assertEqual(self.store.read(), {})
 
     def test_corrupt_or_stale_state_fails_closed(self):
+        self.store.path.parent.mkdir(exist_ok=True)
         self.store.path.write_text(json.dumps({"pending_web_port": 9000}), "utf-8")
         self.assertFalse(self.ports.payload(operator=True)["editable"])
         with self.assertRaises(WebPortError):

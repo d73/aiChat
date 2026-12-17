@@ -10,7 +10,7 @@ import time
 
 from aichat.common.config_loader import configured_port, load_config
 from aichat.common.web_ports import WebPortError, WebPortStore
-from aichat.paths import INSTALL_ROOT as ROOT
+from aichat.paths import INSTALL_ROOT as ROOT, logs_dir
 
 if sys.platform != "win32":
     raise ImportError("windows_start only works on Windows")
@@ -26,7 +26,7 @@ from aichat.server.windows_launch_native import (
     listeners,
 )
 
-LOCK_NAME = ".dchatroom-server-control.lock"
+LOCK_NAME = "logs/server-control.lock"
 START_TIMEOUT = 30
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "0.0.0.0"}
 TOKEN = re.compile(r"[0-9a-f]{48}")
@@ -176,7 +176,7 @@ def stop_attempt(child, process):
 def fresh_start(port, mcp_port, data_dir):
     command = [
         sys.executable, str(ROOT / "scripts/run.py"), "--interactive-start", "--managed-windows-port",
-        "--capture-server-output", "split", "--startup-error-log", str(data_dir / "server-startup.stderr.log"),
+        "--capture-server-output", "split", "--startup-error-log", str(logs_dir(data_dir) / "server-startup.stderr.log"),
     ]
     child = subprocess.Popen(
         command, cwd=ROOT, env=child_environment(), stdin=subprocess.DEVNULL,
@@ -233,6 +233,7 @@ def quiet_controller():
 
 def launch_interactive():
     lock_path = ROOT / LOCK_NAME
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
     with interactive_marker(lock_path) as duplicate:
         if duplicate:
             print("An interactive aiChat start is already in progress.")

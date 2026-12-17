@@ -1,5 +1,6 @@
 """Resolve and write MCP launch configuration for wrapper providers."""
 
+from aichat.paths import config_dir as instance_config_dir
 import json
 from pathlib import Path
 
@@ -181,7 +182,7 @@ def apply_mcp_inject(
     launch_args: list[str] = []
     inject_env: dict[str, str] = {}
     settings_path: Path | None = None
-    config_dir = data_dir / "provider-config"
+    config_dir = instance_config_dir(data_dir) / "provider-config"
     transport = inject_cfg.get("mcp_transport", "http")
     server_url = get_server_url(mcp_cfg or {}, transport)
 

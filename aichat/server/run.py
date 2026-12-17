@@ -10,7 +10,7 @@ import subprocess
 import sys
 import time
 
-from aichat.paths import INSTALL_ROOT
+from aichat.paths import INSTALL_ROOT, logs_dir
 
 
 ROOT = INSTALL_ROOT
@@ -153,7 +153,7 @@ def main():
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("server.port must be an integer between 1 and 65535")
         print(json.dumps({
-            "port": port, "data_dir": str(data_dir), "web_ui_url": browser_url,
+            "port": port, "data_dir": str(data_dir), "logs_dir": str(logs_dir(data_dir)), "web_ui_url": browser_url,
             "host": host, "mcp_port": mcp_port, "locked_by": locked_by, "scope": scope,
             "port_state": port_state, "runtime": read_runtime(data_dir),
         }))
@@ -199,7 +199,7 @@ def check_interactive_dependencies(data_dir):
         return
     from aichat.common.rotation import SERVER_OUTPUT, ServerLogStream
 
-    log = ServerLogStream(data_dir / SERVER_OUTPUT[1])
+    log = ServerLogStream(logs_dir(data_dir) / SERVER_OUTPUT[1])
     repair = [sys.executable, "-m", "pip", "install", "--no-input", "--quiet", "-r", str(ROOT / "tools/requirements.txt")]
     try:
         result = run(repair, capture=True)
@@ -220,10 +220,10 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     from aichat.common.web_ports import record_runtime
 
     if args.capture_server_output == "team":
-        sys.stdout = sys.stderr = ServerLogStream(data_dir / TEAM_OUTPUT)
+        sys.stdout = sys.stderr = ServerLogStream(logs_dir(data_dir) / TEAM_OUTPUT)
     elif args.capture_server_output == "split":
-        sys.stdout = ServerLogStream(data_dir / SERVER_OUTPUT[0])
-        sys.stderr = ServerLogStream(data_dir / SERVER_OUTPUT[1])
+        sys.stdout = ServerLogStream(logs_dir(data_dir) / SERVER_OUTPUT[0])
+        sys.stderr = ServerLogStream(logs_dir(data_dir) / SERVER_OUTPUT[1])
     if sys.excepthook is _log_early_failure:
         sys.excepthook = sys.__excepthook__
 

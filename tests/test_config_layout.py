@@ -91,7 +91,7 @@ class ConfigLayoutTests(unittest.TestCase):
         self.write("config.local.toml", LOCAL)
         self.write("secrets/gmail.env", GMAIL_STUB)
         self.write("secrets/providers.env", "EXAMPLE_KEY=dummy\n")
-        self.write(".dchatroom-web-port.json", '{"active_port": 9338}')
+        self.write("config/web-port.json", '{"active_port": 9338}')
         fixture = {"api_key_name": "EXAMPLE_KEY"}
         for cwd in (self.root, self.pane):
             with chdir(cwd), patch.dict(os.environ, {"AICHAT_DATA_DIR": "./instance"}):
@@ -112,7 +112,7 @@ class ConfigLayoutTests(unittest.TestCase):
                 self.assertEqual(_provider_key(fixture, self.root), "dummy")
                 if cwd == self.root:
                     self.assertIn("Would copy config.local.toml", "\n".join(migration.migrate(self.root)))
-                    self.assertFalse((self.root / "config").exists())
+                    self.assertEqual(list((self.root / "config").iterdir()), [self.root / "config/web-port.json"])
                     migration.migrate(self.root, apply=True)
                     self.assertEqual(config_loader.load_config(self.root), config)
         shutil.rmtree(self.root / migration.BACKUP)

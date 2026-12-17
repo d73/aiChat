@@ -189,7 +189,7 @@ def check_browser(page, directory, screenshot):
     ports = free_ports()
     names = ["alpha", "bravo", "charlie", "delta", "echo"]
     pill = lambda name: page.locator(f"#mention-toggles [data-agent='{name}']")
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
 
     with server(directory, ports) as url:
         agents = {name: register(url, name, name.capitalize()) for name in reversed(names)}
@@ -331,7 +331,7 @@ def check_fresh_registrations(page, directory, screenshot):
     ports = free_ports()
     saved_order = ["charlie", "alpha", "delta", "bravo"]
     late = "alpha"
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
     registry_path = settings_path.with_name("registry.json")
     journal_path = settings_path.with_name("dchatroom_log.jsonl")
 
@@ -393,7 +393,7 @@ def check_mixed_generations(page, directory, screenshot):
     old_order = ["alpha", "bravo", "charlie"]
     saved_order = ["charlie", "alpha", "bravo"]
     late = "alpha"
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
     registry_path = settings_path.with_name("registry.json")
 
     with server(directory, ports) as url:
@@ -447,7 +447,7 @@ def check_previous_release_save(page, directory, previous_release, screenshot):
     ports = free_ports()
     names = ["alpha", "bravo", "charlie"]
     latest_order = ["alpha", "charlie", "bravo"]
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
 
     with server(directory, ports) as url:
         first = {name: register(url, name, name.capitalize())["identity_id"] for name in names}

@@ -78,7 +78,7 @@ def check_non_operator_write(page):
 
 
 def check_away_mute(browser, directory):
-    path = directory / "data" / "settings.json"
+    path = directory / "config" / "settings.json"
     path.parent.mkdir()
     path.write_text(json.dumps({"ui_prefs": {"sounds": {"default": "warm-bell"}}}), encoding="utf-8")
     ports = free_ports()

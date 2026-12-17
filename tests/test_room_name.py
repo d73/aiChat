@@ -83,7 +83,8 @@ class RoomSubtitleTests(unittest.TestCase):
         )
 
         tmp = Path(tempfile.mkdtemp())
-        (tmp / "settings.json").write_text(json.dumps({"subtitle": "x" * 200}))
+        (tmp / "config").mkdir()
+        (tmp / "config/settings.json").write_text(json.dumps({"subtitle": "x" * 200}))
         app.config = {"server": {"data_dir": str(tmp)}}
 
         app._load_settings()

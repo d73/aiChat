@@ -11,7 +11,7 @@ from mention_highlight import check_non_operator_writes
 
 
 def check(browser, directory):
-    path = directory / "data" / "settings.json"
+    path = directory / "config" / "settings.json"
     path.parent.mkdir()
     path.write_text(json.dumps({"ui_prefs": {"sidebar_mode": "sidebar"}}), encoding="utf8")
     first, second = browser.new_page(), browser.new_page()

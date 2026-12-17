@@ -38,7 +38,7 @@ def toolbar_fits(page, narrow):
 def check_away(browser, directory, screenshot, desktop_screenshot, idle_screenshot=None):
     legacy = [key for key in reversed(DEFAULT_ORDER) if key != "away-toggle"]
     migrated = [*legacy, "away-toggle"]
-    settings_path = directory / "data" / "settings.json"
+    settings_path = directory / "config" / "settings.json"
     settings_path.parent.mkdir()
     settings_path.write_text(json.dumps({"toolbar_order": legacy}), encoding="utf-8")
     ports = free_ports()

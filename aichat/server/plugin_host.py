@@ -1,5 +1,6 @@
 """Startup registration for trusted local aiChat plugins."""
 
+from aichat.paths import logs_dir
 from collections.abc import Callable
 from copy import copy, deepcopy
 from dataclasses import dataclass
@@ -152,7 +153,7 @@ class PluginRegistration:
 
 class PluginHost:
     def __init__(self, data_dir: Path):
-        self.log_path = data_dir.resolve() / PLUGIN_OUTPUT
+        self.log_path = logs_dir(data_dir) / PLUGIN_OUTPUT
         self._log = logging.getLogger(f"aichat.plugins.{uuid4().hex}")
         handler = logging.StreamHandler(ServerLogStream(self.log_path))
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))

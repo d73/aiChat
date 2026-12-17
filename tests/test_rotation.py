@@ -29,6 +29,7 @@ NOW = 1_800_000_000
 class RotationTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "logs").mkdir()
         self.chat_path = self.root / "dchatroom_log.jsonl"
         self.jobs_path = self.root / "jobs.json"
         self.chat = MessageStore(str(self.chat_path))
@@ -270,12 +271,11 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(archived["lifecycle"], old_job["lifecycle"])
 
     def test_log_expiry_leaves_archives_with_unresolved_rotation(self):
-        path = self.root / SERVER_OUTPUT[0]
+        path = self.root / "logs" / SERVER_OUTPUT[0]
         path.write_bytes(b"live")
         pending = path.with_name(f".{path.name}.rotation")
         pending.write_bytes(b"{}")
         directory = self.root / "logs"
-        directory.mkdir()
         archive = directory / f"{path.name}-20261201T120000Z-1234abcd.zip"
         with zipfile.ZipFile(archive, "w") as zf:
             zf.writestr("manifest.json", json.dumps({"kind": "server-log", "rotated_at": NOW - 31 * DAY}))
@@ -308,8 +308,8 @@ class RotationTests(unittest.TestCase):
             self.assertIn(job_zip.name, mcp_bridge.chat_read(job_id=job["id"]))
 
     def test_server_log_size_age_expiry_and_new_output(self):
-        large = self.root / SERVER_OUTPUT[0]
-        old = self.root / SERVER_OUTPUT[1]
+        large = self.root / "logs" / SERVER_OUTPUT[0]
+        old = self.root / "logs" / SERVER_OUTPUT[1]
         stdout, stderr = ServerLogStream(large), ServerLogStream(old)
         stdout.write("large" * 4)
         stderr.write("old\n")
@@ -335,7 +335,7 @@ class RotationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows file sharing")
     def test_windows_writer_handle_defers_rotation_without_losing_output(self):
-        log = self.root / SERVER_OUTPUT[0]
+        log = self.root / "logs" / SERVER_OUTPUT[0]
         limits = RotationLimits(max_bytes=1)
         with log.open("w", encoding="utf-8") as writer:
             writer.write("first")

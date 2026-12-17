@@ -24,8 +24,10 @@ $py = if (Test-Path -LiteralPath $venvPy) { $venvPy } else { 'python' }
 $runPath = Join-Path $root 'scripts/run.py'
 
 function Get-LaunchConfig {
-    $dataOverride = if (Test-Path Env:AICHAT_DATA_DIR) { $env:AICHAT_DATA_DIR } else { $env:DCHATROOM_DATA_DIR }
-    $fallbackDir = if ($dataOverride) { $dataOverride } else { Join-Path $root 'data' }
+    $base = if ($env:AICHAT_DATA_DIR) { $env:AICHAT_DATA_DIR } else { Join-Path $root 'data' }
+    $base = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($base)
+    if ((Split-Path $base -Leaf) -eq 'data') { $base = Split-Path $base -Parent }
+    $fallbackDir = Join-Path $base 'logs'
     $fallbackLog = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath(
         (Join-Path $fallbackDir 'server-startup.stderr.log'))
     $cursor = Get-StartupLogCursor $fallbackLog
@@ -171,7 +173,7 @@ function Confirm-McpOwner([int]$Port, [int]$ProcessId) {
 }
 
 function Confirm-ManagedMarker($Launch, [int]$WebPort, [int]$ProcessId) {
-    $path = Join-Path $Launch.data_dir 'web-port-runtime.json'
+    $path = Join-Path $Launch.logs_dir 'web-port-runtime.json'
     try {
         $marker = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json
     } catch {
@@ -273,7 +275,7 @@ function Start-Server($Launch, [int]$Candidate = 0, $Predecessor = $null, [switc
     # Interactive starts with an existing interpreter check dependencies
     # after the early listener binds, while the launcher verifies that listener.
     if (-not $ShowStartup -or -not (Test-Path -LiteralPath $venvPy)) { Initialize-Venv }
-    $stderrPath = Join-Path $Launch.data_dir 'server-startup.stderr.log'
+    $stderrPath = Join-Path $Launch.logs_dir 'server-startup.stderr.log'
     $cursor = Get-StartupLogCursor $stderrPath
     $arguments = '"' + $runPath + '" --capture-server-output split --startup-error-log "' + $stderrPath + '"'
     if ($managed) { $arguments += ' --managed-windows-port' }
@@ -496,7 +498,8 @@ function Start-InteractiveServer($Launch) {
 
 # Hold a checkout-wide lock across the whole process and config transaction.
 try {
-    $controlLock = [IO.File]::Open((Join-Path $root '.dchatroom-server-control.lock'),
+    $null = [IO.Directory]::CreateDirectory((Join-Path $root 'logs'))
+    $controlLock = [IO.File]::Open((Join-Path $root 'logs/server-control.lock'),
         [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 } catch {
     if ($openTab) {

@@ -90,11 +90,12 @@ port = configured_port(config)
 if type(port) is not int or not 1 <= port <= 65535:
     sys.exit("server.port must be an integer between 1 and 65535")
 print(port)
-print(Path(config.get("server", {}).get("data_dir", "./data")).resolve())
+from aichat.paths import logs_dir
+print(logs_dir(Path(config.get("server", {}).get("data_dir", "./data"))))
     ') || return 1
     {
         IFS= read -r port
-        IFS= read -r data_dir
+        IFS= read -r log_dir
     } <<EOF
 $launch_config
 EOF
@@ -112,8 +113,8 @@ EOF
         elif command -v xterm >/dev/null 2>&1; then
             xterm -e sh -c "cd '$(pwd)' && .venv/bin/python scripts/run.py" &
         else
-            mkdir -p "$data_dir" || return 1
-            .venv/bin/python scripts/run.py > "$data_dir/server.log" 2>&1 &
+            mkdir -p "$log_dir" || return 1
+            .venv/bin/python scripts/run.py > "$log_dir/server.log" 2>&1 &
         fi
     fi
 

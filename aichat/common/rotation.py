@@ -1,5 +1,6 @@
 """Verified operational archives and periodic store maintenance."""
 
+from aichat.paths import logs_dir
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -532,8 +533,8 @@ def _rotate_log(path, directory, limits, now):
 
 
 def maintain_logs(data_dir, limits, now):
-    directory = data_dir / "logs"
-    paths = [data_dir / name for name in SERVER_LOGS]
+    directory = logs_dir(data_dir)
+    paths = [directory / name for name in SERVER_LOGS]
     for path in paths:
         try:
             _rotate_log(path, directory, limits, now)
@@ -569,7 +570,7 @@ class ServerLogStream:
         if not text:
             return 0
         with log_write_lock:
-            recover_rotation(self.path, self.path.parent / "logs")
+            recover_rotation(self.path, self.path.parent)
             new = not self.path.exists()
             if new:
                 self.path.parent.mkdir(parents=True, exist_ok=True)

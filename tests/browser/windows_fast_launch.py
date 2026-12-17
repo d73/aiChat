@@ -300,7 +300,7 @@ def test_regex_repair(browser, scratch, wheels, *, quiet, success=True):
                     assert page.url == fixture.origin + "/startup"
                     fixture.finish(child, success=False)
                     assert fixture.port_is_closed(fixture.web) and fixture.port_is_closed(fixture.mcp)
-                    diagnostic = (fixture.root / "data" / "server-startup.stderr.log").read_text("utf-8")
+                    diagnostic = (fixture.root / "logs" / "server-startup.stderr.log").read_text("utf-8")
                     assert "Dependency repair exited with code 1" in diagnostic
                     assert import_regex().returncode != 0
                     print("Failed regex repair passed: sanitized page, local log, and closed listeners.")

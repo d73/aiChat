@@ -106,7 +106,8 @@ def copy_access(source: Path, target: Path) -> None:
 @contextmanager
 def installation_control_lock(root: Path):
     """Share the installation-wide Windows controller lock with credential writers."""
-    path = root / ".dchatroom-server-control.lock"
+    path = root / "logs/server-control.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         # Match the Windows controller's FileShare.None.
         from ctypes import WinDLL, WinError, get_last_error, wintypes

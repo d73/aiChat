@@ -7,9 +7,13 @@ __pycache__/
 .env
 .*.env
 config.local.toml
-.dchatroom-web-port.json
-.dchatroom-web-port.lock
-.dchatroom-server-control.lock
+/logs/
+/config/web-port.json
+/config/settings.json*
+/config/hats.json*
+/config/provider-config/
+/config/decision_email.html
+/config/.migration*/
 /secrets/gmail.env
 /secrets/providers.env
 /config/secrets/

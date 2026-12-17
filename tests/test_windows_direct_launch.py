@@ -56,7 +56,8 @@ class NativeOwnershipTests(unittest.TestCase):
 class SharedLockTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory(dir=os.environ["AICHAT_DIRECT_TEST_TEMP"]))
-        self.path = Path(directory) / ".dchatroom-server-control.lock"
+        self.path = Path(directory) / "logs/server-control.lock"
+        self.path.parent.mkdir(exist_ok=True)
         self.ready = Path(directory) / "ready"
         self.release = Path(directory) / "release"
         self.powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"

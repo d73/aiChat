@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from aichat.common.atomic_io import atomic_write_text
-from aichat.paths import INSTALL_ROOT
+from aichat.paths import INSTALL_ROOT, logs_dir
 
 
 RESULT_CODES = frozenset({"port_in_use", "startup_failed"})
@@ -48,8 +48,8 @@ def _invalid_state():
 
 class WebPortStore:
     def __init__(self, root: Path):
-        self.path = root / ".dchatroom-web-port.json"
-        self.lock_path = root / ".dchatroom-web-port.lock"
+        self.path = root / "config/web-port.json"
+        self.lock_path = root / "logs/web-port.lock"
 
     def read(self) -> dict:
         try:
@@ -98,6 +98,7 @@ class WebPortStore:
     @contextmanager
     def _locked(self):
         try:
+            self.lock_path.parent.mkdir(parents=True, exist_ok=True)
             with self.lock_path.open("a+b") as file:
                 file.seek(0)
                 if os.name == "nt":
@@ -113,6 +114,7 @@ class WebPortStore:
             raise _invalid_state() from exc
 
     def _write(self, data):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.path, json.dumps(data, indent=2) + "\n")
 
     def stage(self, value, *, active_port, mcp_port, listen_host, effective_port):
@@ -208,7 +210,7 @@ def _check_available(host, port):
 
 
 def runtime_path(data_dir: Path) -> Path:
-    return data_dir / "web-port-runtime.json"
+    return logs_dir(data_dir) / "web-port-runtime.json"
 
 
 def record_runtime(data_dir: Path, *, port: int, mcp_port: int, host: str) -> None:

@@ -13,7 +13,6 @@ import socket
 import subprocess
 import sys
 import time
-import tempfile
 from contextlib import closing, contextmanager
 import urllib.error
 from urllib.parse import urlsplit
@@ -24,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from aichat.common.config_loader import app_env, apply_cli_overrides, configured_port, load_config, web_ui_url
 from aichat.common.rotation import TEAM_OUTPUT
+from aichat.paths import logs_dir
 from aichat.common.subprocess_helpers import run_hidden
 
 AGENTS = ("codex", "claude", "antigravity")
@@ -132,8 +132,7 @@ def inspect_agents(commands):
 @contextmanager
 def startup_lock():
     import msvcrt
-    # Per-user, across checkouts. Windows releases the byte lock even after a crash.
-    path = Path(tempfile.gettempdir()) / "dchatroom-team-start.lock"
+    path = logs_dir(ROOT / "data") / "team-start.lock"
     with path.open("a+b") as handle:
         if handle.tell() == 0:
             handle.write(b"\0")
@@ -389,7 +388,7 @@ def start_team(url, env, commands, *, data_dir=None):
         if _server_listening(url):
             raise RuntimeError(f"The listener at {url} is not ready for team startup.")
         print(f"Starting aiChat at {url}...", flush=True)
-        log_path = (data_dir if data_dir is not None else ROOT / "data") / TEAM_OUTPUT
+        log_path = logs_dir(data_dir if data_dir is not None else ROOT / "data") / TEAM_OUTPUT
         server = subprocess.Popen(
             [sys.executable, "-u", str(ROOT / "scripts/run.py"), "--capture-server-output", "team",
              "--startup-error-log", str(log_path)],

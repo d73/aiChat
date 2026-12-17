@@ -1,5 +1,6 @@
 """Schedule decision mail and reconcile delivery before retrying."""
 
+from aichat.paths import config_dir
 from dataclasses import replace
 from contextlib import nullcontext
 from functools import partial
@@ -148,7 +149,7 @@ class DecisionMailCoordinator:
         self.notify_message = notify_message
         self.record_event = record_event
         self.clock = clock
-        self.renderer = (partial(render_email, template_path=store.path.with_name(DECISION_TEMPLATE_FILENAME))
+        self.renderer = (partial(render_email, template_path=config_dir(store.path.parent) / DECISION_TEMPLATE_FILENAME)
                          if renderer is render_email else renderer)
         self.handle_reply = handle_reply or _unwired_reply
         self.matches_reply = matches_reply

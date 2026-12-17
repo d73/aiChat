@@ -84,7 +84,7 @@ class WrapperPlatformTests(unittest.TestCase):
                 kwargs = backend.run_agent.call_args.kwargs
                 self.assertEqual(kwargs["command"], "fake-cli")
                 self.assertEqual(kwargs["extra_args"], [
-                    "--mcp-config", str(root / "data" / "provider-config" / "registered-mcp.json"), "--fixture",
+                    "--mcp-config", str(root / "config" / "provider-config" / "registered-mcp.json"), "--fixture",
                 ])
                 self.assertEqual(kwargs["queue_file"], root / "data" / "registered_queue.jsonl")
                 self.assertEqual(kwargs["cwd"], ".")
@@ -149,7 +149,7 @@ class WrapperPlatformTests(unittest.TestCase):
                         launch = runner.call_args.kwargs
                         self.assertEqual(launch["cwd"], project.resolve())
                         self.assertEqual(launch["queue_file"], root / "data" / f"{name}_queue.jsonl")
-                        config_path = root / "data" / "provider-config" / f"{name}-mcp.json"
+                        config_path = root / "config" / "provider-config" / f"{name}-mcp.json"
                         self.assertEqual(launch["extra_args"], ["--mcp-config", str(config_path), "--fixture"])
                         servers = json.loads(config_path.read_text("utf-8"))["mcpServers"]
                         self.assertEqual(set(servers), {name, "aichat"})
@@ -157,7 +157,7 @@ class WrapperPlatformTests(unittest.TestCase):
                             "Authorization": f"Bearer fixture-{name}",
                         })
 
-                    first_config = root / "data" / "provider-config" / "first-mcp.json"
+                    first_config = root / "config" / "provider-config" / "first-mcp.json"
                     self.assertIn("first", json.loads(first_config.read_text("utf-8"))["mcpServers"])
 
     def test_inherited_cwd_is_reused_when_project_settings_are_rewritten(self):

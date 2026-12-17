@@ -183,7 +183,7 @@ Server.startup = record_startup
             "degraded", web, http, before_run="from aichat.server import app\napp.CHECK_INTERVAL = 0.1",
         )
         self.wait_for_readiness(web, server, 200)
-        journal = self.temp / "degraded" / ".plugins.log.rotation"
+        journal = self.temp / "degraded" / "logs/.plugins.log.rotation"
         evidence = "malformed journal with private fixture data"
         journal.write_text(evidence, encoding="utf-8")
 

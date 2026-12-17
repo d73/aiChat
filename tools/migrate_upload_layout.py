@@ -74,8 +74,10 @@ def _owner(root, instances):
 
 
 def _require_no_journals(data_root):
-    sources = ("dchatroom_log.jsonl", "jobs.json", *SERVER_LOGS)
-    if any(rotation_pending(data_root / name) for name in sources):
+    from aichat.paths import logs_dir
+    sources = (data_root / "dchatroom_log.jsonl", data_root / "jobs.json",
+               *(logs_dir(data_root) / name for name in SERVER_LOGS))
+    if any(rotation_pending(path) for path in sources):
         raise UploadLayoutError("Complete pending rotation recovery at the active upload root before migrating.")
     if any(path.name.startswith(".") and path.name.endswith(".expiry.json")
            for path in archive_entries(data_root / "archive")):

@@ -24,7 +24,8 @@ class ServerStartupLoggingTests(unittest.TestCase):
             shutil.copy2(ROOT / name, self.root / name)
         self.data = self.root / "synthetic data"
         self.data.mkdir()
-        self.stderr = self.data / "server-startup.stderr.log"
+        (self.data / "logs").mkdir()
+        self.stderr = self.data / "logs/server-startup.stderr.log"
         self.stderr.write_text("previous run sentinel\n" * 512, encoding="utf-8")
         self.env = {
             **os.environ,

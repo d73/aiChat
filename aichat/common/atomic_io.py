@@ -5,6 +5,7 @@ loss mid-write leaves a partial file (and for settings, a silent reset to
 defaults on the next start). os.replace swaps the finished file in one step.
 """
 
+from aichat.paths import logs_dir
 import json
 import logging
 import os
@@ -21,7 +22,7 @@ from pathlib import Path
 @contextmanager
 def quota_wake_lock(data_dir, *, blocking):
     """Serialize persisted wake holds with the existing cross-process spool reader."""
-    with (data_dir / "quota-wake.lock").open("a+b") as lock:
+    with (logs_dir(data_dir) / "quota-wake.lock").open("a+b") as lock:
         lock.seek(0)
         if sys.platform == "win32":
             import msvcrt
