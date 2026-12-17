@@ -30,6 +30,7 @@ class BrowserPortRestart(WindowsWebPortRestartTests):
             panel, _ = open_port_settings(page)
             restart = panel.get_by_role("button", name="Restart", exact=True)
             shutdown = panel.get_by_role("button", name="Shutdown", exact=True)
+            expect(panel.locator("#server-controls")).not_to_contain_text("Server controls")
             expect(restart).to_be_visible()
             expect(shutdown).to_be_visible()
             self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))

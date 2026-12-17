@@ -23,7 +23,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=17">
     <link rel="stylesheet" href="/static/timeline.css?v=13">
     <link rel="stylesheet" href="/static/composer.css?v=2">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=11">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=12">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=3">
     <link rel="stylesheet" href="/static/style.css?v=295">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
@@ -653,15 +653,12 @@
                                 <p id="web-port-status" class="visually-hidden" role="status"></p>
                             </div>
                             <div id="server-controls" role="group" aria-label="Server controls" hidden>
-                                <strong>Server controls</strong>
-                                <div class="server-action-buttons">
-                                    <button type="button" data-server-action="restart" hidden>
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.2 8.2 0 1 0 -1 7M20 4v6h-6"/></svg>Restart
-                                    </button>
-                                    <button type="button" data-server-action="shutdown" hidden>
-                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></svg>Shutdown
-                                    </button>
-                                </div>
+                                <button type="button" data-server-action="restart" hidden>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.2 8.2 0 1 0 -1 7M20 4v6h-6"/></svg>Restart
+                                </button>
+                                <button type="button" data-server-action="shutdown" hidden>
+                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></svg>Shutdown
+                                </button>
                             </div>
                             <div id="server-action-status" role="status"></div>
                             <h3 class="settings-subgroup-heading">Agents</h3>

@@ -431,14 +431,13 @@
     font-size: var(--fs-sm);
 }
 #server-controls:not([hidden]) {
+    justify-content: flex-end;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
     padding: 6px 0;
 }
-#server-controls strong { flex: 1 1 64px; font-weight: 600; }
-.server-action-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 #server-controls button:not([hidden]) {
     display: inline-flex;
     align-items: center;
