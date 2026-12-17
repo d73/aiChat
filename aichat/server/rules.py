@@ -4,6 +4,7 @@ import json
 import time
 import threading
 import uuid
+from copy import deepcopy
 from pathlib import Path
 
 from aichat.common.atomic_io import atomic_write_text
@@ -114,7 +115,7 @@ class RuleStore:
     def _fire(self, action: str, rule: dict):
         for cb in self._callbacks:
             try:
-                cb(action, rule)
+                cb(action, deepcopy(rule))
             except Exception:
                 pass
 
@@ -139,18 +140,18 @@ class RuleStore:
         epoch = self._epoch + int(bump)
         self._write_snapshot(rules, epoch)
         self._rules, self._epoch = rules, epoch
-        return dict(result)
+        return deepcopy(result)
 
     # --- Reads ---
 
     def list_all(self) -> list[dict]:
         with self._lock:
-            return [dict(rule) for rule in self._rules]
+            return deepcopy(self._rules)
 
     def get(self, rule_id: int) -> dict | None:
         with self._lock:
             index = self._find_index(rule_id)
-            return None if index is None else dict(self._rules[index])
+            return None if index is None else deepcopy(self._rules[index])
 
     def active_list(self, role: str | None = None) -> dict:
         """Return active rules for the operator or the specified agent audience."""
@@ -235,7 +236,7 @@ class RuleStore:
             self._rules = updated
             self._epoch = new_epoch
             self._next_id = next_id
-            snapshot = [dict(rule) for rule in updated]
+            snapshot = deepcopy(updated)
 
         self._fire("import", {"rules": snapshot})
         return dict(epoch=new_epoch, active_count=len(new), changed=True)
@@ -268,8 +269,9 @@ class RuleStore:
                 self._epoch = previous_epoch
                 raise
             self._next_id += 1
-        self._fire("propose", r)
-        return r
+            result = deepcopy(r)
+        self._fire("propose", result)
+        return result
 
     def activate(self, rule_id: int) -> dict | None:
         with self._lock:
@@ -332,7 +334,7 @@ class RuleStore:
                 self._rules[index] = rule
                 self._epoch = previous_epoch
                 raise
-            result = dict(updated)
+            result = deepcopy(updated)
         self._fire("edit", result)
         return result
 
