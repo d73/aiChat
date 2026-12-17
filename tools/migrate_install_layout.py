@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import sys
 import zipfile
 
@@ -14,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aichat.common.atomic_io import atomic_write_text
 from aichat.common.config_file_access import copy_access, installation_control_lock, verify_access
+from aichat.common.config_loader import load_config
+from aichat.common.web_ports import WebPortError, WebPortStore, _check_available
 from aichat.paths import INSTALL_ROOT
 from tools.migrate_config_layout import _copy_verified, _status
 
@@ -25,20 +26,36 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def check_offline(root):
+def check_offline(root, name):
+    for relative in ("config/web-port.json", f".{name}-web-port.json", "config/config.toml",
+                     "config/config.local.toml"):
+        _status(root, relative)
+    config = load_config(root)
+    server = config["server"]
+    ports = [server["port"]]
+    if "http_port" in config.get("mcp", {}):
+        ports.append(config["mcp"]["http_port"])
+    for path in (root / "config/web-port.json", root / f".{name}-web-port.json"):
+        store = WebPortStore(root)
+        store.path = path
+        state = store.read()
+        if "attempt" in state:
+            raise ValueError("Recover the interrupted port switch first")
+        ports.extend(state[key] for key in ("active_port", "pending_from_port", "pending_web_port")
+                     if key in state)
     for folder in ("data", "logs"):
         marker = Path(folder) / "web-port-runtime.json"
         if _status(root, marker):
-            port = json.loads((root / marker).read_text("utf8"))["port"]
-            if type(port) is not int or not 1 <= port <= 65535:
-                raise ValueError("Invalid runtime port")
-            with socket.socket() as probe:
-                probe.settimeout(1)
-                try:
-                    probe.connect(("127.0.0.1", port))
-                except ConnectionRefusedError:
-                    continue
-                raise ValueError("Stop the server before migrating")
+            ports.append(json.loads((root / marker).read_text("utf8"))["port"])
+    for port in ports:
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("Invalid listener port")
+        try:
+            _check_available("0.0.0.0", port)
+            if ":" in server.get("host", ""):
+                _check_available("::", port)
+        except (OSError, WebPortError) as error:
+            raise ValueError("Stop all listeners and verify configured ports before migration") from error
 
 
 def paths(root, name):
@@ -109,6 +126,8 @@ def plan(root, name):
             raise ValueError(f"Linked source or destination conflict: {src}")
         if src == dst:
             archive(root / src, name)
+        if dst in result.values():
+            raise ValueError(f"Duplicate destination: {dst}")
         result[src] = dst
     return result
 
@@ -134,9 +153,14 @@ def rollback(root, name):
     for src, dst in files.items():
         if not (root / src).exists() or src == dst:
             stage = backup / "restore" / src
-            if _status(root, stage.relative_to(root)):
-                raise ValueError(f"Inspect interrupted restore: {stage}")
-            _copy_verified(backup / "original" / src, stage, backup)
+            original = backup / "original" / src
+            info = _status(root, stage.relative_to(root))
+            if info:
+                if info.st_nlink != 1 or digest(stage) != digest(original):
+                    raise ValueError(f"Inspect interrupted restore: {stage}")
+                verify_access(original, stage)
+            else:
+                _copy_verified(original, stage, backup)
             stage.replace(root / src)
         if src != dst:
             (root / dst).unlink(missing_ok=True)
@@ -149,12 +173,12 @@ def migrate(root, name, action="plan"):
         raise ValueError("Invalid previous name")
     for path in (BACKUP / "pending", Path("logs/server-control.lock"), Path("data/.check")):
         _status(root, path)
-    check_offline(root)
+    check_offline(root, name)
     if action == "plan":
         return plan(root, name)
     backup = root / BACKUP
     with installation_control_lock(root):
-        check_offline(root)
+        check_offline(root, name)
         if action == "rollback":
             return rollback(root, name)
         if action != "apply":
