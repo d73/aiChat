@@ -18,6 +18,13 @@ class FixtureServer(ThreadingHTTPServer):
     request_queue_size = 64
 
 
+def expect_name_and_dot(pill):
+    expect(pill).to_have_text("a1")
+    expect(pill.locator(":scope > *")).to_have_count(2)
+    expect(pill.locator(".status-label")).to_have_text("a1")
+    expect(pill.locator(".status-dot")).to_be_visible()
+
+
 def check_quota(page, url, screenshots):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -64,25 +71,20 @@ def check_quota(page, url, screenshots):
     pill = page.locator(".status-pill.quota-paused")
     expect(pill).to_have_count(1)
     assert "offline" not in pill.get_attribute("class").split()
-    assert "monthly spend limit" in pill.get_attribute("data-hint")
-    expect(pill.locator(".status-quota-retry")).to_have_text("4:10am")
+    expect_name_and_dot(pill)
+    expect(pill).to_have_attribute(
+        "data-hint", "Quota paused · retries ~4:10am (usage limit and monthly spend limit)",
+    )
+    expect(pill).to_have_attribute(
+        "aria-label", "a1 · Quota paused (usage limit and monthly spend limit) · retries ~4:10am",
+    )
+    pill.click()
+    popover = page.locator('.pill-popover[data-agent="a1"]')
+    expect(popover).to_be_visible()
+    pill.click()
+    expect(popover).to_have_count(0)
     if screenshots:
         page.locator("#agent-status").screenshot(path=screenshots / "quota-presence.png", animations="disabled")
-
-    agent = page.locator("#status-a1")
-    for label in ("Idle", "Working", "Blocked on You", "Idle"):
-        page.evaluate("""label => presenceUi.updateStatus({a1: {
-            label: 'a1', available: true, busy: label === 'Working', managed_status: label
-        }})""", label)
-        expect(agent).to_have_attribute("aria-label", "a1 · " + agent.get_attribute("data-hint"))
-        assert agent.get_attribute("data-hint").startswith(label)
-        if label == "Blocked on You":
-            expect(agent).to_contain_text(label)
-        else:
-            expect(agent.locator(".pill-detail")).to_have_count(0, timeout=500)
-            assert ("working" if label == "Working" else "available") in agent.get_attribute("class").split()
-            if screenshots:
-                agent.screenshot(path=screenshots / f"pill-{label}.png", animations="disabled")
 
     sockets[0].send(json.dumps({"type": "history_complete", "has_more": {}}))
     record = {
@@ -134,6 +136,9 @@ def check_quota(page, url, screenshots):
 
 def check_activity_pill(page, url, screenshots, theme):
     mock_chat_routes(page, lambda socket: socket.on_message(lambda _frame: None))
+    page.route("**/api/managed/a1/request", lambda route: route.fulfill(
+        json={"kind": "permission", "detail": "Review the fixture request", "choices": ["Accept"]},
+    ))
     page.goto(url)
     page.evaluate("""theme => {
         document.documentElement.dataset.theme = theme;
@@ -141,12 +146,20 @@ def check_activity_pill(page, url, screenshots, theme):
     }""", theme)
     pill = page.locator("#status-a1")
     dot = pill.locator(".status-dot")
-    for status, detail in (
-        ("Working", None),
-        ("Working · running tests", "running tests"),
-        ("Working · running command", None),
-        ("Waiting for approval", "Waiting for approval"),
-        ("Idle", None),
+    for status in (
+        "Working",
+        "Working · running command",
+        "Working · reading files",
+        "Working · editing files",
+        "Working · searching",
+        "Working · running tests",
+        "Waiting for approval",
+        "Blocked on You",
+        "Sign-in required",
+        "Rate-Limited",
+        "Status unavailable",
+        "Check prior work",
+        "Idle",
     ):
         page.evaluate("""status => {
             const payload = {a1: {label: 'a1', available: true,
@@ -159,22 +172,38 @@ def check_activity_pill(page, url, screenshots, theme):
             if (observer.takeRecords().length) throw new Error('Repeated status changed aria-label');
             observer.disconnect();
         }""", status)
-        badge = pill.locator(".pill-detail")
-        if detail is None:
-            expect(badge).to_have_count(0)
-        else:
-            expect(badge).to_have_text(detail)
-            assert badge.bounding_box()["width"] <= 85
-        if status == "Working · running command":
-            expect(pill).to_have_text("a1", use_inner_text=True)
-            expect(pill).to_have_attribute("data-hint", status)
-            expect(dot).to_be_visible()
-            expect(dot).to_have_css("background-color", "rgb(96, 165, 250)")
-        expect(pill).to_have_attribute("aria-label", "a1 · " + pill.get_attribute("data-hint"))
+        expect_name_and_dot(pill)
+        dot_class = "working" if status.startswith("Working") else "available"
+        assert dot_class in pill.get_attribute("class").split()
+        expect(dot).to_have_css("background-color", "rgb(96, 165, 250)")
+        needs_review = status in ("Waiting for approval", "Blocked on You")
+        hint = f"{status} · Review request" if needs_review else status
+        expect(pill).to_have_attribute("data-hint", hint)
+        expect(pill).to_have_attribute("aria-label", f"a1 · {hint}")
         if screenshots:
-            state = status.removeprefix("Working · ") if status.startswith("Working · ") else status.split()[0]
-            pill.screenshot(path=screenshots / f"{theme}-340-{state}-{detail or 'dot'}.png",
+            pill.screenshot(path=screenshots / f"{theme}-340-{status}.png",
                             animations="disabled")
+        if needs_review:
+            pill.click()
+            dialog = page.get_by_role("dialog")
+            expect(dialog).to_contain_text("Review the fixture request")
+            dialog.get_by_role("button", name="Close").click()
+            expect(dialog).to_have_count(0)
+
+    page.evaluate("""() => presenceUi.updateStatus({a1: {
+        label: 'a1', available: true, busy: true, activity_known: false
+    }})""")
+    expect_name_and_dot(pill)
+    expect(pill).to_have_attribute("data-hint", "Activity unknown · screen unavailable")
+    expect(pill).to_have_attribute("aria-label", "a1 · Activity unknown · screen unavailable")
+    assert "available" in pill.get_attribute("class").split()
+    if screenshots:
+        pill.screenshot(path=screenshots / f"{theme}-340-Unknown.png", animations="disabled")
+
+    page.evaluate("() => presenceUi.updateStatus({a1: {label: 'a1', available: false}})")
+    expect_name_and_dot(pill)
+    assert "offline" in pill.get_attribute("class").split()
+    assert pill.get_attribute("aria-label") is None
 
 
 def main():
