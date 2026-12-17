@@ -205,7 +205,13 @@
     function windowReading(raw, now) {
         if (!raw || !Number.isFinite(raw.usedPercent) || raw.usedPercent < 0 || raw.usedPercent > 100) return null;
         if (raw.resetsAt != null && (!Number.isFinite(raw.resetsAt) || raw.resetsAt <= now)) return null;
-        return { left: Math.round(100 - raw.usedPercent), resetsAt: raw.resetsAt };
+        const retainedAt = Number.isFinite(raw.observedAt) && raw.observedAt <= now ? raw.observedAt : null;
+        return { left: Math.round(100 - raw.usedPercent), resetsAt: raw.resetsAt, retainedAt };
+    }
+
+    function elapsedSince(observedAt, now) {
+        const minutes = Math.floor((now - observedAt) / 60);
+        return minutes ? minutes + 'm ago' : 'just now';
     }
 
     function render(control) {
@@ -228,12 +234,15 @@
         marker.hidden = state === 'fresh';
         marker.textContent = ['error', 'stale'].includes(state) ? '!' : '?';
         stale.hidden = state !== 'stale';
-        const minutes = Math.floor((now - observedAt) / 60);
-        const elapsed = minutes ? minutes + 'm ago' : 'just now';
+        const elapsed = elapsedSince(observedAt, now);
         age.textContent = observedAt == null ? '' : (state === 'stale' ? elapsed : 'Updated ' + elapsed);
         const labels = ['5h Session', 'Weekly'];
         const readings = [session, week];
-        const descriptions = readings.map((data, i) => labels[i] + ': ' + (data ? data.left + '% left' : 'unknown'));
+        const descriptions = readings.map((data, i) => {
+            const left = data ? data.left + '% left' : 'unknown';
+            const retained = data?.retainedAt != null ? ' (retained ' + elapsedSince(data.retainedAt, now) + ')' : '';
+            return labels[i] + ': ' + left + retained;
+        });
         for (const [i, { track, arc }] of rings.entries()) {
             const data = readings[i];
             track.dataset.unknown = String(!data && state !== 'error');

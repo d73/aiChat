@@ -144,6 +144,62 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("refreshed", await self.coordinator.check())
         self.assertEqual(9, len(self.calls))
 
+    async def test_partial_refresh_retains_the_other_window_with_its_original_observation(self):
+        for failed, used in (("weekly", None), ("weekly", 120), ("fiveHour", None), ("fiveHour", 120)):
+            with self.subTest(failed=failed, used=used):
+                coordinator = UsageCoordinator(self.probes, lambda: self.clock)
+                self.addAsyncCleanup(coordinator.close)
+                self.clock = _EPOCH
+                self.calls.clear()
+                renewed = "fiveHour" if failed == "weekly" else "weekly"
+                self.readings["codex"] = {renewed: _quota(25, _EPOCH + 10), failed: _quota(50, _EPOCH + 1000)}
+                self.assertEqual("refreshed", await coordinator.check())
+                self.clock += 10
+                self.readings["codex"] = {renewed: _quota(35, _EPOCH + 310), failed: _quota(used)}
+                self.assertEqual("partial", await coordinator.check())
+                reading = (await coordinator.snapshot())["providers"]["codex"]
+                self.assertEqual("stale", reading["state"])
+                self.assertEqual(_EPOCH + 10, reading["observedAt"])
+                self.assertEqual(_quota(35, _EPOCH + 310), reading[renewed])
+                self.assertEqual(dict(_quota(50, _EPOCH + 1000), observedAt=_EPOCH), reading[failed])
+                self.assertNotIn("noFiveHourLimit", reading)
+                for offset in (11, 69):
+                    self.clock = _EPOCH + offset
+                    self.assertEqual("backoff", await coordinator.check())
+                    self.assertEqual(reading, (await coordinator.snapshot())["providers"]["codex"])
+                self.assertEqual(6, len(self.calls))
+                self.clock = _EPOCH + 70
+                self.readings["codex"][failed] = _quota(55, _EPOCH + 1000)
+                self.assertEqual("refreshed", await coordinator.check())
+                recovered = (await coordinator.snapshot())["providers"]["codex"]
+                self.assertEqual("fresh", recovered["state"])
+                self.assertEqual(_quota(55, _EPOCH + 1000), recovered[failed])
+                self.assertEqual(9, len(self.calls))
+
+    async def test_retained_weekly_window_expires_independently(self):
+        self.readings["codex"] = {"fiveHour": _quota(25, _EPOCH + 10), "weekly": _quota(50, _EPOCH + 12)}
+        await self.coordinator.check()
+        self.clock += 10
+        self.readings["codex"] = {"fiveHour": _quota(35, _EPOCH + 310), "weekly": _quota(None)}
+        self.assertEqual("partial", await self.coordinator.check())
+        self.assertEqual(dict(_quota(50, _EPOCH + 12), observedAt=_EPOCH),
+                         (await self.coordinator.snapshot())["providers"]["codex"]["weekly"])
+        self.clock += 2
+        expired = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertIsNone(expired["weekly"])
+        self.assertEqual(_quota(35, _EPOCH + 310), expired["fiveHour"])
+        self.assertEqual("backoff", await self.coordinator.check())
+
+    async def test_genuinely_absent_codex_short_window_drops_prior_short_reading(self):
+        self.readings["codex"]["fiveHour"] = _quota(35, _EPOCH + 10)
+        await self.coordinator.check()
+        self.clock += 10
+        self.readings["codex"] = {"weekly": _quota(50)}
+        self.assertEqual("refreshed", await self.coordinator.check())
+        updated = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertIsNone(updated["fiveHour"])
+        self.assertTrue(updated["noFiveHourLimit"])
+
     async def test_malformed_provider_readings_remain_unavailable_and_never_escape(self):
         self.readings["codex"] = {"weekly": _quota(float("nan")), "raw": "sensitive fixture"}
         self.readings["claude"] = {"fiveHour": _quota(101)}

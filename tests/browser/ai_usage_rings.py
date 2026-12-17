@@ -240,6 +240,18 @@ def check(browser, url, width, theme, captures):
     expect(codex.locator(".ai-usage-track").first).to_have_attribute("stroke-dasharray", "3 3")
     expect(gemini.locator(".ai-usage-marker")).to_have_text("!")
     capture("unknown-error")
+
+    snapshot["providers"]["codex"] = _reading(20, 35, 50, state="stale")
+    snapshot["providers"]["codex"]["weekly"].update(observedAt=_EPOCH - 400, resetsAt=_EPOCH + 1000)
+    page.reload()
+    page.evaluate("theme => applySettings({theme_mode: theme})", theme)
+    expect(codex).to_have_attribute("data-state", "stale")
+    trigger.focus()
+    expect(popover).to_contain_text("5h Session: 65% left")
+    expect(popover).to_contain_text("Weekly: 50% left (retained 6m ago)")
+    expect(trigger).to_have_attribute("aria-label",
+                                      "Codex quota — 5h Session: 65% left, Weekly: 50% left (retained 6m ago), stale")
+    capture("mixed-retained")
     assert not errors, errors
     page.close()
 
