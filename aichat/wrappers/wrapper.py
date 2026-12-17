@@ -542,7 +542,7 @@ def _parse_wrapper_args(agent_names, argv=None):
 def _termgrid_bridge_enabled():
     bridge_port = os.environ.get("TERMGRID_BRIDGE_PORT")
     bridge_token = os.environ.get("TERMGRID_BRIDGE_TOKEN")
-    if not bridge_port and not bridge_token:
+    if bridge_port is None and bridge_token is None:
         return False
     if sys.platform != "win32" or not bridge_port or not bridge_token:
         raise RuntimeError("Incomplete or unsupported termgrid PTY bridge configuration")
@@ -594,9 +594,9 @@ def main():
 
     agent = args.agent
     agent_cfg = config.get("agents", {}).get(agent, {})
-    # Check before registration. A TermGrid launch must never reach a standalone runner.
+    # Ordinary shells also inherit a pane ID. Only bridge credentials and the protocol flag signal agent launch.
     bridged = _termgrid_bridge_enabled()
-    if bridged != args.managed_runtime or (not bridged and os.environ.get("TERMGRID_PANE_ID")):
+    if bridged != args.managed_runtime:
         raise ValueError("TermGrid requires a managed protocol connection. Update both applications.")
     if bridged:
         if (not args.inherit_cwd or agent_cfg.get("args")

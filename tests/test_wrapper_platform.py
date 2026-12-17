@@ -204,6 +204,8 @@ class WrapperPlatformTests(unittest.TestCase):
 
     def test_invalid_bridge_fails_before_registration(self):
         cases = (
+            ("win32", {"TERMGRID_BRIDGE_PORT": "", "TERMGRID_BRIDGE_TOKEN": ""}, RuntimeError,
+             "Incomplete or unsupported"),
             ("win32", {"TERMGRID_BRIDGE_PORT": "18401"}, RuntimeError, "Incomplete or unsupported"),
             ("win32", {"TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}, RuntimeError, "Incomplete or unsupported"),
             ("linux", {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"},
@@ -291,10 +293,18 @@ class WrapperPlatformTests(unittest.TestCase):
             for backend in backends.values():
                 backend.run_agent.assert_not_called()
 
+    def test_manual_launch_inside_termgrid_shell_is_standalone(self):
+        with self.launch_fixture("win32", {"TERMGRID_PANE_ID": "shell-1"}) as (_, backends, register, _):
+            wrapper.main()
+            register.assert_called_once()
+            backends["wrapper_windows"].run_agent.assert_called_once()
+
     def test_termgrid_cannot_fall_back_to_standalone(self):
         env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
-        for environment in (env, {"TERMGRID_PANE_ID": "member-1"}):
+        for environment, flag in ((env, False), ({}, True)):
             with self.launch_fixture("win32", environment) as (_, backends, register, _):
+                if flag:
+                    wrapper.sys.argv.insert(2, "--managed-runtime")
                 with self.assertRaisesRegex(ValueError, "managed protocol"):
                     wrapper.main()
                 register.assert_not_called()
