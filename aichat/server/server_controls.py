@@ -3,6 +3,7 @@ import asyncio
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 
@@ -32,6 +33,8 @@ class ServerControls:
             self.busy = False
 
     async def _prepare_restart(self):
+        if sys.platform != "win32":
+            raise OSError("Restart requires the Windows controller")
         # The controller takes the checkout lock and verifies both listeners
         # before signaling that it is safe for this process to exit.
         powershell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"

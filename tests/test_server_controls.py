@@ -1,8 +1,9 @@
 """Server actions require a local operator and a supported launch."""
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 from starlette.testclient import TestClient
@@ -48,6 +49,15 @@ class ServerControlTests(unittest.TestCase):
         self.assertTrue(self.server.should_exit)
         self.assertEqual(self.client.post(self.path, json={"action": "shutdown"}).status_code, 409)
         self.controls._prepare_restart.assert_not_awaited()
+
+    def test_non_windows_restart_fails_before_launch_even_if_marked_managed(self):
+        controls = ServerControls(self.server, Path.cwd(), managed=True)
+        with patch("sys.platform", "linux"), patch("subprocess.Popen") as launch:
+            with self.assertRaisesRegex(OSError, "Windows controller"):
+                asyncio.run(controls.request("restart"))
+        launch.assert_not_called()
+        self.assertFalse(self.server.should_exit)
+        self.assertFalse(controls.busy)
 
     def test_restart_failure_leaves_server_available(self):
         self.controls._prepare_restart.side_effect = OSError("controller unavailable")
