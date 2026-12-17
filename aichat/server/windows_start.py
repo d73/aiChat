@@ -11,6 +11,10 @@ import time
 from aichat.common.config_loader import configured_port, load_config
 from aichat.common.web_ports import WebPortError, WebPortStore
 from aichat.paths import INSTALL_ROOT as ROOT
+
+if sys.platform != "win32":
+    raise ImportError("windows_start only works on Windows")
+
 from aichat.server.windows_launch_native import (
     CREATE_NO_WINDOW,
     ControlBusy,

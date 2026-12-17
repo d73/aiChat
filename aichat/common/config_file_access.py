@@ -11,6 +11,8 @@ from pathlib import Path
 
 
 def _windows_access(source, target, *, copy):
+    if os.name != "nt":
+        raise OSError("Windows file security is unavailable on this platform")
     from ctypes import WinDLL, WinError, byref, create_string_buffer, get_last_error, wintypes
 
     security = WinDLL("advapi32", use_last_error=True)

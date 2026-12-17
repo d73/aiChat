@@ -8,6 +8,11 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
+
+
+if sys.platform != "win32":
+    raise ImportError("windows_launch_native only works on Windows")
 
 DWORD = wintypes.DWORD
 HANDLE = wintypes.HANDLE

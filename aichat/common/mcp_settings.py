@@ -67,6 +67,8 @@ def write_settings(path: Path, source: str) -> None:
 
 
 def _replace_windows(path: Path, temporary: Path) -> None:
+    if os.name != "nt":
+        raise OSError("Windows file security is unavailable on this platform")
     # ReplaceFileW preserves the destination DACL. Keep ignore-ACL flags off.
     import ctypes
     from ctypes import wintypes

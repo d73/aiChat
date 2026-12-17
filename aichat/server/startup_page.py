@@ -137,8 +137,9 @@ class StartupPage:
         server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler, bind_and_activate=False)
         try:
             server.allow_reuse_address = False
-            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
-                server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                server.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
             server.server_bind()
             server.server_activate()
         except OSError:

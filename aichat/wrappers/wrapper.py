@@ -573,12 +573,13 @@ def _prepare_platform_launch(
     *, assigned_name, provider, activity_profile, trigger_flag, set_activity_checker, agent_cfg,
 ):
     """Select the runner and prepare the arguments unique to its platform."""
-    is_windows = sys.platform == "win32"
     pid_holder = [None]
     options: dict = {"pid_holder": pid_holder}
 
-    if is_windows:
+    if sys.platform == "win32":
         from aichat.wrappers.wrapper_windows import get_activity_checker, run_agent
+
+        options["enter_backend"] = agent_cfg.get("enter_backend", "console_input")
 
         set_activity_checker(get_activity_checker(
             pid_holder, agent_name=activity_profile, trigger_flag=trigger_flag,
@@ -592,8 +593,6 @@ def _prepare_platform_launch(
         ))
         options["session_name"] = session_name
 
-    if is_windows:
-        options["enter_backend"] = agent_cfg.get("enter_backend", "console_input")
     return run_agent, options
 
 

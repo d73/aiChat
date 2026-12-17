@@ -48,8 +48,9 @@ def _is_local_absolute(value):
 
 
 def _windows_reserved(component):
-    if hasattr(os.path, "isreserved"):
-        return os.path.isreserved(component)
+    is_reserved = getattr(os.path, "isreserved", None)
+    if is_reserved is not None:
+        return is_reserved(component)
     return PureWindowsPath(component).is_reserved()
 
 
