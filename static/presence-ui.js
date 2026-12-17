@@ -292,7 +292,7 @@ window.createPresenceUi = function createPresenceUi({
             const label = pill.querySelector('.status-quota-retry');
             if (label) label.remove();
             let detail = pill.querySelector('.pill-detail');
-            if (quota || !runtime || ['Idle', 'Working'].includes(runtime)) {
+            if (quota || !runtime || ['Idle', 'Working', 'Working · running command'].includes(runtime)) {
                 detail?.remove();
             } else {
                 if (!detail) {

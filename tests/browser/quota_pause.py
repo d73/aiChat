@@ -140,9 +140,11 @@ def check_activity_pill(page, url, screenshots, theme):
         applyAgentConfig({a1: {label: 'a1', color: '#60a5fa', state: 'active'}});
     }""", theme)
     pill = page.locator("#status-a1")
+    dot = pill.locator(".status-dot")
     for status, detail in (
         ("Working", None),
         ("Working · running tests", "running tests"),
+        ("Working · running command", None),
         ("Waiting for approval", "Waiting for approval"),
         ("Idle", None),
     ):
@@ -163,9 +165,15 @@ def check_activity_pill(page, url, screenshots, theme):
         else:
             expect(badge).to_have_text(detail)
             assert badge.bounding_box()["width"] <= 85
+        if status == "Working · running command":
+            expect(pill).to_have_text("a1", use_inner_text=True)
+            expect(pill).to_have_attribute("data-hint", status)
+            expect(dot).to_be_visible()
+            expect(dot).to_have_css("background-color", "rgb(96, 165, 250)")
         expect(pill).to_have_attribute("aria-label", "a1 · " + pill.get_attribute("data-hint"))
         if screenshots:
-            pill.screenshot(path=screenshots / f"{theme}-340-{status.split()[0]}-{detail or 'dot'}.png",
+            state = status.removeprefix("Working · ") if status.startswith("Working · ") else status.split()[0]
+            pill.screenshot(path=screenshots / f"{theme}-340-{state}-{detail or 'dot'}.png",
                             animations="disabled")
 
 
