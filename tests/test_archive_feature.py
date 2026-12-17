@@ -88,7 +88,7 @@ def seed_history(store: MessageStore, jobs: JobStore, rules: RuleStore, summarie
                 jobs._save()
                 break
 
-    active = rules.propose("Keep archive imports merge-only.", "ben", "Avoid destructive merges.")
+    active = rules.propose("Keep archive imports merge-only.", "ben", "Avoid destructive merges.", roles=["Architect"])
     rules.activate(active["id"])
     archived = rules.propose("Archive stale imported proposals.", "ben", "Keep the active set tight.")
     rules.activate(archived["id"])
@@ -147,6 +147,27 @@ class ArchiveRoundTripTests(unittest.TestCase):
                 self.assertTrue(self.target_summaries.get(name)['text'].startswith('Summary for '))
         self.assertEqual(len(self.target_store.get_recent(10, channel='release.v2')), 2)
         self.assertIsNone(self.target_summaries.get('RELEASE.V2'))
+
+    def test_malformed_rule_cannot_broaden_audience_or_block_next_record(self):
+        blob = archive.build_export(
+            self.source_store, self.source_jobs, self.source_rules, self.source_summaries, app_version="test",
+        )
+        output = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(blob)) as source, zipfile.ZipFile(output, "w") as target:
+            for name in source.namelist():
+                if name != "rules.json":
+                    target.writestr(name, source.read(name))
+            target.writestr("rules.json", json.dumps([
+                {"uid": "bad", "text": "Restricted", "status": "active", "roles": "Leader"},
+                {"uid": "ok", "text": "Valid", "status": "active", "roles": ["Leader"]},
+            ]))
+        report = archive.import_archive(
+            output.getvalue(), self.target_store, self.target_jobs, self.target_rules, self.target_summaries,
+            ["general"], can_restore_jobs=lambda: True,
+        )
+        self.assertEqual(report["sections"]["rules"]["conflicts"], 1)
+        self.assertEqual(self.target_rules.active_list()["rules"], ["Valid"])
+        self.assertEqual(self.target_rules.list_all()[0]["roles"], ["Leader"])
 
     def test_round_trip_preserves_identity_status_and_dedup(self):
         seed_history(self.source_store, self.source_jobs, self.source_rules, self.source_summaries)
@@ -215,6 +236,9 @@ class ArchiveRoundTripTests(unittest.TestCase):
         imported_rules = {rule["text"]: rule for rule in self.target_rules.list_all()}
         self.assertEqual(imported_rules["Keep archive imports merge-only."]["status"], "active")
         self.assertEqual(imported_rules["Archive stale imported proposals."]["status"], "archived")
+        self.assertEqual(imported_rules["Keep archive imports merge-only."]["roles"], ["Architect"])
+        self.assertEqual({r["uid"] for r in self.source_rules.list_all()},
+                         {r["uid"] for r in self.target_rules.list_all()})
         self.assertGreater(self.target_rules.epoch, 0)
 
         planning_summary = self.target_summaries.get("planning")

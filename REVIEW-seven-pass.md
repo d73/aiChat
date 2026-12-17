@@ -20,3 +20,6 @@
 
 ### Phase 6 verification
 - Important · tests/test_config_layout.py:35, tests/test_decision_mail_relay.py:50, tests/test_migrate_mcp_settings.py:29. Five assertions compared Windows temporary directory spellings with different capitalization. Resolve fixture roots just as production does. All three test modules passed on rerun, 65 run with two skips. Launcher and attachment checks remain strict.
+
+### Phase 6 regression and recovery
+- Important · aichat/server/archive.py:504, aichat/server/rules.py:253. Returning detached proposals exposed an archive caller that mutated a returned ID. A second import duplicated rules. Replaced the private mutation and multiple writes with a single locked restore that preserves identity, role audience and status. Invalid audiences count as conflicts and never become global rules. All 18 archive and 34 rule tests passed after correction.

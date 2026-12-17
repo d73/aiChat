@@ -246,11 +246,29 @@ class RuleStore:
                 *, initial_status: str = "pending", roles: object = _UNSET) -> dict:
         if initial_status not in ("pending", "draft", "active"):
             raise ValueError("Invalid initial rule status")
+        result = self._insert(text, author, reason, initial_status, roles)
+        assert result is not None
+        return result
+
+    def restore_rule(self, uid: str, rule: dict) -> bool:
+        """Restore identity, audience and status in the same write as the record."""
+        status = rule.get("status", "pending")
+        if status not in ("pending", "draft", "proposed", "active", "archived"):
+            raise ValueError("Invalid archived rule status")
+        return self._insert(
+            rule.get("text", ""), rule.get("author", "import"), rule.get("reason", ""),
+            status, rule.get("roles", _UNSET), uid=uid, archived_at=rule.get("archived_at"),
+        ) is not None
+
+    def _insert(self, text: str, author: str, reason: str, initial_status: str,
+                roles: object, *, uid: str | None = None, archived_at=None) -> dict | None:
         tags = None if roles is _UNSET else _normalize_roles(roles)
         with self._lock:
+            if uid is not None and any(item.get("uid") == uid for item in self._rules):
+                return None
             r = {
                 "id": self._next_id,
-                "uid": str(uuid.uuid4()),
+                "uid": uid if uid is not None else str(uuid.uuid4()),
                 "text": text.strip()[:MAX_TEXT_CHARS],
                 "author": author.strip(),
                 "reason": reason.strip()[:MAX_REASON_CHARS],
@@ -259,6 +277,8 @@ class RuleStore:
             }
             if tags is not None:
                 r["roles"] = tags
+            if initial_status == "archived":
+                r["archived_at"] = time.time() if archived_at is None else archived_at
             self._rules.append(r)
             previous_epoch = self._epoch
             if initial_status == "active":

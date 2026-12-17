@@ -496,35 +496,23 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
         except json.JSONDecodeError:
             imported_rules = []
             warnings.append("rules.json was malformed; skipped")
+        if not isinstance(imported_rules, list):
+            warnings.append("rules.json was not a list; skipped")
+            imported_rules = []
         for rule in imported_rules:
-            rule_uid = rule.get("uid") or "fp-" + _fingerprint(rule)
-            if rule_uid in existing_rule_uids:
-                rule_report["duplicates"] += 1
+            try:
+                if not isinstance(rule, dict) or any(
+                    not isinstance(rule.get(field, ""), str) for field in ("uid", "text", "author", "reason")
+                ):
+                    raise ValueError("Invalid rule fields")
+                rule_uid = _ensure_uid(rule)
+                if rule_uid in existing_rule_uids or not rules_store.restore_rule(rule_uid, rule):
+                    rule_report["duplicates"] += 1
+                    continue
+            except (ValueError, TypeError):
+                rule_report["conflicts"] += 1
+                warnings.append("Invalid archived rule skipped")
                 continue
-            new_rule = rules_store.propose(
-                text=rule.get("text", ""),
-                author=rule.get("author", "import"),
-                reason=rule.get("reason", ""),
-            )
-            if new_rule:
-                # Patch uid onto the rule record and save
-                new_rule["uid"] = rule_uid
-                rules_store._save()
-                # Restore status if not pending — patch directly to avoid
-                # state machine transition guards (e.g. deactivate only works
-                # from active/proposed/draft, not pending)
-                status = rule.get("status", "pending")
-                if status != "pending":
-                    with rules_store._lock:
-                        for r in rules_store._rules:
-                            if r["id"] == new_rule["id"]:
-                                r["status"] = status
-                                if status == "archived":
-                                    r["archived_at"] = rule.get("archived_at", time.time())
-                                if status == "active":
-                                    rules_store._bump_epoch()
-                                break
-                        rules_store._save()
             existing_rule_uids.add(rule_uid)
             rule_report["created"] += 1
     report["sections"]["rules"] = rule_report
