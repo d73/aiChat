@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -239,7 +240,7 @@ def check(page, url, screenshots):
 
     def upload(route):
         uploads.append(route.request.post_data)
-        name = "proof.txt" if "proof.txt" in uploads[-1] else "after-close.txt"
+        name = re.search(r'filename="([^"]+)"', uploads[-1])[1]
         route.fulfill(json={"name": name, "url": f"/uploads/{name}", "kind": "file", "size": 7})
 
     def messages(route):
@@ -257,8 +258,12 @@ def check(page, url, screenshots):
             const transfer = new DataTransfer();
             transfer.items.add(new File(['fixture'], name, {type: 'text/plain'}));
             const rect = element.getBoundingClientRect();
-            element.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: transfer,
-                clientX: rect.x + 4, clientY: rect.y + rect.height / 2}));
+            const clientX = rect.x + 4;
+            const clientY = rect.y + rect.height / 2;
+            if (!element.contains(document.elementFromPoint(clientX, clientY))) {
+                throw new Error('Drop fixture did not hit its intended target');
+            }
+            element.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: transfer, clientX, clientY}));
         }""", name)
 
     draft.fill("Draft for Job 2")
@@ -276,6 +281,7 @@ def check(page, url, screenshots):
     assert settings.evaluate("el => el.inert")
     assert jobs_panel.evaluate("el => !el.inert")
     expect(draft).to_have_value("Draft for Job 2")
+    expect(jobs_panel).to_have_css("margin-right", "0px")
     drop_file(list_trigger)
     assert len(uploads) == 1
     if screenshots:
@@ -310,6 +316,7 @@ def check(page, url, screenshots):
     assert center.evaluate("el => el.hidden && el.inert")
     work.locator('[data-job-id="3"]').press("Enter")
     expect(draft).to_have_value("Draft for Job 3")
+    expect(conversation.locator(".jobs-back-btn")).to_be_focused()
     waiting.press("Enter")
     expect(page.locator("#job-detail-id")).to_have_text("#2")
     expect(conversation.locator(".jobs-back-btn")).to_be_focused()
@@ -325,6 +332,30 @@ def check(page, url, screenshots):
     expect(work.locator('[data-job-id="3"]')).to_have_css("animation-name", "none")
     side.locator("#sidebar-show-jobs").click()
     expect(cards).to_have_count(109)
+    channel_input = page.locator("#input")
+    channel_input.fill("Channel draft")
+    jobs_panel.locator('.job-card[data-id="2"]').get_by_role("button", name="Job #2: Review").click()
+    side_conversation = jobs_panel.locator("#jobs-conversation-view")
+    expect(side_conversation).to_be_visible()
+    expect(center).to_be_hidden()
+    expect(channel_input).to_be_visible()
+    expect(jobs_panel).to_have_css("margin-right", "0px")
+
+    drop_file(jobs_panel.get_by_role("separator", name="Resize Jobs"), "separator.txt")
+    drop_file(side_conversation.locator("#jobs-conv-input-text"), "right-job.txt")
+    expect(side_conversation.locator("#job-attachments")).to_contain_text("right-job.txt")
+    expect(page.locator("#attachments")).to_be_empty()
+    expect(channel_input).to_have_value("Channel draft")
+    assert len(uploads) == 3, "Only the right Job composer should upload"
+
+    side_conversation.locator(".jobs-back-btn").click()
+    expect(list_trigger).to_be_visible()
+    drop_file(list_trigger, "job-list.txt")
+    drop_file(channel_input, "channel.txt")
+    expect(page.locator("#attachments")).to_contain_text("channel.txt")
+    assert len(uploads) == 4, "Only the channel composer should upload"
+    expect(page.locator("#attachments .attachment-preview")).to_have_count(1)
+    expect(channel_input).to_have_value("Channel draft")
     list_trigger.click()
     option("open").check()
     sockets[-1].send(json.dumps({"type": "jobs", "data": [j for j in jobs if j["status"] == "archived"]}))

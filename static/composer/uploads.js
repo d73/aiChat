@@ -57,9 +57,11 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
             if (!files) return;
 
             const target = document.elementFromPoint(e.clientX, e.clientY) || e.target;
-            const conversation = target instanceof Element && target.closest('#jobs-conversation-view');
+            if (!(target instanceof Element)) return;
+            const conversation = target.closest('#jobs-conversation-view');
             const inJob = Boolean(conversation && !conversation.closest('.hidden, [hidden], [inert]'));
-            if (!inJob && document.body.classList.contains('main-job')) return;
+            // The Jobs list and resize grip are outside the Job composer and the channel.
+            if (!inJob && (target.closest('#jobs-panel') || document.body.classList.contains('main-job'))) return;
             await uploadFiles(Array.from(files), inJob);
         });
     }
