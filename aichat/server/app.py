@@ -46,6 +46,8 @@ from aichat.sessions.session_store import SessionStore
 from aichat.sessions.session_engine import SessionEngine
 from aichat.server.plugin_host import ASSET_PREFIX
 from aichat.server.quota_reports import QuotaProducers
+from aichat.server.ai_usage import UsageCoordinator
+from aichat.server.ai_usage_probes import PROBES as USAGE_PROBES
 from aichat.server.operator_auth import verify_operator
 from aichat.server import channel_work_folders
 from aichat.server.security import SecurityMiddleware, is_local_client, origin_allowed
@@ -67,7 +69,7 @@ from aichat.server.system_events import build_system_event
 from aichat.common.loop_guard_state import GuardScope
 from aichat.server.wake_delivery import WakeDelivery
 from aichat.server.web_socket import WebSocketTransport
-from aichat.server.web_routes import decision_mail, quota_pause
+from aichat.server.web_routes import ai_usage, decision_mail, quota_pause
 from aichat.server.web_routes import identity, jobs as job_routes, messaging, rules as rule_routes, runtime, schedules as schedule_routes, sessions
 
 _SERVER_BOOT_ID = uuid.uuid4().hex
@@ -298,6 +300,11 @@ class Application(AppContext):
         self.app.patch("/api/settings/quota-handoff")(self.edit_quota_handoff_grace)
         self.app.include_router(quota_pause.build_router(
             lambda: getattr(self.app.state, "quota_producers", None), self._quota_report_changed, self._away_operator,
+        ))
+        self._ai_usage = UsageCoordinator(USAGE_PROBES)
+        self.app.on_event("shutdown")(self._ai_usage.close)
+        self.app.include_router(ai_usage.build_router(
+            self._ai_usage, self._away_operator, self._resolve_authenticated_agent,
         ))
 
     async def handle_file_error(self, request: Request, exc: OSError):

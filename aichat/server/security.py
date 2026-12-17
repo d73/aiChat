@@ -165,6 +165,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
         auth_header = request.headers.get("authorization", "")
         agent_path = path in ("/api/messages", "/api/send") or path.startswith("/api/rules/")
+        agent_path = agent_path or (request.method == "POST" and path == "/api/ai-usage/refresh")
         if agent_path and auth_header.lower().startswith("bearer ") and self.resolve_agent(auth_header[7:].strip()):
             return await call_next(request)
 

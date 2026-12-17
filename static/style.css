@@ -367,6 +367,142 @@ header h1 {
     background: #fff3d6;
 }
 
+header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
+
+.ai-usage-rings {
+    --usage-outer: #38bdf8;
+    --usage-action: var(--usage-outer);
+    --usage-inner: #818cf8;
+    --usage-track: #34435a;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+    user-select: none;
+}
+
+:root[data-theme="light"] .ai-usage-rings {
+    --usage-outer: #0284c7;
+    --usage-action: #0369a1;
+    --usage-inner: #6366f1;
+    --usage-track: #dce4ee;
+}
+
+@media (max-width: 480px) {
+    .ai-usage-rings { gap: 6px; }
+}
+
+.ai-usage-rings > .agent-usage { width: 36px; height: 36px; border-radius: 50%; }
+.ai-usage-rings:not(.is-reordering) .usage-ring-trigger { cursor: grab; }
+.usage-ring-trigger {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    color: #fff;
+    background: transparent;
+}
+.usage-ring-trigger:focus-visible, .ai-usage-refresh:focus-visible {
+    outline: 2px solid var(--usage-outer);
+    outline-offset: 2px;
+}
+.ai-usage-gauge { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ai-usage-track { stroke: var(--usage-track); }
+.ai-usage-track[data-unknown="true"] { opacity: 0.6; }
+.ai-usage-arc { stroke-linecap: round; }
+.ai-usage-outer { stroke: var(--usage-outer); }
+.ai-usage-inner { stroke: var(--usage-inner); }
+.ai-usage-logo {
+    display: grid;
+    place-items: center;
+    z-index: 1;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: #da7756;
+}
+[data-provider="codex"] .ai-usage-logo { background: #10a37f; }
+[data-provider="antigravity"] .ai-usage-logo { background: linear-gradient(135deg, #4285f4, #00bfa5); }
+.ai-usage-logo svg { width: 12px; height: 12px; }
+.ai-usage-marker {
+    position: absolute;
+    top: -1px;
+    right: -1px;
+    display: grid;
+    place-items: center;
+    z-index: 1;
+    width: 13px;
+    height: 13px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    background: var(--bg-header);
+    color: var(--text-dim);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+}
+[data-state="stale"] .ai-usage-marker { color: var(--warning); }
+[data-state="error"] .ai-usage-marker { color: var(--error-color); }
+.ai-usage-marker[hidden], .ai-usage-popover[hidden] { display: none; }
+.ai-usage-popover {
+    position: fixed;
+    left: var(--usage-tooltip-shift, 8px);
+    top: var(--usage-tooltip-top, 0);
+    z-index: var(--z-tooltip, 1000);
+    width: min(300px, calc(100vw - 16px));
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    color: var(--text);
+    box-shadow: var(--shadow-md);
+    font-size: var(--fs-sm);
+    user-select: text;
+}
+.ai-usage-heading, .ai-usage-detail {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+}
+.ai-usage-heading { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.ai-usage-heading-label, .ai-usage-heading-actions { display: flex; align-items: center; gap: 6px; }
+.ai-usage-age, .ai-usage-reset, .ai-usage-feedback { color: var(--text-dim); font-size: var(--fs-xs); }
+.ai-usage-refresh {
+    padding: 3px 4px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--usage-action);
+    font: inherit;
+    cursor: pointer;
+}
+.ai-usage-refresh[aria-disabled="true"] { cursor: wait; }
+.ai-usage-details { display: grid; gap: 5px; margin-top: 8px; }
+.ai-usage-detail > :first-child::before {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin-inline-end: 6px;
+    border-radius: 50%;
+    background: var(--usage-outer);
+    content: "";
+}
+.ai-usage-detail + .ai-usage-detail > :first-child::before { background: var(--usage-inner); }
+.ai-usage-stale, .ai-usage-notice { color: var(--warning); }
+.ai-usage-stale {
+    padding: 1px 4px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+    font-size: var(--fs-xs);
+}
+.ai-usage-feedback:not(:empty) { margin-top: 8px; }
+
 .settings-btn {
     background: none;
     border: 1px solid var(--border);
