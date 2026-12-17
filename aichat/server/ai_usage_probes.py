@@ -32,8 +32,8 @@ def _claude_reset(value, now):
         raise ValueError("Unreadable reset time")
     month, day, year, hour, minute, period, name = match.groups()
     zone = ZoneInfo(name)
-    current_year = now.astimezone(zone).year
-    months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+    current_year: int = now.astimezone(zone).year
+    months = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
     if not 1 <= int(hour) <= 12:
         raise ValueError("Unreadable reset time")
     candidates = []
@@ -124,7 +124,7 @@ async def _run(name, args, read, *, interactive=False):
         # A descendant may still hold the inherited pipe after the probe exits.
         try:
             async with asyncio.timeout(2):
-                while await process.stdout.read(65536):
+                while process.stdout is not None and await process.stdout.read(65536):
                     pass
                 await process.wait()
         except TimeoutError:

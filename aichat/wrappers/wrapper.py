@@ -363,7 +363,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
         try:
             name, queue_file = get_identity_fn()
             identity_id = get_identity_id_fn() if get_identity_id_fn else ""
-            if attempts and identity_id == recovery_identity and time.monotonic() >= next_recovery_poll:
+            if attempts and get_token_fn and identity_id == recovery_identity and time.monotonic() >= next_recovery_poll:
                 next_recovery_poll = time.monotonic() + 5
                 try:
                     _, pending_followup = _exchange_mention_recovery(
@@ -400,7 +400,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                         attempts.clear()
                         if ready:
                             followup = recovered
-                            if followup and input_ready() and get_identity_id_fn() == identity_id:
+                            if followup and input_ready is not None and input_ready() and get_identity_id_fn() == identity_id:
                                 entry, followup = {**followup, "mention_followup": True}, None
             if entry is not None:
                 is_followup = entry.get("mention_followup") is True
@@ -960,6 +960,7 @@ def main():
                 except Exception:
                     _ready_sample = None
 
+        standalone = None
         if not bridged:
             run_agent, platform_kwargs = _prepare_platform_launch(
                 assigned_name=assigned_name,
@@ -984,14 +985,16 @@ def main():
                 inject_delay=agent_cfg.get("inject_delay", 0.3),
                 **platform_kwargs,
             )
+            standalone = (run_agent, run_kwargs)
 
         threading.Thread(target=_heartbeat, daemon=True).start()
         threading.Thread(target=_watcher_monitor, daemon=True).start()
         threading.Thread(target=_activity_monitor, daemon=True).start()
-        if args.managed_runtime:
+        if standalone is None:
             from aichat.wrappers.managed import run_managed
             run_managed(proxy_url, start_watcher, _set_activity_checker, get_identity_id, server_port)
         else:
+            run_agent, run_kwargs = standalone
             run_agent(**run_kwargs)
     except BaseException:
         launch_failed = True

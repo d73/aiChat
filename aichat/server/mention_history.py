@@ -14,7 +14,7 @@ LIMIT = 4096
 log = logging.getLogger(__name__)
 
 
-def project(row, now, reason=""):
+def project(row, now, reason="") -> dict:
     state = next(key for key in ("replied", "seen", "delivered", "sent") if key in row)
     warning = None
     deadline = None

@@ -11,7 +11,15 @@ import logging
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
+
+if TYPE_CHECKING:
+    from aichat.server.store import MessageStore
+    from aichat.server.registry import RuntimeRegistry
+    from aichat.server.rules import RuleStore
+    from aichat.server.summaries import SummaryStore
+    from aichat.jobs.jobs import JobStore
+    from aichat.mail.relay import DecisionMailRelayCoordinator
 
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
@@ -34,20 +42,18 @@ from aichat.common.attachment_storage import copy_image_attachment
 from aichat.common.upload_layout import resolve_upload_root
 from aichat.common.channel_names import match_channel_name
 
-from aichat.common.atomic_io import atomic_write_text
-
 log = logging.getLogger(__name__)
 
 # Shared state — set by run.py before starting
-store = None
-rules = None
-summaries = None
-jobs = None  # set by run.py — JobStore instance
+store: "MessageStore | None" = None
+rules: "RuleStore | None" = None
+summaries: "SummaryStore | None" = None
+jobs: "JobStore | None" = None
 job_service: JobService | None = None
-_decision_mail_relay = None
+_decision_mail_relay: "tuple[DecisionMailRelayCoordinator, LeaderRelay] | None" = None
 _notify_decision_change = lambda _message: None
 room_settings = None  # set by run.py — dict with "channels" list etc.
-registry = None       # set by run.py — RuntimeRegistry instance
+registry: "RuntimeRegistry | None" = None
 config = None         # set by run.py — full config.toml dict
 router = None         # set by run.py — Router instance
 agents = None         # set by run.py — AgentManager instance
@@ -352,16 +358,20 @@ def chat_send(
         job_scope = {key: job[key] for key in ("uid", "channel", "type", "status", "assignee")}
 
     # Job-scoped send: post into a job conversation instead of main timeline
+    target = None
     if recipient or recipient_identity:
         target = registry.get_instance(recipient) if registry and recipient else None
         if (not job_id or not jobs or not recipient_identity or not target
                 or target["identity_id"] != recipient_identity or target["state"] != "active"
                 or not is_online(recipient)):
             return "Error: the bound recipient is no longer present."
-    job_send = bool(job_id and jobs)
+    service = job_service if job_id else None
+    channel_store = store
     reply_id = None
     job_reply = None
-    if job_send:
+    if job_id:
+        if jobs is None or service is None:
+            return "Error: the Job store is unavailable."
         selected_job = jobs.get(job_id)
         if selected_job is None:
             return f"Error: {_missing_job_message(job_id)}"
@@ -377,8 +387,10 @@ def chat_send(
         channel = _canonical_channel_reference(channel)
         if is_system_channel(channel):
             return f"Error: {SYSTEM_READ_ONLY}"
+        if channel_store is None:
+            return "Error: the message store is unavailable."
         if reply_to >= 0:
-            parent = store.get_by_id(reply_to)
+            parent = channel_store.get_by_id(reply_to)
             if parent is None:
                 return missing_record(store, "Message", reply_to)
             if is_system_channel(parent.get("channel")):
@@ -396,7 +408,7 @@ def chat_send(
             return "Could not read or store the image attachment."
         attachments.append(attachment)
 
-    if job_send:
+    if service is not None:
         # Detect suggestion type from [suggestion] prefix
         text = message.strip()
         msg_type = "chat"
@@ -406,15 +418,15 @@ def chat_send(
         context = JobPostContext(
             sender_is_agent=authenticated is not None,
             sender_identity=sender_identity,
-            recipient=target["name"] if recipient_identity else None,
+            recipient=target["name"] if target is not None else None,
             recipient_identity=recipient_identity or None,
             expected_scope=job_scope,
         )
         try:
-            msg = job_service.post_message_sync(
+            msg = service.post_message_sync(
                 job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
                 context=context, on_saved=lambda: _touch_presence(sender),
-                **({"reply": job_reply} if job_reply is not None else {}),
+                reply=job_reply,
             )
         except (AssignmentConflict, InvalidJobReply, UnavailableJobReply) as exc:
             if attachment_path is not None:
@@ -427,6 +439,7 @@ def chat_send(
         return f"Sent to job #{job_id} (msg_id={msg['id']})" + (
             " [suggestion]" if msg_type == "suggestion" else "")
 
+    assert channel_store is not None
     # Determine message type and metadata based on choices
     msg_type = "chat"
     metadata = None
@@ -435,7 +448,7 @@ def chat_send(
         msg_type = "decision"
         metadata = {"choices": clean_choices, "resolved": False}
 
-    msg = store.add(sender, message.strip(), attachments=attachments,
+    msg = channel_store.add(sender, message.strip(), attachments=attachments,
                     reply_to=reply_id, channel=channel,
                     msg_type=msg_type, metadata=metadata,
                     sender_kind="agent" if authenticated else "human",
@@ -737,10 +750,10 @@ def _update_cursor(sender: str, msgs: list[dict], channel: str | None, authentic
     if sender and msgs:
         ch_key = channel if channel else "__all__"
         with _cursors_lock:
-            if authenticated and not registry.is_known_identity(authenticated["identity_id"], name=sender):
+            if authenticated and (registry is None or not registry.is_known_identity(authenticated["identity_id"], name=sender)):
                 return
             agent_cursors = _cursors.setdefault(sender, {})
-            last_id = msgs[-1]["id"]
+            last_id: int = msgs[-1]["id"]
             agent_cursors[ch_key] = max(last_id, agent_cursors.get(ch_key, last_id))
         _save_cursors()
 
@@ -775,7 +788,9 @@ def chat_read(
         return err
 
     # Job-scoped read: return job metadata plus the thread messages
-    if job_id and jobs:
+    if job_id and jobs is None:
+        return "Error: the Job store is unavailable."
+    if job_id and jobs is not None:
         job = jobs.get(job_id)
         if job is None:
             return f"Error: {_missing_job_message(job_id)}"
@@ -856,6 +871,8 @@ def chat_read(
                 log.exception("Could not persist Job mention receipts")
         return serialized
 
+    if store is None:
+        return "Error: the message store is unavailable."
     ch = _canonical_channel_reference(channel) if channel else None
     # Remember the channel this agent just read so chat_send without an
     # explicit channel defaults here instead of falling back to "general".
@@ -925,6 +942,8 @@ def chat_resync(
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=True)
     if err:
         return err
+    if store is None:
+        return "Error: the message store is unavailable."
     ch = _canonical_channel_reference(channel) if channel else None
     msgs = store.get_recent(limit, channel=ch)
     _update_cursor(sender, msgs, ch, authenticated)
@@ -951,6 +970,8 @@ def chat_join(name: str, channel: str = "general", ctx: Context | None = None) -
     # Block unregistered agent names (stale identity from resumed session)
     if registry and registry.is_agent_family(name) and not registry.is_registered(name):
         return f"Error: '{name}' is not registered. Call chat_claim(sender=your_base_name) to get your identity."
+    if store is None:
+        return "Error: the message store is unavailable."
     store.add(name, f"{name} is online", msg_type="join", channel="general")
     online = _get_online()
     return f"Joined. Online: {', '.join(online)}"
@@ -1125,6 +1146,8 @@ def chat_rules(
         return err
     action = action.strip().lower()
 
+    if rules is None:
+        return "Error: the rule store is unavailable."
     if action == "list":
         active = rules.active_list(get_role(sender) if authenticated else "")
         if not active["rules"]:
@@ -1267,6 +1290,8 @@ def chat_summary(
     action = action.strip().lower()
     channel = _canonical_channel_reference((channel or "general").strip())
 
+    if summaries is None:
+        return "Error: the summary store is unavailable."
     if action == "read":
         entry = summaries.get(channel)
         if not entry:
@@ -1334,12 +1359,14 @@ def _assignment_actor(ctx, *, require_active=True):
 def _active_job_leader(actor):
     with _roles_lock:
         name = actor["name"]
-        return registry.has_active_leader_authority(
+        return registry is not None and registry.has_active_leader_authority(
             name, actor["identity_id"], role=get_role(name),
         )
 
 
 def _assignment_service() -> JobAssignmentService:
+    if jobs is None:
+        raise RuntimeError("Job store is unavailable")
     return JobAssignmentService(
         jobs, lambda: (room_settings or {}).get("channels", ["general"]), _missing_job_message,
         _active_job_leader,
@@ -1398,7 +1425,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
             return "Error: an active registration with the Leader role is required to link decision cards."
     except ValueError as exc:
         return f"Error: {exc}"
-    recipient = registry.get_instance(assignee.strip(), include_reclaimable=True)
+    recipient = registry.get_instance(assignee.strip(), include_reclaimable=True) if registry else None
     if not recipient or recipient["state"] != "active":
         return "Error: assignee must be an exact registered agent chat ID."
 
@@ -1598,7 +1625,7 @@ def set_decision_mail_relay(service=None, relay: LeaderRelay | None = None):
     if (service is None) != (relay is None):
         raise ValueError("Decision mail requires both a coordinator and a leader relay")
     global _decision_mail_relay
-    _decision_mail_relay = (service, relay) if service is not None else None
+    _decision_mail_relay = (service, relay) if service is not None and relay is not None else None
 
 
 def set_decision_change_notifier(callback):
@@ -1615,7 +1642,7 @@ def decision_resolve(message_id: int, note: str, answering_message_id: int | Non
     if type(message_id) is not int or message_id < 0 or not isinstance(note, str) or not 0 < len(note.strip()) <= 2000:
         return _mail_error("A decision message ID and a note of up to 2000 characters are required.")
     card = store.get_by_id(message_id) if store is not None else None
-    if card is None:
+    if store is None or card is None:
         return _mail_error("Decision message not found.")
     evidence = {"outcome": "Resolved by leader", "note": note.strip(), "leader_identity": actor["identity_id"]}
     if answering_message_id is not None:

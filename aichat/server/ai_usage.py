@@ -73,13 +73,13 @@ class UsageCoordinator:
             failed = attempted is not None and provider in self._failed
             windows = {key: reading.get(key) if reading else None for key in _WINDOWS}
             windows = {key: dict(entry) if entry and not _expired(entry, now) else None for key, entry in windows.items()}
-            if any(windows.values()):
+            if observed is not None and any(windows.values()):
                 partial = attempted is not None and provider in self._retry_due
                 state = "stale" if failed or partial or now - observed >= _FRESH_SECONDS else "fresh"
             else:
                 state = "error" if failed else "unknown"
             view[provider] = dict(observedAt=observed, **windows, state=state)
-            if provider == "codex" and state == "fresh" and "fiveHour" not in reading and windows["weekly"]:
+            if provider == "codex" and state == "fresh" and reading is not None and "fiveHour" not in reading and windows["weekly"]:
                 view[provider]["noFiveHourLimit"] = True
         return {"attemptedAt": attempted, "providers": view}
 

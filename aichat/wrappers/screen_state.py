@@ -5,6 +5,21 @@ only at lines shaped like real status/permission UI, so scrolled-back history or
 quoted examples never count as live state.
 """
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ActivityChecker:
+    """A screen poll and the two signals from its latest sample."""
+
+    poll: Callable[[], bool]
+    needs_input: Callable[[], bool]
+    input_ready: Callable[[], bool]
+
+    def __call__(self) -> bool:
+        return self.poll()
+
 
 BUSY_ROWS = 12
 INPUT_ROWS = 20

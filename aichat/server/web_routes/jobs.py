@@ -121,7 +121,7 @@ class JobWriteHandlers:
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
-        jobs = self._jobs()
+        jobs = self.get_jobs()
         if not chosen:
             return JSONResponse({"error": "choice is required"}, status_code=400)
         # Atomic check + resolve under lock to prevent double-click race

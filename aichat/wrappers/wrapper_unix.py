@@ -22,6 +22,7 @@ import uuid
 from pathlib import Path
 
 from aichat.wrappers.pattern_loader import PatternStore
+from aichat.wrappers.screen_state import ActivityChecker
 from aichat.wrappers.restart_policy import RestartPolicy
 
 TMUX_COMMAND_TIMEOUT = 5.0
@@ -168,14 +169,14 @@ def _without_codex_input_animation(output: bytes) -> bytes:
 
 def get_activity_checker(session_name, trigger_flag=None, *, provider="", agent_name="", pattern_store=None):
     """Return a callable that detects tmux pane output by hashing content."""
-    last_hash = [None]
+    last_hash: int | None = None
     _needs_input = [False]
     _is_active = [False]
     ready = False
     patterns = pattern_store or PatternStore(agent_name)
 
     def check():
-        nonlocal ready
+        nonlocal ready, last_hash
         ready = False
         # External trigger: queue watcher injected a message
         triggered = False
@@ -199,8 +200,8 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider="", agent_
             if provider == "codex":
                 output = _without_codex_input_animation(output)
             h = hash(output)
-            changed = last_hash[0] is not None and h != last_hash[0]
-            last_hash[0] = h
+            changed = last_hash is not None and h != last_hash
+            last_hash = h
             # A visible "Worked for 2m 14s"-style summary (no live busy status) means finished.
             # A live busy status (e.g. "1 background terminal running") counts as working even when quiet.
             _is_active[0] = (triggered or changed or busy_marker) and (not done_marker or triggered) and not _needs_input[0]
@@ -209,9 +210,7 @@ def get_activity_checker(session_name, trigger_flag=None, *, provider="", agent_
             _needs_input[0] = False
             return triggered
 
-    check.needs_input = lambda: _needs_input[0]
-    check.input_ready = lambda: ready
-    return check
+    return ActivityChecker(check, lambda: _needs_input[0], lambda: ready)
 
 
 def run_agent(

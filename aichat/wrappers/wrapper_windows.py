@@ -10,6 +10,7 @@ import sys
 import time
 
 from aichat.wrappers.pattern_loader import PatternStore
+from aichat.wrappers.screen_state import ActivityChecker
 from aichat.wrappers.restart_policy import RestartPolicy
 
 if sys.platform != "win32":
@@ -300,7 +301,7 @@ def get_activity_checker(pid_holder, agent_name="unknown", trigger_flag=None):
     import array as _array
     import os as _os
 
-    last_chars = [None]  # previous poll's character bytes
+    last_chars: bytes | None = None  # previous poll's character bytes
     handle = kernel32.GetStdHandle(STD_OUTPUT_HANDLE)
     MIN_CHANGED_CELLS = 10  # idle noise is 2-5 cells; real work is 50+
     IDLE_COOLDOWN = 5       # need 5 consecutive idle polls (5s) before going idle
@@ -314,7 +315,7 @@ def get_activity_checker(pid_holder, agent_name="unknown", trigger_flag=None):
     patterns = PatternStore(agent_name)
 
     def check():
-        nonlocal ready
+        nonlocal ready, last_chars
         ready = False
         # External trigger: queue watcher injected a message → force active
         triggered = False
@@ -358,7 +359,7 @@ def get_activity_checker(pid_holder, agent_name="unknown", trigger_flag=None):
         char_data = shorts[::2].tobytes()
 
         # Count how many characters actually changed
-        prev = last_chars[0]
+        prev = last_chars
         n_changed = 0
         if prev is not None and len(prev) == len(char_data):
             if prev != char_data:  # fast path: skip counting if identical
@@ -366,7 +367,7 @@ def get_activity_checker(pid_holder, agent_name="unknown", trigger_flag=None):
                     if prev[i:i+2] != char_data[i:i+2]:
                         n_changed += 1
         significant = n_changed >= MIN_CHANGED_CELLS
-        last_chars[0] = char_data
+        last_chars = char_data
         done_marker = False
         try:
             text = char_data.decode("utf-16-le", "ignore")
@@ -405,9 +406,7 @@ def get_activity_checker(pid_holder, agent_name="unknown", trigger_flag=None):
 
         return _is_active[0]
 
-    check.needs_input = lambda: _needs_input[0]
-    check.input_ready = lambda: ready
-    return check
+    return ActivityChecker(check, lambda: _needs_input[0], lambda: ready)
 
 
 def _vt_keepalive_thread():

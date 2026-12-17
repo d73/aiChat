@@ -17,6 +17,14 @@ class UnreadCursorTests(unittest.TestCase):
             _empty_read_count={}, _CURSORS_FILE=None, _last_read_channel={}, _last_read_job_id={},
         ))
 
+    def test_unavailable_job_never_falls_back_to_general(self):
+        self.add(1)
+        with patch.multiple(bridge, jobs=None, job_service=None):
+            self.assertIn("unavailable", bridge.chat_send("reader", "private", job_id=42))
+            self.assertIn("unavailable", bridge.chat_read("reader", job_id=42))
+        self.assertEqual(len(self.store.get_recent(10)), 1)
+        self.assertNotIn("reader", bridge._cursors)
+
     def add(self, count):
         return [self.store.add("human", str(index))["id"] for index in range(count)]
 
