@@ -28,6 +28,7 @@ from aichat.mail.leader_relay import (
     LeaderRelay, ReportKind, claim_instructions, valid_identifier, validate_report,
 )
 from aichat.server.system_event_producers import record_system_event
+from aichat.server.agent_status import MANAGED_STATUS_LABELS
 
 from aichat.common.attachment_storage import copy_image_attachment
 from aichat.common.upload_layout import resolve_upload_root
@@ -60,8 +61,7 @@ _managed_status: dict[str, tuple[str, float]] = {}
 
 
 def report_managed_status(name, label):
-    if label not in ("Working", "Idle", "Blocked on You", "Sign-in required",
-                     "Rate-Limited", "Status unavailable", "Check prior work"):
+    if label not in MANAGED_STATUS_LABELS:
         return False
     with _presence_lock:
         previous = _managed_status.get(name)

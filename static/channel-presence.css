@@ -908,6 +908,13 @@ body.channels-in-sidebar #channel-bar {
 }
 .status-pill.quota-paused .status-dot::before { content: 'âš '; }
 .status-pill .status-quota-retry { font-size: var(--fs-xs); }
+.status-pill .pill-detail {
+    max-width: min(8rem, 25vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--fs-xs);
+}
 
 /* Job navigation in sidebar layout */
 #jobs-list-view .job-filter-trigger, .sidebar-job-open, .sidebar-jobs-closed {

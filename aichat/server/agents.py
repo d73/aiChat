@@ -379,10 +379,11 @@ class AgentTrigger:
         return self._quota_pause(identity_id) if identity_id is not None else None
 
     def is_available(self, name: str) -> bool:
+        from aichat.server.agent_status import AVAILABLE_MANAGED_STATUSES
         from aichat.server.mcp_bridge import managed_status
 
         instance = self._registry.get_instance(name)
-        return (instance is not None and managed_status(name) in (None, "Idle", "Working")
+        return (instance is not None and managed_status(name) in AVAILABLE_MANAGED_STATUSES
                 and self.quota_pause(instance["identity_id"]) is None)
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):

@@ -283,11 +283,26 @@ window.createPresenceUi = function createPresenceUi({
 
             pill.classList.remove('available', 'working', 'offline', 'quota-paused');
             const quota = info.quota_pause;
-            pill.dataset.managedRequest = String(!quota && info.available && info.managed_status === 'Blocked on You');
+            const runtime = info.available ? info.managed_status : null;
+            const needsReview = ['Blocked on You', 'Waiting for approval'].includes(runtime);
+            pill.dataset.managedRequest = String(!quota && needsReview);
             pill.classList.toggle('quota-paused', Boolean(quota));
             pill.dataset.hint = pill.dataset.baseTitle;
+            let accessibleLabel = null;
             const label = pill.querySelector('.status-quota-retry');
             if (label) label.remove();
+            let detail = pill.querySelector('.pill-detail');
+            if (quota || !runtime || ['Idle', 'Working'].includes(runtime)) {
+                detail?.remove();
+            } else {
+                if (!detail) {
+                    detail = document.createElement('span');
+                    detail.className = 'pill-detail';
+                    pill.appendChild(detail);
+                }
+                const text = runtime.replace(/^Working · /, '');
+                if (detail.textContent !== text) detail.textContent = text;
+            }
             if (quota) {
                 const reason = { quota: 'usage limit', spend_limit: 'monthly spend limit',
                     both: 'usage limit and monthly spend limit' }[quota.reason];
@@ -299,18 +314,14 @@ window.createPresenceUi = function createPresenceUi({
                 retryLabel.textContent = retry || 'Quota paused';
                 pill.appendChild(retryLabel);
                 pill.dataset.hint = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
-                pill.setAttribute('aria-label', `${info.label || name} · ${pill.dataset.hint}`);
-            } else if (info.managed_status && info.available) {
-                if (!['Idle', 'Working'].includes(info.managed_status)) {
-                    const status = document.createElement('span');
-                    status.className = 'status-quota-retry';
-                    status.textContent = info.managed_status;
-                    pill.appendChild(status);
-                }
-                pill.dataset.hint = info.managed_status + (info.managed_status === 'Blocked on You' ? ' · Review request' : '');
-                pill.setAttribute('aria-label', (info.label || name) + ' · ' + pill.dataset.hint);
-            } else {
-                pill.removeAttribute('aria-label');
+                accessibleLabel = `${info.label || name} · Quota paused${reason ? ` (${reason})` : ''}`;
+            } else if (runtime) {
+                pill.dataset.hint = runtime + (needsReview ? ' · Review request' : '');
+                accessibleLabel = `${info.label || name} · ${pill.dataset.hint}`;
+            }
+            if (accessibleLabel !== pill.getAttribute('aria-label')) {
+                if (accessibleLabel === null) pill.removeAttribute('aria-label');
+                else pill.setAttribute('aria-label', accessibleLabel);
             }
             const wasNeedsInput = pill.classList.contains('needs-input');
             const needsInput = !quota && (pill.dataset.workflowAttention === undefined

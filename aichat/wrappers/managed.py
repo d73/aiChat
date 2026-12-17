@@ -4,6 +4,7 @@ import secrets
 import time
 
 from aichat.common.pty_bridge import BridgeClient, send_frame, receive_frame
+from aichat.server.agent_status import WAITING_FOR_APPROVAL, WORKING_ACTIVITY_LABELS
 
 
 class Managed:
@@ -49,15 +50,23 @@ class Managed:
         return bool(self.state.get("needsInput") or self.state.get("incident"))
 
     def label(self):
-        if self() is None:
+        active = self()
+        if active is None:
             return "Status unavailable"
         if self.state.get("incident") == "reconcile":
             return "Check prior work"
         if self.state.get("incident"):
             return "Sign-in required" if self.state["incident"] == "auth" else "Rate-Limited"
         if self.needs_input():
+            if self.state.get("activity") == "waiting_for_approval":
+                return WAITING_FOR_APPROVAL
             return "Blocked on You"
-        return "Working" if self() else "Idle"
+        if not active:
+            return "Idle"
+        activity = self.state.get("activity")
+        if isinstance(activity, str):
+            return WORKING_ACTIVITY_LABELS.get(activity, "Working")
+        return "Working"
 
     def pending(self):
         state = self.state
