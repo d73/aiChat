@@ -234,6 +234,20 @@ class PluginHostTests(unittest.TestCase):
         self.assertNotIn("private activation failure", log)
         self.assertNotIn("alpha_beta plugin failed", log)
 
+    def test_rejected_router_does_not_leave_validators(self):
+        from fastapi import APIRouter
+        from aichat.server.plugin_host import PluginRegistration, RegistrationError
+
+        host = PluginRegistration("sample", None, {}, None, None, None)
+        router = APIRouter()
+        router.add_api_route("/one", lambda: "ok", methods=["GET"])
+        router.add_api_websocket_route("/two", lambda: None)
+        with self.assertRaises(RegistrationError):
+            host.add_routes(router, service_auth={("GET", "/one"): lambda request: True})
+        registration = host.finalize()
+        self.assertEqual(registration.routes, ())
+        self.assertEqual(registration.service_auth, ())
+
     def test_service_validator_uses_first_matching_route(self):
         source = '''
         from fastapi import APIRouter

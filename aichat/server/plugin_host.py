@@ -94,6 +94,7 @@ class PluginRegistration:
         prefix = f"/api/plugins/{self._plugin_id}"
         checks = dict(service_auth or {})
         routes = []
+        validators = []
         for declaration in router.routes:
             if not isinstance(declaration, APIRoute):
                 raise RegistrationError("only HTTP API routes may be registered")
@@ -116,10 +117,11 @@ class PluginRegistration:
             if matching:
                 if len(route.methods) != 1 or not callable(matching[0][1]):
                     raise RegistrationError("service authentication requires a single-method route and a validator")
-                self._service_auth.append((route, matching[0][1]))
+                validators.append((route, matching[0][1]))
         if checks:
             raise RegistrationError("service authentication does not match a declared route")
         self._routes.extend(routes)
+        self._service_auth.extend(validators)
 
     def add_mcp_tools(self, tools):
         """Register a mapping of tool suffixes to callables."""
