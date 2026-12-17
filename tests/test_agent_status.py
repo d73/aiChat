@@ -1,5 +1,6 @@
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from aichat.server import app, mcp_bridge
 from aichat.server.agent_status import USAGE, build_snapshot, resolve_targets
 from aichat.server.store import MessageStore
 from aichat.server.summaries import SummaryStore
+from aichat.wrappers.managed import Managed
 
 
 class PresenceTests(unittest.TestCase):
@@ -96,6 +98,31 @@ class PresenceTests(unittest.TestCase):
 
 
 class SnapshotTests(unittest.TestCase):
+    def test_managed_working_detail_yields_to_job_blockers(self):
+        session = Managed(None)
+        session.state = dict(state="working", busy=True, activity="running_tests")
+        session.observed = time.monotonic()
+        working_label = session.label()
+        states = dict.fromkeys(("waiting", "incoming", "stalled", "unassigned"),
+                               mcp_bridge.StatusPresence(True, True))
+        job = {"channel": "ops", "lifecycle": {"core_id": ACTIVE}}
+        jobs = [
+            dict(job, id=3, assignee="waiting", waiting_on="incoming"),
+            dict(job, id=4, assignee="stalled", watchdog={"stalled": True}),
+        ]
+
+        status, wakes = build_snapshot(
+            states, states, jobs, "ops", managed=dict.fromkeys(states, working_label),
+        )
+
+        self.assertEqual(status.splitlines(), [
+            "waiting · Waiting on incoming · #3",
+            "incoming · Action needed on #3",
+            "stalled · Stalled · #4",
+            f"unassigned · {working_label}",
+        ])
+        self.assertEqual(wakes, [])
+
     def test_blockers_outrank_work_and_job_details_use_visible_headers(self):
         def job(job_id, assignee, *, waiting_on=None, stalled=False, channel="ops"):
             return {

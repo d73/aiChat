@@ -119,7 +119,7 @@ def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=Non
             label += " · active Jobs preserved"
         elif not state.online:
             label = "Offline"
-        elif (runtime := (managed or {}).get(name)) and runtime not in ("Working", "Idle"):
+        elif (runtime := (managed or {}).get(name)) not in AVAILABLE_MANAGED_STATUSES:
             label = runtime
         elif work := _work_state(name, jobs, channel, state):
             label = work
