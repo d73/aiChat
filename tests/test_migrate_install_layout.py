@@ -93,6 +93,25 @@ class LayoutTests(unittest.TestCase):
                 layout.migrate(self.root, "former", "rollback")
             self.assertFalse(self.history.exists())
 
+    def test_runtime_mcp_listener_blocks_apply_and_rollback(self):
+        marker = self.root / "data/web-port-runtime.json"
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen()
+            with socket.socket() as free:
+                free.bind(("127.0.0.1", 0))
+                runtime = json.dumps({"port": free.getsockname()[1], "mcp_port": server.getsockname()[1]})
+            marker.write_text(runtime)
+            with self.assertRaisesRegex(ValueError, "listeners"):
+                layout.migrate(self.root, "former", "apply")
+            self.assertTrue(self.history.exists())
+            marker.unlink()
+            layout.migrate(self.root, "former", "apply")
+            (self.root / "logs/web-port-runtime.json").write_text(runtime)
+            with self.assertRaisesRegex(ValueError, "listeners"):
+                layout.migrate(self.root, "former", "rollback")
+            self.assertFalse(self.history.exists())
+
     def test_duplicate_logs(self):
         (self.root / "data/logs").mkdir()
         for path in ("data/server.log", "data/logs/server.log"):

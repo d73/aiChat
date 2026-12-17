@@ -43,16 +43,21 @@ def check_offline(root, name):
             raise ValueError("Recover the interrupted port switch first")
         ports.extend(state[key] for key in ("active_port", "pending_from_port", "pending_web_port")
                      if key in state)
-    for folder in ("data", "logs"):
-        marker = Path(folder) / "web-port-runtime.json"
+    ipv6 = ":" in server.get("host", "")
+    for marker in (Path("data/web-port-runtime.json"), Path("logs/web-port-runtime.json"),
+                   Path("logs/retired-web-port-runtime.json")):
         if _status(root, marker):
-            ports.append(json.loads((root / marker).read_text("utf8"))["port"])
+            runtime = json.loads((root / marker).read_text("utf8"))
+            ports.append(runtime["port"])
+            if "mcp_port" in runtime:
+                ports.append(runtime["mcp_port"])
+            ipv6 = ipv6 or ":" in runtime.get("host", "")
     for port in ports:
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("Invalid listener port")
         try:
             _check_available("0.0.0.0", port)
-            if ":" in server.get("host", ""):
+            if ipv6:
                 _check_available("::", port)
         except (OSError, WebPortError) as error:
             raise ValueError("Stop all listeners and verify configured ports before migration") from error
