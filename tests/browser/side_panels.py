@@ -103,7 +103,10 @@ def check_panels(page, url, screenshots):
         expect(panel).to_have_css("width", "640px")
         grip.press("ArrowRight")
         expect(grip).to_have_attribute("aria-valuenow", "624")
-        panel.evaluate("panel => panel.style.removeProperty('--panel-size')")
+        panel.evaluate("""panel => {
+            localStorage.removeItem('dchatroom-side-panel-width-' + panel.id);
+            panel.style.removeProperty('--panel-size');
+        }""")
 
         if screenshots and name != "settings":
             toggle.focus()
@@ -330,6 +333,7 @@ def check_panels(page, url, screenshots):
     page.emulate_media(reduced_motion="no-preference")
     page.locator("#settings-toggle").click()
     expect(settings).to_have_css("margin-right", "0px")
+    expect(settings).to_have_css("width", "340px")
     box = settings.bounding_box()
     assert 0 <= box["x"] <= box["x"] + box["width"] <= 390
     assert page.evaluate("scrollX === 0")
