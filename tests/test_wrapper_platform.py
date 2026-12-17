@@ -25,7 +25,7 @@ class WrapperPlatformTests(unittest.TestCase):
     def launch_fixture(self, platform, bridge_env, *, tuning=None):
         backends = {
             name: SimpleNamespace(run_agent=Mock(), get_activity_checker=Mock())
-            for name in ("wrapper_windows", "wrapper_unix", "wrapper_pty")
+            for name in ("wrapper_windows", "wrapper_unix")
         }
         argv = ["wrapper.py", "worker", "--name", "requested", "--no-restart", "--", "--fixture"]
         config = {
@@ -55,13 +55,11 @@ class WrapperPlatformTests(unittest.TestCase):
             ):
                 yield root, backends, register, urlopen
 
-    def test_entry_point_delegates_windows_unix_and_pty_arguments(self):
-        bridge_env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
+    def test_entry_point_delegates_windows_and_unix_arguments(self):
         cases = (
             ("win32", {}, "wrapper_windows", {"enter_backend": "console_input", "inject_delay": 0.3}),
             ("darwin", {}, "wrapper_unix", {"enter_backend": "fixture", "inject_delay": 0.7}),
             ("linux", {}, "wrapper_unix", {}),
-            ("win32", bridge_env, "wrapper_pty", {"enter_backend": "fixture", "inject_delay": 0.7}),
         )
         for platform, environment, selected, tuning in cases:
             with self.subTest(platform=platform, backend=selected):
@@ -101,7 +99,6 @@ class WrapperPlatformTests(unittest.TestCase):
                 expected_extras = {
                     "wrapper_windows": {"enter_backend"},
                     "wrapper_unix": {"session_name"},
-                    "wrapper_pty": {"enter_backend", "set_activity_checker", "activity_agent", "trigger_flag"},
                 }
                 self.assertEqual(set(kwargs) - {
                     "command", "extra_args", "cwd", "env", "queue_file", "agent", "no_restart",
@@ -120,17 +117,10 @@ class WrapperPlatformTests(unittest.TestCase):
                     backend.get_activity_checker.assert_called_once_with(
                         kwargs["session_name"], trigger_flag=[False], provider="claude", agent_name="kimi",
                     )
-                else:
-                    backend.get_activity_checker.assert_not_called()
-                    self.assertEqual(kwargs["activity_agent"], "kimi")
-                    self.assertEqual(kwargs["trigger_flag"], [False])
-                    self.assertTrue(callable(kwargs["set_activity_checker"]))
 
     def test_inherited_cwd_keeps_two_instances_in_their_own_projects(self):
-        bridge_env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
         cases = (
             ("win32", {}, "wrapper_windows"),
-            ("win32", bridge_env, "wrapper_pty"),
             ("darwin", {}, "wrapper_unix"),
             ("linux", {}, "wrapper_unix"),
         )
@@ -283,8 +273,36 @@ class WrapperPlatformTests(unittest.TestCase):
         self.assertEqual(urlopen.call_count, 2)
         proxy.stop.assert_called_once()
 
-    def test_pty_preparation_and_runner_errors_release_registration_and_proxy(self):
+    def test_termgrid_uses_only_authenticated_managed_runner(self):
         env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
+        config = {"server": {"port": 18400}, "agents": {"claude": {"command": "claude"}}}
+        with (
+            self.launch_fixture("win32", env) as (_, backends, register, _),
+            patch("aichat.common.config_loader.load_config", return_value=config),
+            patch("aichat.wrappers.mcp_proxy.McpIdentityProxy", return_value=Mock(url="http://127.0.0.1:18402")),
+            patch("aichat.wrappers.managed.run_managed") as run,
+            patch.object(wrapper, "_prepare_platform_launch") as standalone,
+        ):
+            wrapper.sys.argv = ["wrapper.py", "claude", "--managed-runtime", "--inherit-cwd"]
+            wrapper.main()
+            register.assert_called_once()
+            run.assert_called_once()
+            standalone.assert_not_called()
+            for backend in backends.values():
+                backend.run_agent.assert_not_called()
+
+    def test_termgrid_cannot_fall_back_to_standalone(self):
+        env = {"TERMGRID_BRIDGE_PORT": "18401", "TERMGRID_BRIDGE_TOKEN": "fixture-bridge"}
+        for environment in (env, {"TERMGRID_PANE_ID": "member-1"}):
+            with self.launch_fixture("win32", environment) as (_, backends, register, _):
+                with self.assertRaisesRegex(ValueError, "managed protocol"):
+                    wrapper.main()
+                register.assert_not_called()
+                for backend in backends.values():
+                    backend.run_agent.assert_not_called()
+
+    def test_runner_errors_release_registration_and_proxy(self):
+        env = {}
         for stage in ("prepare", "run"):
             with self.subTest(stage=stage):
                 proxy = Mock(url="http://127.0.0.1:18402")
@@ -299,7 +317,7 @@ class WrapperPlatformTests(unittest.TestCase):
                     if stage == "prepare":
                         prepare.side_effect = error
                     else:
-                        backends["wrapper_pty"].run_agent.side_effect = error
+                        backends["wrapper_windows"].run_agent.side_effect = error
                         proxy.stop.side_effect = OSError("proxy cleanup error")
                     with self.assertRaises(RuntimeError) as raised:
                         wrapper.main()

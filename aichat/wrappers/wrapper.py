@@ -552,20 +552,14 @@ def _termgrid_bridge_enabled():
 
 
 def _prepare_platform_launch(
-    *, assigned_name, provider, activity_profile, trigger_flag, set_activity_checker, agent_cfg, use_pty,
+    *, assigned_name, provider, activity_profile, trigger_flag, set_activity_checker, agent_cfg,
 ):
     """Select the runner and prepare the arguments unique to its platform."""
     is_windows = sys.platform == "win32"
     pid_holder = [None]
     options: dict = {"pid_holder": pid_holder}
 
-    if use_pty:
-        from aichat.wrappers.wrapper_pty import run_agent
-
-        # The PTY runner publishes its own screen activity checker.
-        options.update(set_activity_checker=set_activity_checker, activity_agent=activity_profile,
-                       trigger_flag=trigger_flag)
-    elif is_windows:
+    if is_windows:
         from aichat.wrappers.wrapper_windows import get_activity_checker, run_agent
 
         set_activity_checker(get_activity_checker(
@@ -600,8 +594,12 @@ def main():
 
     agent = args.agent
     agent_cfg = config.get("agents", {}).get(agent, {})
-    if args.managed_runtime:
-        if (not _termgrid_bridge_enabled() or not args.inherit_cwd or agent_cfg.get("args")
+    # Check before registration. A TermGrid launch must never reach a standalone runner.
+    bridged = _termgrid_bridge_enabled()
+    if bridged != args.managed_runtime or (not bridged and os.environ.get("TERMGRID_PANE_ID")):
+        raise ValueError("TermGrid requires a managed protocol connection. Update both applications.")
+    if bridged:
+        if (not args.inherit_cwd or agent_cfg.get("args")
                 or agent_cfg.get("strip_env") or agent not in ("claude", "codex", "antigravity")
                 or agent_cfg.get("command", agent) != ("agy" if agent == "antigravity" else agent)):
             raise ValueError("Managed runtime requires a matching TermGrid workspace and recipe options")
@@ -633,7 +631,6 @@ def main():
         print(f"  Valid modes: {', '.join(sorted(_VALID_INJECT_MODES))}")
         sys.exit(1)
     needs_proxy = inject_mode in ("proxy_flag", "")
-    use_pty = _termgrid_bridge_enabled()
 
     resolved = shutil.which(command)
     if not resolved:
@@ -945,30 +942,30 @@ def main():
                 except Exception:
                     _ready_sample = None
 
-        run_agent, platform_kwargs = _prepare_platform_launch(
-            assigned_name=assigned_name,
-            provider=provider,
-            activity_profile=activity_profile,
-            trigger_flag=_trigger_flag,
-            set_activity_checker=_set_activity_checker,
-            agent_cfg=agent_cfg,
-            use_pty=use_pty,
-        )
+        if not bridged:
+            run_agent, platform_kwargs = _prepare_platform_launch(
+                assigned_name=assigned_name,
+                provider=provider,
+                activity_profile=activity_profile,
+                trigger_flag=_trigger_flag,
+                set_activity_checker=_set_activity_checker,
+                agent_cfg=agent_cfg,
+            )
 
-        run_kwargs: dict = dict(
-            command=command,
-            extra_args=launch_args,
-            cwd=cwd,
-            env=env,
-            queue_file=queue_file,
-            agent=agent,
-            no_restart=args.no_restart,
-            start_watcher=start_watcher,
-            strip_env=list(strip_vars),
-            inject_env=inject_env,
-            inject_delay=agent_cfg.get("inject_delay", 0.3),
-            **platform_kwargs,
-        )
+            run_kwargs: dict = dict(
+                command=command,
+                extra_args=launch_args,
+                cwd=cwd,
+                env=env,
+                queue_file=queue_file,
+                agent=agent,
+                no_restart=args.no_restart,
+                start_watcher=start_watcher,
+                strip_env=list(strip_vars),
+                inject_env=inject_env,
+                inject_delay=agent_cfg.get("inject_delay", 0.3),
+                **platform_kwargs,
+            )
 
         threading.Thread(target=_heartbeat, daemon=True).start()
         threading.Thread(target=_watcher_monitor, daemon=True).start()
