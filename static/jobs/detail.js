@@ -386,8 +386,8 @@ export function createJobDetail({
         }
 
         document.getElementById('jobs-conv-message-content').replaceChildren();
-        if (document.body.classList.contains('main-job')) {
-            listView.classList.add('hidden');
+        const inCenter = convView.parentElement.id === 'main-job-view';
+        if (inCenter) {
             convView.classList.remove('hidden');
             jobInput.placeholder = 'Message Job #' + jobId + '…';
         }
@@ -398,7 +398,7 @@ export function createJobDetail({
                 showJobsListView();
                 return;
             }
-        } else if (document.getElementById('jobs-panel').classList.contains('hidden')) {
+        } else if (convView.parentElement.inert) {
             return;
         }
         const target = mentionTarget || resolveJobDefaultRecipient(job, messages ?? []);
@@ -407,7 +407,7 @@ export function createJobDetail({
         updateJobReplyTargetUI();
 
         // Switch views — instant swap (animation deferred to future Motion Guard impl)
-        listView.classList.add('hidden');
+        if (!inCenter) listView.classList.add('hidden');
         convView.classList.remove('hidden');
 
         // Pre-fill starter text for empty jobs
@@ -783,7 +783,7 @@ export function createJobDetail({
 
     function handleJobEscape() {
         const view = document.getElementById('jobs-conversation-view');
-        if (activeJobId === null || view.closest('.hidden')) return false;
+        if (activeJobId === null || view.closest('.hidden, [hidden], [inert]')) return false;
         if (closeHeaderPicker(true)) return true;
         if (jobMentionVisible) {
             const focusId = jobRecipientOffset === null ? 'jobs-conv-input-text' : 'job-reply-target-btn';
@@ -867,7 +867,7 @@ export function createJobDetail({
         if (jobRecipientOffset === null) return;
         const menu = document.getElementById('job-mention-menu');
         const composer = menu.parentElement.getBoundingClientRect();
-        const panel = document.getElementById('jobs-panel').getBoundingClientRect();
+        const conversation = document.getElementById('jobs-conversation-view').getBoundingClientRect();
         const button = document.getElementById('job-reply-target-btn').getBoundingClientRect();
         const gap = 4;
         const inset = 8;
@@ -876,7 +876,7 @@ export function createJobDetail({
         menu.style.width = `${width}px`;
         menu.style.left = `${Math.max(inset, Math.min(anchor, composer.width - width - inset))}px`;
         menu.style.bottom = `${composer.bottom - button.top + gap}px`;
-        menu.style.maxHeight = `${Math.max(0, Math.min(200, button.top - panel.top - gap - inset))}px`;
+        menu.style.maxHeight = `${Math.max(0, Math.min(200, button.top - conversation.top - gap - inset))}px`;
     }
 
     function highlightJobMention(menu, index) {
@@ -1052,11 +1052,8 @@ export function createJobDetail({
     }
 
     function isViewingJob(jobId) {
-        const panel = document.getElementById('jobs-panel');
         const conversation = document.getElementById('jobs-conversation-view');
-        return panel && !panel.classList.contains('hidden')
-            && conversation && !conversation.classList.contains('hidden')
-            && activeJobId === jobId;
+        return activeJobId === jobId && !conversation.closest('.hidden, [hidden], [inert]');
     }
 
     function receiveJobMessage(data, sender, isSelfMessage) {
