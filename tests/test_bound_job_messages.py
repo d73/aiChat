@@ -62,6 +62,20 @@ class BoundJobMessageTests(unittest.TestCase):
                 bridge.chat_send(other["name"], "Ack", job_id=job, ctx=auth(other))
                 events = json.loads(bridge.chat_read(sender="fixture", job_id=job))
                 self.assertEqual(other["identity_id"], events[-1]["sender_identity"])
+
+                self.assertTrue(bridge.chat_send(
+                    first["name"], "Bound reply", job_id=job, ctx=auth(first),
+                    recipient=other["name"], recipient_identity=other["identity_id"],
+                ).startswith("Sent"))
+                for worker in (first, other):
+                    with self.subTest(reader=worker["name"]):
+                        messages = json.loads(bridge.chat_read(
+                            sender=worker["name"], job_id=job, ctx=auth(worker),
+                        ))
+                        self.assertEqual("Bound reply", messages[-1]["text"])
+                messages = json.loads(bridge.chat_read(job_id=job))
+                self.assertEqual(["Ack"], [message["text"] for message in messages[1:]])
+
                 registry.deregister(other["name"])
                 replacement = registry.register("codex", requested_name=other["name"])
                 self.assertTrue(bridge.chat_send("fixture", "Stale assignment", job_id=job,

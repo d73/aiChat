@@ -822,10 +822,11 @@ def chat_read(
         if job.get("reopen_requests"):
             out[0]["reopen_requests"] = job["reopen_requests"]
         for m in msgs:
-            if m.get("recipient_identity") and m["recipient_identity"] != caller_identity:
-                sender_identity = m.get("sender_identity")
-                if not (sender_identity == caller_identity if sender_identity else m["sender"] == sender):
-                    continue
+            recipient_identity = m.get("recipient_identity")
+            if recipient_identity and (
+                caller_identity is None or caller_identity not in (recipient_identity, m.get("sender_identity"))
+            ):
+                continue
             entry = {"id": m["id"], "sender": m["sender"], "text": m["text"],
                      "time": m.get("time", ""), "job_id": job_id}
             if m.get("sender_identity"):
