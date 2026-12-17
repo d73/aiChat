@@ -16,11 +16,14 @@ class RuleIsolationTests(unittest.TestCase):
             proposed = store.propose("Test", "codex", roles=["Architect"])
             key = proposed["id"]
             expected = RuleStore(path).get(key)
+            assert expected is not None
             self.assertEqual(observed, [expected["roles"]])
             for snapshot in (proposed, store.get(key), store.list_all()[0]):
+                assert snapshot is not None
                 snapshot["roles"].clear()
                 snapshot["text"] = "changed"
                 self.assertEqual(store.get(key), expected)
             for changed in (store.activate(key), store.edit(key, text="Edited")):
+                assert changed is not None
                 changed["roles"].clear()
             self.assertEqual(store.get(key), RuleStore(path).get(key))

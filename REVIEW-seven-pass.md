@@ -8,3 +8,6 @@
 
 ## 3. Object design
 - Important · aichat/server/rules.py:118,149,272. A callback clearing roles changed what later observers and the store saw. Reproduced and fixed with independent deep copies for each callback and public snapshot. All 33 rule tests passed.
+
+## 4. Overall quality
+- Pre-existing · tests/test_rule_isolation.py:19. Optional store lookups produced four test type errors. Narrow each result explicitly so a missing record fails at the lookup. The rule store passed analysis.
