@@ -1,7 +1,10 @@
 """Metadata shared by ordinary decision cards and Job closure."""
 
 
-def ordinary_decision(card):
+from typing import TypeGuard
+
+
+def ordinary_decision(card: dict | None) -> TypeGuard[dict]:
     if not card or card.get("type") != "decision":
         return False
     metadata = card.get("metadata")

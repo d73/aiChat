@@ -354,6 +354,9 @@ class RuntimeRegistry:
                     profile = None
                     break
 
+            else:
+                raise RuntimeError("No registration slot available")
+
             # Keep the old maps available until the registration is durable.
             previous_state = (
                 dict(self._instances), dict(self._reclaimable),
@@ -912,7 +915,7 @@ class RuntimeRegistry:
             self._notify()
         if changed and (retired or self._save_instances()):
             self._notify_retirement(retired)
-            if reactivated:
+            if result is not None and reactivated:
                 self._record_lifecycle("reconnected", result["identity_id"])
         return result
 

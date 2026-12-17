@@ -89,14 +89,14 @@ class PluginRegistration:
 
     def add_routes(self, router: APIRouter, *, service_auth=None):
         """Mount relative routes, with optional validators keyed by (method, path)."""
-        if any(not isinstance(route, APIRoute) for route in router.routes):
-            raise RegistrationError("only HTTP API routes may be registered")
         if router.on_startup or router.on_shutdown:
             raise RegistrationError("use the plugin startup hook for lifecycle callbacks")
         prefix = f"/api/plugins/{self._plugin_id}"
         checks = dict(service_auth or {})
         routes = []
         for declaration in router.routes:
+            if not isinstance(declaration, APIRoute):
+                raise RegistrationError("only HTTP API routes may be registered")
             path = declaration.path
             if not path.startswith("/") or set(path.split("/")) & {".", ".."}:
                 raise RegistrationError("declare routes below the plugin API prefix")
@@ -108,6 +108,8 @@ class PluginRegistration:
             route.unique_id = f"{self._plugin_id}_{route.unique_id}"
             if route.operation_id:
                 route.operation_id = f"{self._plugin_id}_{route.operation_id}"
+            if not route.methods:
+                raise RegistrationError("HTTP routes require at least one method")
             routes.append(route)
             matching = [(method, checks.pop((method, path))) for method in route.methods
                         if (method, path) in checks]
@@ -187,6 +189,8 @@ class PluginHost:
                     raise RegistrationError("the configured directory needs a local __init__.py")
                 phase = "import"
                 spec = spec_from_file_location(module_name, init, submodule_search_locations=[str(root)])
+                if spec is None or spec.loader is None:
+                    raise RegistrationError("plugin has no import loader")
                 module = module_from_spec(spec)
                 sys.modules[module_name] = module
                 spec.loader.exec_module(module)

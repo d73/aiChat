@@ -43,7 +43,10 @@ def _local_ips() -> frozenset[str]:
     ips = {"127.0.0.1", "::1"}
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None):
-            address = client_address(info[4][0])
+            host = info[4][0]
+            if not isinstance(host, str):
+                continue
+            address = client_address(host)
             if address is not None:
                 ips.add(str(address))
     except OSError:

@@ -29,7 +29,7 @@ TOKEN = re.compile(r"[0-9a-f]{48}")
 SECRET_NAMES = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API[_-]?KEY|CREDENTIAL|AUTHORIZATION", re.IGNORECASE)
 EXCLUDED_ENV = {"PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV"}
 CONTROL = ROOT / "windows" / "server_ctl.ps1"
-PYTHON_IMAGES = {Path(path).resolve() for path in (sys.executable, sys._base_executable)}
+PYTHON_IMAGES = {Path(path).resolve() for path in (sys.executable, getattr(sys, "_base_executable", sys.executable))}
 
 
 class LaunchError(RuntimeError):

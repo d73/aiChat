@@ -131,7 +131,7 @@ class StartupPage:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def log_message(self, _format, *_args):
+            def log_message(self, format, *args):
                 pass
 
         server = ThreadingHTTPServer(("127.0.0.1", self.port), Handler, bind_and_activate=False)
@@ -150,6 +150,8 @@ class StartupPage:
 
     def detach(self):
         """Stop the startup accept loop and hand its still-bound socket to the room."""
+        if self._http is None or self._thread is None:
+            raise RuntimeError("Startup listener is not bound")
         self._http.shutdown()
         self._thread.join()
         self._thread = None

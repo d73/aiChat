@@ -1,6 +1,7 @@
 """Per-application state shared by HTTP, WebSocket and MCP handlers."""
 from __future__ import annotations
 from dataclasses import dataclass, field
+import asyncio
 import threading
 from typing import TYPE_CHECKING, Callable
 from fastapi import FastAPI, WebSocket
@@ -22,10 +23,10 @@ if TYPE_CHECKING:
 @dataclass(eq=False, repr=False)
 class AppContext:
     app: FastAPI = field(default_factory=lambda: FastAPI(title="aiChat"))
-    _routing_refresh_lock: object = field(default_factory=threading.Lock)
+    _routing_refresh_lock: threading.Lock = field(default_factory=threading.Lock)
     room_settings: dict = field(init=False)
     _away_state: away.AwayState = field(init=False)
-    _event_loop: object | None = None
+    _event_loop: asyncio.AbstractEventLoop | None = None
     _shutdown_hook: Callable | None = None
     store: MessageStore | None = None
     rules: RuleStore | None = None
@@ -45,3 +46,43 @@ class AppContext:
     agent_hats: dict[str, str] = field(default_factory=dict)  # { agent_name: svg_string }
     _last_active_channel: str = "general"  # last channel any message was sent in
     _agent_last_channel: dict[str, str] = field(default_factory=dict)
+
+    def require_store(self) -> MessageStore:
+        if self.store is None:
+            raise RuntimeError("MessageStore is unavailable before configuration")
+        return self.store
+
+    def require_jobs(self) -> JobStore:
+        if self.jobs is None:
+            raise RuntimeError("JobStore is unavailable before configuration")
+        return self.jobs
+
+    def require_rules(self) -> RuleStore:
+        if self.rules is None:
+            raise RuntimeError("RuleStore is unavailable before configuration")
+        return self.rules
+
+    def require_registry(self) -> RuntimeRegistry:
+        if self.registry is None:
+            raise RuntimeError("RuntimeRegistry is unavailable before configuration")
+        return self.registry
+
+    def require_agents(self) -> AgentTrigger:
+        if self.agents is None:
+            raise RuntimeError("AgentTrigger is unavailable before configuration")
+        return self.agents
+
+    def require_router(self) -> Router:
+        if self.router is None:
+            raise RuntimeError("Router is unavailable before configuration")
+        return self.router
+
+    def require_schedules(self) -> ScheduleStore:
+        if self.schedules is None:
+            raise RuntimeError("ScheduleStore is unavailable before configuration")
+        return self.schedules
+
+    def require_job_watchdog(self) -> JobWatchdog:
+        if self.job_watchdog is None:
+            raise RuntimeError("JobWatchdog is unavailable before configuration")
+        return self.job_watchdog

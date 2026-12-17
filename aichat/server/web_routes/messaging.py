@@ -23,7 +23,7 @@ def build_router(
     websocket_endpoint: Callable[[WebSocket], Awaitable[None]],
     *,
     get_config: Callable[[], dict],
-    get_store: Callable[[], MessageStore | None],
+    get_store: Callable[[], MessageStore],
     get_archive_stores: Callable[
         [], tuple[MessageStore | None, JobStore | None, RuleStore | None, SummaryStore | None]
     ],

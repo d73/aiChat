@@ -165,14 +165,14 @@ def main():
     if args.interactive_start and not local_access:
         raise ValueError("Interactive startup requires an IPv4 loopback bind.")
     startup = StartupPage(port, ROOT / "static" / "startup.html") if local_access else None
-    if args.interactive_start:
+    if args.interactive_start and startup is not None:
         startup.bind()
     try:
         if args.interactive_start:
             check_interactive_dependencies(data_dir)
         serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup)
     except Exception:
-        if args.interactive_start:
+        if args.interactive_start and startup is not None:
             startup.fail()
         raise
     finally:
@@ -253,12 +253,13 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     session_token = secrets.token_hex(32)
 
     # Configure the FastAPI app (creates shared store)
-    from aichat.server.app import app, configure, set_event_loop, set_shutdown_hook
+    from aichat.server.app import app, Application
+    context: Application = app.state.context
     from aichat.server.port_settings import WebPortSettings
     if args.rules_file is None:
-        configure(config, session_token=session_token)
+        context.configure(config, session_token=session_token)
     else:
-        configure(config, session_token=session_token, startup_rules_file=args.rules_file)
+        context.configure(config, session_token=session_token, startup_rules_file=args.rules_file)
     boot_events = app.state.system_boot
     predecessor_port = port if args.restart_from_port is None else args.restart_from_port
     boot_events.restart_requested(port=predecessor_port, previous_pid=args.restart_from_pid)
@@ -267,17 +268,20 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     )
 
     # Share stores with the MCP bridge
-    from aichat.server.app import store, rules, summaries, jobs, room_settings, registry, router as app_router, agents as app_agents, session_engine
+    store = context.require_store()
+    jobs = context.require_jobs()
+    registry = context.require_registry()
+    app_agents = context.require_agents()
     from aichat.server import mcp_bridge
     mcp_bridge.store = store
-    mcp_bridge.rules = rules
-    mcp_bridge.summaries = summaries
+    mcp_bridge.rules = context.require_rules()
+    mcp_bridge.summaries = context.summaries
     mcp_bridge.jobs = jobs
     mcp_bridge.job_service = app.state.job_service
-    mcp_bridge.room_settings = room_settings
+    mcp_bridge.room_settings = context.room_settings
     mcp_bridge.registry = registry
     mcp_bridge.config = config
-    mcp_bridge.router = app_router
+    mcp_bridge.router = context.require_router()
     mcp_bridge.agents = app_agents
 
     # Enable cursor and role persistence across restarts
@@ -307,7 +311,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
 
     if startup is not None:
         startup.ready = lambda: bool(getattr(app.state, "job_waits_ready", None) and app.state.job_waits_ready.is_set())
-    if args.interactive_start:
+    if args.interactive_start and startup is not None:
         http_port = start_mcp_listener(app, config, plugins, admission=startup.ready)
     else:
         http_port = start_mcp_listener(app, config, plugins)
@@ -396,14 +400,14 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     except (OSError, subprocess.SubprocessError):
         revision = ""
     revision = revision if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) else None
-    install_web_startup(app, set_event_loop, session_engine, web_started=lambda: server.started,
+    install_web_startup(app, context.set_event_loop, context.session_engine, web_started=lambda: server.started,
                         resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
-    if args.interactive_start:
-        run_web_server(server, set_shutdown_hook, plugins, sockets=[startup.detach()])
+    if args.interactive_start and startup is not None:
+        run_web_server(server, context.set_shutdown_hook, plugins, sockets=[startup.detach()])
     else:
-        run_web_server(server, set_shutdown_hook, plugins)
+        run_web_server(server, context.set_shutdown_hook, plugins)
 
 
 def cli():

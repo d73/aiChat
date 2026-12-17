@@ -222,9 +222,9 @@ class WebSocketTransport:
         # Page older messages for one channel: {channel, before_id, limit}.
         channel = match_channel_name(event.get("channel"), room_settings["channels"])
         try:
-            before_id = int(event.get("before_id"))
+            before_id = int(event.get("before_id", ""))
             limit = max(1, min(int(event.get("limit") or 50), 200))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return
         if channel is None:
             return

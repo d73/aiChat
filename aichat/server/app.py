@@ -197,18 +197,18 @@ class Application(AppContext):
             broadcast_status=lambda: self.broadcast_status(),
             record_activity=self._record_chat_activity,
             store_session_draft=lambda text, channel, sender, draft_source: store_session_draft(
-                self.store, text, channel, sender, draft_source,
+                self.require_store(), text, channel, sender, draft_source,
             ),
             logger=log,
         )
         self._on_store_message = self.message_dispatcher.on_store_message
         self._handle_new_message = self.message_dispatcher.dispatch
         self.job_write_handlers = job_routes.JobWriteHandlers(
-            get_store=lambda: self.store,
+            get_store=self.require_store,
             get_jobs=lambda: self.jobs,
             get_registry=lambda: self.registry,
-            get_agents=lambda: self.agents,
-            get_watchdog=lambda: self.job_watchdog,
+            get_agents=self.require_agents,
+            get_watchdog=self.require_job_watchdog,
             get_username=lambda: self.room_settings.get("username", "user"),
             operator_for=lambda request: verify_operator(
                 request, self.config, self.session_token, room_username=self.room_settings.get("username", "user"),
@@ -222,7 +222,7 @@ class Application(AppContext):
         self.messaging_router = messaging.build_router(
             self.websocket_endpoint,
             get_config=lambda: self.config,
-            get_store=lambda: self.store,
+            get_store=self.require_store,
             get_archive_stores=lambda: (self.store, self.jobs, self.rules, self.summaries),
             get_room_settings=lambda: self.room_settings,
             resolve_agent_token=lambda token: self.registry.resolve_token(token) if self.registry else None,
@@ -236,7 +236,7 @@ class Application(AppContext):
         self.app.include_router(channel_work_folders.build_router(self._channel_work_folders, self._away_operator, self.broadcast_settings))
         self.identity_handlers = identity.IdentityHandlers(
             get_registry=lambda: self.registry,
-            get_store=lambda: self.store,
+            get_store=self.require_store,
             get_agents=lambda: self.agents,
             get_session_engine=lambda: self.session_engine,
             get_event_loop=lambda: self._event_loop,
@@ -267,7 +267,7 @@ class Application(AppContext):
         self.app.include_router(self.identity_router)
         self.app.include_router(schedule_routes.router)
         self.session_handlers = sessions.SessionHandlers(
-            get_store=lambda: self.store,
+            get_store=self.require_store,
             get_session_store=lambda: self.session_store,
             get_session_engine=lambda: self.session_engine,
             get_registry=lambda: self.registry,
@@ -281,8 +281,8 @@ class Application(AppContext):
         ))
         self.runtime_handlers = runtime.RuntimeHandlers(
             get_registry=lambda: self.registry,
-            get_agents=lambda: self.agents,
-            get_router=lambda: self.router,
+            get_agents=self.require_agents,
+            get_router=self.require_router,
             get_room_settings=self._room_settings_with_away,
             get_ws_clients=lambda: self.ws_clients,
             get_build_version=lambda: BUILD_VERSION,
@@ -717,7 +717,7 @@ class Application(AppContext):
 
     def _channel_activity(self) -> dict[str, float]:
         """Newest activity per channel: main-chat messages and real job-thread replies."""
-        latest = self.store.channel_activity()
+        latest = self.require_store().channel_activity()
         if self.jobs is not None:
             for channel, ts in self.jobs.channel_activity().items():
                 if ts > latest.get(channel, 0):
@@ -731,21 +731,21 @@ class Application(AppContext):
 
     def _rename_channel_references(self, old_name: str, new_name: str):
         # Keep the old name available for retry until both dependent stores are saved.
-        self.schedules.rename_channel(old_name, new_name)
-        self.jobs.rename_channel(old_name, new_name)
-        for job in self.jobs.list_all(channel=new_name):
+        self.require_schedules().rename_channel(old_name, new_name)
+        self.require_jobs().rename_channel(old_name, new_name)
+        for job in self.require_jobs().list_all(channel=new_name):
             self._on_job_change("update", job)
-        for schedule in self.schedules.list_all():
+        for schedule in self.require_schedules().list_all():
             if schedule.get("channel") == new_name:
                 self._on_schedule_change("update", schedule)
 
-    def _extract_agent_token(self, request: Request) -> str:
+    def _extract_agent_token(self, request: Request | WebSocket) -> str:
         auth = request.headers.get("authorization", "")
         if auth and auth.lower().startswith("bearer "):
             return auth[7:].strip()
         return request.headers.get("x-agent-token", "").strip()
 
-    def _resolve_authenticated_agent(self, request: Request) -> dict | None:
+    def _resolve_authenticated_agent(self, request: Request | WebSocket) -> dict | None:
         if not self.registry:
             return None
         token = self._extract_agent_token(request)
@@ -880,7 +880,7 @@ class Application(AppContext):
             chain = {
                 "orchestrator": (("codex", "architect"), (agy_name, "ux lead")),
                 "architect": ((claude_name, "orchestrator"),),
-            }.get(role)
+            }.get(role or "")
             if chain is None:
                 return None
             for name, fallback_role in chain:
@@ -1012,7 +1012,7 @@ class Application(AppContext):
             rotate_data()
             delivery.maintain()
             try:
-                self.job_watchdog.prune_receipts()
+                self.require_job_watchdog().prune_receipts()
             except OSError:
                 log.exception("Could not clean up acknowledged Job watchdog wakes")
             # Rotation can retain a journal and continue maintaining other sources.
@@ -1181,7 +1181,7 @@ class Application(AppContext):
         async def publish():
             # Re-read on the event loop so a concurrent resolution or deletion
             # cannot be overwritten by the worker's earlier message snapshot.
-            current = self.store.get_by_id(message["id"])
+            current = self.require_store().get_by_id(message["id"])
             if (current and current.get("uid") == message["uid"]
                     and matches(current)):
                 await self._broadcast(json.dumps({"type": "message_update", "message": current}))
@@ -1269,17 +1269,17 @@ class Application(AppContext):
         return instance["identity_id"] if instance else None
 
     def _dispatch_wait_wakes(self):
-        for wake in self.jobs.pending_wait_wakes():
+        for wake in self.require_jobs().pending_wait_wakes():
             identity = wake["identity"]
             if identity is None:
                 instance = self._registered_wait_assignee(wake["assignee"])
                 if instance is not None:
-                    identity = self.jobs.bind_wait_wake(wake["job_id"], wake["uid"], instance)
+                    identity = self.require_jobs().bind_wait_wake(wake["job_id"], wake["uid"], instance)
             if identity is None:
                 continue
-            if self.agents.queue_job_wait_wake(identity, channel=wake["channel"], job_id=wake["job_id"],
+            if self.require_agents().queue_job_wait_wake(identity, channel=wake["channel"], job_id=wake["job_id"],
                                          text=wake["text"], wake_uid=wake["uid"]):
-                self.jobs.finish_wait_wake(wake["job_id"], wake["uid"])
+                self.require_jobs().finish_wait_wake(wake["job_id"], wake["uid"])
 
     def _make_background_check(self, data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog, *, system_boot=None):
         """Build one room maintenance pass with per-runner presence state."""
@@ -1301,7 +1301,7 @@ class Application(AppContext):
                 for flag in data_dir.glob("*_recovered"):
                     agent_name = flag.read_text("utf-8").strip()
                     flag.unlink()
-                    self.store.add(
+                    self.require_store().add(
                         "system",
                         f"Agent routing for {agent_name} interrupted — auto-recovered. "
                         "If agents aren't responding, try sending your message again."
@@ -1339,12 +1339,12 @@ class Application(AppContext):
                         name for name, ts in mcp_bridge._presence.items()
                         if now - ts < mcp_bridge.PRESENCE_TIMEOUT
                     }
-                registered = set(self.registry.get_all_names())
+                registered = set(self.require_registry().get_all_names())
 
                 # Detect registered instances going offline (leave message only)
                 timed_out = registered - currently_online
                 for name in timed_out:
-                    inst = self.registry.get_instance(name)
+                    inst = self.require_registry().get_instance(name)
                     if not inst:
                         continue
                     # Skip names that were just renamed (not actually offline)
@@ -1357,7 +1357,7 @@ class Application(AppContext):
                     # Post leave message ONCE per offline transition (debounced)
                     if name not in _posted_leave:
                         _posted_leave.add(name)
-                        self.store.add(name, f"{name} disconnected", msg_type="leave", channel=self._agent_last_channel.get(name, self._last_active_channel))
+                        self.require_store().add(name, f"{name} disconnected", msg_type="leave", channel=self._agent_last_channel.get(name, self._last_active_channel))
 
                 # Clear leave debounce for agents that came back online
                 _posted_leave.difference_update(currently_online)
@@ -1372,9 +1372,9 @@ class Application(AppContext):
                             mcp_bridge._renamed_from.discard(name)
                     if was_renamed:
                         continue
-                    if not self.registry.is_registered(name) and name not in _posted_leave:
+                    if not self.require_registry().is_registered(name) and name not in _posted_leave:
                         _posted_leave.add(name)
-                        self.store.add(name, f"{name} disconnected", msg_type="leave", channel=self._agent_last_channel.get(name, self._last_active_channel))
+                        self.require_store().add(name, f"{name} disconnected", msg_type="leave", channel=self._agent_last_channel.get(name, self._last_active_channel))
 
                 if _known_online != currently_online and self._event_loop:
                     asyncio.run_coroutine_threadsafe(self.broadcast_status(), self._event_loop)
@@ -1407,7 +1407,7 @@ class Application(AppContext):
 
                 # Idle auto-shutdown: no browser tabs and no agents connected.
                 if idle and self._shutdown_hook:
-                    agents_connected = len(set(self.registry.get_all_names()) | currently_online)
+                    agents_connected = len(set(self.require_registry().get_all_names()) | currently_online)
                     scheduled_work = (
                         (self.schedules is not None and self.schedules.has_active())
                         or self.app.state.decision_mail_runner is not None
@@ -1422,12 +1422,12 @@ class Application(AppContext):
                 pass
 
             try:
-                self.registry.reconcile_quota_fences()
+                self.require_registry().reconcile_quota_fences()
                 self.app.state.quota_producers.retry_cleanup()
-                self.jobs.reconcile_quota_pauses(time.time())
+                self.require_jobs().reconcile_quota_pauses(time.time())
             except OSError:
                 log.exception("Could not reconcile quota pauses")
-            self.agents.dispatch_job_invitations(self.jobs)
+            self.require_agents().dispatch_job_invitations(self.require_jobs())
             wait_readiness = getattr(self.app.state, "job_waits_ready", None)
             if wait_readiness is not None and wait_readiness.is_set():
                 try:
@@ -1448,23 +1448,23 @@ class Application(AppContext):
         from aichat.server import mcp_bridge
 
         expired = set()
-        cutoff = now - self.registry.HEARTBEAT_TIMEOUT
-        for name, instance in self.registry.get_all().items():
+        cutoff = now - self.require_registry().HEARTBEAT_TIMEOUT
+        for name, instance in self.require_registry().get_all().items():
             with mcp_bridge._presence_lock:
                 last_presence = mcp_bridge._presence.get(name, 0)
             if not 0 < last_presence < cutoff:
                 continue
-            if not self.registry.deregister(name, reclaimable=True, identity_id=instance["identity_id"],
+            if not self.require_registry().deregister(name, reclaimable=True, identity_id=instance["identity_id"],
                                        last_seen_before=cutoff):
                 continue
             if not mcp_bridge.purge_identity(name, require_unregistered=True):
                 continue
-            if self.registry.is_registered(name):
+            if self.require_registry().is_registered(name):
                 continue
-            self.registry.clean_renames_for(name)
+            self.require_registry().clean_renames_for(name)
             log.info("Crash timeout: deregistered %s (no heartbeat for %ss)",
-                     name, self.registry.HEARTBEAT_TIMEOUT)
-            self.store.add(name, f"{name} disconnected (timeout)", msg_type="leave",
+                     name, self.require_registry().HEARTBEAT_TIMEOUT)
+            self.require_store().add(name, f"{name} disconnected (timeout)", msg_type="leave",
                       channel=self._agent_last_channel.get(name, self._last_active_channel))
             expired.add(name)
         return expired
@@ -1494,7 +1494,7 @@ class Application(AppContext):
             asyncio.run_coroutine_threadsafe(self._broadcast_log_status(), self._event_loop)
 
     async def _broadcast_log_status(self):
-        await self._broadcast(json.dumps({"type": "log_status", "data": self.store.log_status()}))
+        await self._broadcast(json.dumps({"type": "log_status", "data": self.require_store().log_status()}))
 
     def _dispatch_due_schedules(self) -> None:
         if self.schedules is None:
@@ -1532,8 +1532,8 @@ class Application(AppContext):
                 uuid.NAMESPACE_URL,
                 f"dchatroom:one-shot:{schedule['id']}:{schedule.get('created_at')}",
             ))
-            return self.store.add(sender, text, channel=channel, sender_kind="human", uid=delivery_uid, once=True)
-        return self.store.add(sender, text, channel=channel, sender_kind="human")
+            return self.require_store().add(sender, text, channel=channel, sender_kind="human", uid=delivery_uid, once=True)
+        return self.require_store().add(sender, text, channel=channel, sender_kind="human")
 
     def _on_rule_change(self, action: str, rule: dict):
         """Called from any thread when a rule changes."""
@@ -1637,7 +1637,7 @@ class Application(AppContext):
         await self._broadcast(data)
 
     async def broadcast_status(self):
-        await self._websockets.broadcast_status(self.agents, self.router, self.room_settings)
+        await self._websockets.broadcast_status(self.require_agents(), self.require_router(), self.room_settings)
 
     async def broadcast_clear(self, channel: str | None = None):
         payload = {"type": "clear"}
@@ -1649,7 +1649,7 @@ class Application(AppContext):
     async def broadcast_todo_update(self, msg_id: int, status: str | None):
         payload = {"type": "todo_update", "data": {"id": msg_id, "status": status}}
         if status is not None:
-            summary = self.store.get_todo_summary(msg_id)
+            summary = self.require_store().get_todo_summary(msg_id)
             if summary:
                 payload["message"] = summary
         data = json.dumps(payload)
@@ -1675,7 +1675,8 @@ class Application(AppContext):
         if action == "message" and self.jobs is not None:
             # Job-thread messages never pass through _handle_new_message, but they are activity too. Every
             # path (web UI, MCP, API) fires this callback, so un-archive the job's channel here.
-            job = self.jobs.get(data.get("job_id"))
+            job_id = data.get("job_id")
+            job = self.jobs.get(job_id) if type(job_id) is int else None
             message = data.get("message") or {}
             source = f"job:{data.get('job_id')}:{message['uid']}" if message.get("uid") else None
             unarchived = job and self._unarchive_for_activity(
@@ -1726,7 +1727,7 @@ class Application(AppContext):
     async def _initialize_websocket(self, websocket: WebSocket):
         await self._websockets.initialize(
             websocket,
-            store=self.store,
+            store=self.require_store(),
             settings_payload=lambda: {
                 **self._settings_payload(),
                 "quota_handoff_editable": self._away_operator(websocket, browser_token=websocket.query_params.get("token", "")),
@@ -1736,10 +1737,10 @@ class Application(AppContext):
             ),
             registry=self.registry,
             config=self.config,
-            rules=self.rules,
+            rules=self.require_rules(),
             agent_hats=self.agent_hats,
-            jobs=self.jobs,
-            schedules=self.schedules,
+            jobs=self.require_jobs(),
+            schedules=self.require_schedules(),
             room_settings=self.room_settings,
             broadcast_status=self.broadcast_status,
         )
@@ -1758,7 +1759,7 @@ class Application(AppContext):
                 return "Built-in channel names are reserved."
             if new_name is None:
                 return
-            if old_name not in channels or new_name in channels:
+            if old_name is None or old_name not in channels or new_name in channels:
                 return
 
             self._rename_channel_references(old_name, new_name)
@@ -1768,7 +1769,7 @@ class Application(AppContext):
                 new_name if c == old_name else c
                 for c in self.room_settings.get("archived_channels", [])
             ]
-            self.store.rename_channel(old_name, new_name)
+            self.require_store().rename_channel(old_name, new_name)
             if self.agents:
                 try:
                     self.agents.mentions.rename_channel(old_name, new_name)
@@ -1795,7 +1796,7 @@ class Application(AppContext):
                 name = value.strip().lower() if isinstance(value, str) else None
                 if name in BUILT_IN_CHANNELS:
                     return "Built-in channels cannot be deleted or archived."
-                if name not in channels:
+                if name is None or name not in channels:
                     return
                 deleting = event_type == "channel_delete"
                 was_archived = name in self.room_settings.get("archived_channels", [])
@@ -1806,11 +1807,11 @@ class Application(AppContext):
                 if not deleting and event.get("archived", True):
                     archived.append(name)
                 if not deleting and was_archived != (name in archived):
-                    archive_action = "archived" if name in archived else "restored"
+                    archive_action = (name, "archived" if name in archived else "restored")
                 self.room_settings["archived_channels"] = archived
 
                 if deleting:
-                    self.store.delete_channel(name)
+                    self.require_store().delete_channel(name)
                     if self.agents:
                         try:
                             self.agents.mentions.delete_channel(name)
@@ -1823,7 +1824,7 @@ class Application(AppContext):
 
         self._save_settings()
         if archive_action is not None:
-            self._record_channel_transition(name, archive_action, actor)
+            self._record_channel_transition(*archive_action, actor)
         if rename is not None:
             # Keep the rename and its channel list in one event, including during history replay.
             await self._broadcast(json.dumps({**rename, "data": self._settings_payload()}))
@@ -1831,7 +1832,7 @@ class Application(AppContext):
             await self.broadcast_settings()
 
     def _parse_ws_message_id(self, value: object) -> int:
-        if type(value) not in (int, str):
+        if type(value) is not int and type(value) is not str:
             raise ValueError("Expected an integer message ID.")
         message_id = int(value)
         if not 0 <= message_id < 2**63:  # SQLite INTEGER range
@@ -1847,23 +1848,23 @@ class Application(AppContext):
         if rid < 1:
             raise ValueError("Invalid rule ID.")
         if kind in ("decision_approve", "rule_activate"):
-            if not self.rules.activate(rid):
+            if not self.require_rules().activate(rid):
                 raise ValueError("Rule no longer exists. Refresh the page.")
         elif kind in ("decision_unapprove", "rule_deactivate"):
-            self.rules.deactivate(rid)
+            self.require_rules().deactivate(rid)
         elif kind == "rule_make_draft":
-            self.rules.make_draft(rid)
+            self.require_rules().make_draft(rid)
         elif kind in ("decision_edit", "rule_edit"):
             text = event.get("text") or event.get("decision")
             reason = event.get("reason")
             if any(field is not None and not isinstance(field, str) for field in (text, reason)):
                 raise ValueError("Invalid rule text or reason.")
-            self.rules.edit(
+            self.require_rules().edit(
                 rid, text=text, reason=reason,
                 **({"roles": event["roles"]} if "roles" in event else {}),
             )
         elif kind in ("decision_delete", "rule_delete"):
-            self.rules.delete(rid)
+            self.require_rules().delete(rid)
 
     async def websocket_endpoint(self, websocket: WebSocket):
         async with self._websockets.connection(
@@ -1909,7 +1910,7 @@ class Application(AppContext):
                         "message", "decision_propose", "rule_propose", "typing"):
                     if (event_type == "message" and event.get("text") == "/clear" and not event.get("attachments")
                             and event.get("reply_to") is None and is_operator()):
-                        self.store.clear(SYSTEM_CHANNEL, allow_system=True)
+                        self.require_store().clear(SYSTEM_CHANNEL, allow_system=True)
                         await self.broadcast_clear(SYSTEM_CHANNEL)
                     else:
                         await self._send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
@@ -1932,7 +1933,7 @@ class Application(AppContext):
                         }))
                         continue
                     if event_type == "rule_remind":
-                        await rule_routes.remind_rules(self.rules, self._broadcast)
+                        await rule_routes.remind_rules(self.require_rules(), self._broadcast)
                         continue
                     try:
                         self._apply_rule_change(event)
@@ -1967,7 +1968,7 @@ class Application(AppContext):
                     reply_to = event.get("reply_to")
                     if reply_to is not None:
                         reply_to = int(reply_to)
-                        if self.store.is_system_message(reply_to):
+                        if self.require_store().is_system_message(reply_to):
                             await self._send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
                             continue
 
@@ -1976,11 +1977,11 @@ class Application(AppContext):
 
                     # Store message — the on_message callback handles broadcast + triggers
                     if agent is not None:
-                        self.store.add(agent["name"], text, attachments=attachments, reply_to=reply_to,
+                        self.require_store().add(agent["name"], text, attachments=attachments, reply_to=reply_to,
                                   channel=channel, sender_kind="agent", sender_identity=agent["identity_id"],
                                   sender_base=agent["base"])
                     else:
-                        self.store.add(self._watchdog_operator(), text, attachments=attachments, reply_to=reply_to,
+                        self.require_store().add(self._watchdog_operator(), text, attachments=attachments, reply_to=reply_to,
                                   channel=channel, sender_kind="human", _verified_operator=True)
                         await self._record_operator_activity(self._away_state.revision)
 
@@ -1995,7 +1996,7 @@ class Application(AppContext):
                         await send_action_error(event_type, "Invalid message ID.")
                         continue
                     if message_ids:
-                        deleted = self.store.delete(message_ids)
+                        deleted = self.require_store().delete(message_ids)
                         if deleted:
                             await self._broadcast(json.dumps({"type": "delete", "ids": deleted}))
                     continue
@@ -2008,18 +2009,18 @@ class Application(AppContext):
                         continue
 
                     if event_type == "todo_add":
-                        if self.store.add_todo(msg_id):
+                        if self.require_store().add_todo(msg_id):
                             await self.broadcast_todo_update(msg_id, "todo")
                     elif event_type == "todo_remove":
-                        self.store.remove_todo(msg_id)
+                        self.require_store().remove_todo(msg_id)
                         await self.broadcast_todo_update(msg_id, None)
                     else:
-                        status = self.store.get_todo_status(msg_id)
+                        status = self.require_store().get_todo_status(msg_id)
                         if status == "todo":
-                            self.store.complete_todo(msg_id)
+                            self.require_store().complete_todo(msg_id)
                             await self.broadcast_todo_update(msg_id, "done")
                         elif status == "done":
-                            self.store.reopen_todo(msg_id)
+                            self.require_store().reopen_todo(msg_id)
                             await self.broadcast_todo_update(msg_id, "todo")
                     continue
 
@@ -2048,7 +2049,7 @@ class Application(AppContext):
                         continue
                     author = agent["name"] if agent is not None else self._watchdog_operator()
                     try:
-                        rule = self.rules.propose(
+                        rule = self.require_rules().propose(
                             text, author, event.get("reason", ""),
                             initial_status="pending" if agent is not None else initial_status,
                             **({"roles": event["roles"]} if "roles" in event else {}),
@@ -2066,7 +2067,7 @@ class Application(AppContext):
                         continue
                     if agent is not None:
                         # The message store callback broadcasts the proposal card.
-                        self.store.add(
+                        self.require_store().add(
                             author, f"Rule proposal: {text}",
                             msg_type="rule_proposal",
                             channel=event.get("channel", "general"),
@@ -2078,7 +2079,7 @@ class Application(AppContext):
                     continue
 
                 elif event.get("type") == "load_earlier":
-                    await self._websockets.load_earlier(websocket, event, self.store, self.room_settings)
+                    await self._websockets.load_earlier(websocket, event, self.require_store(), self.room_settings)
 
                 elif event.get("type") == "agent_color_changes":
                     changes = event.get("changes")
@@ -2166,7 +2167,7 @@ class Application(AppContext):
                             hops = int(new["max_agent_hops"])
                             hops = max(1, min(hops, 50))
                             self.room_settings["max_agent_hops"] = hops
-                            self.router.max_hops = hops
+                            self.require_router().max_hops = hops
                         except (ValueError, TypeError):
                             pass
                     if "contrast" in new and new["contrast"] in ("normal", "high"):
@@ -2255,7 +2256,7 @@ class Application(AppContext):
                                 from aichat.server import mcp_bridge
                                 mcp_bridge.migrate_identity(agent_name, new_id)
                                 # Update sender on all historical messages
-                                self.store.rename_sender(agent_name, new_id, result["identity_id"])
+                                self.require_store().rename_sender(agent_name, new_id, result["identity_id"])
                                 self._migrate_agent_last_channel(agent_name, new_id)
                                 # Notify clients so they can update sender in DOM
                                 rename_event = json.dumps({
@@ -2292,7 +2293,7 @@ class Application(AppContext):
                                     from aichat.server import mcp_bridge
                                     mcp_bridge.migrate_identity(agent_name, new_id)
                                     # Update sender on all historical messages
-                                    self.store.rename_sender(agent_name, new_id, result["identity_id"])
+                                    self.require_store().rename_sender(agent_name, new_id, result["identity_id"])
                                     self._migrate_agent_last_channel(agent_name, new_id)
                                     rename_event = json.dumps({
                                         "type": "agent_renamed",
@@ -2347,7 +2348,9 @@ class Application(AppContext):
 
     def _archive_job_authorizer(self, token: str):
         room_registry = self.registry
-        identity = room_registry.resolve_archive_leader(token) if room_registry else None
+        if room_registry is None:
+            return None
+        identity = room_registry.resolve_archive_leader(token)
         if identity is None:
             return None
 
@@ -2376,7 +2379,7 @@ class Application(AppContext):
         except ValueError:
             body = None
         value = body.get("quota_handoff_grace_minutes") if isinstance(body, dict) else None
-        if type(value) is not int or not 0 <= value <= 1440 or len(body) != 1:
+        if not isinstance(body, dict) or type(value) is not int or not 0 <= value <= 1440 or len(body) != 1:
             return JSONResponse({"error": "Enter a whole number from 0 to 1440 (0 = manual only)."}, status_code=400)
 
         def save():
@@ -2388,14 +2391,14 @@ class Application(AppContext):
                 self.room_settings["quota_handoff_grace_minutes"] = previous
                 raise
 
-        await asyncio.to_thread(self.jobs.save_quota_grace, save)
-        await asyncio.to_thread(self.jobs.reconcile_quota_pauses, time.time())
-        await asyncio.to_thread(self.agents.dispatch_job_invitations, self.jobs)
+        await asyncio.to_thread(self.require_jobs().save_quota_grace, save)
+        await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
+        await asyncio.to_thread(self.require_agents().dispatch_job_invitations, self.require_jobs())
         await self.broadcast_settings()
         return {"quota_handoff_grace_minutes": value}
 
     async def _quota_report_changed(self):
-        await asyncio.to_thread(self.jobs.reconcile_quota_pauses, time.time())
+        await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
         await self.broadcast_status()
 
 
