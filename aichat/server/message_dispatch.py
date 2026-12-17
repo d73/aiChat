@@ -1,7 +1,9 @@
 """Dispatch persisted chat messages and execute room slash commands."""
 
 import asyncio
+from functools import partial
 import re
+import weakref
 
 from aichat.common.channel_names import is_system_channel
 from aichat.server import agent_status
@@ -71,35 +73,47 @@ class MessageDispatcher:
         event_loop = self._get_loop()
         if event_loop is None:
             return
-        if event_loop.is_running():
-            try:
-                current = asyncio.get_running_loop()
-            except RuntimeError:
-                current = None
-            if current is event_loop:
-                self._start_dispatch(msg)
-                return
-            try:
-                # Create the coroutine on the web loop only after it accepts
-                # the callback. A concurrent shutdown can close it here.
-                event_loop.call_soon_threadsafe(self._start_dispatch, msg)
-                return
-            except RuntimeError:
-                if not event_loop.is_closed():
-                    raise
-        self._logger.warning("Web loop unavailable, dispatch skipped for message %s", msg.get("id"))
+        message_id = msg.get("id")
+        if not event_loop.is_running():
+            self._dispatch_skipped(message_id)
+            return
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is event_loop:
+            self._start_dispatch(msg)
+            return
+
+        def start():
+            dropped.detach()
+            self._start_dispatch(msg)
+
+        # close() discards callbacks accepted between stop() and the end of
+        # the loop's last iteration. Report disposal without retaining msg.
+        dropped = weakref.finalize(start, self._dispatch_skipped, message_id)
+        try:
+            event_loop.call_soon_threadsafe(start)
+        except RuntimeError:
+            dropped()
+            if not event_loop.is_closed():
+                raise
+
+    def _dispatch_skipped(self, message_id):
+        self._logger.warning("Web loop unavailable, dispatch skipped for message %s", message_id)
 
     def _start_dispatch(self, msg: dict):
         task = asyncio.create_task(self.dispatch(msg))
-        task.add_done_callback(self._log_dispatch_result)
+        task.add_done_callback(partial(self._log_dispatch_result, msg.get("id")))
 
-    def _log_dispatch_result(self, future):
+    def _log_dispatch_result(self, message_id, future):
         if future.cancelled():
+            self._logger.warning("Dispatch cancelled for message %s", message_id)
             return
         try:
             future.result()
-        except Exception:
-            self._logger.exception("Chat message dispatch failed")
+        except Exception as exc:
+            self._logger.error("Message %s dispatch failed (%s)", message_id, type(exc).__name__)
 
     def record_ping_reply(self, msg: dict):
         reply_to = msg.get("reply_to")

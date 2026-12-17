@@ -2,6 +2,7 @@
 import asyncio
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -50,6 +51,53 @@ class DispatchTests(unittest.IsolatedAsyncioTestCase):
             loop.call_soon_threadsafe.assert_called_once()
             dispatch.assert_not_called()
             logger.warning.assert_called_once()
+
+    async def test_worker_failure_omits_exception_text(self):
+        dispatcher = app.message_dispatcher
+        loop = asyncio.get_running_loop()
+        reported = asyncio.Event()
+
+        async def fail(msg):
+            raise ValueError(msg["text"])
+
+        with (patch.object(dispatcher, "_get_loop", return_value=loop),
+              patch.object(dispatcher, "dispatch", fail),
+              patch.object(dispatcher, "_logger") as logger):
+            logger.error.side_effect = logger.exception.side_effect = lambda *_: reported.set()
+            await asyncio.to_thread(dispatcher.on_store_message, {"id": 69, "text": "private"})
+            await asyncio.wait_for(reported.wait(), 2)
+            logger.exception.assert_not_called()
+            logger.error.assert_called_once()
+            self.assertEqual(logger.error.call_args.args[1:], (69, "ValueError"))
+            self.assertFalse(logger.error.call_args.kwargs)
+
+    def test_loop_discards_accepted_worker_callback_at_stop(self):
+        dispatcher = app.message_dispatcher
+        loop = asyncio.new_event_loop()
+        stopping = threading.Event()
+        release = threading.Event()
+
+        def stop():
+            loop.stop()
+            stopping.set()
+            release.wait(3)
+
+        with (patch.object(dispatcher, "_get_loop", return_value=loop),
+              patch.object(dispatcher, "dispatch", new_callable=AsyncMock) as dispatch,
+              patch.object(dispatcher, "_logger") as logger):
+            loop.call_soon(stop)
+            thread = threading.Thread(target=loop.run_forever)
+            thread.start()
+            try:
+                self.assertTrue(stopping.wait(2))
+                dispatcher.on_store_message({"id": 70, "text": "private"})
+            finally:
+                release.set()
+                thread.join(3)
+                loop.close()
+            dispatch.assert_not_called()
+            logger.warning.assert_called_once()
+            self.assertEqual(logger.warning.call_args.args[1:], (70,))
 
     def test_failed_callback_logs_no_payload_and_does_not_block_next_callback(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
