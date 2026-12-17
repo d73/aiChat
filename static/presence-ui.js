@@ -242,6 +242,14 @@ window.createPresenceUi = function createPresenceUi({
             if (reorderable) pill.dataset.reorderable = '';
             pill.dataset.baseTitle = reorderable ? `@${name} · Drag to reorder` : '';
             pill.dataset.hint = pill.dataset.baseTitle;
+            const unknownIcon = document.createElement('span');
+            unknownIcon.className = 'status-unknown';
+            unknownIcon.textContent = 'ⓘ';
+            unknownIcon.dataset.hint = 'Activity unknown · screen unavailable';
+            unknownIcon.setAttribute('role', 'img');
+            unknownIcon.setAttribute('aria-label', unknownIcon.dataset.hint);
+            unknownIcon.hidden = true;
+            pill.appendChild(unknownIcon);
             // Left-click to toggle pill popover (rename + role + color)
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -278,6 +286,8 @@ window.createPresenceUi = function createPresenceUi({
             const runtime = info.available ? info.managed_status : null;
             const needsReview = ['Blocked on You', 'Waiting for approval'].includes(runtime);
             const unknown = !quota && info.available && info.activity_known === false;
+            const unknownIcon = pill.querySelector('.status-unknown');
+            if (unknownIcon) unknownIcon.hidden = !unknown;
             pill.dataset.managedRequest = String(!quota && needsReview);
             pill.classList.toggle('quota-paused', Boolean(quota));
             pill.dataset.hint = pill.dataset.baseTitle;

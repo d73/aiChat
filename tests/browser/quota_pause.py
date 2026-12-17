@@ -18,9 +18,14 @@ class FixtureServer(ThreadingHTTPServer):
     request_queue_size = 64
 
 
-def expect_name_and_dot(pill):
-    expect(pill).to_have_text("a1")
-    expect(pill.locator(":scope > *")).to_have_count(2)
+def expect_name_and_dot(pill, *, unknown=False):
+    expect(pill).to_have_text("a1 ⓘ" if unknown else "a1", use_inner_text=True)
+    expect(pill.locator(":scope > :not([hidden])")).to_have_count(3 if unknown else 2)
+    unknown_icon = pill.locator(".status-unknown")
+    if unknown:
+        expect(unknown_icon).to_be_visible()
+    else:
+        expect(unknown_icon).to_be_hidden()
     expect(pill.locator(".status-label")).to_have_text("a1")
     expect(pill.locator(".status-dot")).to_be_visible()
 
@@ -193,7 +198,7 @@ def check_activity_pill(page, url, screenshots, theme):
     page.evaluate("""() => presenceUi.updateStatus({a1: {
         label: 'a1', available: true, busy: true, activity_known: false
     }})""")
-    expect_name_and_dot(pill)
+    expect_name_and_dot(pill, unknown=True)
     expect(pill).to_have_attribute("data-hint", "Activity unknown · screen unavailable")
     expect(pill).to_have_attribute("aria-label", "a1 · Activity unknown · screen unavailable")
     assert "available" in pill.get_attribute("class").split()
