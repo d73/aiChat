@@ -33,8 +33,12 @@ class BrowserPortRestart(WindowsWebPortRestartTests):
             expect(restart).to_be_visible()
             expect(shutdown).to_be_visible()
             self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
+            self.assertAlmostEqual(restart.bounding_box()["y"], shutdown.bounding_box()["y"], delta=1)
             if os.environ.get("AICHAT_SERVER_SCREENSHOT"):
-                panel.screenshot(path=os.environ["AICHAT_SERVER_SCREENSHOT"])
+                panel.locator("summary").scroll_into_view_if_needed()
+                box = panel.bounding_box()
+                box["height"] = shutdown.bounding_box()["y"] + shutdown.bounding_box()["height"] - box["y"] + 18
+                page.screenshot(path=os.environ["AICHAT_SERVER_SCREENSHOT"], clip=box)
             requests = []
             page.on("request", lambda req: requests.append(req.url) if req.url.endswith("/api/settings/server") else None)
             for button in (shutdown, restart):

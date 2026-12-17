@@ -654,12 +654,14 @@
                             </div>
                             <div id="server-controls" role="group" aria-label="Server controls" hidden>
                                 <strong>Server controls</strong>
-                                <button type="button" data-server-action="restart" hidden>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.2 8.2 0 1 0 -1 7M20 4v6h-6"/></svg>Restart
-                                </button>
-                                <button type="button" data-server-action="shutdown" hidden>
-                                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></svg>Shutdown
-                                </button>
+                                <div class="server-action-buttons">
+                                    <button type="button" data-server-action="restart" hidden>
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8.2 8.2 0 1 0 -1 7M20 4v6h-6"/></svg>Restart
+                                    </button>
+                                    <button type="button" data-server-action="shutdown" hidden>
+                                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/></svg>Shutdown
+                                    </button>
+                                </div>
                             </div>
                             <div id="server-action-status" role="status"></div>
                             <h3 class="settings-subgroup-heading">Agents</h3>
