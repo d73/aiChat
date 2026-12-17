@@ -13,7 +13,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.root = Path(directory.name)
+        self.root = Path(directory.name).resolve()
         self.chat = MessageStore(str(self.root / "data" / "messages.jsonl"))
         self.chat.upload_dir = self.root / "configured-uploads"
         self.chat.upload_dir.mkdir()
