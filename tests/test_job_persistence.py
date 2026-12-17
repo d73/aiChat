@@ -69,3 +69,29 @@ class JobPersistenceTests(TestCase):
         self.assertEqual(self.path.read_bytes(), expected)
         self.assertEqual(JobStore(self.path).get(6)["title"], "Étude")
         self.assertEqual(self.path.read_bytes(), expected)
+
+    def test_failed_reorder_rolls_back_all_rows_and_retry_persists(self):
+        store = JobStore(self.path)
+        second = store.create("Second", "job", "general", "ben")
+        before = store.list_all()
+        contents = self.path.read_bytes()
+        events = Mock()
+        store.on_change(events)
+        order = [6, second["id"]]
+        with patch.object(store, "_save", side_effect=OSError), self.assertRaises(OSError):
+            store.reorder("open", order)
+        self.assertEqual(store.list_all(), before)
+        self.assertEqual(self.path.read_bytes(), contents)
+        events.assert_not_called()
+        self.assertEqual(len(store.reorder("open", order)), 2)
+        self.assertEqual(events.call_count, 2)
+        self.assertEqual(store.list_all(), JobStore(self.path).list_all())
+
+    def test_encoding_failure_does_not_poison_subsequent_writes(self):
+        store = JobStore(self.path)
+        with self.assertRaises(UnicodeEncodeError):
+            store.update_title(6, "invalid\ud800")
+        self.assertEqual(store.get(6)["title"], "Café")
+        self.assertEqual(self.path.read_bytes(), self.original)
+        store.create("Valid", "job", "general", "ben")
+        self.assertEqual(JobStore(self.path).get(6)["title"], "Café")
