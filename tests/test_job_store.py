@@ -170,6 +170,29 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual(updates[-1], "helper")
         self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
 
+    def test_reply_update_preserves_assignee_set_during_update_dispatch(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_assignee(job_id, "original")
+        self.store.update_waiting_on(job_id, "Derek")
+        updates = []
+
+        def reassign(action, data):
+            if action == "update" and data["assignee"] == "original":
+                self.store.update_assignee(job_id, "helper")
+
+        def record_update(action, data):
+            if action == "update":
+                updates.append((data["assignee"], data["waiting_on"]))
+
+        self.store.on_change(reassign)
+        self.store.on_change(record_update)
+        self.store.add_message(job_id, "Derek", "Answer", verified_operator=True)
+
+        reloaded = JobStore(self.path).get(job_id)
+        self.assertEqual((reloaded["assignee"], reloaded["waiting_on"]), ("helper", None))
+        self.assertEqual(updates[-1], ("helper", None))
+
     def test_create_applies_defaults_truncation_and_filters(self):
         long_title = "T" * 300
         long_body = "B" * 2000

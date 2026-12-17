@@ -376,10 +376,10 @@ class JobRepository:
             except Exception:
                 pass
 
-    def _snapshot(self, job, can_read=None):
+    def _snapshot(self, job, can_read=None, *, now=None):
         public = {key: value for key, value in job.items() if key in _PUBLIC_JOB_FIELDS}
         public.setdefault("waiting_on", None)
-        public["watchdog"] = public_state(job, time.time())
+        public["watchdog"] = public_state(job, time.time() if now is None else now)
         public["lifecycle"] = deepcopy(job["lifecycle"])
         for field in _DETACHED_OPTIONAL_JOB_FIELDS:
             if field in public:
@@ -1070,13 +1070,14 @@ class JobRepository:
                 with self._lock:
                     if a not in self._jobs:
                         break
-                    updated = self._snapshot(a)
-                    wait = (a.get("waiting_on"), a.get(_WAIT_TARGET))
+                    snapshot_time = time.time()
+                    updated = self._snapshot(a, now=snapshot_time)
                 self._fire("update", updated)
-                # A callback can save and announce a replacement before a later
-                # listener receives this update. Publish the current wait again.
+                # Listeners replace the whole Job. Republish if a callback
+                # delivered a newer record before this one reached all listeners.
+                # Compare at the same time so watchdog expiry alone cannot retry.
                 with self._lock:
-                    if wait == (a.get("waiting_on"), a.get(_WAIT_TARGET)):
+                    if a not in self._jobs or updated == self._snapshot(a, now=snapshot_time):
                         break
         return result_msg
 
