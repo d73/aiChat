@@ -23,6 +23,24 @@ class WebSecurityPolicyTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch.object(security, "_local_ips", return_value=LOCAL_IPS))
 
+    def test_readiness_rejects_nonloopback_before_interface_discovery(self):
+        web = FastAPI()
+        web.add_middleware(
+            security.SecurityMiddleware, port=PORT, session_token="fixture",
+            resolve_agent=lambda _: None, ready_path="/api/ready", plugin_asset_prefix="/plugins/",
+        )
+
+        @web.get("/api/ready")
+        async def ready():
+            return {"ready": True}
+
+        for host in ("192.0.2.1", LOCAL_IP, "::ffff:192.0.2.1"):
+            with self.subTest(host=host), TestClient(
+                web, base_url=f"http://127.0.0.1:{PORT}", client=(host, 1234),
+            ) as client, patch.object(security, "_local_ips", return_value=LOCAL_IPS) as discovery:
+                self.assertEqual(client.get("/api/ready").status_code, 403)
+                discovery.assert_not_called()
+
     def test_only_local_clients(self):
         for ip in ("127.0.0.1", "127.0.0.5", "::1", "::ffff:127.0.0.1", LOCAL_IP, "localhost"):
             self.assertTrue(security.is_local_client(ip), ip)

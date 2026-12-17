@@ -119,6 +119,11 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         self.plugin_asset_prefix = plugin_asset_prefix
 
     async def dispatch(self, request: Request, call_next):
+        # Readiness is loopback-only. Reject other peers before host validation
+        # can trigger synchronous hostname resolution on a cold interface cache.
+        if request.method == "GET" and request.scope["path"] == self.ready_path:
+            if not request.client or not is_loopback_client(request.client.host):
+                return JSONResponse({"error": "forbidden: loopback required"}, status_code=403)
         if not request_host_allowed(request.headers, self.port):
             return JSONResponse({"error": "forbidden: host not allowed"}, status_code=403)
 
