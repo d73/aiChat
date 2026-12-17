@@ -382,13 +382,27 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
     def _fire(self, action: str, job: dict):
         for cb in self._callbacks:
             try:
-                cb(action, job)
+                cb(action, deepcopy(job) if action == "message" else job)
             except Exception:
                 pass
+
+    @staticmethod
+    def _copy_messages(messages: list[dict]) -> list[dict]:
+        """Detach message records without recursively visiting every scalar field."""
+        copies = []
+        for message in messages:
+            item = message.copy()
+            for key, value in message.items():
+                if isinstance(value, (list, dict)):
+                    item[key] = deepcopy(value) if value else value.copy()
+            copies.append(item)
+        return copies
 
     def _snapshot(self, job, can_read=None, *, now=None):
         public = {key: value for key, value in job.items() if key in _PUBLIC_JOB_FIELDS}
         public.setdefault("waiting_on", None)
+        if "messages" in public:
+            public["messages"] = self._copy_messages(public["messages"])
         public["watchdog"] = public_state(job, time.time() if now is None else now)
         public["lifecycle"] = deepcopy(job["lifecycle"])
         for field in _DETACHED_OPTIONAL_JOB_FIELDS:
@@ -1017,7 +1031,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                             if not authenticated_agent_identity or authenticated_agent_identity not in permitted:
                                 raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
-                                            time_str=time_str, attachments=attachments)
+                                            time_str=time_str, attachments=deepcopy(attachments))
                     if parent_id is not None:
                         msg["reply_to"] = parent_id
                     if msg_type != "chat":
@@ -1054,7 +1068,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                         changes.update(wait_changes)
                     self._save_job_update_locked(a, changes)
                     publish_update = was_stalled or bool(wait_changes)
-                    result_msg = dict(msg)
+                    result_msg = deepcopy(msg)
                     result_msg["job_id"] = job_id
                     break
             else:
@@ -1198,7 +1212,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
-                    return list(a["messages"])
+                    return self._copy_messages(a["messages"])
             return None
 
     def _remove_unreferenced_uploads_locked(self, removed_messages):
