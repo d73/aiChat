@@ -240,8 +240,9 @@ class MessageStore:
             for cb in self._callbacks:
                 try:
                     cb(msg)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    # Keep notifying other listeners without logging chat data.
+                    log.error("Message %s callback failed (%s)", msg["id"], type(exc).__name__)
 
         if persistence_error:
             return {**msg, "persistence_error": persistence_error}

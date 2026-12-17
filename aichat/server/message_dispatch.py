@@ -71,17 +71,26 @@ class MessageDispatcher:
         event_loop = self._get_loop()
         if event_loop is None:
             return
-        try:
-            # If called from the event loop thread (e.g. WebSocket handler),
-            # schedule directly as a task
-            loop = asyncio.get_running_loop()
-            if loop is event_loop:
-                task = asyncio.ensure_future(self.dispatch(msg))
-                task.add_done_callback(self._log_dispatch_result)
+        if event_loop.is_running():
+            try:
+                current = asyncio.get_running_loop()
+            except RuntimeError:
+                current = None
+            if current is event_loop:
+                self._start_dispatch(msg)
                 return
-        except RuntimeError:
-            pass  # No running loop — we're in a different thread (MCP)
-        task = asyncio.run_coroutine_threadsafe(self.dispatch(msg), event_loop)
+            try:
+                # Create the coroutine on the web loop only after it accepts
+                # the callback. A concurrent shutdown can close it here.
+                event_loop.call_soon_threadsafe(self._start_dispatch, msg)
+                return
+            except RuntimeError:
+                if not event_loop.is_closed():
+                    raise
+        self._logger.warning("Web loop unavailable, dispatch skipped for message %s", msg.get("id"))
+
+    def _start_dispatch(self, msg: dict):
+        task = asyncio.create_task(self.dispatch(msg))
         task.add_done_callback(self._log_dispatch_result)
 
     def _log_dispatch_result(self, future):
