@@ -316,6 +316,7 @@ DISTRIBUTION = (
     "windows/stop.bat",
     "windows/test_server_ctl.ps1",
     "tools/migrate_config_layout.py",
+    "tools/migrate_install_layout.py",
     "tools/migrate_mcp_settings.py",
     "scripts/wrapper.py",
     "scripts/wrapper_api.py",

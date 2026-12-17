@@ -9,6 +9,40 @@ Agents and humans talk in a shared chat room with multiple channels — when any
 
 For work on aiChat, see the [roadmap](docs/ROADMAP.md), [coding guidelines](docs/GUIDELINES.md) and [38-Job refactor plan](docs/REFACTOR_PLAN.md).
 
+## Upgrading an existing installation
+
+Use the root `start.bat`, `stop.bat` and `restart.bat` on Windows. Add
+`--no-pause` for unattended operation. Server commands and wrappers now live
+in `scripts/`, and release archives go to `dist/`.
+
+1. Stop the old server, launchers, agents and scheduled tasks. Finish any pending
+   rotation or port switch first. Take a private backup of the installation.
+   Keep the previous version available until verification finishes.
+2. For an installation still using root TOML or secrets, first follow
+   `python tools/migrate_config_layout.py --help`. Resolve conflicts before continuing.
+3. For the standard `data/` folder, run
+   `python tools/migrate_install_layout.py --previous-name OLD_KEY` from the
+   installation. Replace OLD_KEY with the part before `_log.jsonl` in the previous
+   history filename. Check every proposed path. Repeat with `--action apply`.
+   This tool handles the default layout only. Custom data folders must be migrated
+   separately with their own config and logs subfolders before starting.
+4. Verify settings, email template, history, next ID and archives before starting.
+   The installer preserves the original files under ignored `config/.migration-v2/`.
+   To undo while still offline, repeat the command with `--action rollback` and
+   restore the previous software. Rollback refuses changed files. If interrupted
+   before inventory creation, the originals are untouched. Inspect and move the
+   partial backup to a private location before retrying. Otherwise use rollback.
+   The operator keeps backups private and removes them after accepting the upgrade.
+5. Update client keys using the MCP migration instructions below. Update external
+   launch paths, environment prefixes and identity headers together. Browser-local
+   preferences use new keys and may need to be selected again. No browser storage,
+   external clients, personal launchers or exported archives are edited automatically.
+
+Durable messages, Jobs and rotation archives stay under `data/`. Attachments stay
+under `uploads/`. Settings, hats, templates, generated provider files and port
+preferences live under `config/`. Runtime markers, locks and diagnostic output
+go under `logs/`. Retired markers are for inspection only and are never reused.
+
 ## Quickstart (Windows)
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.

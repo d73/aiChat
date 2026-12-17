@@ -676,6 +676,10 @@ class Application(AppContext):
 
         data_dir = cfg.get("server", {}).get("data_dir", "./data")
         Path(data_dir).mkdir(parents=True, exist_ok=True)
+        if ((config_dir(Path(data_dir)) / ".migration-v2/pending").exists()
+                or any(Path(data_dir).glob("*_log.jsonl"))
+                or (Path(data_dir) / "settings.json").exists()):
+            raise RuntimeError("Stop aiChat and run tools/migrate_install_layout.py before starting")
         log_path = Path(data_dir) / "messages.jsonl"
         self.store = message_store = MessageStore(str(log_path))
 

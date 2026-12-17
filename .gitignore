@@ -9,6 +9,8 @@ __pycache__/
 config.local.toml
 /logs/
 /.*-web-port.json
+/.*-web-port.lock
+/.*-server-control.lock
 /config/web-port.json
 /config/settings.json*
 /config/hats.json*
