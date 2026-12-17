@@ -1,4 +1,4 @@
-"""Loopback endpoint for the isolated quota-pause producer."""
+"""Loopback reports for managed sessions and isolated file-based producers."""
 
 import json
 import logging

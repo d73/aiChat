@@ -93,7 +93,10 @@ class MessageDispatcher:
             self._logger.exception("Chat message dispatch failed")
 
     def record_ping_reply(self, msg: dict):
-        pending = self.pending_pings.get(msg.get("reply_to"))
+        reply_to = msg.get("reply_to")
+        if type(reply_to) is not int:
+            return
+        pending = self.pending_pings.get(reply_to)
         if not pending or msg.get("type", "chat") != "chat" or msg.get("sender_kind") != "agent":
             return
         channel, targets = pending
@@ -145,6 +148,7 @@ class MessageDispatcher:
         }
         text, followups = agent_status.build_snapshot(
             targets, presence, visible_jobs, channel, quota_pauses=quota_pauses,
+            managed={name: mcp_bridge.managed_status(name) for name in targets},
         )
         store.add("system", text or agent_status.USAGE, msg_type="system", channel=channel,
                   reply_to=reply_to, uid=uid, metadata={"agent_status": True})

@@ -171,6 +171,63 @@ window.createPresenceUi = function createPresenceUi({
         onOrderChange();
     }
 
+    async function reviewRequest(name) {
+        const panel = document.createElement('dialog');
+        panel.style.cssText = 'max-width:min(38rem,90vw);max-height:80vh;border-radius:12px;padding:20px;overflow:auto';
+        const heading = document.createElement('h3');
+        heading.textContent = '@' + name + ' · Request';
+        const detail = document.createElement('pre');
+        detail.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;max-height:42vh;overflow:auto';
+        detail.textContent = 'Checking request…';
+        const close = document.createElement('button');
+        close.textContent = 'Close';
+        close.onclick = () => panel.close();
+        panel.append(heading, detail, close);
+        panel.addEventListener('close', () => panel.remove());
+        document.body.appendChild(panel);
+        panel.showModal();
+        async function call(body) {
+            const response = await fetch('/api/managed/' + encodeURIComponent(name) + '/request', {
+                method: 'POST', cache: 'no-store', headers: {
+                    'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN,
+                }, body: JSON.stringify(body),
+            });
+            if (!response.ok) throw new Error();
+            return response.json();
+        }
+        try {
+            const item = await call({});
+            heading.textContent = '@' + name + (item.kind === 'input' ? ' · Question' : ' · Permission request');
+            detail.textContent = item.detail;
+            const actions = document.createElement('div');
+            const text = document.createElement('textarea');
+            if (item.kind === 'input') {
+                text.setAttribute('aria-label', 'Answer');
+                text.maxLength = 4096;
+                actions.appendChild(text);
+            }
+            for (const choice of item.kind === 'input' ? ['Answer'] : item.choices) {
+                const button = document.createElement('button');
+                button.textContent = choice;
+                button.onclick = async () => {
+                    const answer = item.kind === 'input' ? text.value : choice;
+                    if (!answer.trim()) return;
+                    actions.remove();
+                    try {
+                        await call({ item, answer });
+                        detail.textContent = 'Reply queued. Check the pane if the request stays open.';
+                    } catch {
+                        detail.textContent = 'Reply unconfirmed. Check the current request in TermGrid.';
+                    }
+                };
+                actions.appendChild(button);
+            }
+            close.before(actions);
+        } catch {
+            detail.textContent = 'No current request for this browser. Check the TermGrid pane.';
+        }
+    }
+
     function render() {
         const container = document.getElementById('agent-status');
         container.innerHTML = '';
@@ -196,6 +253,10 @@ window.createPresenceUi = function createPresenceUi({
             // Left-click to toggle pill popover (rename + role + color)
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
+                if (pill.dataset.managedRequest === 'true') {
+                    reviewRequest(name);
+                    return;
+                }
                 // Toggle: close if this pill's popover is already open
                 const existing = document.querySelector(`.pill-popover[data-agent="${name}"]`);
                 if (existing) { existing.remove(); return; }
@@ -222,6 +283,7 @@ window.createPresenceUi = function createPresenceUi({
 
             pill.classList.remove('available', 'working', 'offline', 'quota-paused');
             const quota = info.quota_pause;
+            pill.dataset.managedRequest = String(!quota && info.available && info.managed_status === 'Blocked on You');
             pill.classList.toggle('quota-paused', Boolean(quota));
             pill.dataset.hint = pill.dataset.baseTitle;
             const label = pill.querySelector('.status-quota-retry');
@@ -238,6 +300,13 @@ window.createPresenceUi = function createPresenceUi({
                 pill.appendChild(retryLabel);
                 pill.dataset.hint = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
                 pill.setAttribute('aria-label', `${info.label || name} · ${pill.dataset.hint}`);
+            } else if (info.managed_status && info.available) {
+                const status = document.createElement('span');
+                status.className = 'status-quota-retry';
+                status.textContent = info.managed_status;
+                pill.appendChild(status);
+                pill.dataset.hint = info.managed_status + (info.managed_status === 'Blocked on You' ? ' · Review request' : '');
+                pill.setAttribute('aria-label', (info.label || name) + ' · ' + pill.dataset.hint);
             } else {
                 pill.removeAttribute('aria-label');
             }

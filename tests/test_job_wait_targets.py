@@ -157,7 +157,7 @@ from uvicorn import Server
 original_startup = Server.startup
 
 async def fail_web_bind(server, sockets=None):
-    if getattr(server.config.app, "title", None) == "aiChat":
+    if server.config.port == WEB_PORT:
         await server.lifespan.startup()
         await asyncio.sleep(0.75)
         raise RuntimeError("test-only failure before web bind")
@@ -165,7 +165,7 @@ async def fail_web_bind(server, sockets=None):
 
 Server.startup = fail_web_bind
 """
-        process, log_path = self.start_server("persistent", web, mcp, before_run=failed_startup)
+        process, log_path = self.start_server("persistent", web, mcp, before_run=failed_startup.replace("WEB_PORT", str(web)))
         self.assertNotEqual(process.wait(timeout=15), 0)
         self.assertIn("test-only failure before web bind", log_path.read_text(encoding="utf-8"))
 

@@ -107,7 +107,7 @@ class MentionRecoveryTests(unittest.TestCase):
     def resolve_decision(self):
         card = self.store.add("worker", "Approve?", msg_type="decision", sender_kind="agent",
                               sender_identity=self.identity, metadata={"choices": ["Yes"]})
-        request = Mock(json=AsyncMock(return_value={"choice": "Yes"}))
+        request = Mock(headers={}, client=None, json=AsyncMock(return_value={"choice": "Yes"}))
         self.assertTrue(asyncio.run(app.job_write_handlers.resolve_decision(card["id"], request))["ok"])
         decision, = self.store.get_since(card["id"])
         asyncio.run(app._handle_new_message(decision))

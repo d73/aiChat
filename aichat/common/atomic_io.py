@@ -9,11 +9,29 @@ import json
 import logging
 import os
 import shutil
+import sys
 import tempfile
 import time
 import uuid
 from collections.abc import Iterable
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def quota_wake_lock(data_dir, *, blocking):
+    """Serialize persisted wake holds with the existing cross-process spool reader."""
+    with (data_dir / "quota-wake.lock").open("a+b") as lock:
+        lock.seek(0)
+        if sys.platform == "win32":
+            import msvcrt
+
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
 
 
 def repair_corrupt_json(path: Path, reason: str, recovered: dict) -> None:

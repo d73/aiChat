@@ -29,7 +29,7 @@ from pathlib import Path
 
 from aichat.paths import INSTALL_ROOT
 
-from aichat.server.agents import take_trigger
+from aichat.server.agents import dispatch_managed, take_trigger
 from aichat.common.config_loader import configured_port
 from aichat.server.registry import sanitize_chat_id
 from aichat.common.role_labels import validate_role_label
@@ -345,7 +345,7 @@ def _exchange_mention_recovery(port, name, token, identity, attempts, ready, res
 
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
                    server_port: int | None = None, get_token_fn=None, refresh_interval: int = 10,
-                   get_identity_id_fn=None, input_ready=None):
+                   get_identity_id_fn=None, input_ready=None, managed=False):
     """Poll queue file and inject an MCP read task when triggered."""
     if server_port is None:
         server_port = configured_port({})
@@ -363,8 +363,11 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
         try:
             name, queue_file = get_identity_fn()
             identity_id = get_identity_id_fn() if get_identity_id_fn else ""
+            if managed and (not identity_id or input_ready is None or not input_ready()):
+                time.sleep(.25)
+                continue
             entry = take_trigger(queue_file, identity_id)
-            if input_ready is not None and identity_id and get_token_fn:
+            if input_ready is not None and identity_id and get_token_fn and get_identity_id_fn:
                 if recovery_identity != identity_id:
                     recovery_identity = identity_id
                     attempts.clear()
@@ -447,7 +450,12 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 # which can break injection of long session prompts
                 accepted = False
                 try:
-                    delivered = inject_fn(prompt.replace("\n", " "))
+                    if managed and (get_identity_id_fn is None or get_identity_id_fn() != identity_id):
+                        continue
+                    if managed:
+                        delivered = dispatch_managed(queue_file, identity_id, entry, lambda: inject_fn(prompt))
+                    else:
+                        delivered = inject_fn(prompt.replace("\n", " "))
                 except Exception as exc:
                     from aichat.common.pty_bridge import prompt_delivery_diagnostic
 
@@ -507,6 +515,7 @@ def _parse_wrapper_args(agent_names, argv=None):
         "--inherit-cwd", action="store_true",
         help="Use the wrapper's working directory for the agent and project MCP setup",
     )
+    parser.add_argument("--managed-runtime", action="store_true", help="Use TermGrid protocol v1")
     parser.add_argument("--no-restart", action="store_true", help="Do not restart on exit")
     parser.add_argument("--label", type=str, default=None, help="Custom display label")
     parser.add_argument("--name", type=str, default=None, help="Requested name (converted to a lowercase chat ID)")
@@ -548,7 +557,7 @@ def _prepare_platform_launch(
     """Select the runner and prepare the arguments unique to its platform."""
     is_windows = sys.platform == "win32"
     pid_holder = [None]
-    options = {"pid_holder": pid_holder}
+    options: dict = {"pid_holder": pid_holder}
 
     if use_pty:
         from aichat.wrappers.wrapper_pty import run_agent
@@ -591,6 +600,12 @@ def main():
 
     agent = args.agent
     agent_cfg = config.get("agents", {}).get(agent, {})
+    if args.managed_runtime:
+        if (not _termgrid_bridge_enabled() or not args.inherit_cwd or agent_cfg.get("args")
+                or agent_cfg.get("strip_env") or agent not in ("claude", "codex", "antigravity")
+                or agent_cfg.get("command", agent) != ("agy" if agent == "antigravity" else agent)):
+            raise ValueError("Managed runtime requires a matching TermGrid workspace and recipe options")
+        agent_cfg = dict(agent_cfg, mcp_inject="proxy_flag", mcp_transport="http")
     cwd = agent_cfg.get("cwd", ".")
     if args.inherit_cwd:
         project_dir = Path.cwd().resolve()
@@ -780,6 +795,11 @@ def main():
                         set_runtime_identity(server_name)
                 except urllib.error.HTTPError as exc:
                     if exc.code == 409:
+                        if args.managed_runtime:
+                            # Never rebind a running provider's MCP proxy to a new registration.
+                            with _identity_lock:
+                                _identity["id"] = ""
+                            return
                         try:
                             replacement = _register_instance(
                                 server_port, agent, args.label, current_name if args.name else None,
@@ -851,6 +871,7 @@ def main():
             return observed_at - since >= 2 and time.monotonic() - observed_at <= 2
 
         watcher_kwargs["input_ready"] = input_ready
+        watcher_kwargs["managed"] = args.managed_runtime
 
         def _activity_monitor():
             nonlocal _ready_sample
@@ -858,6 +879,7 @@ def main():
             last_known = None
             last_report_time = 0
             last_needs = False
+            last_label = None
             REPORT_INTERVAL = 3  # re-send state every 3s while active (keeps server lease fresh)
             while True:
                 time.sleep(1)
@@ -868,6 +890,7 @@ def main():
                 try:
                     active = checker()
                     known = active is not None
+                    label = checker.label() if args.managed_runtime else None
                     needs = bool(getattr(checker, "needs_input", lambda: False)())
                     now = time.monotonic()
                     previously_ready = _ready_sample
@@ -886,6 +909,7 @@ def main():
                         active != last_active
                         or known != last_known
                         or needs != last_needs
+                        or label != last_label
                         or ((active or needs) and now - last_report_time >= REPORT_INTERVAL)
                         or (not active and now - last_report_time >= IDLE_REPORT_INTERVAL)
                     )
@@ -893,7 +917,15 @@ def main():
                         current_name, _ = get_identity()
                         current_token = get_token()
                         url = f"http://127.0.0.1:{server_port}/api/heartbeat/{current_name}"
-                        body = json.dumps({"active": active, "activity_known": known, "needs_input": needs}).encode()
+                        report = {"active": active, "activity_known": known, "needs_input": needs}
+                        if args.managed_runtime:
+                            if checker is not _activity_checker or not get_identity_id():
+                                continue
+                            report["managed_status"] = label
+                            report["runtime_request"] = checker.pending()
+                            if known:
+                                report["quota_binding"] = checker.state.get("quota_binding")
+                        body = json.dumps(report).encode()
                         req = urllib.request.Request(
                             url,
                             method="POST",
@@ -901,10 +933,14 @@ def main():
                             headers=_auth_headers(current_token, include_json=True),
                         )
                         resp = urllib.request.urlopen(req, timeout=5)
-                        resp_code = resp.getcode()
+                        if args.managed_runtime:
+                            answer = json.loads(resp.read(32768)).get("runtime_answer")
+                            if answer and not checker.resolve(answer):
+                                print("  [wrapper] Request changed. Check the TermGrid pane.", flush=True)
                         last_active = active
                         last_known = known
                         last_needs = needs
+                        last_label = label
                         last_report_time = now
                 except Exception:
                     _ready_sample = None
@@ -919,7 +955,7 @@ def main():
             use_pty=use_pty,
         )
 
-        run_kwargs = dict(
+        run_kwargs: dict = dict(
             command=command,
             extra_args=launch_args,
             cwd=cwd,
@@ -937,7 +973,11 @@ def main():
         threading.Thread(target=_heartbeat, daemon=True).start()
         threading.Thread(target=_watcher_monitor, daemon=True).start()
         threading.Thread(target=_activity_monitor, daemon=True).start()
-        run_agent(**run_kwargs)
+        if args.managed_runtime:
+            from aichat.wrappers.managed import run_managed
+            run_managed(proxy_url, start_watcher, _set_activity_checker, get_identity_id, server_port)
+        else:
+            run_agent(**run_kwargs)
     except BaseException:
         launch_failed = True
         raise

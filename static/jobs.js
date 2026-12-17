@@ -749,12 +749,21 @@ async function postJobAction(path, body) {
     return response.json();
 }
 
+let managedAgentStatus = {};
+Hub.on('status', event => {
+    managedAgentStatus = event.data || {};
+    const active = jobsData.find(job => job.id === activeJobId);
+    if (active) updateQuotaJobCard(active, false);
+});
+
 function updateQuotaJobCard(job, reset) {
     const card = document.getElementById('job-quota-card');
     if (!card) return;
     const pause = job.quota_pause_card;
     const fallback = job.quota_fallback;
-    card.hidden = !pause && !fallback;
+    const runtime = managedAgentStatus[job.assignee]?.managed_status;
+    const held = ['Rate-Limited', 'Sign-in required', 'Check prior work'].includes(runtime);
+    card.hidden = !pause && !fallback && !held;
     if (card.hidden) return;
     const title = card.querySelector('#job-quota-title');
     const detail = card.querySelector('#job-quota-detail');
@@ -782,6 +791,12 @@ function updateQuotaJobCard(job, reset) {
     fallbackNote.textContent = fallback?.name
         ? `Temporary assigning-leader fallback active (${fallback.name}) for Waiting on, reassignment and closure.`
         : fallback ? 'No eligible assigning-leader fallback is available.' : '';
+    if (!pause && held) {
+        title.textContent = job.assignee + ' · ' + runtime + ' · Job #' + job.id;
+        detail.textContent = 'Automatic work paused. Ownership is preserved. '
+            + (runtime === 'Sign-in required' ? 'Sign in locally, then check' : 'Check')
+            + ' the managed pane before resuming or ask the assigning leader to reassign.';
+    }
     for (const button of actions.querySelectorAll('button')) {
         button.onclick = async () => {
             const episode = pause.episode;

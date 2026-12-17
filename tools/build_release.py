@@ -118,6 +118,7 @@ DISTRIBUTION = (
     "aichat/wrappers/wrapper_api.py",
     "aichat/wrappers/wrapper_mcp.py",
     "aichat/wrappers/wrapper_pty.py",
+    "aichat/wrappers/managed.py",
     "aichat/wrappers/wrapper_unix.py",
     "aichat/wrappers/wrapper_windows.py",
     "docs/CODE_CHECK_PLAN.md",

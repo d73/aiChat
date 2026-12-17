@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -22,7 +23,7 @@ class OpenPathTests(unittest.IsolatedAsyncioTestCase):
                 ("darwin", ["open", "-R", str(file)], ["open", str(root)]),
                 ("linux", ["xdg-open", str(root)], ["xdg-open", str(root)]),
             ):
-                with self.subTest(platform=platform), patch.object(app.sys, "platform", platform), \
+                with self.subTest(platform=platform), patch.object(sys, "platform", platform), \
                         patch("subprocess.Popen") as launch:
                     for path in (file, root):
                         response = await app.open_path({"path": str(path)})

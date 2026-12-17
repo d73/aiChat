@@ -91,7 +91,7 @@ class RuntimeRouteTests(unittest.IsolatedAsyncioTestCase):
                     with patch.multiple(
                         app, room_settings=settings, ws_clients=set(range(count)), agents=agents, router=router,
                     ):
-                        expected_settings = {**settings, "away": app._away_state.payload()}
+                        expected_settings = {**settings, "away": app._away_state.payload(), "quota_handoff_editable": False}
                         for path, expected in (
                             ("/api/settings", expected_settings),
                             ("/api/status", {"agents": [title], "paused": paused}),

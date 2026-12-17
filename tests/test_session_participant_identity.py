@@ -72,7 +72,7 @@ class SessionParticipantIdentityTests(unittest.TestCase):
                                  sender_identity=self.identity, metadata={"choices": ["Yes"]})
         self.registry.rename("worker", "renamed")
         replacement = self.registry.register("codex", requested_name="worker")
-        request = Mock(json=AsyncMock(return_value={"choice": "Yes"}))
+        request = Mock(headers={}, client=None, json=AsyncMock(return_value={"choice": "Yes"}))
         with patch.multiple(app, store=self.messages, registry=self.registry, agents=self.agent_trigger,
                             router=Router(agent_names=["worker", "renamed"]), session_engine=self.engine,
                             room_settings={"username": "human"}, ws_clients=set()):
@@ -92,7 +92,7 @@ class SessionParticipantIdentityTests(unittest.TestCase):
         self.registry.rename("worker", "renamed")
         replacement = self.registry.register("codex", requested_name="worker")
         self.registry.deregister("renamed", reclaimable=True)
-        request = Mock(json=AsyncMock(return_value={"choice": "Yes"}))
+        request = Mock(headers={}, client=None, json=AsyncMock(return_value={"choice": "Yes"}))
         with patch.multiple(app, store=self.messages, registry=self.registry, agents=self.agent_trigger,
                             router=Router(agent_names=["worker"]), session_engine=self.engine,
                             room_settings={"username": "human"}, ws_clients=set()):

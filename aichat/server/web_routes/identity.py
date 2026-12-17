@@ -2,8 +2,9 @@
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Coroutine
+import time
+from dataclasses import dataclass, field
 from logging import Logger
 from re import Pattern
 
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from aichat.common.role_labels import check_role_assignment, configured_title_for_role, validate_role_label
 from aichat.server.agents import AgentTrigger
+from aichat.server.readiness import is_loopback_request
 from aichat.server.registry import RuntimeRegistry, sanitize_chat_id
 from aichat.server.store import MessageStore
 from aichat.sessions.session_engine import SessionEngine
@@ -32,17 +34,77 @@ class IdentityHandlers:
     assign_startup_role: Callable[[str, str, str], bool]
     clear_agent_hat: Callable[[str], None]
     migrate_agent_last_channel: Callable[[str, str], None]
-    broadcast: Callable[[str], Awaitable[None]]
+    broadcast: Callable[[str], Coroutine[object, object, None]]
     broadcast_status: Callable[[], Awaitable[None]]
     broadcast_settings: Callable[[], Awaitable[None]]
     hex_color_pattern: Pattern[str]
     logger: Logger
     operator_for: Callable[[Request], str | None] = lambda _request: None
 
+    # In memory only. Registration retirement, expiry or a changed request invalidates answers.
+    runtime_requests: dict = field(default_factory=dict)
+    get_producers: Callable = lambda: None
+
+    def update_runtime_request(self, agent, item):
+        now = time.monotonic()
+        for key, old in list(self.runtime_requests.items()):
+            if old["expires"] <= now:
+                del self.runtime_requests[key]
+        uid = agent["identity_id"]
+        if agent["state"] != "active" or not isinstance(item, dict):
+            self.runtime_requests.pop(uid, None)
+            return None
+        keys = ("generation", "id", "kind", "detail", "choices")
+        if (set(item) != set(keys) or not all(isinstance(item[k], str) and 0 < len(item[k]) <= 8192
+                for k in keys[:-1]) or not isinstance(item["choices"], list)
+                or not ((item["kind"] == "input" and not item["choices"]) or
+                        (item["kind"] == "approval" and "Deny" in item["choices"] and
+                         len(item["choices"]) <= 2 and all(c in ("Deny", "Allow once") for c in item["choices"])))):
+            self.runtime_requests.pop(uid, None)
+            return None
+        record = self.runtime_requests.get(uid)
+        if not record or record["item"] != item or record["epoch"] != agent.get("epoch"):
+            record = {"item": item, "epoch": agent.get("epoch"), "claimed": False}
+            self.runtime_requests[uid] = record
+        record["expires"] = now + 10
+        # A dropped heartbeat response must not strand a claimed request. The
+        # runtime consumes each request ID once and stops advertising it.
+        return record.get("answer")
+
+    async def runtime_action(self, agent_name: str, request: Request):
+        headers = {"Cache-Control": "no-store"}
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "Local operator required"}, status_code=403, headers=headers)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "Invalid response"}, status_code=400)
+        registry = self.get_registry()
+        agent = registry.get_instance(agent_name) if registry else None
+        record = self.runtime_requests.get(agent["identity_id"]) if agent else None
+        if (not agent or not record or record["claimed"] or record["expires"] <= time.monotonic()
+                or agent["state"] != "active" or record["epoch"] != agent.get("epoch")):
+            return JSONResponse({"error": "Request expired or already answered"}, status_code=409, headers=headers)
+        if not body:
+            return JSONResponse(record["item"], headers=headers)
+        item = record["item"]
+        answer = body.get("answer")
+        if (body.get("item") != item or not isinstance(answer, str) or not answer.strip()
+                or len(answer) > 4096 or item["choices"] and answer not in item["choices"]):
+            return JSONResponse({"error": "Invalid or stale answer"}, status_code=409, headers=headers)
+        record["answer"] = {"generation": item["generation"], "request": item["id"], "answer": answer}
+        record["claimed"] = True
+        return JSONResponse({"result": "queued"}, headers=headers)
+
     async def get_launcher_registrations(self):
         """Return configured agent types with active registrations on this server."""
+        registry = self.get_registry()
+        if not registry:
+            return {"registered_bases": []}
         return {"registered_bases": sorted({
-            inst["base"] for inst in self.get_registry().get_all().values() if inst["state"] == "active"
+            inst["base"] for inst in registry.get_all().values() if inst["state"] == "active"
         })}
 
     async def delete_hat(self, agent_name: str):
@@ -63,7 +125,7 @@ class IdentityHandlers:
         return JSONResponse({
             "title": configured_title_for_role(mcp_bridge.get_role(agent_name)),
             "registration_identity": target["identity_id"] if target else None,
-            "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target else None,
+            "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target and registry else None,
         })
 
     async def set_agent_role(self, agent_name: str, request: Request):
@@ -83,7 +145,7 @@ class IdentityHandlers:
             grant_operator = self.operator_for(request)
             if grant_operator is None:
                 return JSONResponse({"error": "Local browser session required"}, status_code=403)
-            if registration is None or body.get("registration_identity") != target["identity_id"]:
+            if registration is None or body.get("registration_identity") != registration[1]:
                 return JSONResponse({"error": "Registration changed. Select the agent again."}, status_code=409)
         raw_role = body.get("role", "")
         try:
@@ -130,6 +192,8 @@ class IdentityHandlers:
         if isinstance(body.get("name"), str) and body["name"].lower() == self.get_username().lower():
             return JSONResponse({"error": "That name is reserved for the human user"}, status_code=409)
         registry = self.get_registry()
+        if registry is None:
+            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
         try:
             if color is not None:
                 result = registry.register(base, label, body.get("name"), startup_color=color)
@@ -221,6 +285,8 @@ class IdentityHandlers:
 
         new_id = sanitize_chat_id(label) or name
         registry = self.get_registry()
+        if registry is None:
+            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
 
         if new_id == name:
             # Same ID — label-only change
@@ -262,9 +328,15 @@ class IdentityHandlers:
         # Optional activity report from wrapper's terminal monitor
         _activity_changed = False
         recovery = None
+        runtime_answer = None
+        quota_binding = None
         try:
             body = await request.json()
             recovery = body.get("mention_recovery")
+            if auth_inst and "managed_status" in body:
+                _activity_changed = mcp_bridge.report_managed_status(current_name, body["managed_status"])
+                runtime_answer = self.update_runtime_request(auth_inst, body.get("runtime_request"))
+                quota_binding = body.get("quota_binding")
             if isinstance(body.get("activity_known"), bool):
                 known = body["activity_known"]
                 if mcp_bridge.is_activity_known(current_name) != known:
@@ -282,6 +354,14 @@ class IdentityHandlers:
                 mcp_bridge.set_needs_input(current_name, needs_val)
         except Exception:
             pass  # No body = plain heartbeat
+        if (quota_binding and auth_inst and agent_name == current_name
+                and is_loopback_request(request)
+                and not any(h in request.headers for h in ("origin", "forwarded", "x-forwarded-for"))
+                and (producers := self.get_producers())):
+            try:
+                producers.bind_managed(auth_inst, quota_binding)
+            except OSError:
+                self.logger.warning("Managed quota binding unavailable")
         # Immediately broadcast on activity state change (don't wait for background checker)
         if _activity_changed:
             await self.broadcast_status()
@@ -289,6 +369,8 @@ class IdentityHandlers:
             session_engine.retry_pending_wakes(current_name, auth_inst.get("identity_id"))
         # Return canonical name so wrapper can track renames
         resp = {"ok": True, "name": current_name}
+        if runtime_answer:
+            resp["runtime_answer"] = runtime_answer
         if auth_inst:
             resp["pending"] = auth_inst["state"] == "pending"
             if (not resp["pending"] and (agents := self.get_agents()) and isinstance(recovery, dict)
@@ -325,5 +407,6 @@ def build_router(handlers: IdentityHandlers) -> APIRouter:
     router.add_api_route("/api/register", handlers.register_agent, methods=["POST"])
     router.add_api_route("/api/deregister/{name}", handlers.deregister_agent, methods=["POST"])
     router.add_api_route("/api/label/{name}", handlers.rename_agent_label, methods=["POST"])
+    router.add_api_route("/api/managed/{agent_name}/request", handlers.runtime_action, methods=["POST"])
     router.add_api_route("/api/heartbeat/{agent_name}", handlers.heartbeat, methods=["POST"])
     return router

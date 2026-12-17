@@ -56,6 +56,25 @@ _activity_known: dict[str, bool] = {}  # absent means legacy wrapper behavior
 _activity_ts: dict[str, float] = {}  # timestamp of last active=True heartbeat
 _reported_activity: dict[str, bool] = {}  # confirmed wrapper reports, unaffected by expiry
 _idle_since: dict[str, float] = {}
+_managed_status: dict[str, tuple[str, float]] = {}
+
+
+def report_managed_status(name, label):
+    if label not in ("Working", "Idle", "Blocked on You", "Sign-in required",
+                     "Rate-Limited", "Status unavailable", "Check prior work"):
+        return False
+    with _presence_lock:
+        previous = _managed_status.get(name)
+        _managed_status[name] = (label, time.monotonic())
+        return not previous or previous[0] != label
+
+
+def managed_status(name):
+    with _presence_lock:
+        record = _managed_status.get(name)
+        if not record:
+            return None
+        return record[0] if time.monotonic() - record[1] <= 15 else "Status unavailable"
 _needs_input_ts: dict[str, float] = {}  # name -> last needs_input=True heartbeat
 NEEDS_INPUT_TIMEOUT = 10  # auto-clear if the wrapper stops reporting
 ACTIVITY_TIMEOUT = 8  # auto-expire activity after 8s without a fresh active=True
@@ -639,7 +658,7 @@ def _presence_maps_locked() -> tuple:
     """Return the current connection-state maps under the caller's presence lock."""
     # app.py still reads and writes these maps directly under the same lock.
     return (_presence, _activity, _activity_known, _activity_ts, _needs_input_ts,
-            _reported_activity, _idle_since)
+            _reported_activity, _idle_since, _managed_status)
 
 
 def migrate_identity(old_name: str, new_name: str):
@@ -947,6 +966,7 @@ def start_registration_presence(name: str, *, activity_known: bool):
 
 def _clear_status_activity(name: str):
     """Forget confirmed status evidence after disconnect. Caller holds the lock."""
+    _managed_status.pop(name, None)
     _reported_activity.pop(name, None)
     _idle_since.pop(name, None)
 

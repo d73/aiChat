@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import aichat.server.mcp_bridge as bridge
-from aichat.server.agents import AgentTrigger, take_trigger
+from aichat.server.agents import AgentTrigger, dispatch_managed, take_trigger
 from aichat.jobs.jobs import JobStore
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.store import MessageStore
@@ -242,6 +242,72 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), original)
         self.assertEqual(self.jobs.get(assigned["job_id"]), JobStore(self.path).get(assigned["job_id"]))
         on_change.assert_not_called()
+        self.assertIsNone(self.take_wake(self.worker))
+
+    def test_reassignment_drops_old_invitation_but_preserves_reviewer_mention(self):
+        bridge._touch_presence("worker")
+        bridge._touch_presence("other")
+        first = self.assign(title="Reassign before dequeue")
+        job_id = first["job_id"]
+        self.agents.trigger_sync("worker", channel="general", job_id=job_id,
+                                 identity_id=self.worker["identity_id"])
+        next_assignment = json.loads(bridge.job_assign(
+            "other", "Take over", job_id=job_id, ctx=self.context(self.leader)))
+        self.assertEqual(self.take_wake(self.worker)["kind"], "mention")
+        self.assertIsNone(self.take_wake(self.worker))
+        current = self.take_wake(self.other)
+        self.assertEqual(current["invitation_id"], next_assignment["assignment_id"])
+        self.assertIsNone(self.take_wake(self.other))
+        send = Mock(return_value=True)
+        self.assertTrue(dispatch_managed(self.data / "other_queue.jsonl", self.other["identity_id"], current, send))
+        send.assert_called_once()
+
+    def test_reassignment_cannot_commit_inside_managed_send(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        bridge._touch_presence("worker")
+        first = self.assign(title="Serialize")
+        invitation = self.take_wake(self.worker)
+        writing = Event()
+        original_write = self.jobs._write_text
+
+        def write(path, text):
+            writing.set()
+            original_write(path, text)
+
+        with patch.object(self.jobs, "_write_text", side_effect=write), ThreadPoolExecutor(max_workers=1) as pool:
+            pending = []
+
+            def send():
+                pending.append(pool.submit(self.jobs.update_assignee, first["job_id"], "other"))
+                self.assertTrue(writing.wait(3))
+                with self.assertRaises(TimeoutError):
+                    pending[0].result(timeout=.15)
+                self.assertEqual(json.loads(self.path.read_bytes())[0]["assignee"], "worker")
+                return True
+
+            self.assertTrue(dispatch_managed(self.data / "worker_queue.jsonl", self.worker["identity_id"],
+                                             invitation, send))
+            pending[0].result(timeout=5)
+            self.assertEqual(self.jobs.get(first["job_id"])["assignee"], "other")
+
+    def test_recheck_after_dequeue_and_same_worker_replacement(self):
+        bridge._touch_presence("worker")
+        first = self.assign(title="Recheck")
+        original = self.take_wake(self.worker)
+        queue = self.data / "worker_queue.jsonl"
+        identity = self.worker["identity_id"]
+        send = Mock(return_value=True)
+        self.assertFalse(dispatch_managed(queue, identity, dict(original, job_version=-1), send))
+        self.assertFalse(dispatch_managed(queue, self.other["identity_id"], original, send))
+        revised = self.assign(job_id=first["job_id"], spec="New instructions")
+        self.assertNotEqual(first["assignment_id"], revised["assignment_id"])
+        self.assertFalse(dispatch_managed(queue, identity, original, send))
+        current = self.take_wake(self.worker)
+        self.jobs.update_assignee(first["job_id"], "other")
+        self.assertFalse(dispatch_managed(queue, identity, current, send))
+        send.assert_not_called()
         self.assertIsNone(self.take_wake(self.worker))
 
     def test_pending_invitation_survives_publish_failure_restart_and_reconnect(self):

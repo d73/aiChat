@@ -4,7 +4,7 @@ Derek approved both UI indicators in #termgrid 3829 and immediate assigning-lead
 
 ## Session reports
 
-TermGrid binds a report to the registered room, agent identity and a fresh opaque pane-session generation. A pane restart creates a new generation. Use the issuer-bound session bearer specified below. Ordinary chat, an agent's self-selected name and an operator's pasted terminal text cannot authorize a report. An observation that lacks reliable provenance leaves availability unchanged.
+TermGrid binds a report to the registered room, agent identity and a fresh opaque pane-session generation. A pane restart creates a new generation. Use the session bearer for the applicable deployment model below. Ordinary chat, an agent's self-selected name and an operator's pasted terminal text cannot authorize a report. An observation that lacks reliable provenance leaves availability unchanged.
 
 Version 1 reports carry version=1, agent, session, seq (strictly increasing within session), state (quota_paused or recovered), reason (quota, spend_limit or both), and retry_at (UTC RFC 3339 or null). Reason and retry_at apply to pauses only. A trusted producer makes ordered deliveries and retries its latest state until acknowledged. An explicit response distinguishes accepted, duplicate, stale/superseded session, unauthorized and invalid. Duplicates have no side effects. A stale sequence cannot roll back a newer report. Reject unsupported versions or malformed fields before mutation. Resynchronize current state after reconnect. Old producers continue normal registration and routing.
 
@@ -32,9 +32,19 @@ Immediately upon verified assigning-leader pause, delegate only lifecycle operat
 
 The JSON fixture uses synthetic identities and ISO UTC times. Detection cases distinguish render provenance even when visible text matches byte-for-byte. Transition cases begin independently with an active worker Job, two eligible workers and a 10-minute grace unless overridden. Compare expected semantic outcomes on both sides of the interface. aiChat also checks wrong producer identity, invalid payloads, concurrent offers and revocation during a write. TermGrid checks generation changes and safe abstention when its adapter cannot classify output. Release the contract first, then aiChat, then TermGrid. Verify a live synthetic pause and recovery against the merged consumer with isolated test Jobs.
 
-## Producer binding and report interface
+## Managed local rooms
+
+Managed mode trusts processes sharing the operator's Windows account. It requires no Windows service. TermGrid generates a random 256-bit bearer in memory per pane generation. The wrapper forwards only the SHA-256 digest, generation and stable identity ID on authenticated local heartbeats. aiChat verifies the active registration, exact name, identity and epoch. Browser-originated and forwarded requests cannot bind a key. Each renewal grants 30 seconds of reporting authority. A new generation waits for the prior lease to expire. An aiChat restart requires a fresh heartbeat.
+
+TermGrid posts directly to the v1 report endpoint using the stable identity ID in the agent field. The wrapper cannot select a recipient or directly reassign a Job. An accepted pause survives lease expiry and a pane restart under the same registration. Fresh success clears it. A heartbeat or a countdown alone never clears it. Job authority, grace and acceptance rules remain unchanged.
+
+This protects against accidental cross-session reporting. An unrestricted process running under the same account could inspect memory, change room data or use an existing registration to bind a different credential. Use managed reporting only where this local trust assumption is acceptable.
+
+## Isolated file-based producers
 
 aiChat issues one random 256-bit bearer per verified (room, agent registration, pane generation) through local operator provisioning. The operator selects the registered agent and confirms the matching TermGrid generation independently of the request body. A worker cannot enroll itself. The operator owns the credential. The issuer stores its digest and binding in protected server state and writes its secret directly to the paired service's protected, Git-ignored data/private/quota-producers/<opaque-binding-id>.env file. File syntax is NAME=VALUE; the shareable stub is QUOTA_PRODUCER_TOKEN=. TermGrid reads this file within its reporting service. Never pass the token to a pane, Windows environment, arguments, hooks, logs or chat. Only the issuer rotates it. Expiry is generation/registration retirement or earlier operator revocation. Supersession invalidates the old digest before the new binding goes active. Provision atomically and fail closed on a partial write. The provisioner removes obsolete files on rotation or retirement. Failed deletion cannot revive a revoked credential. Refuse to provision if pane processes can read the secret or modify the binding. An unrestricted shared Windows identity cannot be isolated by Git-ignore or a same-user file ACL. In that configuration, automatic reporting stays disabled pending an operator-approved OS isolation boundary.
+
+## Shared report interface
 
 Use POST /api/quota-pause/v1/reports on the paired loopback room origin, with application/json and an Authorization bearer header. Do not follow redirects. Derive room, agent and generation from the credential; check both claimed agent and session against the binding. A 200 acknowledgment is {"result":"accepted","seq":N} or {"result":"duplicate","seq":N} for an exact replay. Lower sequence or conflicting replay returns 409 {"result":"stale"}. Missing, invalid, revoked, superseded or mismatched credentials return 403 {"result":"denied"} without mutation. Malformed authenticated reports return 400 {"result":"invalid"}. Retry transient failures with the same event and sequence. Stop on denial; reconcile on stale.
 

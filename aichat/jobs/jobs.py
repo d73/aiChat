@@ -2,7 +2,7 @@
 
 import time as time
 
-from aichat.common.atomic_io import atomic_write_text
+from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 
 from .assignment import (
     MAX_ASSIGNMENT_SUMMARY_LENGTH, MAX_JOB_BODY_LENGTH, AssignmentConflict, Assignments,
@@ -26,4 +26,10 @@ class JobStore(Assignments, Waiting, MessagePins, GuardHistory, JobRepository):
 
     @staticmethod
     def _write_text(path, text):
-        atomic_write_text(path, text)
+        # Serialize the durable Job commit with the wrapper's final check and enqueue.
+        # The wrapper reads disk only and never takes the in-process Job mutex.
+        if path.name == "jobs.json":
+            with quota_wake_lock(path.parent, blocking=True):
+                atomic_write_text(path, text)
+        else:
+            atomic_write_text(path, text)

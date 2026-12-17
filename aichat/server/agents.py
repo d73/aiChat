@@ -11,10 +11,11 @@ import threading
 import time
 import uuid
 
-from aichat.common.atomic_io import atomic_write_text
+from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
+from aichat.jobs.job_lifecycle import TODO
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.server.mention_recovery import MentionRecovery
-from aichat.server.quota_reports import quota_wake_lock, read_quota_retirements
+from aichat.server.quota_reports import read_quota_retirements
 from aichat.common.role_labels import mention_role, role_memberships
 
 log = logging.getLogger(__name__)
@@ -37,7 +38,8 @@ def _wake_key(payload: str, default_kind: str) -> tuple | None:
     prompt = entry.get("prompt")
     if isinstance(prompt, str) and prompt.strip():
         return None
-    return entry.get("channel", "general"), entry.get("job_id"), entry.get("kind", default_kind)
+    return (entry.get("channel", "general"), entry.get("job_id"), entry.get("kind", default_kind),
+            entry.get("invitation_id"), entry.get("quota_assignment_id"), entry.get("job_version"))
 
 
 def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True) -> str | None:
@@ -59,7 +61,7 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
         except FileNotFoundError:
             continue
         key = _wake_key(payload, default_kind) if default_kind is not None else None
-        if key is not None:
+        if key is not None and default_kind is not None:
             entry = json.loads(payload)
             for other in paths:
                 if other.name.startswith(_RETAINED_WAKE_PREFIXES):
@@ -116,16 +118,28 @@ def _quota_wake_gate(data_dir, identity_id):
             return True
         job_id = entry.get("job_id")
         offer_id = entry.get("quota_assignment_id")
-        if job_id is None or (pause is None and offer_id is None):
+        invitation = entry.get("kind") == "job_invitation"
+        if invitation and (not job_id or not entry.get("invitation_id") or type(entry.get("job_version")) is not int):
+            return False
+        if not invitation and (job_id is None or (pause is None and offer_id is None)):
             return True
         try:
             jobs = json.loads((data_dir / "jobs.json").read_text(encoding="utf-8"))
         except FileNotFoundError:
             # No native Jobs have been written in this room.
-            return offer_id is None
+            return not invitation and offer_id is None
         job = next((item for item in jobs if item["id"] == job_id), None)
         if job is None:
             return False
+        if invitation:
+            assignment = job.get("assignment") or {}
+            lifecycle = job.get("lifecycle") or {}
+            return (job.get("channel") == entry.get("channel")
+                    and lifecycle.get("core_id") == TODO and lifecycle.get("version") == entry["job_version"]
+                    and assignment.get("state") == "pending"
+                    and assignment.get("assignment_id") == entry["invitation_id"]
+                    and assignment.get("assignee_identity_id") == identity_id
+                    and job.get("assignee") == assignment.get("assignee_name"))
         if offer_id is not None:
             offer = job.get("_quota_offer") or {}
             return (offer.get("assignment_id") == offer_id and offer.get("assignee_identity_id") == identity_id
@@ -135,6 +149,18 @@ def _quota_wake_gate(data_dir, identity_id):
                 or identity_id == assignment.get("assignee_identity_id"))
 
     return False, allowed
+
+
+def dispatch_managed(queue_file, identity_id, entry, send):
+    """Recheck quota fences immediately before enqueue. Never replay ambiguous sends."""
+    with quota_wake_lock(queue_file.parent, blocking=True):
+        held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
+        if not held and (allowed is None or not allowed(json.dumps(entry))):
+            return False
+        if held or send() is False:
+            _spool_trigger(queue_file.parent / "identity_triggers" / identity_id, entry)
+            return False
+        return True
 
 
 def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
@@ -219,7 +245,7 @@ class AgentTrigger:
         self._data_dir = Path(data_dir)
         self.mentions = MentionRecovery(self._data_dir)
         self._job_invitation_lock = threading.Lock()
-        self._job_invitation_wakes: set[str] = set()
+        self._job_invitation_wakes: set[tuple[str, int]] = set()
         self._identity_trigger_lock = threading.Lock()
 
     def _guarded_wake_path(self, identity_id, receipt_id):
@@ -328,9 +354,9 @@ class AgentTrigger:
 
         with self._job_invitation_lock:
             deliveries = jobs.pending_assignment_deliveries()
-            self._job_invitation_wakes.intersection_update(entry["uid"] for entry in deliveries)
+            self._job_invitation_wakes.intersection_update((item["uid"], item["job_version"]) for item in deliveries)
             for entry in deliveries:
-                uid = entry["uid"]
+                uid = (entry["uid"], entry["job_version"])
                 identity = entry["recipient_identity"]
                 instance = self._registry.get_active_instance_by_identity(identity)
                 if instance is None or self.quota_pause(identity) or not is_online(instance["name"]):
@@ -340,10 +366,10 @@ class AgentTrigger:
                 if uid in self._job_invitation_wakes or is_active(name) or is_needs_input(name):
                     continue
                 try:
-                    quota = ({"quota_assignment_id": entry["quota_assignment_id"], "job_version": entry["job_version"],
-                              "alert_uid": entry["uid"]} if "quota_assignment_id" in entry else {})
+                    binding = ({"quota_assignment_id": entry["quota_assignment_id"], "alert_uid": entry["uid"]}
+                               if "quota_assignment_id" in entry else {"invitation_id": entry["uid"]})
                     self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
-                                      **quota)
+                                      job_version=entry["job_version"], **binding)
                 except OSError:
                     log.exception("Could not queue Job #%s invitation; will retry", entry["job_id"])
                     continue
@@ -353,8 +379,11 @@ class AgentTrigger:
         return self._quota_pause(identity_id) if identity_id is not None else None
 
     def is_available(self, name: str) -> bool:
+        from aichat.server.mcp_bridge import managed_status
+
         instance = self._registry.get_instance(name)
-        return instance is not None and self.quota_pause(instance["identity_id"]) is None
+        return (instance is not None and managed_status(name) in (None, "Idle", "Working")
+                and self.quota_pause(instance["identity_id"]) is None)
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
         """Queue a Job wake that survives renames and cannot follow a reused ID."""
@@ -385,12 +414,13 @@ class AgentTrigger:
         return True
 
     def get_status(self) -> dict:
-        from aichat.server.mcp_bridge import get_all_roles, is_online, is_active, is_needs_input, is_activity_known
+        from aichat.server.mcp_bridge import get_all_roles, is_online, is_active, is_needs_input, is_activity_known, managed_status
         instances = self._registry.get_all()
         roles = get_all_roles()
         return {
             name: {
                 "available": is_online(name),
+                **({"managed_status": label} if (label := managed_status(name)) and is_online(name) else {}),
                 "quota_pause": (
                     {"reason": pause["reason"], "retry_at": pause["retry_at"]}
                     if (pause := self.quota_pause(info["identity_id"])) else None
@@ -421,7 +451,7 @@ class AgentTrigger:
         if identity_id is None and self._registry:
             instance = self._registry.get_instance(agent_name)
             identity_id = instance.get("identity_id") if instance else None
-        entry = {
+        entry: dict = {
             "sender": message.split(":")[0].strip() if ":" in message else "?",
             "text": message,
             "time": time.strftime("%H:%M:%S"),
@@ -433,7 +463,9 @@ class AgentTrigger:
             entry["prompt"] = custom_prompt.strip()
         if job_id is not None:
             entry["job_id"] = job_id
-        if quota_assignment_id := kwargs.get("quota_assignment_id"):
+        if invitation_id := kwargs.get("invitation_id"):
+            entry.update(kind="job_invitation", invitation_id=invitation_id, job_version=kwargs["job_version"])
+        elif quota_assignment_id := kwargs.get("quota_assignment_id"):
             entry.update(quota_assignment_id=quota_assignment_id, job_version=kwargs["job_version"])
 
         tracked = identity_id and mention_id is not None and job_id is None and "prompt" not in entry
@@ -444,7 +476,7 @@ class AgentTrigger:
                 return
         else:
             _spool_trigger(self._data_dir / f"{agent_name}_queue.d", entry)
-        if tracked:
+        if tracked and identity_id and mention_id is not None:
             try:
                 self.mentions.track(identity_id, channel, mention_id)
             except OSError:

@@ -43,7 +43,7 @@ def ask(messages, sender='claude', channel='general'):
 
 
 def answer(question):
-    request = Mock()
+    request = Mock(headers={}, client=None)
     async def body(): return {'choice': 'Blue'}
     request.json = body
     return asyncio.run(app.job_write_handlers.resolve_decision(question['id'], request))

@@ -4,17 +4,15 @@ import hashlib
 import hmac
 import json
 import logging
-import os
 import re
 import secrets
 import threading
 import uuid
-from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
-from aichat.common.atomic_io import atomic_write_text
+from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 
 
 log = logging.getLogger(__name__)
@@ -66,20 +64,6 @@ class QuotaReport:
             raise ValueError("invalid recovery report")
         return cls(agent, session, seq, state, reason, retry_at)
 
-@contextmanager
-def quota_wake_lock(data_dir, *, blocking):
-    """Serialize persisted wake holds with the existing cross-process spool reader."""
-    with (data_dir / "quota-wake.lock").open("a+b") as lock:
-        lock.seek(0)
-        if os.name == "nt":
-            import msvcrt
-
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(lock, fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
 
 
 def read_quota_retirements(data_dir):
@@ -169,8 +153,8 @@ def initialize_quota_registry(data_dir, identities):
 class QuotaProducers:
     """Room-local credential bindings and verified quota state.
 
-    The caller must attest privacy of the binding paths and integrity of the
-    wrapper-readable retirement fence before provisioning. State
+    File provisioning requires isolated storage. Managed sessions use an
+    authenticated local heartbeat and a memory-only lease instead. State
     reads used for handoff must be held through the Job store commit.
     """
 
@@ -189,6 +173,7 @@ class QuotaProducers:
         self._clock = clock
         self.lock = threading.RLock()
         self._reconciled = set()
+        self._leases = {}
         try:
             self._bindings = json.loads(self._path.read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -263,6 +248,52 @@ class QuotaProducers:
             except (OSError, ValueError):
                 log.warning("Could not prune completed quota retirement fences")
 
+    def bind_managed(self, registration, proof):
+        """Renew only this local wrapper's capability. No token reaches the wrapper."""
+        identity = registration["identity_id"]
+        name, epoch = registration["name"], registration["epoch"]
+        if (registration["state"] != "active" or not isinstance(proof, dict)
+                or proof.get("identity") != identity
+                or not isinstance(proof.get("generation"), str)
+                or not re.fullmatch("[0-9a-f]{32}", proof["generation"])
+                or not isinstance(proof.get("digest"), str)
+                or not re.fullmatch("[0-9a-f]{64}", proof["digest"])):
+            return False
+        session, digest = proof["generation"], proof["digest"]
+        with self.lock:
+            if not self._current_registration(name, identity, epoch):
+                return False
+            old = self._bindings.get(identity)
+            now = self._clock()
+            if old:
+                if not old.get("managed") or old["epoch"] != epoch:
+                    return False
+                if old["session"] == session:
+                    if old["digest"] != digest:
+                        return False
+                    if old["agent"] == name:
+                        self._leases[identity] = now + 30
+                        return True
+                elif (self._leases.get(identity, 0) > now or session in old.get("retired", [])
+                      or old["digest"] == digest):
+                    return False
+            if any(k != identity and v["digest"] == digest for k, v in self._bindings.items()):
+                return False
+            self._publish_registration(identity, epoch)
+            if not self._current_registration(name, identity, epoch):
+                return False
+            self._path.parent.mkdir(parents=True, exist_ok=True)
+            binding = dict(old or {})
+            if old and old["session"] != session:
+                # Retain an open hold through restart until fresh provider success.
+                binding["retired"] = (old.get("retired", []) + [old["session"]])[-64:]
+                self._reconciled.discard(identity)
+            binding.update(managed=True, agent=name, epoch=epoch, digest=digest,
+                           session=session, id=uuid.uuid4().hex)
+            self._save({**self._bindings, identity: binding})
+            self._leases[identity] = now + 30
+            return True
+
     def provision(self, agent, identity, epoch, session):
         """Issue into protected storage after local operator verification."""
         with self.lock:
@@ -280,7 +311,7 @@ class QuotaProducers:
             binding_id = uuid.uuid4().hex
             token = secrets.token_hex(32)
             binding = {
-                **(previous if same_session else {}),
+                **(previous if previous and same_session else {}),
                 "id": binding_id, "digest": self._digest(token), "agent": agent,
                 "epoch": epoch, "session": session,
             }
@@ -317,6 +348,8 @@ class QuotaProducers:
             remaining = {identity: binding for identity, binding in self._bindings.items() if identity not in retired}
             self._save(remaining, cleanup=pending)
             self._reconciled.difference_update(retired)
+            for identity in retired:
+                self._leases.pop(identity, None)
 
     def _publish_registration(self, identity, epoch):
         if self._initialize_registry:
@@ -325,6 +358,8 @@ class QuotaProducers:
             initialize_quota_registry(self._data_dir, {identity: epoch})
         with quota_wake_lock(self._data_dir, blocking=True):
             records = read_quota_retirements(self._data_dir)
+            if records is None:
+                raise PermissionError("Quota registration ledger unavailable")
             if self._initialize_registry is None and not records.get(identity, {}).get("retired"):
                 # Isolated producer fixtures can model registration without a registry.
                 records[identity] = {"retired": False, "epoch": epoch}
@@ -368,11 +403,18 @@ class QuotaProducers:
         return self._isolated(self._path, self._directory, (self._retirement_path, self._retirement_marker))
 
     def _authenticate_locked(self, token):
-        if not token or not self._storage_isolated():
+        if not token:
             return None
         digest = self._digest(token)
         for identity, binding in self._bindings.items():
-            if (hmac.compare_digest(digest, binding["digest"]) and self._binding_is_current(identity, binding)
+            if not hmac.compare_digest(digest, binding["digest"]):
+                continue
+            if binding.get("managed"):
+                if self._leases.get(identity, 0) <= self._clock():
+                    continue
+            elif not self._storage_isolated():
+                continue
+            if (self._binding_is_current(identity, binding)
                     and self._current_registration(binding["agent"], identity, binding["epoch"])):
                 return identity
         return None
@@ -389,7 +431,7 @@ class QuotaProducers:
                 return "denied", None
             binding = self._bindings[identity]
             if isinstance(body, dict) and (
-                (isinstance(body.get("agent"), str) and body["agent"] and body["agent"] != binding["agent"])
+                (isinstance(body.get("agent"), str) and body["agent"] and body["agent"] != (identity if binding.get("managed") else binding["agent"]))
                 or (isinstance(body.get("session"), str) and body["session"] and body["session"] != binding["session"])
             ):
                 return "denied", None
@@ -399,7 +441,7 @@ class QuotaProducers:
                 return "invalid", None
             previous = binding.get("report")
             payload = asdict(report)
-            if previous and report.seq <= previous["seq"]:
+            if previous and previous["session"] == report.session and report.seq <= previous["seq"]:
                 if payload == previous:
                     self._project_wake_state(identity, report.state == "quota_paused")
                     self._reconciled.add(identity)
@@ -428,7 +470,7 @@ class QuotaProducers:
             binding = self._bindings.get(identity)
             if (not binding or "episode" not in binding or not self._binding_is_current(identity, binding)
                     or (reconciled and identity not in self._reconciled)
-                    or not self._storage_isolated()
+                    or (not binding.get("managed") and not self._storage_isolated())
                     or not self._current_registration(binding["agent"], identity, binding["epoch"])):
                 return None
             report = binding["report"]

@@ -71,7 +71,8 @@ class ScheduleDispatchTests(unittest.TestCase):
 
             self.assertIn(failed["id"], logs.output[0])
             persisted = MessageStore(str(message_path))
-            self.assertEqual([m["text"] for m in persisted.get_recent()], ["@codex second"])
+            self.assertEqual([m["text"] for m in persisted.get_recent()],
+                             ["@codex second", "Scheduled send dispatched."])
             self.assertIsNotNone(schedules.get(failed["id"]))
             self.assertIsNone(schedules.get(ready["id"]))
 

@@ -42,7 +42,7 @@ const context = vm.createContext({
     escapeHtml: String,
 });
 vm.runInContext([
-    section('function resolveAgent(', 'function colorMentions('),
+    section('function resolveAgent(', 'function agentColorOverride('),
     section('function applyAgentConfig(', '// Re-apply overrides'),
     mentionsSource,
     repliesSource,

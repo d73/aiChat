@@ -78,7 +78,7 @@ def _work_state(name, jobs, channel, presence):
     return None
 
 
-def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=None):
+def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=None, managed=None):
     """Return one line per target, plus the targets that need a follow-up."""
     jobs = sorted(
         (job for job in visible_jobs if job["lifecycle"]["core_id"] == ACTIVE),
@@ -105,8 +105,12 @@ def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=Non
             label += " · active Jobs preserved"
         elif not state.online:
             label = "Offline"
+        elif (runtime := (managed or {}).get(name)) and runtime not in ("Working", "Idle"):
+            label = runtime
         elif work := _work_state(name, jobs, channel, state):
             label = work
+        elif runtime:
+            label = runtime
         elif state.active is None:
             label = "Status unavailable"
         elif state.active:

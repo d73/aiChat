@@ -54,20 +54,20 @@ class ServerStartupLoggingTests(unittest.TestCase):
         (self.root / "config.toml").write_text("[server\n", encoding="utf-8")
         self.env["AICHAT_DATA_DIR"] = self.data.name
         result = self.launch()
-        self.assertIn("Could not read the server configuration", result.stdout)
+        self.assertIn("Could not read server configuration", result.stdout)
         self.assert_logged_config_failure(result)
 
     def test_config_broken_after_probe_reaches_child_log_and_current_run_details(self):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        (self.root / "config.toml").write_text(f"[server]\nport = {port}\n", encoding="utf-8")
+        (self.root / "config.toml").write_text(f"[server]\nport = {port}\n[mcp]\nhttp_port = 1\n", encoding="utf-8")
         # The child exits before importing application dependencies. Stub only
         # the launcher's dependency probe so the hidden test stays offline.
         venv = self.root / ".venv"
         result = self.run_hidden([sys._base_executable, "-m", "venv", "--without-pip", str(venv)])
         self.assertEqual(result.returncode, 0, result.stdout)
-        for module in ("fastapi", "uvicorn", "mcp"):
+        for module in ("fastapi", "uvicorn", "mcp", "regex"):
             (self.root / f"{module}.py").touch()
         (self.root / "sitecustomize.py").write_text(
             "import sys\n"

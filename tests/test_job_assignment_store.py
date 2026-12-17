@@ -50,7 +50,8 @@ class JobAssignmentStoreTests(unittest.TestCase):
         self.assertEqual(invitation["recipient_identity"], "worker-id")
         self.assertEqual(invitation["sender_identity"], "leader-id")
         self.assertEqual(JobStore(self.path).pending_assignment_deliveries(), [
-            {"job_id": job["id"], "channel": "team", "recipient_identity": "worker-id", "uid": assignment_id},
+            {"job_id": job["id"], "channel": "team", "recipient_identity": "worker-id", "uid": assignment_id,
+             "job_version": job["lifecycle"]["version"]},
         ])
 
     def test_accept_persists_one_work_message_and_lost_result_can_be_retried(self):

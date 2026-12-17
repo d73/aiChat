@@ -167,6 +167,51 @@ class TestQuotaTransitions(unittest.TestCase):
         return self.jobs.accept(self.job["id"], offer["assignment_id"],
                                 assignee_identity_id=self.recipient["identity_id"], channel="general")
 
+    def test_managed_handoff_without_file_provisioning(self):
+        import hashlib
+        import secrets
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            self.producers = QuotaProducers(directory, current_registration=lambda *_: True,
+                                            isolated=lambda *_: False, clock=lambda: self.clock)
+            self.jobs = self.open_jobs()
+            registration = dict(name="owner", identity_id="owner-id", epoch=1, state="active")
+            token = secrets.token_hex(32)
+            proof = dict(identity="owner-id", generation="a"*32, digest=hashlib.sha256(token.encode()).hexdigest())
+            bind = self.producers.bind_managed
+            self.assertFalse(bind(registration, dict(proof, identity="other")))
+            self.assertFalse(bind(dict(registration, state="pending"), proof))
+            self.assertTrue(bind(registration, proof))
+            self.assertFalse(list(Path(directory).rglob("*.env")))
+            self.assertNotIn(token, (Path(directory) / "private" / "quota-bindings.json").read_text())
+            payload = dict(self.payload(), session=proof["generation"], agent="owner-id")
+            apply = self.producers.apply
+            self.assertEqual(apply(token, dict(payload, agent="leader-id"))[0], "denied")
+            self.assertEqual(apply(token, dict(payload, session="b"*32))[0], "denied")
+            self.assertEqual(apply(token, payload), ("accepted", 1))
+            self.assertEqual(apply(token, payload), ("duplicate", 1))
+            self.assertTrue(self.tick(0)["quota_pause_card"])
+            self.clock = 31
+            self.assertFalse(self.producers.recognizes(token))
+            self.assertTrue(self.producers.pause("owner-id"))
+            self.assertTrue(bind(registration, proof))
+            offer = self.tick(10)["quota_offer"]
+            self.assertEqual(self.accept(offer)["assignee"], "candidate")
+            replacement = secrets.token_hex(32)
+            newer = dict(proof, generation="b"*32, digest=hashlib.sha256(replacement.encode()).hexdigest())
+            self.assertTrue(bind(registration, newer))
+            self.assertFalse(self.producers.recognizes(token))
+            self.assertFalse(bind(registration, proof))
+            self.assertTrue(self.producers.pause("owner-id"))
+            recovery = dict(self.payload(1, "recovered"), agent="owner-id", session=newer["generation"])
+            self.assertEqual(apply(replacement, recovery), ("accepted", 1))
+            self.assertIsNone(self.producers.pause("owner-id"))
+            self.assertEqual(self.tick(11)["assignee"], "candidate")
+            self.assertFalse(bind(registration, proof))
+            self.assertTrue(bind(registration, newer))
+            self.producers.retire({"owner-id"})
+            self.assertFalse(self.producers.recognizes(replacement))
+            self.assertNotIn("owner-id", self.producers._leases)
+
     def test_early_recovery(self):
         self.event()
         self.tick(9)

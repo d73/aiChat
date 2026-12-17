@@ -218,7 +218,7 @@ class Assignments:
             return [
                 {"job_id": job["id"], "channel": job["channel"],
                  "recipient_identity": job["assignment"]["assignee_identity_id"],
-                 "uid": job["assignment"]["assignment_id"]}
+                 "uid": job["assignment"]["assignment_id"], "job_version": job["lifecycle"]["version"]}
                 for job in self._jobs if self._assignment_is_pending(job)
             ] + [
                 {"job_id": job["id"], "channel": job["channel"],

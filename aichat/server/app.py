@@ -248,6 +248,7 @@ class Application(AppContext):
             hex_color_pattern=_HEX_COLOR_RE,
             logger=log,
             operator_for=self._browser_operator,
+            get_producers=lambda: getattr(self.app.state, "quota_producers", None),
         )
         # Keep direct Python entry points for existing callers.
         self.get_launcher_registrations = self.identity_handlers.get_launcher_registrations
