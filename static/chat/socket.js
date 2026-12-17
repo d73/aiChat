@@ -9,6 +9,7 @@ function renderLogStatus(data) {
 }
 
 function handleServerEvent(event) {
+    if (event.type === 'mention_receipts') return window.MentionReceipts?.refresh();
     if (event.type === 'log_status') {
         renderLogStatus(event.data);
         return;
@@ -99,6 +100,7 @@ function handleServerEvent(event) {
         window.ChannelAttention?.noteStatus(event.data);
         composer.mentions.updateMentionRoles(event.data);
         presenceUi.updateStatus(event.data);
+        window.MentionReceipts?.presence(event.data);
         refreshRuleRoster(agentConfig, event.data);
     } else if (event.type === 'typing') {
         updateTyping(event.agent, event.active);
@@ -261,6 +263,7 @@ function connectWebSocket() {
 
     socket.onopen = () => {
         if (ws !== socket) return;
+        window.MentionReceipts?.refresh();
         window.DecisionMailIndicators.load(SESSION_TOKEN);
         console.log('WebSocket connected');
         setReconnecting(false);

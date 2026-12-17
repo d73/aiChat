@@ -3,6 +3,7 @@
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import shutil
@@ -14,7 +15,7 @@ import uuid
 from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 from aichat.jobs.job_lifecycle import TODO
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
-from aichat.server.mention_recovery import MentionRecovery
+from aichat.server.mention_recovery import WAKE_CLAIM_SECONDS, MentionRecovery
 from aichat.server.quota_reports import read_quota_retirements
 from aichat.common.role_labels import mention_role, role_memberships
 
@@ -42,6 +43,35 @@ def _wake_key(payload: str, default_kind: str) -> tuple | None:
             entry.get("invitation_id"), entry.get("quota_assignment_id"), entry.get("job_version"))
 
 
+def _receipt_keys(payload):
+    try:
+        entry = json.loads(payload)
+    except ValueError:
+        return []
+    keys = entry.get("receipts") if isinstance(entry, dict) else None
+    return keys if isinstance(keys, list) else []
+
+
+def _recent_wake_claims(queue):
+    cutoff = time.time() - WAKE_CLAIM_SECONDS
+    for path in queue.glob("*.claimed"):
+        try:
+            if path.stat().st_mtime >= cutoff:
+                yield path
+            else:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+
+
+def _claim_wake(path, payload):
+    if _receipt_keys(payload):
+        os.utime(path, None)
+        path.rename(path.with_suffix(".claimed"))
+    else:
+        path.unlink()
+
+
 def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True) -> str | None:
     paths = iter(sorted(queue.glob("*.json")))
     for path in paths:
@@ -57,9 +87,14 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
                 # Keep the publication proof after the wrapper claims the queue entry.
                 path.rename(path.with_suffix(".delivered"))
                 return payload
-            path.unlink()
+            _claim_wake(path, payload)
         except FileNotFoundError:
             continue
+        if _receipt_keys(payload):
+            try:
+                list(_recent_wake_claims(queue))
+            except OSError:
+                log.warning("Could not prune expired mention wake claims")
         key = _wake_key(payload, default_kind) if default_kind is not None else None
         if key is not None and default_kind is not None:
             entry = json.loads(payload)
@@ -69,15 +104,18 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
                 try:
                     other_payload = other.read_text(encoding="utf-8")
                     if _wake_key(other_payload, default_kind) == key:
-                        other.unlink()
-                        mention_id = json.loads(other_payload).get("mention_id")
+                        _claim_wake(other, other_payload)
+                        other_entry = json.loads(other_payload)
+                        if keys := other_entry.get("receipts"):
+                            entry.setdefault("receipts", []).extend(keys)
+                        mention_id = other_entry.get("mention_id")
                         if type(mention_id) is int and mention_id > entry.get("mention_id", -1):
                             entry["mention_id"] = mention_id
                 except (OSError, UnicodeError):
                     # The selected wake is already claimed. Let a later poll
                     # handle records we could not inspect or remove this time.
                     continue
-            return json.dumps(entry) if "mention_id" in entry else payload
+            return json.dumps(entry) if "mention_id" in entry or "receipts" in entry else payload
         return payload
     return None
 
@@ -378,12 +416,19 @@ class AgentTrigger:
     def quota_pause(self, identity_id):
         return self._quota_pause(identity_id) if identity_id is not None else None
 
+    def on_leave(self, name):
+        instance = self._registry.get_instance(name, include_reclaimable=True)
+        base = instance["base"] if instance else name
+        config = self._registry.get_base_config(base) or {}
+        return config.get("status") == "on_leave"
+
     def is_available(self, name: str) -> bool:
         from aichat.server.agent_status import AVAILABLE_MANAGED_STATUSES
         from aichat.server.mcp_bridge import managed_status
 
         instance = self._registry.get_instance(name)
-        return (instance is not None and managed_status(name) in AVAILABLE_MANAGED_STATUSES
+        return (instance is not None and not self.on_leave(name)
+                and managed_status(name) in AVAILABLE_MANAGED_STATUSES
                 and self.quota_pause(instance["identity_id"]) is None)
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
@@ -402,6 +447,30 @@ class AgentTrigger:
         entry = {"sender": "system", "text": f"system: {text}", "time": time.strftime("%H:%M:%S"),
                  "channel": channel, "job_id": job_id, "kind": "mention"}
         return self._queue_identity_wake(identity_id, entry, alert_uid=wake_uid)
+
+    def queue_reminder(self, identity_id, key):
+        queue = self._data_dir / "identity_triggers" / identity_id
+
+        def is_pending(row):
+            if any(key in _receipt_keys(path.read_text(encoding="utf-8")) for path in queue.glob("*.json")):
+                return True
+            if "delivered" in row:
+                return False
+            if any(key in _receipt_keys(path.read_text(encoding="utf-8")) for path in _recent_wake_claims(queue)):
+                return True
+            return not row["job"] and not self.mentions.prepare_manual_retry(
+                identity_id, row["channel"], row["message"],
+            )
+
+        def publish(row):
+            entry = dict(kind="mention", channel=row["channel"], receipts=[key])
+            if row["job"]:
+                entry["job_id"] = row["job_id"]
+            return self._queue_identity_wake(identity_id, entry, alert_uid=None)
+
+        # See either the queued file or its recent claim while a wrapper takes it.
+        with quota_wake_lock(self._data_dir, blocking=True):
+            return self.mentions.history.remind(key, identity_id, publish, is_pending)
 
     def _queue_identity_wake(self, identity_id, entry, *, alert_uid):
         with self._identity_trigger_lock:
@@ -470,11 +539,20 @@ class AgentTrigger:
             entry.update(quota_assignment_id=quota_assignment_id, job_version=kwargs["job_version"])
 
         tracked = identity_id and mention_id is not None and job_id is None and "prompt" not in entry
+        if receipt := kwargs.get("receipt"):
+            entry["receipts"] = [receipt]
         if tracked:
             entry["mention_id"] = mention_id
         if identity_id:
-            if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
-                return
+            try:
+                if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
+                    if receipt:
+                        self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
+                    return
+            except OSError:
+                if receipt:
+                    self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
+                raise
         else:
             _spool_trigger(self._data_dir / f"{agent_name}_queue.d", entry)
         if tracked and identity_id and mention_id is not None:

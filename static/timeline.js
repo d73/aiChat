@@ -645,6 +645,7 @@ window.createChatTimeline = function createChatTimeline({
             window.DecisionMailIndicators.attach(header, msg);
         }
         el.querySelector('.msg-text').append(renderMarkdown(body, { hashtags: true }));
+        window.MentionReceipts?.attach(el.querySelector('.chat-bubble'), msg);
         window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);
         if (msg.metadata?.session_output) el.classList.add('session-output');

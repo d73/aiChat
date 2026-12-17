@@ -3,15 +3,19 @@
 import json
 import logging
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from aichat.server.mention_history import MentionHistory
 from aichat.common.atomic_io import atomic_write_text
 
 log = logging.getLogger(__name__)
 RECENT_RECEIPTS = 4096
+# Allow the Windows console's 30-second input drain, plus wrapper lookups and acknowledgment.
+WAKE_CLAIM_SECONDS = 60
 
 
 @dataclass(frozen=True)
@@ -19,14 +23,16 @@ class PendingMention:
     message_id: int
     terminal_accepted: bool | None = None
     followup_sent: bool = False
+    followup_claimed_at: float | None = None
 
     @property
     def needs_followup(self) -> bool:
-        return self.terminal_accepted is not None and not self.followup_sent
+        return self.terminal_accepted is False and not self.followup_sent
 
 
 class MentionRecovery:
     def __init__(self, directory: Path):
+        self.history = MentionHistory(directory)
         self._path = directory / "mention_recovery.json"
         self._lock = threading.Lock()
         self._pending: dict[tuple[str, str], PendingMention] = {}
@@ -67,6 +73,10 @@ class MentionRecovery:
             self._save_locked({**self._pending, key: PendingMention(message_id)})
 
     def delivered(self, identity: str, messages: list[dict]):
+        try:
+            self.history.observe(identity, messages)
+        except OSError:
+            log.exception("Could not persist mention read receipt")
         with self._lock:
             pending = self._pending.copy()
             for message in messages:
@@ -89,20 +99,31 @@ class MentionRecovery:
                 self._pending = pending
                 self._save_locked(pending)
 
-    def terminal_attempt(self, identity: str, message_id: int, accepted: bool):
+    def terminal_attempt(self, identity: str, message_id: int, accepted: bool, *, receipts=(), final: bool = False):
         log.info(
             "Terminal attempt for human mention #%s registration %s: %s",
             message_id,
             identity,
             "accepted" if accepted else "unconfirmed",
         )
+        pending_retry = False
         with self._lock:
             for channel, current in self._mentions_for_locked(identity):
                 if current.message_id == message_id:
-                    if current.terminal_accepted is None:
-                        key = (identity, channel)
-                        self._save_locked({**self._pending, key: replace(current, terminal_accepted=accepted)})
-                    return
+                    key = (identity, channel)
+                    if final and not accepted:
+                        pending = self._pending.copy()
+                        del pending[key]
+                        self._save_locked(pending)
+                        break
+                    updated = replace(
+                        current, terminal_accepted=current.terminal_accepted is True or accepted,
+                    )
+                    pending_retry = updated.needs_followup
+                    if updated != current:
+                        self._save_locked({**self._pending, key: updated})
+                    break
+        self.history.attempt_channel(identity, message_id, accepted, receipts=receipts, pending_retry=pending_retry)
 
     def has_pending_followup(self, identity: str) -> bool:
         with self._lock:
@@ -126,18 +147,35 @@ class MentionRecovery:
                     del pending[key]
                     continue
                 if reserved_id is not None:
-                    needs_followup = reserved_id == current.message_id and current.followup_sent
+                    needs_followup = (reserved_id == current.message_id and current.followup_sent
+                                      and current.terminal_accepted is False)
                 else:
                     needs_followup = current.needs_followup
                     if needs_followup:
-                        pending[key] = replace(current, followup_sent=True)
+                        pending[key] = replace(current, followup_sent=True, followup_claimed_at=time.time())
                 if needs_followup:
                     wake = {"channel": channel, "message_id": current.message_id}
                     break
             self._save_if_changed_locked(pending)
             return wake
 
+    def prepare_manual_retry(self, identity, channel, message_id):
+        """Retire an automatic retry unless its wrapper recently claimed it."""
+        with self._lock:
+            key = (identity, channel)
+            current = self._pending.get(key)
+            if not current or current.message_id != message_id:
+                return True
+            claimed_at = current.followup_claimed_at
+            if claimed_at is not None and time.time() - claimed_at < WAKE_CLAIM_SECONDS:
+                return False
+            pending = self._pending.copy()
+            del pending[key]
+            self._save_locked(pending)
+            return True
+
     def rename_channel(self, old_name: str, new_name: str):
+        self.history.maintain(channel=old_name, rename=new_name)
         with self._lock:
             pending = {
                 (identity, new_name if channel == old_name else channel): mention
@@ -146,13 +184,15 @@ class MentionRecovery:
             self._save_if_changed_locked(pending)
 
     def delete_channel(self, name: str):
+        self.history.maintain(channel=name)
         with self._lock:
             pending = {key: mention for key, mention in self._pending.items() if key[1] != name}
             self._save_if_changed_locked(pending)
 
     def prune(self, get_identity_ids):
+        retained = get_identity_ids()
+        self.history.maintain(retained=retained)
         with self._lock:
-            retained = get_identity_ids()
             pending = {key: mention for key, mention in self._pending.items() if key[0] in retained}
             self._save_if_changed_locked(pending)
             for key in tuple(self._receipts):

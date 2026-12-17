@@ -379,10 +379,22 @@ class IdentityHandlers:
                     attempts = recovery.get("attempts")
                     if isinstance(attempts, list):
                         for attempt in attempts:
-                            if (isinstance(attempt, dict) and type(attempt.get("message_id")) is int
-                                    and type(attempt.get("accepted")) is bool):
+                            if not isinstance(attempt, dict) or type(attempt.get("accepted")) is not bool:
+                                continue
+                            accepted = attempt["accepted"]
+                            message_id = attempt.get("message_id")
+                            keys = attempt.get("receipts")
+                            if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+                                keys = []
+                            if type(message_id) is int:
                                 agents.mentions.terminal_attempt(
-                                    auth_inst["identity_id"], attempt["message_id"], attempt["accepted"],
+                                    auth_inst["identity_id"], message_id, accepted,
+                                    receipts=keys,
+                                    final=attempt.get("final") is True,
+                                )
+                            elif keys:
+                                agents.mentions.history.attempt(
+                                    auth_inst["identity_id"], keys, accepted, failed=True,
                                 )
                     if recovery.get("ready") is True and not agents.quota_pause(auth_inst["identity_id"]):
                         reserved_id = recovery.get("reserved_id")

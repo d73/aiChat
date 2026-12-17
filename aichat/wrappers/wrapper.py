@@ -363,11 +363,22 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
         try:
             name, queue_file = get_identity_fn()
             identity_id = get_identity_id_fn() if get_identity_id_fn else ""
+            if attempts and identity_id == recovery_identity and time.monotonic() >= next_recovery_poll:
+                next_recovery_poll = time.monotonic() + 5
+                try:
+                    _, pending_followup = _exchange_mention_recovery(
+                        server_port, name, get_token_fn(), identity_id, list(attempts.values()), False, None,
+                    )
+                except (OSError, ValueError):
+                    pass
+                else:
+                    attempts.clear()
+                    next_recovery_poll = 0
             if managed and (not identity_id or input_ready is None or not input_ready()):
                 time.sleep(.25)
                 continue
             entry = take_trigger(queue_file, identity_id)
-            if input_ready is not None and identity_id and get_token_fn and get_identity_id_fn:
+            if identity_id and get_token_fn and get_identity_id_fn:
                 if recovery_identity != identity_id:
                     recovery_identity = identity_id
                     attempts.clear()
@@ -375,7 +386,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     pending_followup = False
                     next_recovery_poll = 0
                 now = time.monotonic()
-                ready = entry is None and now - last_injection >= 3 and input_ready()
+                ready = input_ready is not None and entry is None and now - last_injection >= 3 and input_ready()
                 if entry is None and now >= next_recovery_poll and (attempts or (ready and (pending_followup or followup))):
                     next_recovery_poll = now + 5
                     try:
@@ -449,6 +460,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 # detection in CLIs (Claude Code shows "[Pasted text +N]")
                 # which can break injection of long session prompts
                 accepted = False
+                unconfirmed = False
                 try:
                     if managed and (get_identity_id_fn is None or get_identity_id_fn() != identity_id):
                         continue
@@ -457,6 +469,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     else:
                         delivered = inject_fn(prompt.replace("\n", " "))
                 except Exception as exc:
+                    unconfirmed = True
                     from aichat.common.pty_bridge import prompt_delivery_diagnostic
 
                     # A lost acknowledgement can follow a successful paste.
@@ -469,13 +482,18 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     if accepted and rules_revision is not None:
                         last_rules_revision = rules_revision
                         _report_rule_sync(server_port, current_name, rules_revision[0], _token)
-                if input_ready is not None:
-                    last_injection = time.monotonic()
-                    message_id = entry.get("message_id" if is_followup else "mention_id")
-                    if (identity_id and type(message_id) is int
-                            and message_id >= attempts.get(channel, {}).get("message_id", -1)):
-                        attempts[channel] = {"message_id": message_id, "accepted": accepted}
-                        next_recovery_poll = 0
+                last_injection = time.monotonic()
+                message_id = entry.get("message_id" if is_followup else "mention_id")
+                keys = entry.get("receipts", [])
+                # A managed refusal was requeued. An ambiguous managed send is
+                # reported for manual recovery without scheduling an automatic wake.
+                if (identity_id and get_token_fn and (keys or type(message_id) is int)
+                        and (accepted or unconfirmed or not managed)):
+                    attempts[(channel, message_id, tuple(keys))] = {
+                        "message_id": message_id, "accepted": accepted, "receipts": keys,
+                        "final": managed or is_followup or input_ready is None,
+                    }
+                    next_recovery_poll = 0
         except Exception:
             pass
 
