@@ -228,6 +228,24 @@ class RuleProposalTests(unittest.TestCase):
                     change(rule["id"])
                 self.assertEqual(before, (rules.get(rule["id"]), rules.epoch))
 
+    def test_malformed_rule_fields_never_apply_partial_changes(self):
+        rules, _ = self.stores
+        original = rules.propose("Original", "Derek", "Keep")
+        path = self.tmp_path / "rules.json"
+        before = path.read_bytes()
+        with self.browser_client().websocket_connect("ws://127.0.0.1:8338/ws?token=browser-fixture") as socket:
+            for kind in ("rule_edit", "decision_edit", "rule_propose", "decision_propose"):
+                for bad in ({"text": []}, {"text": False}, {"text": None}, {"decision": {}}, {"reason": 0}):
+                    socket.send_json({"type": kind, "id": original["id"], "text": "Changed",
+                                      "decision": "Fallback", "reason": "New", **bad})
+                    self.assertEqual(socket.receive_json()["type"], "rule_error")
+                    self.assertEqual(path.read_bytes(), before)
+                    self.assertEqual(rules.get(original["id"]), original)
+            socket.send_json({"type": "rule_edit", "id": original["id"], "reason": "Valid"})
+            socket.send_json({"type": "rule_delete", "id": False})
+            self.assertEqual(socket.receive_json()["type"], "rule_error")
+            self.assertEqual(rules.get(original["id"])["reason"], "Valid")
+
     def test_invalid_rule_ids_do_not_mutate_or_disconnect(self):
         rules = Mock()
         self.stack.enter_context(patch.object(app, "rules", rules))

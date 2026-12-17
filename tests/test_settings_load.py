@@ -298,7 +298,7 @@ class SettingsLoadTests(unittest.TestCase):
             {"type": "message", "text": "bad", "channel": {}},
             {"type": "name_pending", "name": 42},
             {"type": "name_pending", "name": "agent", "label": True},
-            {"type": "rule_propose", "text": ["invalid"]},
+            {"type": "rule_propose", "text": "proposal", "channel": []},
         ):
             with self.subTest(bad=bad):
                 frames = self.exchange_settings_frames([
