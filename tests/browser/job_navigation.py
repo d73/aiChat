@@ -1,4 +1,5 @@
 """Exercise channel child navigation against isolated WebSocket and HTTP fixtures."""
+import argparse
 import json
 import os
 from functools import partial
@@ -10,7 +11,7 @@ from playwright.sync_api import expect, sync_playwright
 from side_panels import QuietHandler, mock_chat_routes
 
 
-def check(page, url):
+def check(page, url, screenshots):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("if (!sessionStorage.getItem('guest')) window.__SESSION_TOKEN__='fixture-token'")
@@ -199,6 +200,12 @@ def check(page, url):
     page.keyboard.press("Escape")
     expect(cards).to_have_count(109)
     page.evaluate("closeSidePanel('jobs')")
+    settings_toggle = page.locator("#settings-toggle")
+    settings_toggle.click()
+    settings = page.locator("#settings-bar")
+    appearance = settings.locator('[data-section="appearance"]')
+    appearance.locator("summary").click()
+    expect(appearance).to_have_attribute("open", "")
     work.locator('[data-job-id="2"]').press("Enter")
     expect(page.locator("#job-detail-id")).to_have_text("#2")
     expect(page.locator("#jobs-conv-input-text")).to_be_visible()
@@ -206,11 +213,106 @@ def check(page, url):
     expect(page.locator("#timeline")).to_be_hidden()
     expect(page.locator("#chat-composer")).to_be_hidden()
     expect(page.locator(".jobs-back-btn")).to_have_accessible_name("Back to #work")
-    panel_box = page.locator("#jobs-panel").bounding_box()
-    assert panel_box["width"] >= page.viewport_size["width"] - side.bounding_box()["width"] - 4, panel_box
+    center = page.locator("#main-job-view")
+    conversation = center.locator("#jobs-conversation-view")
+    jobs_panel = page.locator("#jobs-panel")
+    draft = conversation.locator("#jobs-conv-input-text")
+    expect(conversation).to_be_visible()
+    assert settings.evaluate("el => !el.inert")
+    assert jobs_panel.evaluate("el => el.inert")
+    assert page.locator("#timeline").evaluate("el => el.inert")
+    assert page.locator("#chat-composer").evaluate("el => el.inert")
+    expect(appearance).to_have_attribute("open", "")
+    expect(settings_toggle).to_have_attribute("aria-expanded", "true")
+    expect(conversation.locator(".jobs-back-btn")).to_be_focused()
+
     expect(waiting).to_have_attribute("aria-current", "true")
     expect(waiting).to_have_css("animation-name", "none")
     expect(highlighted).to_have_count(2)
+
+    if screenshots:
+        page.screenshot(path=screenshots / f"center-job-settings-{page.viewport_size['width']}.png",
+                        animations="disabled")
+
+    uploads = []
+    sent = []
+
+    def upload(route):
+        uploads.append(route.request.post_data)
+        name = "proof.txt" if "proof.txt" in uploads[-1] else "after-close.txt"
+        route.fulfill(json={"name": name, "url": f"/uploads/{name}", "kind": "file", "size": 7})
+
+    def messages(route):
+        if route.request.method == "POST":
+            sent.append((route.request.url.rsplit("/", 2)[-2], route.request.post_data_json))
+            route.fulfill(json={})
+        else:
+            route.fulfill(json=[])
+
+    page.route("**/api/upload", upload)
+    page.route("**/api/jobs/*/messages", messages)
+
+    def drop_file(target, name="proof.txt"):
+        target.evaluate("""(element, name) => {
+            const transfer = new DataTransfer();
+            transfer.items.add(new File(['fixture'], name, {type: 'text/plain'}));
+            const rect = element.getBoundingClientRect();
+            element.dispatchEvent(new DragEvent('drop', {bubbles: true, dataTransfer: transfer,
+                clientX: rect.x + 4, clientY: rect.y + rect.height / 2}));
+        }""", name)
+
+    draft.fill("Draft for Job 2")
+    drop_file(draft)
+    attachment = conversation.locator("#job-attachments")
+    expect(attachment.get_by_text("proof.txt")).to_be_visible()
+    assert len(uploads) == 1
+    settings.get_by_role("separator").press("Home")
+    expect(settings).to_have_css("width", "260px")
+    expect(draft).to_have_value("Draft for Job 2")
+    assert center.evaluate("el => el.scrollWidth <= el.clientWidth")
+
+    side.locator("#sidebar-show-jobs").click()
+    expect(cards).to_have_count(109)
+    assert settings.evaluate("el => el.inert")
+    assert jobs_panel.evaluate("el => !el.inert")
+    expect(draft).to_have_value("Draft for Job 2")
+    drop_file(list_trigger)
+    assert len(uploads) == 1
+    if screenshots:
+        page.screenshot(path=screenshots / f"center-job-jobs-list-{page.viewport_size['width']}.png",
+                        animations="disabled")
+
+    page.locator("#jobs-toggle").click()
+    assert jobs_panel.evaluate("el => el.inert")
+    expect(draft).to_have_value("Draft for Job 2")
+    expect(attachment.get_by_text("proof.txt")).to_be_visible()
+    drop_file(draft, "after-close.txt")
+    expect(attachment.get_by_text("after-close.txt")).to_be_visible()
+    assert len(uploads) == 2
+    expect(page.locator("#attachments")).to_be_empty()
+    work.locator('[data-job-id="3"]').press("Enter")
+    expect(page.locator("#job-detail-id")).to_have_text("#3")
+    expect(attachment).to_be_empty()
+    draft.fill("Draft for Job 3")
+    waiting.press("Enter")
+    expect(draft).to_have_value("Draft for Job 2")
+    expect(attachment.get_by_text("proof.txt")).to_be_visible()
+    conversation.locator("#job-send").click()
+    expect(draft).to_have_value("")
+    assert len(sent) == 1 and sent[0][0] == "2", sent
+    assert sent[0][1]["text"].endswith("Draft for Job 2"), sent
+    assert [item["name"] for item in sent[0][1]["attachments"]] == ["proof.txt", "after-close.txt"], sent
+
+    settings_toggle.click()
+    conversation.locator(".jobs-back-btn").click()
+    expect(page.locator("#timeline")).to_be_visible()
+    assert settings.evaluate("el => !el.inert")
+    assert center.evaluate("el => el.hidden && el.inert")
+    work.locator('[data-job-id="3"]').press("Enter")
+    expect(draft).to_have_value("Draft for Job 3")
+    waiting.press("Enter")
+    expect(page.locator("#job-detail-id")).to_have_text("#2")
+    expect(conversation.locator(".jobs-back-btn")).to_be_focused()
     page.keyboard.press("Escape")
     expect(page.locator("#timeline")).to_be_visible()
     expect(page.locator("#chat-composer")).to_be_visible()
@@ -248,16 +350,21 @@ def check(page, url):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--screenshots", type=Path)
+    args = parser.parse_args()
+    if args.screenshots:
+        args.screenshots.mkdir(parents=True, exist_ok=True)
     root = Path(__file__).resolve().parents[2]
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
-                for width in (1100, 650):
+                for width in (1440, 650):
                     page = browser.new_page(viewport={"width": width, "height": 740})
                     page.set_default_timeout(5000)
-                    check(page, f"http://127.0.0.1:{server.server_port}/static/index.html")
+                    check(page, f"http://127.0.0.1:{server.server_port}/static/index.html", args.screenshots)
                     page.close()
                 browser.close()
         finally:

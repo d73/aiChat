@@ -1565,16 +1565,12 @@ a.job-wait-badge:hover { text-decoration: underline; }
 /* Sidebar details share the live Job view, including its scoped composer. */
 #main-job-return:empty,
 .main-job :is(#timeline, #chat-composer, #scroll-anchor, #job-detail-channel),
-.main-job #jobs-panel > .side-panel-grip,
 .main-job .jobs-detail-actions .side-panel-close { display: none; }
-.main-job #jobs-panel {
-    position: relative;
-    inset: auto;
+#main-job-view:not([hidden]) {
+    display: flex;
     flex: 1 1 0;
     min-width: 0;
-    max-width: none;
-    width: auto;
-    transition: none;
+    container-type: inline-size;
     background: var(--bg);
 }
 .main-job .jobs-back-btn {
@@ -1589,13 +1585,13 @@ a.job-wait-badge:hover { text-decoration: underline; }
 .main-job .jobs-conv-header { grid-template-columns: minmax(0, 1fr); }
 .main-job .jobs-detail-meta { flex-wrap: wrap; }
 .main-job .jobs-conv-title { white-space: normal; overflow-wrap: anywhere; }
-@media (min-width: 960px) {
+@container (min-width: 640px) {
     .main-job .jobs-conv-header {
         grid-template-columns: auto minmax(0, 1fr) auto;
         align-items: center;
         gap: 12px;
     }
-    .main-job .jobs-detail-meta { max-width: 32vw; }
-    .main-job .jobs-detail-controls { max-width: 30vw; }
+    .main-job .jobs-detail-meta { max-width: 36cqw; }
+    .main-job .jobs-detail-controls { max-width: 35cqw; }
     .main-job #job-detail-update-error { grid-column: 1 / -1; }
 }
