@@ -106,7 +106,7 @@ class ManagedTests(unittest.TestCase):
             self.assertIn(label,text)
             self.assertFalse(requests)
 
-    def test_wrapper_opt_in(self):
+    def test_wrapper_protocol_arguments(self):
         args, extra = wrapper._parse_wrapper_args(["claude"],["claude","--managed-runtime","--inherit-cwd","--","--model","demo"])
         self.assertTrue(args.managed_runtime)
         self.assertEqual(extra,["--model","demo"])
