@@ -462,7 +462,7 @@ class McpWakeParityTests(LocalServerTestCase):
             **ids, "job_uid": assignment["job_uid"], "title": "Parity fixture", "channel": "general",
             "status": "core.todo", "state": "pending", "assignee": worker["name"],
         })
-        self.assert_wake(worker, job_id, sender="?", text="")
+        self.assert_wake(worker, job_id, sender="?", text="", invitation_id=ids["assignment_id"])
         header = json.loads(self.tool("chat_read", worker, sender="codex", job_id=job_id))[0]
         self.assertEqual(header["assignment"], {"assignment_id": ids["assignment_id"], "state": "pending"})
         self.assertEqual(header["lifecycle"]["core_id"], "core.todo")
@@ -546,7 +546,7 @@ class McpWakeParityTests(LocalServerTestCase):
         self.assertEqual([row["id"] for row in observer_thread if row["id"] >= browser_post["id"]],
                          [browser_post["id"]])
 
-    def assert_wake(self, worker, job_id, *, sender, text):
+    def assert_wake(self, worker, job_id, *, sender, text, invitation_id=None):
         queue = self.data / f"{worker['name']}_queue.jsonl"
         spool = self.data / "identity_triggers" / worker["identity_id"]
         records = list(spool.iterdir())
@@ -554,10 +554,18 @@ class McpWakeParityTests(LocalServerTestCase):
         self.assertRegex(records[0].name, r"^\d{20}-[0-9a-f]{32}\.json$")
         payload = json.loads(records[0].read_text(encoding="utf-8"))
         self.assertRegex(payload["time"], _CLOCK_TEXT)
-        self.assertEqual(payload, {
+        expected = {
             "channel": "general", "job_id": job_id, "kind": "mention",
             "sender": sender, "text": text, "time": payload["time"],
-        })
+        }
+        if invitation_id is not None:
+            expected.update(kind="job_invitation", invitation_id=invitation_id, job_version=0)
+        else:
+            self.assertIsInstance(payload["receipts"], list)
+            self.assertEqual(len(payload["receipts"]), 1)
+            self.assertRegex(payload["receipts"][0], r"^[0-9a-f]{32}$")
+            expected["receipts"] = payload["receipts"]
+        self.assertEqual(payload, expected)
         self.assertFalse(queue.exists())
         self.assertFalse(queue.with_suffix(".d").exists())
 
@@ -575,4 +583,8 @@ class McpWakeParityTests(LocalServerTestCase):
                     get_token_fn=lambda: worker["token"],
                 )
         inject.assert_called_once_with(_WAKE_PROMPT.format(job_id=job_id))
-        self.assertEqual(list(spool.iterdir()), [])
+        # Receipt-bearing mentions retain a short-lived claim to prevent replay.
+        claimed = [] if invitation_id is not None else [records[0].with_suffix(".claimed")]
+        self.assertEqual(list(spool.iterdir()), claimed)
+        if claimed:
+            self.assertEqual(json.loads(claimed[0].read_text(encoding="utf-8")), payload)

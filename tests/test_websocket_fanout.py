@@ -39,7 +39,8 @@ class WebSocketFanoutTests(unittest.IsolatedAsyncioTestCase):
         store = Mock()
         store.log_status.return_value = {}
         with (
-            patch.multiple(app, store=store, session_token="fixture", ws_clients=set()),
+            patch.multiple(app, store=store, rules=Mock(), jobs=Mock(), schedules=Mock(),
+                           session_token="fixture", ws_clients=set()),
             patch.object(web_socket, "_WS_SEND_TIMEOUT", 0.05),
         ):
             await asyncio.wait_for(app.websocket_endpoint(slow), 1)

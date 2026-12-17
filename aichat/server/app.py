@@ -1754,6 +1754,36 @@ class Application(AppContext):
         elif kind in ("decision_delete", "rule_delete"):
             self.require_rules().delete(rid)
 
+    async def _rename_agent(self, name: str, label: str, *, pending: bool) -> None:
+        registry = self.registry
+        if registry is None:
+            return
+        new_id = sanitize_chat_id(label) or name
+        if new_id == name:
+            if label:
+                registry.set_label(name, label)
+            if pending:
+                registry.confirm_pending(name)
+            return
+
+        result = registry.rename(name, new_id, label)
+        if isinstance(result, str):
+            # A name collision still permits changing the display label.
+            registry.set_label(name, label)
+            if pending:
+                registry.confirm_pending(name)
+            return
+
+        if pending:
+            registry.confirm_pending(new_id)
+        from aichat.server import mcp_bridge
+        mcp_bridge.migrate_identity(name, new_id)
+        self.require_store().rename_sender(name, new_id, result["identity_id"])
+        self._migrate_agent_last_channel(name, new_id)
+        await self._broadcast(json.dumps({
+            "type": "agent_renamed", "old_name": name, "new_name": new_id,
+        }))
+
     async def websocket_endpoint(self, websocket: WebSocket):
         async with self._websockets.connection(
             websocket,
@@ -1849,9 +1879,15 @@ class Application(AppContext):
                         }))
                         continue
 
-                    text = event.get("text", "").strip()
+                    text = event.get("text", "")
                     attachments = event.get("attachments", [])
                     channel = event.get("channel", "general")
+                    if (not isinstance(text, str) or not isinstance(channel, str)
+                            or not isinstance(attachments, list)
+                            or any(not isinstance(item, dict) for item in attachments)):
+                        await send_action_error("message", "Invalid message fields.")
+                        continue
+                    text = text.strip()
                     channel = match_channel_name(channel, self.room_settings["channels"]) or channel
 
                     if not text and not attachments:
@@ -1859,7 +1895,11 @@ class Application(AppContext):
 
                     reply_to = event.get("reply_to")
                     if reply_to is not None:
-                        reply_to = int(reply_to)
+                        try:
+                            reply_to = self._parse_ws_message_id(reply_to)
+                        except ValueError:
+                            await send_action_error("message", "Invalid message ID.")
+                            continue
                         if self.require_store().is_system_message(reply_to):
                             await self._send_ws_frame(websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
                             continue
@@ -1924,6 +1964,9 @@ class Application(AppContext):
                         }))
                         continue
                     text = event.get("text") or event.get("decision", "")
+                    if not isinstance(text, str) or not isinstance(event.get("reason", ""), str):
+                        await send_action_error(event["type"], "Invalid rule fields.")
+                        continue
                     text = text.strip()
                     verified_operator = is_operator()
                     if initial_status == "active" and not verified_operator:
@@ -2051,74 +2094,14 @@ class Application(AppContext):
                                            action=action, actor="operator")
                     await self.broadcast_settings(event.get("typography_request_id"))
 
-                elif event_type == "rename_agent":
+                elif event_type in ("rename_agent", "name_pending"):
+                    pending = event_type == "name_pending"
                     name = event.get("name")
-                    label = event.get("label")
+                    label = event.get("label", "" if pending else None)
                     if not isinstance(name, str) or not name.strip() or not isinstance(label, str):
                         await send_action_error(event_type, "Expected an agent name and label.")
                         continue
-                    agent_name = name.strip()
-                    new_label = label.strip()
-                    if agent_name and new_label and self.registry:
-                        new_id = sanitize_chat_id(new_label) or agent_name
-                        if new_id == agent_name:
-                            # Same ID — label-only change
-                            self.registry.set_label(agent_name, new_label)
-                        else:
-                            result = self.registry.rename(agent_name, new_id, new_label)
-                            if isinstance(result, str):
-                                # Rename failed (collision etc.) — fall back to label-only
-                                self.registry.set_label(agent_name, new_label)
-                            else:
-                                # Migrate presence + cursors to new name
-                                from aichat.server import mcp_bridge
-                                mcp_bridge.migrate_identity(agent_name, new_id)
-                                # Update sender on all historical messages
-                                self.require_store().rename_sender(agent_name, new_id, result["identity_id"])
-                                self._migrate_agent_last_channel(agent_name, new_id)
-                                # Notify clients so they can update sender in DOM
-                                rename_event = json.dumps({
-                                    "type": "agent_renamed",
-                                    "old_name": agent_name,
-                                    "new_name": new_id,
-                                })
-                                await self._broadcast(rename_event)
-                    continue
-
-                elif event.get("type") == "name_pending":
-                    # Human names a pending instance (from lightbox)
-                    agent_name = (event.get("name") or "").strip()
-                    new_label = (event.get("label") or "").strip()
-                    if agent_name and self.registry:
-                        if not new_label:
-                            # Accept default name
-                            self.registry.confirm_pending(agent_name)
-                        else:
-                            new_id = sanitize_chat_id(new_label) or agent_name
-                            if new_id == agent_name:
-                                # Same ID — just update label and confirm
-                                self.registry.set_label(agent_name, new_label)
-                                self.registry.confirm_pending(agent_name)
-                            else:
-                                result = self.registry.rename(agent_name, new_id, new_label)
-                                if isinstance(result, str):
-                                    # Rename failed — just confirm with label
-                                    self.registry.set_label(agent_name, new_label)
-                                    self.registry.confirm_pending(agent_name)
-                                else:
-                                    # Rename succeeded — confirm new name
-                                    self.registry.confirm_pending(new_id)
-                                    from aichat.server import mcp_bridge
-                                    mcp_bridge.migrate_identity(agent_name, new_id)
-                                    # Update sender on all historical messages
-                                    self.require_store().rename_sender(agent_name, new_id, result["identity_id"])
-                                    self._migrate_agent_last_channel(agent_name, new_id)
-                                    rename_event = json.dumps({
-                                        "type": "agent_renamed",
-                                        "old_name": agent_name,
-                                        "new_name": new_id,
-                                    })
-                                    await self._broadcast(rename_event)
+                    await self._rename_agent(name.strip(), label.strip(), pending=pending)
                     continue
 
                 elif event.get("type") in (

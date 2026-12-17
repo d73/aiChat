@@ -289,6 +289,24 @@ class SettingsLoadTests(unittest.TestCase):
         self.assertEqual(frames[-1].get("typography_request_id"), "valid")
         self.assertEqual(json.loads(self.path.read_text("utf-8"))["font"], "mono")
 
+    def test_invalid_fields_do_not_disconnect_the_operator(self):
+        for bad in (
+            {"type": "message", "text": None},
+            {"type": "message", "text": "reply", "reply_to": []},
+            {"type": "message", "text": "reply", "reply_to": 1.5},
+            {"type": "message", "attachments": [False]},
+            {"type": "message", "text": "bad", "channel": {}},
+            {"type": "name_pending", "name": 42},
+            {"type": "name_pending", "name": "agent", "label": True},
+            {"type": "rule_propose", "text": ["invalid"]},
+        ):
+            with self.subTest(bad=bad):
+                frames = self.exchange_settings_frames([
+                    bad, {"type": "update_settings", "typography_request_id": "ok", "data": {"font": "mono"}},
+                ])
+                self.assertEqual(frames[-1].get("typography_request_id"), "ok")
+                self.assertTrue(any(f.get("type") == "error" and f.get("action") == bad["type"] for f in frames))
+
     def test_failed_edit_responds_with_saved_state_then_accepts_retry(self):
         app.room_settings["title"] = "Original"
         with mock.patch.object(app, "_save_settings", side_effect=[OSError("disk full"), None]):
