@@ -133,12 +133,16 @@ function setupSidePanelGrips() {
         };
         function resizeTo(width) {
             const [min, max] = bounds();
-            panel.style.setProperty('--panel-size', Math.min(max, Math.max(min, width)) + 'px');
+            const nextWidth = Math.min(max, Math.max(min, width));
+            if (Math.round(nextWidth) === panel.offsetWidth) return false;
+            panel.style.setProperty('--panel-size', nextWidth + 'px');
             updateGrip();
+            return true;
         }
 
         let startX = 0;
         let startWidth = 0;
+        let startSize = '';
         let resized = false;
         grip.addEventListener('pointerdown', (event) => {
             if (event.button !== 0 || !event.isPrimary) return;
@@ -146,19 +150,25 @@ function setupSidePanelGrips() {
             grip.focus({ preventScroll: true });
             startX = event.clientX;
             startWidth = panel.offsetWidth;
+            startSize = panel.style.getPropertyValue('--panel-size');
             resized = false;
             grip.setPointerCapture(event.pointerId);
             grip.classList.add('dragging');
         });
         grip.addEventListener('pointermove', (event) => {
             if (grip.hasPointerCapture(event.pointerId)) {
-                resizeTo(startWidth + startX - event.clientX);
-                resized = true;
+                resized = resizeTo(startWidth + startX - event.clientX) || resized;
             }
         });
         grip.addEventListener('lostpointercapture', () => {
             grip.classList.remove('dragging');
-            if (resized) saveWidth();
+            if (!resized) return;
+            if (panel.offsetWidth !== startWidth) {
+                saveWidth();
+            } else {
+                panel.style.setProperty('--panel-size', startSize);
+                updateGrip();
+            }
         });
         grip.addEventListener('keydown', (event) => {
             const step = 16;
@@ -171,8 +181,7 @@ function setupSidePanelGrips() {
             };
             if (!Object.hasOwn(widthByKey, event.key)) return;
             event.preventDefault();
-            resizeTo(widthByKey[event.key]);
-            saveWidth();
+            if (resizeTo(widthByKey[event.key])) saveWidth();
         });
         window.addEventListener('resize', updateGrip);
         updateGrip();

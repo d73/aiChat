@@ -38,7 +38,7 @@ def open_room(page, url, errors):
     page.wait_for_function("historyReceived")
 
 
-def drag(page, grip, delta):
+def drag(page, grip, delta, *, return_to_start=False):
     box = grip.bounding_box()
     assert box
     x = box["x"] + box["width"] / 2
@@ -46,6 +46,8 @@ def drag(page, grip, delta):
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + delta, y, steps=5)
+    if return_to_start:
+        page.mouse.move(x, y, steps=5)
     page.mouse.up()
 
 
@@ -125,8 +127,28 @@ def check_after_restart(page, url, screenshot):
     page.set_viewport_size({"width": 360, "height": 760})
     page.reload()
     assert_width(page, "#jobs-panel", 360)
+    grip = page.get_by_role("separator", name="Resize Jobs")
+    grip.press("ArrowLeft")
+    assert_width(page, "#jobs-panel", 360)
+    assert page.evaluate("key => localStorage.getItem(key)", JOBS_KEY) == "420"
+    drag(page, grip, -2)
+    assert_width(page, "#jobs-panel", 360)
+    assert page.evaluate("key => localStorage.getItem(key)", JOBS_KEY) == "420"
+    drag(page, grip, 40, return_to_start=True)
+    assert_width(page, "#jobs-panel", 360)
+    assert page.evaluate("key => localStorage.getItem(key)", JOBS_KEY) == "420"
     page.set_viewport_size({"width": 1280, "height": 900})
     assert_width(page, "#jobs-panel", 420)
+    page.reload()
+    assert_width(page, "#jobs-panel", 420)
+
+    page.set_viewport_size({"width": 360, "height": 760})
+    grip.press("ArrowRight")
+    assert_width(page, "#jobs-panel", 344)
+    assert page.evaluate("key => localStorage.getItem(key)", JOBS_KEY) == "344"
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.reload()
+    assert_width(page, "#jobs-panel", 344)
 
     page.evaluate("key => localStorage.setItem(key, '420px')", JOBS_KEY)
     page.reload()
