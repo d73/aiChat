@@ -219,7 +219,9 @@ class StartupNameTests(unittest.TestCase):
                     self.assertIn('Server control failed with exit code 7', result.stdout)
                     actual, cwd = (root / 'control.txt').read_text().split('|')
                     self.assertEqual(actual, action)
-                    self.assertEqual(Path(cwd), root if action == 'start' else windows)
+                    # PowerShell expands DOS short names in the runner's TEMP path.
+                    expected = root if action == 'start' else windows
+                    self.assertTrue(Path(cwd).samefile(expected), (cwd, expected))
 
             copy_wrapper_readiness_launcher(source, root, windows)
             failure = self.run_batch(windows / 'start_api_agent.bat', ['qwen'], env, cwd=windows)

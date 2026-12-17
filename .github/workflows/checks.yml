@@ -37,6 +37,8 @@ jobs:
         run: node --test tests/frontend_foundation.test.mjs
       - name: Run Python and loopback tests
         env:
+          # macOS /var is a symlink. Rotation intentionally rejects linked ancestors.
+          TMPDIR: ${{ runner.temp }}
           AICHAT_PARITY_TEMP: ${{ runner.temp }}
           AICHAT_RUN_PARITY: "1"
         run: python -m pytest -q --tb=short tests
