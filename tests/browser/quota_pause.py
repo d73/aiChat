@@ -79,7 +79,7 @@ def check_quota(page, url, screenshots):
         if label == "Blocked on You":
             expect(agent).to_contain_text(label)
         else:
-            expect(agent.locator(".status-quota-retry")).to_have_count(0, timeout=500)
+            expect(agent.locator(".pill-detail")).to_have_count(0, timeout=500)
             assert ("working" if label == "Working" else "available") in agent.get_attribute("class").split()
             if screenshots:
                 agent.screenshot(path=screenshots / f"pill-{label}.png", animations="disabled")
@@ -132,6 +132,43 @@ def check_quota(page, url, screenshots):
     assert not errors, errors
 
 
+def check_activity_pill(page, url, screenshots, theme):
+    mock_chat_routes(page, lambda socket: socket.on_message(lambda _frame: None))
+    page.goto(url)
+    page.evaluate("""theme => {
+        document.documentElement.dataset.theme = theme;
+        applyAgentConfig({a1: {label: 'a1', color: '#60a5fa', state: 'active'}});
+    }""", theme)
+    pill = page.locator("#status-a1")
+    for status, detail in (
+        ("Working", None),
+        ("Working · running tests", "running tests"),
+        ("Waiting for approval", "Waiting for approval"),
+        ("Idle", None),
+    ):
+        page.evaluate("""status => {
+            const payload = {a1: {label: 'a1', available: true,
+                busy: status.startsWith('Working'), managed_status: status}};
+            presenceUi.updateStatus(payload);
+            const observer = new MutationObserver(() => {});
+            observer.observe(document.querySelector('#status-a1'),
+                {attributes: true, attributeFilter: ['aria-label']});
+            presenceUi.updateStatus(payload);
+            if (observer.takeRecords().length) throw new Error('Repeated status changed aria-label');
+            observer.disconnect();
+        }""", status)
+        badge = pill.locator(".pill-detail")
+        if detail is None:
+            expect(badge).to_have_count(0)
+        else:
+            expect(badge).to_have_text(detail)
+            assert badge.bounding_box()["width"] <= 85
+        expect(pill).to_have_attribute("aria-label", "a1 · " + pill.get_attribute("data-hint"))
+        if screenshots:
+            pill.screenshot(path=screenshots / f"{theme}-340-{status.split()[0]}-{detail or 'dot'}.png",
+                            animations="disabled")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
@@ -147,6 +184,11 @@ def main():
             page = browser.new_page(viewport={"width": 1280, "height": 900}, timezone_id="America/Los_Angeles",
                                     locale="en-US")
             check_quota(page, f"http://127.0.0.1:{server.server_port}/static/index.html", args.screenshots)
+            for theme in ("dark", "light"):
+                narrow = browser.new_page(viewport={"width": 340, "height": 720})
+                check_activity_pill(narrow, f"http://127.0.0.1:{server.server_port}/static/index.html",
+                                    args.screenshots, theme)
+                narrow.close()
             browser.close()
     finally:
         server.shutdown()
