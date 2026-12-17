@@ -114,6 +114,40 @@ class WindowsWebPortRestartTests(unittest.TestCase):
                    for line in journal.read_text("utf-8").splitlines()]
         self.assertEqual(actions.count("restart_requested"), 1, actions)
 
+    def test_failed_restart_preparation_keeps_original_server(self):
+        self.stage(self.old, self.new)
+        previous = read_runtime(self.data_dir)["pid"]
+        mode = self.store.path.stat().st_mode
+        try:
+            self.store.path.chmod(0o444)
+            with self.assertRaises(HTTPError) as failure:
+                self.request(self.old, "/api/settings/server", method="POST",
+                             payload={"action": "restart"}, token=self.token(self.old))
+            self.assertEqual(failure.exception.code, 503)
+        finally:
+            self.store.path.chmod(mode)
+        self.assertNotIn("attempt", self.store.read())
+        self.assertEqual(self.settings(self.old)["pending_port"], self.new)
+        self.prove_running(self.old)
+        self.assertEqual(read_runtime(self.data_dir)["pid"], previous)
+
+        # A missing signal directory simulates a caller abandoning the handoff
+        # after the attempt is durable but before the server receives ready.
+        result = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+             "-File", str(self.root / "windows/server_ctl.ps1"), "restart",
+             "-GracefulPid", str(previous), "-ReadyDirectory", str(self.root / "missing")],
+            cwd=self.root, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+            creationflags=HIDDEN, timeout=90,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        state = self.store.read()
+        self.assertNotIn("attempt", state)
+        self.assertEqual(state["error"]["code"], "startup_failed")
+        self.assertIsNone(self.settings(self.old)["pending_port"])
+        self.prove_running(self.old)
+        self.assertEqual(read_runtime(self.data_dir)["pid"], previous)
+
     def test_operator_restarts_then_shuts_down(self):
         def action(port, name):
             result = self.request(port, "/api/settings/server", method="POST",

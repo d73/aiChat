@@ -130,7 +130,8 @@
             })
             .catch(() => {}); // The WebSocket can still provide the effective port for display.
 
-        async function control(action) {
+        async function control(button) {
+            const action = button.dataset.serverAction;
             if (controlling || saving || invalid) return;
             const restart = action === 'restart';
             const next = restart && confirmed?.pendingPort ? pendingUrl(confirmed.pendingPort) : '';
@@ -170,11 +171,14 @@
                 if (!accepted) {
                     controlling = false;
                     render();
+                    if (document.activeElement === document.body && !controls.hidden && !button.disabled) {
+                        button.focus();
+                    }
                 }
             }
         }
         for (const button of buttons) {
-            button.addEventListener('click', () => void control(button.dataset.serverAction));
+            button.addEventListener('click', () => void control(button));
         }
 
         async function save(value) {

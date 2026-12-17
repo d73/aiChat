@@ -46,6 +46,13 @@ class BrowserPortRestart(WindowsWebPortRestartTests):
                 page.once("dialog", lambda dialog: dialog.dismiss())
                 button.press("Enter")
             self.assertEqual(requests, [])
+            page.route("**/api/settings/server", lambda route: route.fulfill(
+                status=409, json={"error": "Server busy."}), times=1)
+            page.once("dialog", lambda dialog: dialog.accept())
+            restart.press("Enter")
+            expect(panel.locator("#server-action-status")).to_have_text("Server busy.")
+            expect(restart).to_be_enabled()
+            expect(restart).to_be_focused()
             self.prove_running(self.old)
             previous = read_runtime(self.data_dir)["pid"]
             page.once("dialog", lambda dialog: dialog.accept())

@@ -401,6 +401,16 @@ function Restore-Attempt($Launch, $Attempt, [string]$Result) {
     Write-Host "The port change was cleared. aiChat is ready on the previous port $($Attempt.old_port)."
 }
 
+function Wait-GracefulExit {
+    # Publishing ready authorizes the requesting server to shut down.
+    $parent = Get-Process -Id $GracefulPid -ErrorAction Stop
+    $null = $parent.Handle
+    $marker = Join-Path $ReadyDirectory 'preparing'
+    [IO.File]::WriteAllText($marker, 'ready')
+    [IO.File]::Move($marker, (Join-Path $ReadyDirectory 'ready'))
+    if (-not $parent.WaitForExit(60000)) { throw 'Server did not exit.' }
+}
+
 function Restart-Server($Launch) {
     if ($Launch.port_state.attempt) {
         Restore-Attempt $Launch $Launch.port_state.attempt 'startup_failed'
@@ -410,15 +420,10 @@ function Restart-Server($Launch) {
         # A child controller must survive the parent. Never taskkill its tree.
         $old = Get-ManagedListener $Launch
         if ($old.ProcessId -ne $GracefulPid) { throw 'The requesting server changed.' }
-        $parent = Get-Process -Id $GracefulPid -ErrorAction Stop
-        $null = $parent.Handle
-        $marker = Join-Path $ReadyDirectory 'preparing'
-        [IO.File]::WriteAllText($marker, 'ready')
-        [IO.File]::Move($marker, (Join-Path $ReadyDirectory 'ready'))
-        if (-not $parent.WaitForExit(60000)) { throw 'Server did not exit.' }
     }
     if (-not $Launch.port_state.pending_web_port) {
         $predecessor = if ($GracefulPid) {
+            Wait-GracefulExit
             @{ old_port = $Launch.port; old_pid = $GracefulPid }
         } else { Stop-Server $Launch }
         $null = Start-Server $Launch -Predecessor $predecessor
@@ -435,7 +440,10 @@ function Restart-Server($Launch) {
             $result = 'port_in_use'
             throw "Port $($attempt.new_port) became occupied after it was staged."
         }
-        if (-not $GracefulPid) { $null = Stop-VerifiedServer $attempt.old_port $old }
+        # Persist the attempt before handoff. If signaling fails, recovery
+        # verifies and keeps the original listener instead of replacing it.
+        if ($GracefulPid) { Wait-GracefulExit }
+        else { $null = Stop-VerifiedServer $attempt.old_port $old }
         $null = Start-Server $Launch -Candidate $attempt.new_port -Predecessor $attempt
         $null = Invoke-PortState @('finish', "$($attempt.new_port)", 'ready')
     } catch {
