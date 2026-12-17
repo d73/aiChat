@@ -60,21 +60,24 @@ class BoundJobMessageTests(unittest.TestCase):
                 self.assertEqual("Assignment", json.loads(bridge.chat_read(sender=other["name"], job_id=job,
                                                                            ctx=auth(other)))[1]["text"])
                 bridge.chat_send(other["name"], "Ack", job_id=job, ctx=auth(other))
-                events = json.loads(bridge.chat_read(sender="fixture", job_id=job))
-                self.assertEqual(other["identity_id"], events[-1]["sender_identity"])
 
                 self.assertTrue(bridge.chat_send(
                     first["name"], "Bound reply", job_id=job, ctx=auth(first),
                     recipient=other["name"], recipient_identity=other["identity_id"],
                 ).startswith("Sent"))
-                for worker in (first, other):
+                for worker, visible in (
+                    (first, ["Ack", "Bound reply"]),
+                    (other, ["Assignment", "Ack", "Bound reply"]),
+                    (reviewer, ["Ack"]),
+                ):
                     with self.subTest(reader=worker["name"]):
                         messages = json.loads(bridge.chat_read(
                             sender=worker["name"], job_id=job, ctx=auth(worker),
                         ))
-                        self.assertEqual("Bound reply", messages[-1]["text"])
+                        self.assertEqual(visible, [message["text"] for message in messages[1:]])
                 messages = json.loads(bridge.chat_read(job_id=job))
                 self.assertEqual(["Ack"], [message["text"] for message in messages[1:]])
+                self.assertEqual(other["identity_id"], messages[1]["sender_identity"])
 
                 registry.deregister(other["name"])
                 replacement = registry.register("codex", requested_name=other["name"])
@@ -83,7 +86,65 @@ class BoundJobMessageTests(unittest.TestCase):
                                                 recipient_identity=other["identity_id"]).startswith("Error"))
                 replacement_messages = json.loads(bridge.chat_read(sender=other["name"], job_id=job,
                                                                     ctx=auth(replacement)))
-                self.assertNotIn("Assignment", [message["text"] for message in replacement_messages])
+                self.assertEqual(["Ack"], [message["text"] for message in replacement_messages[1:]])
+
+    def test_restricted_read_denies_before_using_display_label_or_attachments(self):
+        class DisplayLabel(str):
+            def __eq__(self, other):
+                raise AssertionError("A display label must not participate in Job read authorization")
+
+        jobs = Mock()
+        jobs.get.return_value = {"messages": [
+            {"id": 1, "sender": "system", "text": "Public"},
+            {"id": 2, "sender": DisplayLabel("Legacy author"), "text": "Restricted",
+             "recipient_identity": "recipient-id", "attachments": [{"name": "fixture.txt"}]},
+        ]}
+        with (patch.object(bridge, "jobs", jobs),
+              patch.object(bridge, "_resolve_attachments") as resolve_attachments):
+            messages = json.loads(bridge.chat_read(job_id=1))
+
+        self.assertEqual(["Public"], [message["text"] for message in messages[1:]])
+        resolve_attachments.assert_not_called()
+
+    def test_restricted_read_uses_identity_when_author_names_match(self):
+        legacy_attachment = [{"name": "legacy.txt"}]
+        bound_attachment = [{"name": "bound.txt"}]
+        jobs = Mock()
+        jobs.get.return_value = {"messages": [
+            {"id": 1, "sender": "system", "text": "Public"},
+            {"id": 2, "sender": "author", "text": "Legacy assignment",
+             "recipient_identity": "recipient-id", "attachments": legacy_attachment},
+            {"id": 3, "sender": "author", "text": "Bound reply",
+             "sender_identity": "replacement-id", "recipient_identity": "recipient-id",
+             "attachments": bound_attachment},
+        ]}
+        for label, identity, expected_rows, expected_attachments in (
+            ("author", None, [(1, "Public")], []),
+            ("author", "replacement-id", [(1, "Public"), (3, "Bound reply")],
+             [bound_attachment]),
+            ("recipient", "recipient-id", [(1, "Public"), (2, "Legacy assignment"),
+                                             (3, "Bound reply")],
+             [legacy_attachment, bound_attachment]),
+        ):
+            with self.subTest(label=label, identity=identity):
+                authenticated = {"identity_id": identity} if identity else None
+
+                def resolve_allowed(attachments):
+                    self.assertIn(attachments, expected_attachments)
+                    return attachments
+
+                with (patch.object(bridge, "jobs", jobs),
+                      patch.object(bridge, "_resolve_tool_actor",
+                                   return_value=(label, authenticated, None)),
+                      patch.object(bridge, "_last_read_job_id", {}),
+                      patch.object(bridge, "_last_read_channel", {}),
+                      patch.object(bridge, "_resolve_attachments",
+                                   side_effect=resolve_allowed) as resolve_attachments):
+                    messages = json.loads(bridge.chat_read(sender=label, job_id=1))
+
+                self.assertEqual(expected_rows, [(row["id"], row["text"]) for row in messages[1:]])
+                self.assertEqual(expected_attachments,
+                                 [call.args[0] for call in resolve_attachments.call_args_list])
 
 
 class SuggestionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
