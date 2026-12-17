@@ -199,6 +199,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
             self.assertEqual(response["text"], "@reviewer HTTP check")
             agents.trigger_sync.assert_called_once_with(
                 "reviewer", message="Derek: @reviewer HTTP check", channel="tools", job_id=job["id"],
+                identity_id=reviewer["identity_id"], receipt=agents.mentions.history.sent.return_value,
             )
             agents.trigger_sync.reset_mock()
 
@@ -213,6 +214,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
             self.assertTrue(sent.startswith("Sent to job"), sent)
             agents.trigger_sync.assert_called_once_with(
                 "reviewer", message="writer: @reviewer MCP check", channel="tools", job_id=job["id"],
+                identity_id=reviewer["identity_id"], receipt=agents.mentions.history.sent.return_value,
             )
 
 

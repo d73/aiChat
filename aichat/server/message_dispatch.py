@@ -179,6 +179,9 @@ class MessageDispatcher:
             await self._broadcast(msg)
             return
 
+        if sender_is_agent and sender_identity and msg_type == "chat":
+            if history := getattr(getattr(self._get_agents(), "mentions", None), "history", None):
+                history.reply(sender_identity, channel, msg.get("id"))
         self.record_ping_reply(msg)
 
         await self._record_activity(msg, channel, msg_type, sender, sender_is_agent)
@@ -303,11 +306,19 @@ class MessageDispatcher:
             # Session guard: suppress out-of-turn agent triggers
             if allowed is not None and target != allowed[0]:
                 continue
-            if not agents.is_available(target):
-                continue
             wake = {"identity_id": target_identity} if target_identity else {}
             if inst and mention_id is not None:
                 wake = {"identity_id": inst["identity_id"], "mention_id": mention_id}
+            available = agents.is_available(target)
+            if (inst and (mention_id is not None or (sender_is_agent and msg_type == "chat"
+                    and not decision_author_id and router.parse_mentions(text))) and msg.get("id") is not None):
+                identity = inst["identity_id"]
+                wake.update(identity_id=identity, receipt=agents.mentions.history.sent(
+                    identity, channel, msg["id"], human=not sender_is_agent,
+                    source=msg.get("uid", ""), pending=available,
+                ))
+            if not available:
+                continue
             try:
                 await agents.trigger(target, message=chat_msg, channel=channel, prompt=custom_prompt, **wake)
             except OSError:

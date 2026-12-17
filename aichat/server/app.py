@@ -172,6 +172,8 @@ class Application(AppContext):
         self._away_state = away.AwayState(self.room_settings, lambda: self._save_settings())
         self.app.on_event("startup")(self._start_decision_mail)
         self.app.on_event("shutdown")(self._stop_decision_mail)
+        from aichat.server.web_routes import mention_receipts
+        self.app.include_router(mention_receipts.build_router(self))
         self.app.get("/api/settings/decision-email-template/verify")(self.verify_decision_email_template)
         # --- broadcasting ---
         self._websockets = WebSocketTransport(get_clients=lambda: self.ws_clients)
@@ -925,6 +927,7 @@ class Application(AppContext):
             roles_checker=get_all_roles,
         )
         self.agents = AgentTrigger(self.registry, data_dir=data_dir, quota_pause=producers.pause)
+        self.agents.mentions.history.changed = self._notify_receipts
         self.app.state.job_service = JobService(self.jobs, self.router, self.registry, self.agents)
 
         # Sessions
@@ -1144,6 +1147,11 @@ class Application(AppContext):
             set_relay(coordinator, relay)
         self.app.state.decision_mail_store = mail_store
         self.app.state.decision_mail_runner = DecisionMailRunner(coordinator)
+
+    def _notify_receipts(self):
+        if self._event_loop is not None and self._event_loop.is_running():
+            event = json.dumps({"type": "mention_receipts"})
+            asyncio.run_coroutine_threadsafe(self._broadcast(event), self._event_loop)
 
     def _notify_decision_mail(self, state):
         if self._event_loop is not None and self._event_loop.is_running():

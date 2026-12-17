@@ -299,6 +299,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             `;
         }
         headers.attach(div.querySelector('.job-msg-header'), msg, recipients);
+        if (job?.uid) window.MentionReceipts?.attach(div, msg, job.uid);
         if (Number.isSafeInteger(msg.reply_to) && msg.reply_to >= 0) {
             div.querySelector('.job-msg-header').after(replyQuote(activeJobId, msg.reply_to));
         }

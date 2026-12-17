@@ -837,7 +837,15 @@ def chat_read(
             if m.get("resolved"):
                 entry["resolved"] = m["resolved"]
             out.append(entry)
-        return json.dumps(out, ensure_ascii=False)
+        serialized = json.dumps(out, ensure_ascii=False)
+        if caller_identity and agents and job.get("uid"):
+            try:
+                agents.mentions.history.observe(
+                    caller_identity, [dict(m, channel=job["channel"]) for m in out[1:]], job=job["uid"],
+                )
+            except OSError:
+                log.exception("Could not persist Job mention receipts")
+        return serialized
 
     ch = _canonical_channel_reference(channel) if channel else None
     # Remember the channel this agent just read so chat_send without an

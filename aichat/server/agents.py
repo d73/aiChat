@@ -70,14 +70,17 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
                     other_payload = other.read_text(encoding="utf-8")
                     if _wake_key(other_payload, default_kind) == key:
                         other.unlink()
-                        mention_id = json.loads(other_payload).get("mention_id")
+                        other_entry = json.loads(other_payload)
+                        if keys := other_entry.get("receipts"):
+                            entry.setdefault("receipts", []).extend(keys)
+                        mention_id = other_entry.get("mention_id")
                         if type(mention_id) is int and mention_id > entry.get("mention_id", -1):
                             entry["mention_id"] = mention_id
                 except (OSError, UnicodeError):
                     # The selected wake is already claimed. Let a later poll
                     # handle records we could not inspect or remove this time.
                     continue
-            return json.dumps(entry) if "mention_id" in entry else payload
+            return json.dumps(entry) if "mention_id" in entry or "receipts" in entry else payload
         return payload
     return None
 
@@ -378,11 +381,15 @@ class AgentTrigger:
     def quota_pause(self, identity_id):
         return self._quota_pause(identity_id) if identity_id is not None else None
 
+    def on_leave(self, name):
+        config = self._registry.get_base_config(name) or {}
+        return config.get("status") == "on_leave"
+
     def is_available(self, name: str) -> bool:
         from aichat.server.mcp_bridge import managed_status
 
         instance = self._registry.get_instance(name)
-        return (instance is not None and managed_status(name) in (None, "Idle", "Working")
+        return (instance is not None and not self.on_leave(name) and managed_status(name) in (None, "Idle", "Working")
                 and self.quota_pause(instance["identity_id"]) is None)
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
@@ -401,6 +408,9 @@ class AgentTrigger:
         entry = {"sender": "system", "text": f"system: {text}", "time": time.strftime("%H:%M:%S"),
                  "channel": channel, "job_id": job_id, "kind": "mention"}
         return self._queue_identity_wake(identity_id, entry, alert_uid=wake_uid)
+
+    def queue_reminder(self, identity_id, entry):
+        return self._queue_identity_wake(identity_id, entry, alert_uid=None)
 
     def _queue_identity_wake(self, identity_id, entry, *, alert_uid):
         with self._identity_trigger_lock:
@@ -469,11 +479,20 @@ class AgentTrigger:
             entry.update(quota_assignment_id=quota_assignment_id, job_version=kwargs["job_version"])
 
         tracked = identity_id and mention_id is not None and job_id is None and "prompt" not in entry
+        if receipt := kwargs.get("receipt"):
+            entry["receipts"] = [receipt]
         if tracked:
             entry["mention_id"] = mention_id
         if identity_id:
-            if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
-                return
+            try:
+                if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
+                    if receipt:
+                        self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
+                    return
+            except OSError:
+                if receipt:
+                    self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
+                raise
         else:
             _spool_trigger(self._data_dir / f"{agent_name}_queue.d", entry)
         if tracked and identity_id and mention_id is not None:

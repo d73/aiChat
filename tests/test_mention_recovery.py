@@ -34,7 +34,6 @@ class MentionRecoveryStateTests(unittest.TestCase):
         for message_id, channel in ((9, "stale"), (11, "first"), (10, "second")):
             self.recovery.track(identity, channel, message_id)
             self.recovery.terminal_attempt(identity, message_id, False)
-        self.recovery.terminal_attempt(identity, 11, True)
         self.recovery.track("other", "stale", 9)
         self.assertEqual({"channel": "first", "message_id": 11}, self.recovery.claim(identity, messages.get))
 
@@ -53,7 +52,7 @@ class MentionRecoveryStateTests(unittest.TestCase):
         message = {"id": 5, "channel": "general", "sender_kind": "human"}
         get_message = {5: message}.get
         self.recovery.track(identity, "general", 5)
-        self.recovery.terminal_attempt(identity, 5, True)
+        self.recovery.terminal_attempt(identity, 5, False)
         with patch("aichat.server.mention_recovery.atomic_write_text", side_effect=OSError("storage unavailable")):
             with self.assertRaises(OSError):
                 self.recovery.claim(identity, get_message)
@@ -166,7 +165,7 @@ class MentionRecoveryTests(unittest.TestCase):
         self.assertIsNone(self.exchange(ready=True, worker=self.other, identity=self.identity))
         later = self.send("unaddressed latest")
         self.assertEqual([later], self.read(channel="general", resync=True, limit=1))
-        self.assertEqual({"channel": "general", "message_id": second}, self.exchange(ready=True))
+        self.assertIsNone(self.exchange(ready=True))
         self.assertIn(second, self.read(channel="general", since_id=first))
         self.assertIsNone(self.exchange(ready=True))
 
@@ -198,7 +197,7 @@ class MentionRecoveryTests(unittest.TestCase):
         self.store.rename_channel("old", "new")
         self.trigger.mentions.rename_channel("old", "new")
         self.assertEqual({"channel": "new", "message_id": message_id}, self.exchange(
-            [{"message_id": message_id, "accepted": True}], ready=True,
+            [{"message_id": message_id, "accepted": False}], ready=True,
         ))
         self.trigger.mentions.delete_channel("new")
         deleted = self.send(channel="removed")
@@ -217,6 +216,108 @@ class MentionRecoveryTests(unittest.TestCase):
         self.assertIsNone(self.exchange(ready=True, worker=replacement))
         self.trigger.mentions.prune(self.registry.get_identity_ids)
         self.assertEqual([], json.loads(state.read_text()))
+
+    def test_offline_queue_survives_restart_without_replay_and_manual_reminder_is_once(self):
+        from aichat.server.web_routes.mention_receipts import build_router
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+
+        room = SimpleNamespace(agents=self.trigger, registry=self.registry, store=self.store,
+                               _away_operator=lambda request: request.headers.get("x-test") == "operator")
+        api = FastAPI()
+        api.include_router(build_router(room))
+        client = self.enterContext(TestClient(api))
+        url = "/api/mention-receipts"
+        headers = {"x-test": "operator"}
+        self.trigger.mentions.history.clock = lambda: 0
+        with patch.object(mcp_bridge, "is_online", return_value=False):
+            message_id = self.send()
+            self.trigger.mentions = MentionRecovery(self.root)
+            self.trigger.mentions.history.clock = lambda: 31
+            row, = client.get(url, headers=headers).json()
+            self.assertEqual(("offline", "not_delivered", -1), (row["reason"], row["warning"], row["remaining"]))
+            path = url + "/" + row["key"]
+            self.assertEqual(403, client.post(path).status_code)
+            self.assertTrue(client.post(path, headers=headers).json()["pending"])
+        wake = self.take()
+        self.assertEqual([row["key"]], wake["receipts"])
+        self.assertIsNone(self.take())
+        attempt = dict(message_id=message_id, accepted=True, receipts=wake["receipts"])
+        self.exchange([attempt], worker=self.other)
+        self.assertEqual("sent", client.get(url, headers=headers).json()[0]["state"])
+        self.exchange([attempt])
+        self.trigger.mentions = MentionRecovery(self.root)
+        self.assertIsNone(self.exchange(ready=True))
+        self.trigger.mentions.history.clock = lambda: 150
+        self.assertEqual(409, client.post(path, headers=headers).status_code)
+        self.trigger.mentions.history.clock = lambda: 151
+        self.assertEqual("delivered", client.get(url, headers=headers).json()[0]["state"])
+        for _ in range(2):
+            self.assertEqual(200, client.post(path, headers=headers).status_code)
+        self.assertEqual([row["key"]], self.take()["receipts"])
+        self.assertIsNone(self.take())
+        self.read(channel="general")
+        self.assertEqual("seen", client.get(url, headers=headers).json()[0]["state"])
+        self.assertNotIn("@worker work", (self.root / "mention_receipts.json").read_text())
+
+    def test_merged_wake_keeps_all_receipts_and_only_returned_ids_are_seen(self):
+        self.send()
+        self.send()
+        entry = self.take()
+        self.assertEqual(2, len(entry["receipts"]))
+        self.exchange([dict(entry, accepted=True, message_id=entry["mention_id"])])
+        self.read(channel="general", limit=1)
+        first, second = self.trigger.mentions.history.snapshot()
+        self.assertIn("delivered", first)
+        self.assertNotIn("seen", first)
+        self.assertIn("seen", second)
+
+    def test_failed_terminal_attempt_only_keeps_latest_automatic_retry_pending(self):
+        self.send()
+        message_id = self.send()
+        wake = self.take()
+        attempt = dict(message_id=message_id, accepted=False, receipts=wake["receipts"])
+
+        followup = self.exchange([attempt], ready=True)
+        self.assertEqual(message_id, followup["message_id"])
+        history = self.trigger.mentions.history
+        self.assertEqual([False, True], [row["pending"] for row in history.snapshot()])
+
+        self.exchange([dict(message_id=message_id, accepted=False, final=True)])
+        self.assertEqual([False, False], [row["pending"] for row in history.snapshot()])
+        self.assertIsNone(self.exchange(ready=True, reserved_id=message_id))
+
+    def test_unconfirmed_job_attempt_allows_a_manual_retry(self):
+        history = self.trigger.mentions.history
+        history.clock = lambda: 0
+        key = history.sent(self.identity, "general", 1, job="job-uid", human=True)
+        self.exchange([dict(accepted=False, receipts=[key])])
+        history.clock = lambda: 31
+        publish = Mock(return_value=True)
+        self.assertTrue(history.remind(key, self.identity, publish))
+        self.assertTrue(history.remind(key, self.identity, publish))
+        publish.assert_called_once_with()
+
+    def test_job_read_is_scoped_filtered_and_monotonic(self):
+        from aichat.server.mention_history import project
+        book = self.trigger.mentions.history
+        keys = [book.sent(self.identity, "general", 1, job=uid, human=False) for uid in ("a", "b", "")]
+        book.sent(self.identity, "general", 2, job="a", human=True)
+        job = dict(uid="a", channel="general", messages=[
+            dict(id=1, sender="other", text="public"),
+            dict(id=2, sender="other", text="private", recipient_identity=self.other["identity_id"]),
+        ])
+        with patch.object(mcp_bridge, "jobs", SimpleNamespace(get=lambda _: job)):
+            self.read(job_id=3)
+        self.assertEqual([True, False, False, False], ["seen" in row for row in book.snapshot()])
+        book.reply(self.identity, "general", 2, "a")
+        book.attempt(self.identity, keys, True)
+        rows = book.snapshot()
+        self.assertEqual("replied", project(rows[0], 1e12)["state"])
+        self.assertIsNone(project(rows[1], 1e12)["warning"])
+        for reason in ("quota_paused", "on_leave"):
+            self.assertIsNone(project(rows[3], 1e12, reason)["warning"])
+            self.assertEqual(reason, project(rows[3], 1e12, reason)["state"])
 
     def run_fake_cli(self, queues_busy_input):
         self.send("context")
@@ -237,6 +338,8 @@ class MentionRecoveryTests(unittest.TestCase):
             elif len(inputs) == 2:
                 if queues_busy_input:
                     pending.append(prompt)
+                else:
+                    return False
             else:
                 self.assertTrue(ready)
                 self.assertIn(f"message #{second}", prompt)

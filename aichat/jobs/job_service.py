@@ -30,6 +30,8 @@ class JobRepository(Protocol):
 
 
 class MentionRouter(Protocol):
+    def parse_mentions(self, text: str) -> list[str]: ...
+
     def get_targets(self, text: str, channel: str, *, sender_is_agent: bool) -> list[str]: ...
 
 
@@ -42,7 +44,7 @@ class MentionRegistry(Protocol):
 class AgentWake(Protocol):
     def is_available(self, name: str) -> bool: ...
 
-    def trigger_sync(self, agent_name: str, *, message: str, channel: str, job_id: int) -> None: ...
+    def trigger_sync(self, agent_name: str, *, message: str, channel: str, job_id: int, **kwargs) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -124,7 +126,7 @@ class JobService:
             # JobStore persists and fires its callback before any mention wake is queued.
             if on_saved is not None:
                 on_saved()
-            self._deliver_mentions(job_id, sender, text, context)
+            self._deliver_mentions(job_id, sender, text, context, message, verified_operator)
         return message
 
     def _deliver_mentions(
@@ -133,6 +135,8 @@ class JobService:
         sender: str,
         text: str,
         context: JobPostContext | None,
+        message: dict,
+        verified_operator: bool,
     ) -> None:
         router, wake = self._router, self._wake
         if not router or not wake:
@@ -141,6 +145,9 @@ class JobService:
         if not job:
             return
         channel = job.get("channel", "general")
+        history = getattr(getattr(wake, "mentions", None), "history", None)
+        if history and job.get("uid") and context and context.sender_is_agent:
+            history.reply(context.sender_identity, channel, message.get("id"), job["uid"])
         raw_targets = router.get_targets(text, channel, sender_is_agent=context.sender_is_agent if context else False)
         registry = self._registry
         targets = []
@@ -166,8 +173,17 @@ class JobService:
                     and (not instance or instance["identity_id"] != context.recipient_identity)
                 ):
                     continue
-            if wake.is_available(target):
-                wake.trigger_sync(target, message=chat_message, channel=channel, job_id=job_id)
+            available = wake.is_available(target)
+            extra = {}
+            if (history and registry and instance and job.get("uid") and "id" in message
+                    and router.parse_mentions(text)):
+                identity = instance["identity_id"]
+                extra = dict(identity_id=identity, receipt=history.sent(
+                    identity, channel, message["id"], job=job["uid"], job_id=job_id,
+                    human=verified_operator, pending=available, source=message.get("uid", ""),
+                ))
+            if available:
+                wake.trigger_sync(target, message=chat_message, channel=channel, job_id=job_id, **extra)
 
 
 def select_quota_handoff_worker(registrations, *, required_subtype, subtype_for,

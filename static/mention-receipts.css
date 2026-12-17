@@ -1,0 +1,46 @@
+.mention-receipts:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .25rem .7rem;
+    padding-top: .3rem;
+    border-top: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+    --receipt-ok: #48dbc0;
+    --receipt-alert: #ffd060;
+    --receipt-error: #ff9999;
+    margin-top: .45rem;
+    font: 500 .78rem/1.5 system-ui, sans-serif;
+    overflow-wrap: anywhere;
+    min-width: 0;
+}
+.mention-receipts > span { min-width: 0; }
+.mention-receipts [role=status] { font-weight: 650; }
+.mention-receipts button {
+    background: transparent;
+    color: inherit;
+    border: 1px solid currentColor;
+    border-radius: .4rem;
+    padding: .2rem .45rem;
+    min-height: 26px;
+    font: inherit;
+    cursor: pointer;
+}
+.mention-receipts button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.mention-receipts button:disabled { opacity: .7; cursor: default; }
+
+[data-theme="light"] .mention-receipts {
+    --receipt-ok: #006658;
+    --receipt-alert: #784100;
+    --receipt-error: #a52024;
+}
+.mention-receipts [data-state="seen"], .mention-receipts [data-state="replied"] { color: var(--receipt-ok); }
+.mention-receipts [role="status"] { color: var(--receipt-alert); }
+.mention-receipts [data-state="error"] { color: var(--receipt-error); }
+.mention-receipts .receipt-detail {
+    display: flex;
+    flex: 1 0 100%;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .35rem;
+}
+.mention-receipts .receipt-detail strong { margin-right: auto; color: var(--text); }
