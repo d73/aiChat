@@ -7,9 +7,6 @@ __pycache__/
 .env
 .*.env
 config.local.toml
-.dchatroom-web-port.json
-.dchatroom-web-port.lock
-.dchatroom-server-control.lock
 /secrets/gmail.env
 /secrets/providers.env
 /config/secrets/
@@ -33,6 +30,3 @@ docs/
 !/docs/how-it-works.svg
 goals.py
 pr-reviews/
-dchatroom-*.zip
-
-aiChat-*.zip

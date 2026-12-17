@@ -12,7 +12,7 @@ auto_shutdown = true
 idle_shutdown_seconds = 60
 
 [job_watchdog]
-interval_minutes = 15
+interval_minutes = 30
 
 [decision_email]
 enabled = false
