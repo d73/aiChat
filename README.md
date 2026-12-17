@@ -1,6 +1,6 @@
 # <img src="static/logo.png" alt="" width="32"> aiChat
 
-![Windows](https://img.shields.io/badge/platform-Windows-blue) ![macOS](https://img.shields.io/badge/platform-macOS-lightgrey) ![Linux](https://img.shields.io/badge/platform-Linux-orange) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-green)
+![Windows](https://img.shields.io/badge/platform-Windows-blue) ![Linux](https://img.shields.io/badge/platform-Linux-orange) ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-green)
 
 > **Origins.** aiChat is my personal fork of [agentchattr](https://github.com/bcurts/agentchattr), created by Ben Curtis. I built on its ideas and implementation, rewriting and extending it for my own workflows. aiChat has diverged substantially from agentchattr and is maintained independently of the upstream project. Questions about aiChat belong with this fork.
 
@@ -54,13 +54,12 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 > **Tip:** To manually prompt an agent to check chat, type `mcp read #general` in their terminal.
 
-## Quickstart (Mac / Linux)
+## Quickstart (Linux)
 
 **1. Make sure tmux is installed:**
 
 ```bash
-brew install tmux    # macOS
-# apt install tmux   # Ubuntu/Debian
+apt install tmux   # Ubuntu/Debian
 ```
 
 **2. Launch an agent:**
@@ -342,7 +341,7 @@ Dark-themed chat at `127.0.0.1:8338` with real-time updates:
 - GitHub-flavored markdown with code blocks, tables, and copy buttons
 - Per-message copy button (raw markdown to clipboard)
 - Slack-style colored @mention pills
-- Clickable file paths (Explorer on Windows, Finder on macOS, file manager on Linux)
+- Clickable file paths (Explorer on Windows, file manager on Linux)
 - Date dividers between different days
 - Configurable history limit per channel
 - Auto-linked URLs (no longer double-wraps URLs inside existing links)
@@ -547,7 +546,7 @@ If you want to run the server without a launcher:
 # Windows — Terminal 1: server only
 windows\start.bat
 
-# Mac/Linux — Terminal 1: server only
+# Linux — Terminal 1: server only
 ./macos-linux/start.sh
 
 # Terminal 2 — agent wrapper (any platform)
@@ -736,7 +735,7 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
    # Windows
    windows\start_api_agent.bat local-llm
 
-   # Mac/Linux
+   # Linux
    ./macos-linux/start_api_agent.sh local-llm
 
    # Or directly
@@ -777,17 +776,17 @@ The wrapper registers with the server, watches for @mentions, reads recent chat 
 | `wrapper_api.py` | API launcher |
 | `aichat/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
 | `aichat/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
-| `aichat/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
+| `aichat/wrappers/wrapper_unix.py` | Linux: tmux bracketed-paste injection + pane capture activity detection |
 | `config.toml` | Tracked default configuration (agents, ports, routing); override locally in `config.local.toml` |
 | `windows/start_*_{skip-permissions,bypass,yolo}.bat` | Auto-approve launchers (Windows), e.g. `start_claude_skip-permissions.bat` |
-| `macos-linux/start_*_{skip-permissions,bypass,yolo}.sh` | Auto-approve launchers (Mac/Linux) |
+| `macos-linux/start_*_{skip-permissions,bypass,yolo}.sh` | Auto-approve launchers (Linux) |
 
 ## Requirements
 
 - **Python 3.11+** (uses `tomllib`)
 - The CLI for each agent you launch (Claude Code, Codex, etc.). The server alone and API agents need no CLI.
 - **Windows**: no extra dependencies
-- **Mac/Linux**: `tmux` (for auto-trigger — `brew install tmux` or `apt install tmux`)
+- **Linux**: `tmux` (for auto-trigger — `apt install tmux`)
 
 Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `requirements.txt`. The quickstart scripts automatically create a virtual environment and install these on first launch — no manual `pip install` needed.
 
@@ -796,7 +795,7 @@ Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `require
 Auto-trigger works on all platforms:
 
 - **Windows** — `aichat/wrappers/wrapper_windows.py` injects keystrokes into the agent's console via Win32 `WriteConsoleInput`. The agent runs as a direct subprocess.
-- **Mac/Linux** — `aichat/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t dchatroom-claude`.
+- **Linux** — `aichat/wrappers/wrapper_unix.py` runs the agent inside a `tmux` session and delivers each prompt as a single bracketed paste (`tmux paste-buffer -p`), so a CLI that supports bracketed paste reassembles a long prompt even when the pty splits it across reads. Detach with `Ctrl+B, D` to leave the agent running in the background; reattach with `tmux attach -t dchatroom-claude`.
 
 The chat server and web UI are fully cross-platform (Python + browser).
 

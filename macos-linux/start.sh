@@ -105,9 +105,7 @@ EOF
         return 0
     fi
     if [ "$probe" -eq 2 ]; then
-        if [ "$(uname -s)" = "Darwin" ]; then
-            osascript -e "tell app \"Terminal\" to do script \"cd '$(pwd)' && .venv/bin/python run.py\"" >/dev/null 2>&1 || return 1
-        elif command -v gnome-terminal >/dev/null 2>&1; then
+        if command -v gnome-terminal >/dev/null 2>&1; then
             gnome-terminal -- sh -c "cd '$(pwd)' && .venv/bin/python run.py; printf 'Press Enter to close... '; read _" || return 1
         elif command -v xterm >/dev/null 2>&1; then
             xterm -e sh -c "cd '$(pwd)' && .venv/bin/python run.py" &

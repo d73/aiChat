@@ -607,7 +607,7 @@ class WrapperLaunchTests(unittest.TestCase):
             )
 
             self.assertEqual(args, [])
-            # Settings path is in inject_env (propagated through tmux on Mac/Linux)
+            # Settings path is in inject_env (propagated through tmux on Linux)
             self.assertIn("GEMINI_CLI_SYSTEM_SETTINGS_PATH", inject_env)
             self.assertNotIn("GEMINI_CLI_SYSTEM_SETTINGS_PATH", env)
             settings_path = Path(inject_env["GEMINI_CLI_SYSTEM_SETTINGS_PATH"])

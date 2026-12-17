@@ -1,13 +1,7 @@
-"""Transport contract for wrapper_unix.inject (Mac/Linux tmux injection).
+"""Transport contract for wrapper_unix.inject (Linux tmux injection).
 
-Background: the wrapper used to deliver a prompt as ONE `tmux send-keys -l`
-burst. A pty's raw input queue is finite (1024 bytes on macOS, 4096 on Linux),
-so a longer prompt reaches the CLI as several reads. Claude Code classifies a
-read above ~800 bytes as a paste and, when typed text follows a paste before
-Enter, submits only the typed text: the first 1022 bytes of every long prompt
-were silently lost on macOS. Bracketed paste fixes that because the CLI
-reassembles one paste between the ESC[200~ / ESC[201~ delimiters regardless of
-how the bytes were chunked.
+Long prompts can span several reads. Bracketed paste lets the CLI reassemble
+the full prompt even when the terminal splits it into smaller chunks.
 
 These tests drive a REAL tmux server. The pane runs a raw-mode reader that,
 depending on the case, enables bracketed paste mode (DECSET 2004) or not,

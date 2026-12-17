@@ -1,7 +1,6 @@
-"""Mac/Linux agent injection — pastes the prompt into the agent CLI via tmux.
+"""Linux agent injection — pastes the prompt into the agent CLI via tmux.
 
-Called by wrapper.py on Mac and Linux. Requires tmux to be installed.
-  - Mac:   brew install tmux
+Called by wrapper.py on Linux. Requires tmux to be installed.
   - Linux: apt install tmux  (or yum, pacman, etc.)
 
 How it works:
@@ -45,11 +44,8 @@ def _check_tmux():
     """Verify tmux is installed, exit with helpful message if not."""
     if shutil.which("tmux"):
         return
-    print("\n  Error: tmux is required for auto-trigger on Mac/Linux.")
-    if sys.platform == "darwin":
-        print("  Install: brew install tmux")
-    else:
-        print("  Install: apt install tmux  (or yum/pacman equivalent)")
+    print("\n  Error: tmux is required for auto-trigger on Linux.")
+    print("  Install: apt install tmux  (or yum/pacman equivalent)")
     sys.exit(1)
 
 
@@ -75,11 +71,8 @@ def _drop_buffer(name: str) -> None:
 def inject(text: str, *, tmux_session: str, delay: float = 0.3) -> bool:
     """Deliver text to the agent CLI as ONE bracketed paste, then press Enter.
 
-    Why a paste and not send-keys: a pty's raw input queue is finite (1024
-    bytes on macOS), so a single long `send-keys -l` can reach the CLI as
-    several reads. Claude Code treats a large read as a paste and, when typed
-    text follows a paste before Enter, submits only the typed text: measured on
-    macOS, a 1204-byte prompt arrived as its last 182 characters. With
+    A long prompt can span several terminal reads. Some CLIs interpret the
+    final fragment as typed text and submit only that fragment. With
     `paste-buffer -p`, tmux wraps the text in ESC[200~ / ESC[201~ when the CLI
     has enabled bracketed paste mode, and those delimiters let the CLI
     reassemble one paste across split reads. A CLI that never asked for

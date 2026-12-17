@@ -10,6 +10,15 @@ from unittest import mock
 from aichat.wrappers import wrapper_unix
 
 
+class TmuxSetupTests(unittest.TestCase):
+    def test_missing_tmux_shows_linux_install_command(self):
+        with mock.patch.object(wrapper_unix.shutil, "which", return_value=None), \
+                mock.patch("builtins.print") as output, self.assertRaises(SystemExit) as exit_error:
+            wrapper_unix._check_tmux()
+        self.assertEqual(exit_error.exception.code, 1)
+        self.assertIn("apt install tmux", output.call_args.args[0])
+
+
 @unittest.skipIf(sys.platform == 'win32', 'Unix executable fixture')
 class InjectTimeoutTests(unittest.TestCase):
     def test_stuck_delivery_and_cleanup_return_without_retyping(self):

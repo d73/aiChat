@@ -58,7 +58,7 @@ class WrapperPlatformTests(unittest.TestCase):
     def test_entry_point_delegates_windows_and_unix_arguments(self):
         cases = (
             ("win32", {}, "wrapper_windows", {"enter_backend": "console_input", "inject_delay": 0.3}),
-            ("darwin", {}, "wrapper_unix", {"enter_backend": "fixture", "inject_delay": 0.7}),
+            ("linux", {}, "wrapper_unix", {"enter_backend": "fixture", "inject_delay": 0.7}),
             ("linux", {}, "wrapper_unix", {}),
         )
         for platform, environment, selected, tuning in cases:
@@ -121,7 +121,6 @@ class WrapperPlatformTests(unittest.TestCase):
     def test_inherited_cwd_keeps_two_instances_in_their_own_projects(self):
         cases = (
             ("win32", {}, "wrapper_windows"),
-            ("darwin", {}, "wrapper_unix"),
             ("linux", {}, "wrapper_unix"),
         )
         for platform, environment, selected in cases:

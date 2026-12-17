@@ -83,7 +83,7 @@ Use the existing [registration and reconnect contract](TRUST_MODEL.md#product-de
 - [x] **1. Shared wrapper behavior.** #117 (`c71b695`).
 - [x] **2. Platform wrappers and API variants.** #125 (`8575686`) and #158 (`55462de`).
 - [ ] **3. PTY and process lifecycle.** PTY activity merged in #154 (`2844477`). **Queue slot: PTY bridge and process lifecycle** after #163. Verify child startup, shutdown, exit and cleanup through wrapper entry points.
-- [ ] **4. Launchers, packaging and release scripts.** Release packaging merged in #120 (`c71b695`). #163 covers Windows planning. **Queue slot: remaining launcher coverage** after #163. Check Windows execution and macOS/Linux launcher parity, and record any remaining extraction.
+- [ ] **4. Launchers, packaging and release scripts.** Release packaging merged in #120 (`c71b695`). #163 covers Windows planning. **Queue slot: remaining launcher coverage** after #163. Check Windows execution and Linux launcher parity, and record any remaining extraction.
 
 ## Runtime (2)
 

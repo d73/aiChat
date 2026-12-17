@@ -20,7 +20,6 @@ class OpenPathTests(unittest.IsolatedAsyncioTestCase):
             file.touch()
             for platform, file_command, directory_command in (
                 ("win32", ["explorer", "/select,", str(file)], ["explorer", str(root)]),
-                ("darwin", ["open", "-R", str(file)], ["open", str(root)]),
                 ("linux", ["xdg-open", str(root)], ["xdg-open", str(root)]),
             ):
                 with self.subTest(platform=platform), patch.object(sys, "platform", platform), \

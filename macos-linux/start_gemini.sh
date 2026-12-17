@@ -42,7 +42,7 @@ if ! command -v rg >/dev/null 2>&1; then
     echo ""
     echo "  Warning: ripgrep (rg) not found on PATH."
     echo "  Gemini CLI can hang on \"Initializing...\" for several minutes."
-    echo "  Fix: apt install ripgrep (Linux) or brew install ripgrep (macOS)"
+    echo "  Fix: apt install ripgrep"
     echo "  See: https://github.com/google-gemini/gemini-cli/issues/13986"
     echo ""
 fi

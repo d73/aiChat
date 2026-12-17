@@ -1,9 +1,7 @@
 """Exercise the web readiness route with isolated aiChat listeners."""
 
 import asyncio
-import errno
 import io
-import random
 import json
 import os
 import socket
@@ -35,20 +33,7 @@ def reserve_ports(stack, count):
     sockets = []
     for _ in range(count):
         listener = stack.enter_context(closing(socket.socket()))
-        if sys.platform == "darwin":
-            # The child takes over after these sockets close. Avoid the macOS
-            # ephemeral range so outbound connections cannot take its ports.
-            for port in random.sample(range(20000, 49000), 32):
-                try:
-                    listener.bind(("127.0.0.1", port))
-                    break
-                except OSError as exc:
-                    if exc.errno != errno.EADDRINUSE:
-                        raise
-            else:
-                raise RuntimeError("No available test listener port")
-        else:
-            listener.bind(("127.0.0.1", 0))
+        listener.bind(("127.0.0.1", 0))
         sockets.append(listener)
     return sockets
 

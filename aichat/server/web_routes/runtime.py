@@ -114,16 +114,13 @@ def _file_manager_command(path: Path, *, is_file: bool) -> list[str]:
     if sys.platform == "win32":
         options = ["/select,"] if is_file else []
         return ["explorer", *options, str(path)]
-    if sys.platform == "darwin":
-        options = ["-R"] if is_file else []
-        return ["open", *options, str(path)]
     return ["xdg-open", str(path.parent if is_file else path)]
 
 
 async def open_path(body: dict):
     """Open a file or directory in the native file manager.
 
-    Cross-platform: Explorer on Windows, Finder on macOS, xdg-open on Linux.
+    Cross-platform: Explorer on Windows and xdg-open on Linux.
 
     Security note: This endpoint is intended for local-only use (127.0.0.1).
     Do not expose this server on a public network without additional access controls.

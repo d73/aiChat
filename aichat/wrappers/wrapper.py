@@ -9,7 +9,7 @@ Usage:
 
 Cross-platform:
   - Windows: injects keystrokes via Win32 WriteConsoleInput (wrapper_windows.py)
-  - Mac/Linux: injects keystrokes via tmux send-keys (wrapper_unix.py)
+  - Linux: injects keystrokes via tmux send-keys (wrapper_unix.py)
 
 How it works:
   1. Starts the agent CLI in an interactive terminal.
@@ -119,7 +119,7 @@ def _build_provider_launch(
     """Return provider-specific launch args/env/inject_env/settings_path.
 
     inject_env: env vars that must propagate INTO the agent process.  On
-    Mac/Linux these are prefixed onto the tmux command via ``env VAR=val``
+    Linux these are prefixed onto the tmux command via ``env VAR=val``
     because subprocess.run(env=...) only affects the tmux client binary.
     On Windows they are simply merged into the Popen env dict.
     """
