@@ -184,7 +184,8 @@ class RuleStore:
 
     @property
     def epoch(self) -> int:
-        return self._epoch
+        with self._lock:
+            return self._epoch
 
     # --- Writes ---
 
@@ -264,7 +265,7 @@ class RuleStore:
                 self._bump_epoch()
             try:
                 self._save()
-            except OSError:
+            except (OSError, ValueError, TypeError):
                 self._rules.pop()
                 self._epoch = previous_epoch
                 raise
@@ -330,7 +331,7 @@ class RuleStore:
             self._rules[index] = updated
             try:
                 self._save()
-            except OSError:
+            except (OSError, ValueError, TypeError):
                 self._rules[index] = rule
                 self._epoch = previous_epoch
                 raise

@@ -27,3 +27,15 @@ class RuleIsolationTests(unittest.TestCase):
                 assert changed is not None
                 changed["roles"].clear()
             self.assertEqual(store.get(key), RuleStore(path).get(key))
+
+    def test_encoding_failure_does_not_publish_or_consume_an_id(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = RuleStore(str(Path(folder) / "rules.json"))
+            with self.assertRaises(UnicodeEncodeError):
+                store.propose("\ud800", "codex", initial_status="active")
+            self.assertEqual((store.epoch, store.list_all()), (0, []))
+            rule = store.propose("valid", "codex", initial_status="active")
+            self.assertEqual(rule["id"], 1)
+            with self.assertRaises(UnicodeEncodeError):
+                store.edit(1, text="\ud800")
+            self.assertEqual((store.epoch, store.get(1)), (1, rule))
