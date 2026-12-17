@@ -69,6 +69,21 @@ def check_quota(page, url, screenshots):
     if screenshots:
         page.locator("#agent-status").screenshot(path=screenshots / "quota-presence.png", animations="disabled")
 
+    agent = page.locator("#status-a1")
+    for label in ("Idle", "Working", "Blocked on You", "Idle"):
+        page.evaluate("""label => presenceUi.updateStatus({a1: {
+            label: 'a1', available: true, busy: label === 'Working', managed_status: label
+        }})""", label)
+        expect(agent).to_have_attribute("aria-label", "a1 · " + agent.get_attribute("data-hint"))
+        assert agent.get_attribute("data-hint").startswith(label)
+        if label == "Blocked on You":
+            expect(agent).to_contain_text(label)
+        else:
+            expect(agent.locator(".status-quota-retry")).to_have_count(0, timeout=500)
+            assert ("working" if label == "Working" else "available") in agent.get_attribute("class").split()
+            if screenshots:
+                agent.screenshot(path=screenshots / f"pill-{label}.png", animations="disabled")
+
     sockets[0].send(json.dumps({"type": "history_complete", "has_more": {}}))
     record = {
         "id": 1, "sender": "system", "type": "system", "channel": "general", "time": "04:10:00",

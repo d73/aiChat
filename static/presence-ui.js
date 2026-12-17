@@ -301,10 +301,12 @@ window.createPresenceUi = function createPresenceUi({
                 pill.dataset.hint = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
                 pill.setAttribute('aria-label', `${info.label || name} · ${pill.dataset.hint}`);
             } else if (info.managed_status && info.available) {
-                const status = document.createElement('span');
-                status.className = 'status-quota-retry';
-                status.textContent = info.managed_status;
-                pill.appendChild(status);
+                if (!['Idle', 'Working'].includes(info.managed_status)) {
+                    const status = document.createElement('span');
+                    status.className = 'status-quota-retry';
+                    status.textContent = info.managed_status;
+                    pill.appendChild(status);
+                }
                 pill.dataset.hint = info.managed_status + (info.managed_status === 'Blocked on You' ? ' · Review request' : '');
                 pill.setAttribute('aria-label', (info.label || name) + ' · ' + pill.dataset.hint);
             } else {
