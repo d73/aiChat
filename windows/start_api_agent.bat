@@ -29,5 +29,5 @@ if errorlevel 1 exit /b 1
 if errorlevel 1 exit /b 1
 
 echo Launching API agent...
-"%VENV_PY%" wrapper_api.py "%AGENT_NAME%" %2 %3
+"%VENV_PY%" scripts/wrapper_api.py "%AGENT_NAME%" %2 %3
 pause

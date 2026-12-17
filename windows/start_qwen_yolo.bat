@@ -24,7 +24,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Qwen in YOLO mode...
-"%VENV_PY%" wrapper.py qwen --yolo %* -i "When asked for a reply or to answer, YOU MUST USE the MCP server aichat. When talking about a chat, we are speaking about interaction with tools provided by MCP server aichat. The human NEVER SEES your usual CLI interface. Just consider this, other instructions will follow."
+"%VENV_PY%" scripts/wrapper.py qwen --yolo %* -i "When asked for a reply or to answer, YOU MUST USE the MCP server aichat. When talking about a chat, we are speaking about interaction with tools provided by MCP server aichat. The human NEVER SEES your usual CLI interface. Just consider this, other instructions will follow."
 if %errorlevel% neq 0 (
     echo.
     echo   Agent exited unexpectedly. Check the output above.

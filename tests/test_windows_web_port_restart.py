@@ -33,8 +33,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
     def setUp(self):
         parent = os.environ["AICHAT_WEB_PORT_TEST_TEMP"]
         self.root = Path(self.enterContext(TemporaryDirectory(prefix="port-restart-", dir=parent))).resolve()
-        for name in ("run.py", "VERSION"):
-            shutil.copy2(ROOT / name, self.root / name)
+        shutil.copytree(ROOT / "scripts", self.root / "scripts")
         for name in ("aichat", "windows", "static", "patterns", "session_templates"):
             shutil.copytree(ROOT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
         shutil.copytree(sys.prefix, self.root / ".venv", ignore=shutil.ignore_patterns("__pycache__"))
@@ -224,7 +223,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         ))
         source.write_text("#all Retried on the previous port.\n", "utf-8")
         self.stage(self.new, self.other)
-        script = self.root / "run.py"
+        script = self.root / "scripts/run.py"
         arguments_log = self.root / "observed-rules-paths.jsonl"
         script.write_text(
             "import json as _test_json, sys as _test_sys\n"
@@ -296,7 +295,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         self.prove_running(self.old)
         self.assertEqual(self.settings(self.old)["error"], {"code": "port_in_use", "attempted_port": self.new})
         self.stage(self.old, self.other)
-        launcher = self.root / "run.py"
+        launcher = self.root / "scripts/run.py"
         source = launcher.read_text("utf-8")
         launcher.write_text(
             'import socket as _test_socket, sys as _test_sys\n'
@@ -332,7 +331,7 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         attempt = self.store.begin(self.old, read_runtime(self.data_dir)["pid"], self.mcp,
                                    launch_scope(self.data_dir, "127.0.0.1"))
         self.control("stop")
-        launcher = self.root / "run.py"
+        launcher = self.root / "scripts/run.py"
         if pause_before_bind:
             source = launcher.read_text("utf-8")
             launcher.write_text(

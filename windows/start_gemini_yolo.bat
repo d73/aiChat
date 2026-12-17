@@ -24,7 +24,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Gemini in YOLO mode...
-"%VENV_PY%" wrapper.py gemini %* -- --yolo
+"%VENV_PY%" scripts/wrapper.py gemini %* -- --yolo
 
 if errorlevel 1 (
     echo Agent exited with an error. See details above.

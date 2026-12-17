@@ -366,7 +366,7 @@ def _pause_after_team_launch(maintenance_warning):
 
 def _plan_agent_console(name, *, root, python, comspec, conemu):
     """Build the command line and process options for an agent terminal."""
-    wrapper_args = [python, str(root / "wrapper.py"), name]
+    wrapper_args = [python, str(root / "scripts/wrapper.py"), name]
     if name == "codex":
         # Avoid the shared background server and use automatic approval review.
         wrapper_args += ["--", "--no-daemon", "--approve-for-me"]
@@ -391,7 +391,7 @@ def start_team(url, env, commands, *, data_dir=None):
         print(f"Starting aiChat at {url}...", flush=True)
         log_path = (data_dir if data_dir is not None else ROOT / "data") / TEAM_OUTPUT
         server = subprocess.Popen(
-            [sys.executable, "-u", str(ROOT / "run.py"), "--capture-server-output", "team",
+            [sys.executable, "-u", str(ROOT / "scripts/run.py"), "--capture-server-output", "team",
              "--startup-error-log", str(log_path)],
             cwd=ROOT, env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
         )

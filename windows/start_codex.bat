@@ -24,7 +24,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Codex...
-"%VENV_PY%" wrapper.py codex %* -- --no-daemon --approve-for-me
+"%VENV_PY%" scripts/wrapper.py codex %* -- --no-daemon --approve-for-me
 if %errorlevel% neq 0 (
     echo.
     echo   Agent exited unexpectedly. Check the output above.

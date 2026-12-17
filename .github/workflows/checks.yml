@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: "24"
       - name: Install test dependencies
-        run: python -m pip install -r requirements.txt -c tests/constraints.txt pytest==9.0.3
+        run: python -m pip install -r tools/requirements.txt -c tests/constraints.txt pytest==9.0.3
       - name: Type check the package
         run: npx --yes pyright@1.1.414 aichat
       - name: Check frontend state and reconnect behavior

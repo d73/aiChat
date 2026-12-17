@@ -20,7 +20,7 @@ def fixture_install(directory):
     root = agent_pill_order.ROOT
     for name in ("aichat", "static", "patterns", "session_templates"):
         copytree(root / name, install / name, ignore=ignore_patterns("__pycache__"))
-    copy2(root / "run.py", install)
+    copytree(root / "scripts", install / "scripts")
     copy2(root / "config" / "config.toml", install)
     (install / "config.local.toml").write_text(
         '[role_groups]\n'

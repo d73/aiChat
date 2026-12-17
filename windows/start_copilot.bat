@@ -27,7 +27,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching GitHub Copilot...
-"%VENV_PY%" wrapper.py copilot %*
+"%VENV_PY%" scripts/wrapper.py copilot %*
 if %errorlevel% neq 0 (
     echo.
     echo   Agent exited unexpectedly. Check the output above.

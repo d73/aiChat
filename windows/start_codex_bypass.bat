@@ -24,7 +24,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Codex in bypass mode...
-"%VENV_PY%" wrapper.py codex %* -- --no-daemon --dangerously-bypass-approvals-and-sandbox
+"%VENV_PY%" scripts/wrapper.py codex %* -- --no-daemon --dangerously-bypass-approvals-and-sandbox
 
 if errorlevel 1 (
     echo Agent exited with an error. See details above.

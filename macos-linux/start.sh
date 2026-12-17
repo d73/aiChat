@@ -24,13 +24,13 @@ ensure_venv() {
             echo "Error: failed to create .venv with $PYTHON_BIN."
             exit 1
         }
-        .venv/bin/python -m pip install -q -r requirements.txt || {
+        .venv/bin/python -m pip install -q -r tools/requirements.txt || {
             echo "Error: failed to install Python dependencies."
             exit 1
         }
     fi
     .venv/bin/python -c 'import regex' >/dev/null 2>&1 || {
-        .venv/bin/python -m pip install -q -r requirements.txt || {
+        .venv/bin/python -m pip install -q -r tools/requirements.txt || {
             echo 'Error: failed to install Python dependencies.'
             exit 1
         }
@@ -106,14 +106,14 @@ EOF
     fi
     if [ "$probe" -eq 2 ]; then
         if [ "$(uname -s)" = "Darwin" ]; then
-            osascript -e "tell app \"Terminal\" to do script \"cd '$(pwd)' && .venv/bin/python run.py\"" >/dev/null 2>&1 || return 1
+            osascript -e "tell app \"Terminal\" to do script \"cd '$(pwd)' && .venv/bin/python scripts/run.py\"" >/dev/null 2>&1 || return 1
         elif command -v gnome-terminal >/dev/null 2>&1; then
-            gnome-terminal -- sh -c "cd '$(pwd)' && .venv/bin/python run.py; printf 'Press Enter to close... '; read _" || return 1
+            gnome-terminal -- sh -c "cd '$(pwd)' && .venv/bin/python scripts/run.py; printf 'Press Enter to close... '; read _" || return 1
         elif command -v xterm >/dev/null 2>&1; then
-            xterm -e sh -c "cd '$(pwd)' && .venv/bin/python run.py" &
+            xterm -e sh -c "cd '$(pwd)' && .venv/bin/python scripts/run.py" &
         else
             mkdir -p "$data_dir" || return 1
-            .venv/bin/python run.py > "$data_dir/server.log" 2>&1 &
+            .venv/bin/python scripts/run.py > "$data_dir/server.log" 2>&1 &
         fi
     fi
 
@@ -131,7 +131,7 @@ fi
 
 ensure_venv
 
-.venv/bin/python run.py
+.venv/bin/python scripts/run.py
 code=$?
 echo ""
 echo "=== Server exited with code $code ==="

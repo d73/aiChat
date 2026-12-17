@@ -31,11 +31,11 @@ function Get-PythonScript([string]$CommandLine) {
 
 function Test-OwnsServer($Proc, $Root) {
     # $Proc: @{ ExecutablePath; CommandLine }. True only for a Python interpreter whose script is this checkout's run.py:
-    #  - an absolute script path that resolves to <Root>\run.py, or
+    #  - an absolute script path that resolves to <Root>\scripts\run.py, or
     $script = Get-PythonScript $Proc.CommandLine
     if (-not $script) { return $false }
     $rootFull = [IO.Path]::GetFullPath($Root).TrimEnd('\')
-    $want = Join-Path $rootFull 'run.py'
+    $want = Join-Path $rootFull 'scripts/run.py'
     if ([IO.Path]::IsPathRooted($script)) {
         return [string]::Equals([IO.Path]::GetFullPath($script), $want, 'OrdinalIgnoreCase')
     }

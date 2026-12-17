@@ -120,7 +120,8 @@ class StartupNameTests(unittest.TestCase):
                 "with open('args.json', 'w') as output:\n"
                 "    json.dump([os.getcwd(), sys.argv, os.getenv('AGY_CLI_DISABLE_AUTO_UPDATE')], output)\n"
             )
-            for wrapper in ('wrapper.py', 'wrapper_api.py'):
+            (root / 'scripts').mkdir()
+            for wrapper in ('scripts/wrapper.py', 'scripts/wrapper_api.py'):
                 (root / wrapper).write_text(fake)
             env = dict(os.environ, PATH=f'{windows}{os.pathsep}{os.environ["PATH"]}', AICHAT_PORT=str(port))
             identity = ['--name', 'test & team']
@@ -162,7 +163,7 @@ class StartupNameTests(unittest.TestCase):
                     cwd, argv, disable_update = json.loads(args_file.read_text())
                     self.assertEqual(Path(cwd), root)
                     wrapper = 'wrapper_api.py' if shim == 'api_agent' else 'wrapper.py'
-                    self.assertEqual(argv, [wrapper, *expected])
+                    self.assertEqual(argv, ['scripts/' + wrapper, *expected])
                     if shim == 'antigravity':
                         self.assertEqual(disable_update, '1')
 
@@ -210,7 +211,7 @@ class StartupNameTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertEqual(json.loads((root / 'team.json').read_text()), args)
                     self.assertEqual((root / 'pip.json').exists(), not args)
-            self.assertEqual(json.loads((root / 'pip.json').read_text()), ['install', '-r', 'requirements.txt'])
+            self.assertEqual(json.loads((root / 'pip.json').read_text()), ['install', '-r', 'tools/requirements.txt'])
 
             for action in ('start', 'stop', 'restart'):
                 with self.subTest(action=action):
@@ -230,7 +231,8 @@ class StartupNameTests(unittest.TestCase):
             self.assertNotIn('Launching API agent', failure.stdout)
             control_log = root / 'control.txt'
             control_log.unlink()
-            (root / 'wrapper_api.py').write_text("print('wrapper invoked')\n")
+            (root / 'scripts').mkdir(exist_ok=True)
+            (root / 'scripts/wrapper_api.py').write_text("print('wrapper invoked')\n")
             with launcher_listener(ready=False) as unrelated:
                 rejected = self.run_batch(
                     windows / 'start_api_agent.bat', ['qwen', '--port', str(unrelated)], env, cwd=windows,

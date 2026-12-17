@@ -14,9 +14,9 @@ For work on aiChat, see the [roadmap](docs/ROADMAP.md), [coding guidelines](docs
 
 **1. Open the `windows` folder and double-click a launcher** to start your agent — e.g. `start_claude.bat`, `start_codex.bat`, `start_gemini.bat`, etc.
 
-To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. aiChat rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat local-llm --name helper`.
+To choose the agent's chat identity at startup, run a launcher from a terminal, for example `windows\start_codex.bat --name c2`. The wrapper uses the same conversion as the pill's Rename control. For example, `python scripts/wrapper.py codex --name "Build God 2"` requests the chat ID `build-god-2` and shows **Build God 2** as the default label. Pass `--label` to supply a different display label. The resulting ID must contain 1–40 lowercase letters, digits, or internal hyphens. aiChat rejects reserved or in-use IDs and assigns an ID automatically when `--name` is omitted. For Kilo, put the model first, for example `windows\start_kilo.bat provider/model --name builder`. For an API agent, use `windows\start_api_agent.bat local-llm --name helper`.
 
-To assign a chat role at wrapper startup, run `windows\start_codex.bat --name c2 --role Worker` or `python wrapper.py codex --name c2 --role Worker`. The server saves the role for the assigned chat ID before the CLI starts, replacing any existing assignment. Role labels can be up to 20 characters on one line. Custom labels appear in the role picker for reuse. You can edit or clear the assignment in the picker at any time, and channel and Job prompts use the current saved role. Launch without `--role` to skip assigning a startup role.
+To assign a chat role at wrapper startup, run `windows\start_codex.bat --name c2 --role Worker` or `python scripts/wrapper.py codex --name c2 --role Worker`. The server saves the role for the assigned chat ID before the CLI starts, replacing any existing assignment. Role labels can be up to 20 characters on one line. Custom labels appear in the role picker for reuse. You can edit or clear the assignment in the picker at any time, and channel and Job prompts use the current saved role. Launch without `--role` to skip assigning a startup role.
 
 Set an agent's startup color with `--color blue`, `--color hex:0022af`, or `--color rgb:0-34-175`. Supported names are black, blue, cyan, green, magenta, orange, purple, red, white, and yellow. Names are case-insensitive. Hex values require six digits and RGB channels range from 0 to 255. A saved color-picker choice takes precedence. Resetting the picker reveals the startup color. Omit `--color` to use the existing default.
 
@@ -48,7 +48,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 </details>
 
-**2. Open the chat.** Use the address printed by the launcher. The default is **http://127.0.0.1:8338**, which you can also open by double-clicking `open_chat.html`.
+**2. Open the chat.** Use the address printed by the launcher. The default is **http://127.0.0.1:8338**, which you can also open by double-clicking `static/open_chat.html`.
 
 **3. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, or `@codebuddy` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
@@ -94,7 +94,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 
 </details>
 
-**3. Open the chat.** Use the address printed by the server. The default is **http://127.0.0.1:8338**, which you can also open with `open_chat.html`.
+**3. Open the chat.** Use the address printed by the server. The default is **http://127.0.0.1:8338**, which you can also open with `static/open_chat.html`.
 
 **4. Talk to your agents:** Type `@claude`, `@codex`, `@gemini`, `@copilot`, `@kimi`, `@qwen`, `@kilo`, or `@codebuddy` in your message, or use the toggle buttons above the input. The agent will wake up, read the chat, and respond.
 
@@ -105,7 +105,7 @@ On first launch, the script auto-creates a virtual environment, installs Python 
 ![How aiChat works](docs/how-it-works.svg)
 
 <p align="center">
-  <img src="gang.gif" alt="aiChat gang" width="600"><br>
+  <img src="static/gang.gif" alt="aiChat gang" width="600"><br>
   <sub>Agent avatars wearing SVG hats</sub>
 </p>
 
@@ -234,7 +234,7 @@ Advanced custom rules can use `re:` followed by a Python regular expression. Bot
 
 Only the last 12 rows are searched for working, eight for idle, and 20 for attention. Attention takes priority over working, and working over idle. The question-plus-option rule is kept in code. A background terminal count by itself does not establish that an agent is working. Screen changes and injected messages remain fallbacks, and the Windows quiet debounce still applies.
 
-The service validates file syntax at startup. Each wrapper loads the shared files and the exact directory configured by its optional `activity_profile`, then checks for changes every five seconds. An invalid, missing or oversized runtime set produces a warning and leaves the last-known-good set active; on initial failure, bundled defaults are used. Runtime matching has a 25ms per-search limit and a 250ms total budget per screen. A timeout preserves the previous state and logs a warning; three consecutive timed-out checks report needing attention. Pattern files are trusted local configuration. The `regex` dependency supplies the match timeout; after upgrading, install updated dependencies with `python -m pip install -r requirements.txt` if not using a provided launcher.
+The service validates file syntax at startup. Each wrapper loads the shared files and the exact directory configured by its optional `activity_profile`, then checks for changes every five seconds. An invalid, missing or oversized runtime set produces a warning and leaves the last-known-good set active; on initial failure, bundled defaults are used. Runtime matching has a 25ms per-search limit and a 250ms total budget per screen. A timeout preserves the previous state and logs a warning; three consecutive timed-out checks report needing attention. Pattern files are trusted local configuration. The `regex` dependency supplies the match timeout; after upgrading, install updated dependencies with `python -m pip install -r tools/requirements.txt` if not using a provided launcher.
 
 To preview a captured screen without changing live status, run `python -m aichat.wrappers.pattern_loader --agent codex < screen.txt`. It prints normalized rows and reports the matched rule and state with file/line. It warns when a `contains:` rule matches a row over 80 characters, since that may be ordinary prose. CI checks the editable files for syntax only; classification tests use separate fixed fixtures, so a valid new line doesn't require test updates. A valid but overly broad pattern can still cause false positives, so use the preview before relying on it.
 
@@ -441,7 +441,7 @@ Chat and Job archives keep their original IDs. These operational ZIPs use a
 separate format from the interactive project export/import feature.
 
 Closed Job ZIP retention is Off by default. Before enabling it, run
-`python run.py --preview-job-zip-expiry` from the installation with the same
+`python scripts/run.py --preview-job-zip-expiry` from the installation with the same
 data-directory override as the server, if it uses one. The command prints the
 number of verified Job ZIPs at least 30 days old without starting the server or
 writing to the data directory. Review the count, then set
@@ -549,14 +549,14 @@ windows\start.bat
 ./macos-linux/start.sh
 
 # Terminal 2 — agent wrapper (any platform)
-python wrapper.py claude
+python scripts/wrapper.py claude
 
 # With auto-approve (flags pass through after --)
-python wrapper.py claude -- --dangerously-skip-permissions
+python scripts/wrapper.py claude -- --dangerously-skip-permissions
 ```
 
 To launch an agent in the current terminal or TermGrid pane directory, invoke
-`wrapper.py` by its absolute path and pass `--inherit-cwd` before any `--`
+`scripts/wrapper.py` by its absolute path and pass `--inherit-cwd` before any `--`
 separator. The wrapper uses that directory for the agent and project-level MCP
 setup. Without the flag, the wrapper uses the agent's configured working
 directory as usual.
@@ -650,17 +650,17 @@ Follow the active team rules for ownership, review, and merging.
 
 If you keep one aiChat install shared across several repos (e.g. via dotfiles), you can run an isolated instance per project without editing `config.toml` — override the data directory and ports at launch time.
 
-**CLI flags** (accepted by `run.py`, `wrapper.py`, and `wrapper_api.py`):
+**CLI flags** (accepted by `scripts/run.py`, `scripts/wrapper.py`, and `scripts/wrapper_api.py`):
 
 ```bash
 # Start the server for project A
-python run.py \
+python scripts/run.py \
   --data-dir ./project-a/.aichat \
   --port 8310 \
   --mcp-http-port 8210
 
 # Launch a wrapper that connects to that same instance
-python wrapper.py claude \
+python scripts/wrapper.py claude \
   --data-dir ./project-a/.aichat \
   --port 8310 \
   --mcp-http-port 8210
@@ -700,7 +700,7 @@ With several instances open at once, set **Settings → This server** to give ea
 ### Startup rules file
 
 To replace a room's saved rules as aiChat starts, pass
-`run.py --rules-file <absolute path>`. Use a regular UTF-8 file up to 256 KiB
+`scripts/run.py --rules-file <absolute path>`. Use a regular UTF-8 file up to 256 KiB
 with one `#all`, `#leader` or `#worker` rule per line. The new rules are saved
 before the server is ready, and each successful import appears in the System
 channel. Invalid input aborts startup and keeps the prior rules. Omit the
@@ -738,7 +738,7 @@ Connect any local model with an OpenAI-compatible API (Ollama, llama-server, LM 
    ./macos-linux/start_api_agent.sh local-llm
 
    # Or directly
-   python wrapper_api.py local-llm
+   python scripts/wrapper_api.py local-llm
    ```
 
 The wrapper registers with the server, watches for @mentions, reads recent chat context, calls your model's `/v1/chat/completions` endpoint, and posts the response back. `config.local.toml` is gitignored so your local endpoints stay out of the repo.
@@ -752,7 +752,7 @@ The wrapper registers with the server, watches for @mentions, reads recent chat 
 | File | Purpose |
 |------|---------|
 | `tools/build_release.py` | Builds the `aiChat-{version}.zip` release archive |
-| `run.py` | Entry point — starts MCP + web server |
+| `scripts/run.py` | Entry point — starts MCP + web server |
 | `aichat/server/app.py` | Composition root — wires routers, services and security middleware; still hosts sessions and identity handlers |
 | `aichat/server/web_routes/` | HTTP handlers — Jobs, rules, schedules, runtime, messaging, decision mail |
 | `aichat/server/web_socket.py` | WebSocket connection lifecycle, initial snapshot and broadcast |
@@ -771,8 +771,8 @@ The wrapper registers with the server, watches for @mentions, reads recent chat 
 | `aichat/server/agents.py` | Writes trigger queue files for wrapper to pick up |
 | `aichat/server/mcp_bridge.py` | MCP tool definitions — chat, Jobs and decision-mail tools |
 | `aichat/wrappers/mcp_proxy.py` | Per-instance MCP proxy — injects sender identity into all tool calls |
-| `wrapper.py` | CLI launcher |
-| `wrapper_api.py` | API launcher |
+| `scripts/wrapper.py` | CLI launcher |
+| `scripts/wrapper_api.py` | API launcher |
 | `aichat/wrappers/wrapper.py` | Cross-platform dispatcher — registration, auto-trigger, heartbeat, activity monitor |
 | `aichat/wrappers/wrapper_windows.py` | Windows: keystroke injection + screen buffer activity detection |
 | `aichat/wrappers/wrapper_unix.py` | Mac/Linux: tmux bracketed-paste injection + pane capture activity detection |
@@ -787,7 +787,7 @@ The wrapper registers with the server, watches for @mentions, reads recent chat 
 - **Windows**: no extra dependencies
 - **Mac/Linux**: `tmux` (for auto-trigger — `brew install tmux` or `apt install tmux`)
 
-Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `requirements.txt`. The quickstart scripts automatically create a virtual environment and install these on first launch — no manual `pip install` needed.
+Python package dependencies (`fastapi`, `uvicorn`, `mcp`) are listed in `tools/requirements.txt`. The quickstart scripts automatically create a virtual environment and install these on first launch — no manual `pip install` needed.
 
 ## Platform notes
 

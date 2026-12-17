@@ -12,7 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 DISTRIBUTION = (
     "LICENSE",
     "README.md",
-    "VERSION",
+    "aichat/VERSION",
+    "start.bat",
+    "stop.bat",
+    "restart.bat",
     "config/config.local.toml.example",
     "config/config.toml",
     "config/gmail.env.example",
@@ -88,6 +91,7 @@ DISTRIBUTION = (
     "aichat/server/rules.py",
     "aichat/server/rules_text.py",
     "aichat/server/run.py",
+    "aichat/server/server_controls.py",
     "aichat/server/schedules.py",
     "aichat/server/server_runtime.py",
     "aichat/server/store.py",
@@ -135,7 +139,7 @@ DISTRIBUTION = (
     "docs/architecture.svg",
     "docs/how-it-works.svg",
     "features/_TEMPLATE.md",
-    "gang.gif",
+    "static/gang.gif",
     "macos-linux/start.sh",
     "macos-linux/start_antigravity.sh",
     "macos-linux/start_api_agent.sh",
@@ -151,7 +155,7 @@ DISTRIBUTION = (
     "macos-linux/start_kimi.sh",
     "macos-linux/start_qwen.sh",
     "macos-linux/start_qwen_yolo.sh",
-    "open_chat.html",
+    "static/open_chat.html",
     "patterns/_shared/idle.txt",
     "patterns/_shared/needs_input.txt",
     "patterns/_shared/working.txt",
@@ -182,9 +186,9 @@ DISTRIBUTION = (
     "patterns/qwen/idle.txt",
     "patterns/qwen/needs_input.txt",
     "patterns/qwen/working.txt",
-    "requirements.txt",
-    "run.py",
-    "screenshot.png",
+    "tools/requirements.txt",
+    "scripts/run.py",
+    "static/screenshot.png",
     "session_templates/code-review.json",
     "session_templates/debate.json",
     "session_templates/design-critique.json",
@@ -313,8 +317,8 @@ DISTRIBUTION = (
     "windows/test_server_ctl.ps1",
     "tools/migrate_config_layout.py",
     "tools/migrate_mcp_settings.py",
-    "wrapper.py",
-    "wrapper_api.py",
+    "scripts/wrapper.py",
+    "scripts/wrapper_api.py",
 )
 
 
@@ -323,7 +327,7 @@ def build():
     if missing:
         raise FileNotFoundError("Missing release files:\n  " + "\n  ".join(missing))
 
-    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    version = (ROOT / "aichat/VERSION").read_text(encoding="utf-8").strip()
     archive_name = f"aiChat-{version}"
     output = ROOT / f"{archive_name}.zip"
 

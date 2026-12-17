@@ -29,7 +29,7 @@ class TeamLauncherTests(unittest.TestCase):
         processes = [
             {"Name": "python.exe", "CommandLine": 'python "C:/a path/wrapper.py" codex'},
             {"Name": "node.exe", "CommandLine": 'node "C:/npm/@anthropic-ai/claude-code/cli.js" --mcp-config "C:/aichat/data/provider-config/claude-mcp.json"'},
-            {"Name": "python.exe", "CommandLine": 'python wrapper.py antigravity'},
+            {"Name": "python.exe", "CommandLine": 'python scripts/wrapper.py antigravity'},
         ]
         self.assertEqual(team.running_agents(processes, COMMANDS), set(COMMANDS))
         processes.append({"Name": "claude.exe"})
@@ -66,7 +66,7 @@ class TeamLauncherTests(unittest.TestCase):
     def test_unrelated_warning_is_once_per_family_and_suppressed_for_team_child(self):
         processes = [{"Name": "claude.exe"}, {"Name": "Claude.exe"},
                      {"Name": "agy.exe"},
-                     {"Name": "python.exe", "CommandLine": 'python wrapper.py antigravity'}]
+                     {"Name": "python.exe", "CommandLine": 'python scripts/wrapper.py antigravity'}]
         with patch.object(team, "process_inventory", return_value=processes), \
              contextlib.redirect_stdout(io.StringIO()) as output:
             self.assertEqual(team.inspect_agents(COMMANDS), {"antigravity"})
@@ -81,7 +81,7 @@ class TeamLauncherTests(unittest.TestCase):
         def launch(command, **kwargs):
             name = team.AGENTS[len(started)]
             started.append(name)
-            processes.append({"Name": "python.exe", "CommandLine": f'python wrapper.py {name}'})
+            processes.append({"Name": "python.exe", "CommandLine": f'python scripts/wrapper.py {name}'})
             return Mock(poll=lambda: None)
 
         with patch.object(team, "process_inventory", side_effect=lambda: list(processes)), \
@@ -95,8 +95,8 @@ class TeamLauncherTests(unittest.TestCase):
         self.assertEqual(started, list(team.AGENTS))
 
     def test_ignores_shell_history_and_similar_agent_names(self):
-        processes = [{"Name": "cmd.exe", "CommandLine": 'cmd /k python wrapper.py codex'},
-                     {"Name": "python.exe", "CommandLine": 'python wrapper.py codex2'},
+        processes = [{"Name": "cmd.exe", "CommandLine": 'cmd /k python scripts/wrapper.py codex'},
+                     {"Name": "python.exe", "CommandLine": 'python scripts/wrapper.py codex2'},
                      {"Name": "python.exe", "CommandLine": 'python notwrapper.py claude'}]
         self.assertEqual(team.running_agents(processes, COMMANDS), set())
 
@@ -230,7 +230,7 @@ class TeamLauncherTests(unittest.TestCase):
                     ("claude", "Claude"),
                     ("antigravity", "Agy"),
                 ):
-                    command = f'{shell} /d /s /k ""{python}" "C:\\Team Room\\wrapper.py" {args}"'
+                    command = f'{shell} /d /s /k ""{python}" "C:\\Team Room\\scripts\\wrapper.py" {args}"'
                     if terminal:
                         command = f'"{terminal}" -Single -run {command} -new_console:d:"C:/Team Room":t:"{title}"'
                     options = {} if terminal else {"creationflags": subprocess.CREATE_NEW_CONSOLE}
@@ -262,7 +262,7 @@ class TeamLauncherTests(unittest.TestCase):
                 team.start_team(url, env, COMMANDS, data_dir=data_dir)
 
             popen.assert_called_once_with(
-                [team.sys.executable, "-u", str(team.ROOT / "run.py"), "--capture-server-output", "team",
+                [team.sys.executable, "-u", str(team.ROOT / "scripts/run.py"), "--capture-server-output", "team",
                  "--startup-error-log", str(data_dir / team.TEAM_OUTPUT)],
                 cwd=team.ROOT, env=env, stdin=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW,
             )
@@ -439,7 +439,7 @@ class TeamLauncherTests(unittest.TestCase):
         browser.assert_called_once_with("http://127.0.0.1:8300")
 
     def test_visible_wrapper_that_does_not_register_cannot_report_success(self):
-        wrapper = {"Name": "python.exe", "CommandLine": "python wrapper.py codex"}
+        wrapper = {"Name": "python.exe", "CommandLine": "python scripts/wrapper.py codex"}
         with (
             patch.object(team, "process_inventory", return_value=[wrapper]),
             patch.object(team, "find_conemu", return_value=None),

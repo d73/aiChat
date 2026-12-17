@@ -33,7 +33,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Antigravity...
-"%VENV_PY%" wrapper.py antigravity %*
+"%VENV_PY%" scripts/wrapper.py antigravity %*
 
 REM Always pause on exit so the window never vanishes silently — lets you read
 REM any error above whether the wrapper crashed or exited cleanly.

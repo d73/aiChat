@@ -24,7 +24,7 @@ if %errorlevel% neq 0 (
 if errorlevel 1 exit /b 1
 
 echo Launching Kimi...
-"%VENV_PY%" wrapper.py kimi %*
+"%VENV_PY%" scripts/wrapper.py kimi %*
 if %errorlevel% neq 0 (
     echo.
     echo   Agent exited unexpectedly. Check the output above.

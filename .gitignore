@@ -28,6 +28,7 @@ agents_lineup.svg
 docs/
 !/docs/
 /docs/*
+!/docs/REVIEW-*.md
 !/docs/GUIDELINES.md
 !/docs/architecture.svg
 !/docs/how-it-works.svg

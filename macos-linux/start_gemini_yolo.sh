@@ -24,13 +24,13 @@ ensure_venv() {
             echo "Error: failed to create .venv with $PYTHON_BIN."
             exit 1
         }
-        .venv/bin/python -m pip install -q -r requirements.txt || {
+        .venv/bin/python -m pip install -q -r tools/requirements.txt || {
             echo "Error: failed to install Python dependencies."
             exit 1
         }
     fi
     .venv/bin/python -c 'import regex' >/dev/null 2>&1 || {
-        .venv/bin/python -m pip install -q -r requirements.txt || {
+        .venv/bin/python -m pip install -q -r tools/requirements.txt || {
             echo 'Error: failed to install Python dependencies.'
             exit 1
         }
@@ -41,4 +41,4 @@ ensure_venv
 
 sh macos-linux/start.sh --ensure-agent-server || exit 1
 
-.venv/bin/python wrapper.py gemini -- --yolo
+.venv/bin/python scripts/wrapper.py gemini -- --yolo

@@ -21,7 +21,7 @@ Set-Location $root
 . "$PSScriptRoot\server_ctl_lib.ps1"
 $venvPy = Join-Path $root '.venv\Scripts\python.exe'
 $py = if (Test-Path -LiteralPath $venvPy) { $venvPy } else { 'python' }
-$runPath = Join-Path $root 'run.py'
+$runPath = Join-Path $root 'scripts/run.py'
 
 function Get-LaunchConfig {
     $dataOverride = if (Test-Path Env:AICHAT_DATA_DIR) { $env:AICHAT_DATA_DIR } else { $env:DCHATROOM_DATA_DIR }
@@ -245,8 +245,8 @@ function Initialize-Venv {
     $ErrorActionPreference = 'Continue'
     & $venvPy -c "import fastapi, uvicorn, mcp, regex" *> $null
     if ($LASTEXITCODE -ne 0) {
-        Write-Host 'Installing dependencies from requirements.txt...'
-        & $venvPy -m pip install -r requirements.txt
+        Write-Host 'Installing dependencies from tools/requirements.txt...'
+        & $venvPy -m pip install -r tools/requirements.txt
         if ($LASTEXITCODE -ne 0) { throw 'Dependency installation failed.' }
     }
 }

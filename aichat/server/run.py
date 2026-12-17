@@ -200,7 +200,7 @@ def check_interactive_dependencies(data_dir):
     from aichat.common.rotation import SERVER_OUTPUT, ServerLogStream
 
     log = ServerLogStream(data_dir / SERVER_OUTPUT[1])
-    repair = [sys.executable, "-m", "pip", "install", "--no-input", "--quiet", "-r", str(ROOT / "requirements.txt")]
+    repair = [sys.executable, "-m", "pip", "install", "--no-input", "--quiet", "-r", str(ROOT / "tools/requirements.txt")]
     try:
         result = run(repair, capture=True)
     except subprocess.TimeoutExpired:

@@ -248,5 +248,5 @@ def is_checkout_server(process, root):
         if token.startswith("-"):
             return False
         script = Path(token)
-        return script.is_absolute() and script.resolve() == (root / "run.py").resolve()
+        return script.is_absolute() and script.resolve() == (root / "scripts/run.py").resolve()
     return False

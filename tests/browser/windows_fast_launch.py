@@ -63,8 +63,9 @@ class LaunchFixture:
         self.helper.write_text(CONTROLLER, encoding="ascii")
         for name in ("aichat", "windows", "static", "config", "patterns", "session_templates"):
             shutil.copytree(PROJECT / name, self.root / name, ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("run.py", "VERSION", "requirements.txt"):
-            shutil.copy2(PROJECT / name, self.root)
+        shutil.copytree(PROJECT / "scripts", self.root / "scripts")
+        (self.root / "tools").mkdir()
+        shutil.copy2(PROJECT / "tools/requirements.txt", self.root / "tools")
         if fail:
             startup = self.root / "aichat" / "server" / "run.py"
             source = startup.read_text("utf-8")

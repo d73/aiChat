@@ -33,8 +33,9 @@ class BuildReleaseTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.enterContext(patch.object(build_release, "ROOT", self.root))
-        self.enterContext(patch.object(build_release, "DISTRIBUTION", ("VERSION", "static/index.html")))
-        (self.root / "VERSION").write_text("1.2.3\n", encoding="utf-8")
+        self.enterContext(patch.object(build_release, "DISTRIBUTION", ("aichat/VERSION", "static/index.html")))
+        (self.root / "aichat").mkdir()
+        (self.root / "aichat/VERSION").write_text("1.2.3\n", encoding="utf-8")
         (self.root / "static").mkdir()
         (self.root / "static/index.html").write_text("<main>Chat</main>", encoding="utf-8")
 
@@ -49,7 +50,7 @@ class BuildReleaseTests(unittest.TestCase):
         with zipfile.ZipFile(output) as archive:
             self.assertEqual(
                 {item.filename for item in archive.infolist() if not item.is_dir()},
-                {"aiChat-1.2.3/VERSION", "aiChat-1.2.3/static/index.html"},
+                {"aiChat-1.2.3/aichat/VERSION", "aiChat-1.2.3/static/index.html"},
             )
             self.assertEqual(archive.read("aiChat-1.2.3/static/index.html"), b"<main>Chat</main>")
         self.assertEqual(list(self.root.glob(".release-*")), [])
@@ -71,13 +72,12 @@ class DistributionTests(unittest.TestCase):
         missing = relative_link_targets(readme).difference(build_release.DISTRIBUTION)
         self.assertFalse(missing, f"README targets missing from release: {', '.join(sorted(missing))}")
 
-    def test_only_launchers_are_packaged_as_root_python_files(self):
-        launchers = {"run.py", "wrapper.py", "wrapper_api.py"}
-        self.assertEqual({path.name for path in build_release.ROOT.glob("*.py")}, launchers)
-        self.assertEqual(
-            {path for path in build_release.DISTRIBUTION if path.endswith(".py") and "/" not in path},
-            launchers,
-        )
+    def test_root_entry_points(self):
+        self.assertFalse(list(build_release.ROOT.glob("*.py")))
+        for name in ("start.bat", "stop.bat", "restart.bat", "scripts/run.py",
+                     "scripts/wrapper.py", "scripts/wrapper_api.py"):
+            self.assertIn(name, build_release.DISTRIBUTION)
+            self.assertTrue((build_release.ROOT / name).is_file())
 
     def test_standalone_loop_guard_modules_are_release_entries(self):
         modules = {

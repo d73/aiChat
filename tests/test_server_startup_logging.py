@@ -18,7 +18,8 @@ class ServerStartupLoggingTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="startup-log-")))
         (self.root / "windows").mkdir()
         shutil.copytree(ROOT / "aichat", self.root / "aichat", ignore=shutil.ignore_patterns("__pycache__"))
-        for name in ("run.py",
+        (self.root / "scripts").mkdir()
+        for name in ("scripts/run.py",
                      "windows/server_ctl.ps1", "windows/server_ctl_lib.ps1"):
             shutil.copy2(ROOT / name, self.root / name)
         self.data = self.root / "synthetic data"

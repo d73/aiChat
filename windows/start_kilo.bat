@@ -33,11 +33,11 @@ if errorlevel 1 exit /b 1
 
 echo Launching Kilo...
 if /i "%~1"=="--name" (
-    "%VENV_PY%" wrapper.py kilo --name "%~2"
+    "%VENV_PY%" scripts/wrapper.py kilo --name "%~2"
 ) else if "%~1"=="" (
-    "%VENV_PY%" wrapper.py kilo
+    "%VENV_PY%" scripts/wrapper.py kilo
 ) else (
-    "%VENV_PY%" wrapper.py kilo %2 %3 -- -m "%~1"
+    "%VENV_PY%" scripts/wrapper.py kilo %2 %3 -- -m "%~1"
 )
 if %errorlevel% neq 0 (
     echo.

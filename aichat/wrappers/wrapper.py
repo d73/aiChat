@@ -1,11 +1,11 @@
 """Agent wrapper - runs the real interactive CLI with auto-trigger on @mentions.
 
 Usage:
-    python wrapper.py claude
-    python wrapper.py codex
-    python wrapper.py gemini
-    python wrapper.py kimi
-    python wrapper.py qwen
+    python scripts/wrapper.py claude
+    python scripts/wrapper.py codex
+    python scripts/wrapper.py gemini
+    python scripts/wrapper.py kimi
+    python scripts/wrapper.py qwen
 
 Cross-platform:
   - Windows: injects keystrokes via Win32 WriteConsoleInput (wrapper_windows.py)

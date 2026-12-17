@@ -8,7 +8,7 @@ if /i "%~1"=="--check" goto check
 call "%~dp0launcher.bat" create-venv
 if errorlevel 1 goto failed
 echo Checking aiChat dependencies...
-".venv\Scripts\python.exe" -m pip install -r requirements.txt
+".venv\Scripts\python.exe" -m pip install -r tools/requirements.txt
 if errorlevel 1 goto failed
 goto run
 

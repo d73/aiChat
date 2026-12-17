@@ -175,7 +175,7 @@ def stop_attempt(child, process):
 
 def fresh_start(port, mcp_port, data_dir):
     command = [
-        sys.executable, str(ROOT / "run.py"), "--interactive-start", "--managed-windows-port",
+        sys.executable, str(ROOT / "scripts/run.py"), "--interactive-start", "--managed-windows-port",
         "--capture-server-output", "split", "--startup-error-log", str(data_dir / "server-startup.stderr.log"),
     ]
     child = subprocess.Popen(

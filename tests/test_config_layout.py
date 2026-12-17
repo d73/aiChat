@@ -371,11 +371,11 @@ class ConfigLayoutTests(unittest.TestCase):
             'base_url = "https://provider.example.test/v1"\napi_key_name = "PROVIDER_API_KEY"\n'
         ))
         (self.root / "config.toml").unlink()
-        self.write("wrapper_api.py", (
+        self.write("scripts/wrapper_api.py", (
             "from pathlib import Path\n"
             "from unittest.mock import patch\n"
             "from aichat.wrappers import wrapper, wrapper_api\n"
-            "wrapper_api.ROOT = Path(__file__).resolve().parent\n"
+            "wrapper_api.ROOT = Path(__file__).resolve().parents[1]\n"
             "with patch.object(wrapper, '_register_instance', "
             "side_effect=RuntimeError('reached registration fixture')):\n"
             "    wrapper_api.main()\n"

@@ -121,7 +121,7 @@ class BrowserPortRestart(WindowsWebPortRestartTests):
             stage(first_field, self.other)
             expect(second_field).to_have_value(str(self.other))
             old_pid = read_runtime(self.data_dir)["pid"]
-            launcher = self.root / "run.py"
+            launcher = self.root / "scripts/run.py"
             launcher.write_text(
                 'import sys as _test_sys\n'
                 'if "--web-port-candidate" in _test_sys.argv:\n'

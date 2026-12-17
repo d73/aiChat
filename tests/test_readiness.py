@@ -81,7 +81,7 @@ class LocalServerTestCase(unittest.TestCase):
         with log_path.open("w", encoding="utf-8") as log:
             process = subprocess.Popen(
                 [
-                    *command, str(ROOT / "run.py"),
+                    *command, str(ROOT / "scripts/run.py"),
                     "--port", str(web), "--mcp-http-port", str(http),
                     "--data-dir", str(self.temp / name), "--upload-dir", str(self.temp / f"{name}-uploads"),
                 ],

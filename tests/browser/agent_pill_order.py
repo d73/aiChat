@@ -36,7 +36,7 @@ def server(directory, ports, *, root=None):
     log_path = directory / "server.log"
     with log_path.open("w", encoding="utf-8") as log:
         process = subprocess.Popen([
-            sys.executable, str(root / "run.py"), "--port", str(web),
+            sys.executable, str(root / "scripts/run.py"), "--port", str(web),
             "--mcp-http-port", str(http),
             "--data-dir", str(directory / "data"), "--upload-dir", str(directory / "uploads"),
         ], cwd=root, stdout=log, stderr=subprocess.STDOUT,
@@ -498,7 +498,7 @@ def main():
     args = parser.parse_args()
     if args.previous_release:
         args.previous_release = args.previous_release.resolve()
-        if not (args.previous_release / "run.py").is_file():
+        if not (args.previous_release / "scripts/run.py").is_file():
             parser.error("--previous-release must contain run.py")
     with TemporaryDirectory(prefix="agent-pill-order-", dir=args.work_dir) as temporary, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
