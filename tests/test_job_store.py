@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from threading import Barrier
+from threading import Barrier, Event
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -71,6 +72,126 @@ class JobStoreTests(unittest.TestCase):
                 self.store.update_waiting_on(job["id"], None, agent={"name": name, "identity_id": "test-identity"})
         self.assertEqual(self.store.get(job["id"])["waiting_on"], "Derek")
         self.assertIsNone(self.store.update_waiting_on(job["id"], None)["waiting_on"])
+
+    def test_operator_reply_clears_legacy_wait_atomically_and_publishes_update(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        rows = json.loads(self.path.read_bytes())
+        rows[0]["waiting_on"] = "Derek"
+        self.path.write_text(json.dumps(rows), encoding="utf-8")
+        store = JobStore(self.path)
+        parent = store.add_message(job_id, "helper", "Question")
+        before = store.get_messages(job_id)
+        events = []
+        store.on_change(lambda action, data: events.append((action, data, json.loads(self.path.read_bytes())[0])))
+        reply = {"reply_to": parent["id"], "reply_job_uid": job["uid"]}
+
+        with patch.object(store, "_save", side_effect=OSError("disk")):
+            with self.assertRaisesRegex(OSError, "disk"):
+                store.add_message(job_id, "room alias", "Answer", verified_operator=True, reply=reply)
+        self.assertEqual(store.get(job_id)["waiting_on"], "Derek")
+        self.assertEqual(store.get_messages(job_id), before)
+        self.assertEqual(events, [])
+
+        answer = store.add_message(job_id, "room alias", "Answer", verified_operator=True, reply=reply)
+        self.assertEqual([event[0] for event in events], ["message", "update"])
+        self.assertIsNone(events[-1][1]["waiting_on"])
+        for _, _, persisted in events:
+            self.assertIsNone(persisted["waiting_on"])
+            self.assertIsNone(persisted["_wait_target"])
+            self.assertEqual(persisted["messages"][-1]["id"], answer["id"])
+        reloaded = JobStore(self.path).get(job_id)
+        self.assertIsNone(reloaded["waiting_on"])
+        self.assertEqual(reloaded["messages"][-1]["reply_to"], 0)
+        self.assertEqual(reloaded["lifecycle"], job["lifecycle"])
+        self.assertEqual(reloaded["assignee"], job["assignee"])
+
+    def test_new_wait_survives_a_concurrent_reply(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_waiting_on(job_id, "Derek")
+        saving, replacing = Event(), Event()
+        save = self.store._save
+
+        def intercept_save():
+            if not saving.is_set():
+                saving.set()
+                self.assertTrue(replacing.wait(timeout=5))
+            return save()
+
+        def replace_wait():
+            self.assertTrue(saving.wait(timeout=5))
+            replacing.set()
+            return self.store.update_waiting_on(job_id, "helper")
+
+        with patch.object(self.store, "_save", side_effect=intercept_save):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                replacement = pool.submit(replace_wait)
+                reply = pool.submit(self.store.add_message, job_id, "Derek", "Answer", verified_operator=True)
+                reply.result(timeout=8)
+                replacement.result(timeout=8)
+        self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
+
+        self.store.add_message(job_id, "Derek", "Another answer", verified_operator=True)
+        self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
+
+    def test_reply_update_preserves_wait_set_by_message_callback(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_waiting_on(job_id, "Derek")
+        updates = []
+
+        def on_change(action, data):
+            if action == "message":
+                self.store.update_waiting_on(job_id, "helper")
+            elif action == "update":
+                updates.append(data["waiting_on"])
+
+        self.store.on_change(on_change)
+        self.store.add_message(job_id, "Derek", "Answer", verified_operator=True)
+
+        self.assertEqual(updates[-1], "helper")
+        self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
+
+    def test_reply_update_preserves_wait_set_during_update_dispatch(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_waiting_on(job_id, "Derek")
+        updates = []
+
+        def replace_wait(action, data):
+            if action == "update" and data["waiting_on"] is None:
+                self.store.update_waiting_on(job_id, "helper")
+
+        self.store.on_change(replace_wait)
+        self.store.on_change(lambda action, data: updates.append(data["waiting_on"]) if action == "update" else None)
+        self.store.add_message(job_id, "Derek", "Answer", verified_operator=True)
+
+        self.assertEqual(updates[-1], "helper")
+        self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
+
+    def test_reply_update_preserves_assignee_set_during_update_dispatch(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_assignee(job_id, "original")
+        self.store.update_waiting_on(job_id, "Derek")
+        updates = []
+
+        def reassign(action, data):
+            if action == "update" and data["assignee"] == "original":
+                self.store.update_assignee(job_id, "helper")
+
+        def record_update(action, data):
+            if action == "update":
+                updates.append((data["assignee"], data["waiting_on"]))
+
+        self.store.on_change(reassign)
+        self.store.on_change(record_update)
+        self.store.add_message(job_id, "Derek", "Answer", verified_operator=True)
+
+        reloaded = JobStore(self.path).get(job_id)
+        self.assertEqual((reloaded["assignee"], reloaded["waiting_on"]), ("helper", None))
+        self.assertEqual(updates[-1], ("helper", None))
 
     def test_create_applies_defaults_truncation_and_filters(self):
         long_title = "T" * 300

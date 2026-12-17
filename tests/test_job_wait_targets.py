@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import tempfile
@@ -9,9 +10,13 @@ from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
 from aichat.jobs.job_lifecycle import ACTIVE, CLOSED
+from aichat.jobs.job_service import JobService
 from aichat.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError
 from aichat.server.agents import take_identity_trigger
+from aichat.server.app import Application
 from tests.test_readiness import LocalServerTestCase, base_url, reserve_ports
 
 
@@ -50,6 +55,47 @@ class JobWaitTargetTests(unittest.TestCase):
         with self.assertRaises(AssignmentConflict):
             self.jobs.set_wait_target(self.job["id"], waits_for(self.target),
                                       can_read=lambda job: job["id"] != self.target["id"], is_operator=True)
+
+    def test_only_a_live_chat_post_by_the_waited_person_clears_the_person_wait(self):
+        job_id = self.job["id"]
+        self.jobs.update_waiting_on(job_id, "Derek")
+        self.jobs.add_message(job_id, "Derek", "Unverified")
+        self.jobs.add_message(job_id, "Derek", "System event", msg_type="system", verified_operator=True)
+        self.jobs.add_message(job_id, "Derek", "Suggestion", msg_type="suggestion", verified_operator=True)
+        self.jobs.add_message(self.target["id"], "Derek", "Other Job", verified_operator=True)
+        self.assertEqual(self.jobs.get(job_id)["waiting_on"], "Derek")
+
+        todo = self.jobs.create("Unstarted", "job", "general", "Derek")
+        self.jobs.update_waiting_on(todo["id"], "Derek")
+        self.jobs.add_message(todo["id"], "Derek", "To Do reply", verified_operator=True)
+        self.assertEqual(self.jobs.get(todo["id"])["waiting_on"], "Derek")
+
+        self.set_target(self.job, self.target)
+        self.jobs.add_message(job_id, "Derek", "Job dependency", verified_operator=True)
+        self.assertEqual(self.jobs.get(job_id)["wait_target"], {**waits_for(self.target), "status": "waiting"})
+        restart = {"kind": "server_restart"}
+        self.jobs.set_wait_target(job_id, restart, can_read=self.reader, is_operator=True)
+        self.jobs.add_message(job_id, "Derek", "Restart dependency", verified_operator=True)
+        self.assertEqual(self.jobs.get(job_id)["wait_target"], restart)
+
+    def test_archived_or_reassigned_identity_cannot_clear_an_agent_wait(self):
+        current_owner = {"helper": "current-id"}
+        jobs = JobStore(self.path, wait_identity=current_owner.get)
+        job_id = self.job["id"]
+        jobs.update_waiting_on(job_id, "helper")
+        jobs.add_message(job_id, "helper", "Archived", uid="archived-reply", sender_identity="current-id")
+        jobs.add_message(job_id, "helper", "Unrelated operator", verified_operator=True)
+        jobs.add_message(job_id, "helper", "Superseded session", authenticated_agent_identity="old-id")
+        jobs.add_message(job_id, "other", "Other chat ID", authenticated_agent_identity="current-id")
+        self.assertEqual(jobs.get(job_id)["waiting_on"], "helper")
+
+        jobs.add_message(job_id, "helper", "Authenticated", sender_identity="current-id",
+                         authenticated_agent_identity="current-id")
+        result = JobStore(self.path).get(job_id)
+        self.assertIsNone(result["waiting_on"])
+        event = result["waiting_on_events"][-1]
+        self.assertEqual((event["actor_identity_id"], event["actor_role"], event["old"], event["new"]),
+                         ("current-id", "waiting_on_recipient", "helper", None))
 
     def test_only_authorized_actors_can_replace_or_clear_typed_wait(self):
         recipient = {"name": "reviewer", "identity_id": "reviewer-id"}
@@ -139,6 +185,54 @@ class JobWaitTargetTests(unittest.TestCase):
         self.assertEqual(len(self.jobs.pending_wait_wakes()), 1)
         self.jobs.update_status(self.job["id"], CLOSED)
         self.assertNotIn("wait_target", self.jobs.get(self.job["id"]))
+
+
+class PersonWaitBrowserTests(unittest.TestCase):
+    def test_verified_job_reply_refreshes_two_browser_connections(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        server = Application()
+        server.session_token = "browser-fixture"
+        server.jobs = JobStore(root / "jobs.json")
+        server.app.state.job_service = JobService(server.jobs, None, None, None)
+        job = active_job(server.jobs)
+        job_id = job["id"]
+        parent = server.jobs.add_message(job_id, "helper", "Question")
+        server.jobs.update_waiting_on(job_id, "Derek")
+        server.jobs.on_change(server._on_job_change)
+
+        async def initialize(socket):
+            server._event_loop = asyncio.get_running_loop()
+            await socket.send_json({"ready": True})
+
+        async def drain_writes():
+            await asyncio.sleep(0)
+            await asyncio.gather(*(task for _, task in server._websockets._writers.values()))
+
+        url = f"/api/jobs/{job_id}/messages"
+        fields = {"text": "Answer", "reply_to": parent["id"], "reply_job_uid": job["uid"]}
+        headers = {"x-session-token": server.session_token}
+        websocket = f"ws://127.0.0.1:8338/ws?token={server.session_token}"
+        with patch.object(server, "_initialize_websocket", initialize), TestClient(
+            server.app, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50000),
+        ) as client:
+            response = client.post(url, json={**fields, "sender": "Derek"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(server.jobs.get(job_id)["waiting_on"], "Derek")
+            with client.websocket_connect(websocket) as first, client.websocket_connect(websocket) as second:
+                self.assertEqual(first.receive_json(), {"ready": True})
+                self.assertEqual(second.receive_json(), {"ready": True})
+                response = client.post(url, json={**fields, "sender": "room alias"}, headers=headers)
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(server.jobs.get(job_id)["waiting_on"])
+                client.portal.call(drain_writes)
+                for connection in (first, second):
+                    message = connection.receive_json()
+                    update = connection.receive_json()
+                    self.assertEqual((message["type"], message["action"]), ("job", "message"))
+                    self.assertEqual(message["data"]["message"]["id"], response.json()["id"])
+                    self.assertEqual((update["type"], update["action"]), ("job", "update"))
+                    self.assertIsNone(update["data"]["waiting_on"])
+            self.assertIsNone(client.get(f"/api/jobs/{job_id}").json()["waiting_on"])
 
 
 class JobWaitRestartTests(LocalServerTestCase):
