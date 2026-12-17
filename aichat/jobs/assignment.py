@@ -12,7 +12,7 @@ from aichat.jobs.job_lifecycle import (
     next_lifecycle,
 )
 
-from .waiting import WaitPermissionError
+from .contracts import JobStorage, QuotaState, WaitPermissionError
 
 MAX_JOB_BODY_LENGTH = 1000
 MAX_ASSIGNMENT_SUMMARY_LENGTH = 200
@@ -34,7 +34,9 @@ def authorize_assigning_leader(job, actor, is_leader):
         raise AssignmentConflict("An active registration with the Leader role is required; ask Derek.")
 
 
-class Assignments:
+class Assignments(JobStorage):
+    _quota_state: QuotaState | None
+
     def _checked_handoff_policy_locked(self, policy, assignment_id, version):
         if not isinstance(policy, dict) or policy.keys() != {
             "worker_subtype", "review_revision", "lead", "security", "qa", "excluded",
@@ -227,7 +229,7 @@ class Assignments:
                 for job in self._jobs if (offer := job.get("_quota_offer"))
             ]
 
-    def configure_quota_handoffs(self, state, *, grace, select, accept_recipient, clock,
+    def configure_quota_handoffs(self, state: QuotaState, *, grace, select, accept_recipient, clock,
                                  reservation_valid=lambda _job, _offer, _excluded: True, fallback=lambda _job: None):
         self._quota_state = state
         self._quota_grace = grace
@@ -263,6 +265,8 @@ class Assignments:
         assignment = job.get("assignment") or {}
         if (job["lifecycle"]["core_id"] != ACTIVE or assignment.get("state") != "accepted"
                 or job["assignee"] != assignment.get("assignee_name")):
+            return None
+        if self._quota_state is None:
             return None
         return self._quota_state.pause(assignment["assignee_identity_id"], reconciled=reconciled)
 
@@ -407,7 +411,7 @@ class Assignments:
 
     def _decide_quota_offer_locked(self, job, offer, identity_id, state, reason):
         pause = self._quota_owner_pause_locked(job, reconciled=True)
-        if (offer["assignee_identity_id"] != identity_id
+        if (pause is None or offer["assignee_identity_id"] != identity_id
                 or not self._quota_offer_current_locked(job, offer, pause)):
             raise AssignmentConflict("This quota handoff offer is no longer current.")
         if state == "declined":

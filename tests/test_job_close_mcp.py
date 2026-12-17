@@ -16,9 +16,7 @@ from aichat.server.registry import RuntimeRegistry
 
 class JobCloseMcpTests(unittest.TestCase):
     def setUp(self):
-        workspace = Path(__file__).resolve().parents[2]
-        temp = workspace if workspace.name.casefold() == "temp" else workspace / "Temp"
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=temp)))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.path = self.root / "jobs.json"
         self.jobs = JobStore(self.path)
         self.registry = RuntimeRegistry(data_dir=str(self.root))

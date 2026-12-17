@@ -10,6 +10,8 @@ from aichat.jobs.job_lifecycle import (
     TODO,
 )
 
+from .contracts import JobStorage
+
 log = logging.getLogger("aichat.jobs.jobs")
 
 _GUARD_HISTORY_KEY = "_loop_guard_reset_history"
@@ -65,7 +67,7 @@ def _guard_generation(job: dict) -> str | None:
     return None
 
 
-class GuardHistory:
+class GuardHistory(JobStorage):
     def _guard_history_locked(self, job: dict) -> JobResetHistory:
         if _GUARD_HISTORY_KEY not in job:
             return _guard_history_from_audit(job)

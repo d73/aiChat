@@ -13,9 +13,7 @@ from aichat.server.store import MessageStore
 
 class JobAssignmentMcpTests(unittest.TestCase):
     def setUp(self):
-        workspace = Path(__file__).resolve().parents[2]
-        temp = workspace if workspace.name.casefold() == "temp" else workspace / "Temp"
-        self.data = Path(self.enterContext(tempfile.TemporaryDirectory(dir=temp)))
+        self.data = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.registry = RuntimeRegistry(data_dir=str(self.data))
         self.registry.seed({"codex": {}})
         self.leader = self.registry.register("codex", requested_name="leader")
