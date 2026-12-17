@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -280,6 +281,9 @@ class MentionRecoveryTests(unittest.TestCase):
         self.assertIsNone(self.take())
 
         claim, = (self.root / "identity_triggers" / self.identity).glob("*.claimed")
+        during_slow_delivery = time.time() - 35
+        os.utime(claim, (during_slow_delivery, during_slow_delivery))
+        self.assertEqual({"ok": True, "pending": True}, client.post(path).json())
         os.utime(claim, (0, 0))
         self.assertIsNone(self.exchange(ready=True))
         self.assertEqual({"ok": True, "pending": False}, client.post(path).json())
