@@ -47,7 +47,7 @@ def extracted_sent_text(html, message_id, thread_id, subject):
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.messages = MessageStore(self.root / "messages.jsonl")
         self.messages.upload_dir = self.root / "uploads"
         self.messages.upload_dir.mkdir()

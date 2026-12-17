@@ -32,7 +32,7 @@ GMAIL_STUB = (
 
 class ConfigLayoutTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.pane = self.root / "pane"
         self.pane.mkdir()
         self.enterContext(patch.dict(os.environ, {

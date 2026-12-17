@@ -17,3 +17,6 @@
 
 ## 6. Bugs and coverage
 - Pre-existing · requirements.txt:1–4. Broad FastAPI and HTTP client ranges already emit TestClient deprecation warnings. Validate a locked CI combination before changing runtime support. Retain legacy migration in aichat/server/rules.py:68 because list-format input is still supported. The clean starting tree excluded live config.
+
+### Phase 6 verification
+- Important · tests/test_config_layout.py:35, tests/test_decision_mail_relay.py:50, tests/test_migrate_mcp_settings.py:29. Five assertions compared Windows temporary directory spellings with different capitalization. Resolve fixture roots just as production does. All three test modules passed on rerun, 65 run with two skips. Launcher and attachment checks remain strict.

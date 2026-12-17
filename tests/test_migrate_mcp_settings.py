@@ -26,7 +26,7 @@ class MigrateMcpSettingsTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.json_file = self.root / "client.json"
         self.toml_file = self.root / "config.toml"
         self.journal = self.root / "rollback.json"
