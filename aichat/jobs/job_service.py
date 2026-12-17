@@ -25,6 +25,7 @@ class JobRepository(Protocol):
         expected_scope: dict | None = None,
         recipient: str | None = None,
         verified_operator: bool = False,
+        authenticated_agent_identity: str | None = None,
         reply: dict | None = None,
     ) -> dict | None: ...
 
@@ -119,6 +120,8 @@ class JobService:
             recipient=context.recipient if context else None,
             **({"reply": reply} if reply is not None else {}),
             **({"verified_operator": True} if verified_operator else {}),
+            **({"authenticated_agent_identity": context.sender_identity}
+               if context and context.sender_is_agent and context.sender_identity else {}),
         )
         if message is not None:
             # JobStore persists and fires its callback before any mention wake is queued.

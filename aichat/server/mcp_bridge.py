@@ -18,7 +18,7 @@ from pydantic import Field
 from aichat.common.atomic_io import atomic_write_text
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.jobs.job_lifecycle import TODO
-from aichat.jobs.jobs import AssignmentConflict
+from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
 from aichat.jobs.job_reopen import ReopenConflict, delegate_role
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from aichat.common.role_labels import check_role_assignment, is_leader_role, normalize_role
@@ -360,12 +360,19 @@ def chat_send(
             return "Error: the bound recipient is no longer present."
     job_send = bool(job_id and jobs)
     reply_id = None
+    job_reply = None
     if job_send:
         selected_job = jobs.get(job_id)
         if selected_job is None:
             return f"Error: {_missing_job_message(job_id)}"
         if is_system_channel(selected_job.get("channel")):
             return f"Error: {SYSTEM_READ_ONLY}"
+        if reply_to != -1:
+            job_reply = {
+                "reply_to": reply_to,
+                "reply_job_uid": selected_job["uid"],
+                "require_sender_visibility": True,
+            }
     else:
         channel = _canonical_channel_reference(channel)
         if is_system_channel(channel):
@@ -407,8 +414,9 @@ def chat_send(
             msg = job_service.post_message_sync(
                 job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
                 context=context, on_saved=lambda: _touch_presence(sender),
+                **({"reply": job_reply} if job_reply is not None else {}),
             )
-        except AssignmentConflict as exc:
+        except (AssignmentConflict, InvalidJobReply, UnavailableJobReply) as exc:
             if attachment_path is not None:
                 attachment_path.unlink(missing_ok=True)
             return f"Error: {exc}"

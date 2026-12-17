@@ -995,6 +995,7 @@ class JobRepository:
                     expected_scope: dict | None = None, *,
                     recipient: str | None = None,
                     verified_operator: bool = False,
+                    authenticated_agent_identity: str | None = None,
                     reply: dict | None = None,
                     archived_resolution: str | None = None,
                     archived_metadata: dict | None = None) -> dict | None:
@@ -1013,10 +1014,14 @@ class JobRepository:
                         source = reply.get("reply_job_uid")
                         if type(parent_id) is not int or parent_id < 0 or not isinstance(source, str) or not source:
                             raise InvalidJobReply("reply_to and reply_job_uid must identify a Job message")
-                        if source != a["uid"] or not any(
-                            item["id"] == parent_id and not item.get("deleted") for item in a["messages"]
-                        ):
+                        parent = next((item for item in a["messages"] if item["id"] == parent_id), None)
+                        if source != a["uid"] or parent is None or parent.get("deleted"):
                             raise UnavailableJobReply("Cannot reply: original message is unavailable.")
+                        if reply.get("require_sender_visibility") and parent.get("recipient_identity"):
+                            parent_author = parent.get("sender_identity") or parent["sender"]
+                            caller = authenticated_agent_identity if parent.get("sender_identity") else sender
+                            if parent["recipient_identity"] != authenticated_agent_identity and parent_author != caller:
+                                raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
                                             time_str=time_str, attachments=attachments)
                     if reply is not None:
@@ -1047,16 +1052,21 @@ class JobRepository:
                     was_stalled = reset and public_state(a, now)["stalled"]
                     if reset:
                         changes["_watchdog"] = reset_state(a, now)
+                    wait_changes = {}
+                    if reset and msg_type == "chat":
+                        wait_changes = self._person_wait_reply_changes(
+                            a, sender, verified_operator, authenticated_agent_identity, now,
+                        )
+                        changes.update(wait_changes)
                     self._save_job_update_locked(a, changes)
-                    if was_stalled:
-                        updated = self._snapshot(a)
+                    updated = self._snapshot(a) if was_stalled or wait_changes else None
                     result_msg = dict(msg)
                     result_msg["job_id"] = job_id
                     break
             else:
                 return None
         self._fire("message", {"job_id": job_id, "message": result_msg})
-        if was_stalled:
+        if updated is not None:
             self._fire("update", updated)
         return result_msg
 

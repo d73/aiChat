@@ -13,6 +13,7 @@ from aichat.jobs.job_service import JobService
 from aichat.jobs.jobs import JobStore
 import aichat.server.mcp_bridge as bridge
 from aichat.server.registry import RuntimeRegistry
+from aichat.server.store import MessageStore
 from aichat.wrappers import wrapper
 
 
@@ -21,6 +22,78 @@ class StopWatcher(BaseException):
 
 
 class BoundJobMessageTests(unittest.TestCase):
+    def test_only_current_authenticated_agent_clears_wait_after_valid_job_post(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        registry = RuntimeRegistry(data_dir=root)
+        registry.seed({"codex": {}})
+        first = registry.register("codex", requested_name="waited-agent")
+        other = registry.register("codex", requested_name="other-agent")
+
+        def identity_for(name):
+            instance = registry.get_instance(name)
+            return instance["identity_id"] if instance else None
+
+        jobs = JobStore(root / "jobs.json", wait_identity=identity_for)
+        job_id = jobs.create("Fixture", "job", "general", "Derek", status="done")["id"]
+        jobs.update_waiting_on(job_id, first["name"])
+        jobs.add_message(job_id, "Derek", "Parent zero")
+        channel_store = MessageStore(root / "messages.jsonl")
+        channel_parent = channel_store.add("Derek", "Channel question", channel="general")
+        service = JobService(jobs, None, registry, None)
+        self.enterContext(patch.multiple(
+            bridge, registry=registry, jobs=jobs, job_service=service, store=channel_store, _presence={},
+        ))
+        deliver = self.enterContext(patch.object(service, "_deliver_mentions"))
+
+        def auth(agent):
+            context = Mock()
+            context.request_context.request.headers = {"authorization": f"Bearer {agent['token']}"}
+            return context
+
+        def send(agent, **kwargs):
+            return bridge.chat_send(first["name"], "Answer", job_id=job_id, ctx=auth(agent), **kwargs)
+
+        self.assertTrue(bridge.chat_send(first["name"], "Spoof", job_id=job_id).startswith("Error:"))
+        self.assertTrue(send(other).startswith("Sent"))
+        self.assertEqual(jobs.get_messages(job_id)[-1]["sender"], other["name"])
+        self.assertEqual(jobs.get(job_id)["waiting_on"], first["name"])
+        registry.deregister(first["name"])
+        replacement = registry.register("codex", requested_name=first["name"])
+        self.assertNotEqual(first["identity_id"], replacement["identity_id"])
+        self.assertTrue(send(first).startswith("Error:"))
+        self.assertTrue(bridge.chat_send(first["name"], "Channel answer", channel="general",
+                                        reply_to=channel_parent["id"], ctx=auth(replacement)).startswith("Sent"))
+        self.assertEqual(channel_store.get_by_id(channel_parent["id"] + 1)["reply_to"], channel_parent["id"])
+        self.assertEqual(jobs.get(job_id)["waiting_on"], first["name"])
+
+        jobs.add_message(job_id, "Derek", "Deleted parent")
+        jobs.delete_message(job_id, 2)
+        jobs.add_message(job_id, "Derek", "Private parent", recipient_identity=other["identity_id"])
+        before = jobs.get_messages(job_id)
+        deliver.reset_mock()
+        for parent_id in (999, 2, 3, -2):
+            with self.subTest(parent_id=parent_id):
+                uploaded = root / "attachment.png"
+                uploaded.touch()
+                with patch.object(bridge, "copy_image_attachment", return_value=({}, uploaded)):
+                    self.assertTrue(send(replacement, reply_to=parent_id, image_path="input.png").startswith("Error:"))
+                self.assertFalse(uploaded.exists())
+                self.assertEqual(jobs.get_messages(job_id), before)
+                self.assertEqual(jobs.get(job_id)["waiting_on"], first["name"])
+        deliver.assert_not_called()
+
+        self.assertTrue(send(replacement, reply_to=0).startswith("Sent"))
+        persisted = JobStore(root / "jobs.json")
+        self.assertIsNone(persisted.get(job_id)["waiting_on"])
+        self.assertEqual(persisted.get_messages(job_id)[-1]["reply_to"], 0)
+        self.assertEqual(persisted.get_messages(job_id)[-1]["sender_identity"], replacement["identity_id"])
+        deliver.assert_called_once()
+
+        jobs.update_waiting_on(job_id, first["name"])
+        self.assertTrue(send(replacement).startswith("Sent"))
+        self.assertIsNone(jobs.get(job_id)["waiting_on"])
+        self.assertNotIn("reply_to", jobs.get_messages(job_id)[-1])
+
     def test_presence_and_bound_job_delivery(self):
         parent = Path(__file__).resolve().parents[2]
         temp = parent if parent.name.casefold() == "temp" else parent / "Temp"
