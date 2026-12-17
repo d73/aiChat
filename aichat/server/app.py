@@ -1773,9 +1773,13 @@ class Application(AppContext):
             await self._initialize_websocket(websocket)
             while True:
                 raw = await websocket.receive_text()
-                event = json.loads(raw)
+                try:
+                    event = json.loads(raw)
+                except (ValueError, RecursionError):
+                    # Treat malformed frames like other unsupported payloads.
+                    continue
 
-                if not isinstance(event, dict):
+                if not isinstance(event, dict) or not isinstance(event.get("type"), str):
                     continue
 
                 event_type = event.get("type")

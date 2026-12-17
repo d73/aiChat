@@ -247,7 +247,7 @@ class SettingsLoadTests(unittest.TestCase):
                 event = next(incoming, None)
                 if event is None:
                     raise WebSocketDisconnect()
-                return json.dumps(event)
+                return event if isinstance(event, str) else json.dumps(event)
 
             async def send_text(self, data):
                 frames.append(json.loads(data))
@@ -280,6 +280,25 @@ class SettingsLoadTests(unittest.TestCase):
         latest_settings = [f for f in frames if f["type"] == "settings"][-1]["data"]
         self.assertEqual(latest_settings["agent_colors"], expected)
         self.assertEqual(latest_settings["agent_colors_revision"], 1)
+
+    def test_malformed_frames_do_not_drop_the_next_edit(self):
+        frames = self.exchange_settings_frames([
+            "{", "[" * 3000 + "]" * 3000, "1" * 9000, {"type": []},
+            {"type": "update_settings", "typography_request_id": "valid", "data": {"font": "mono"}},
+        ])
+        self.assertEqual(frames[-1].get("typography_request_id"), "valid")
+        self.assertEqual(json.loads(self.path.read_text("utf-8"))["font"], "mono")
+
+    def test_failed_edit_responds_with_saved_state_then_accepts_retry(self):
+        app.room_settings["title"] = "Original"
+        with mock.patch.object(app, "_save_settings", side_effect=[OSError("disk full"), None]):
+            frames = self.exchange_settings_frames([
+                {"type": "update_settings", "typography_request_id": "first", "data": {"title": "Failed"}},
+                {"type": "update_settings", "typography_request_id": "retry", "data": {"title": "Saved"}},
+            ])
+        self.assertIn({"type": "error", "action": "update_settings", "error": "Could not save settings."}, frames)
+        self.assertEqual([f["data"]["title"] for f in frames if "typography_request_id" in f],
+                         ["Original", "Saved"])
 
     def test_chat_typography_is_persisted_and_acknowledged_over_the_socket(self):
         frames = self.exchange_settings_frames([
