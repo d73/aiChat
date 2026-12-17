@@ -104,24 +104,6 @@ async function copyMessageContent(el, selector) {
 
 // --- Todos ---
 
-function todoCycle(msgId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const status = todos[msgId] || null;
-    if (!status) {
-        ws.send(JSON.stringify({ type: 'todo_add', id: msgId }));
-    } else if (status === 'todo') {
-        ws.send(JSON.stringify({ type: 'todo_toggle', id: msgId }));
-    } else {
-        // done → remove
-        ws.send(JSON.stringify({ type: 'todo_remove', id: msgId }));
-    }
-}
-
-function todoAdd(msgId) {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(JSON.stringify({ type: 'todo_add', id: msgId }));
-}
-
 function todoToggle(msgId) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
     ws.send(JSON.stringify({ type: 'todo_toggle', id: msgId }));
@@ -142,8 +124,6 @@ function updateTodoState(msgId, status) {
         } else if (status === 'done') {
             el.classList.add('msg-todo', 'msg-todo-done');
         }
-
-        window.MessageToolbar.paintPin(el.querySelector('.todo-hint'), status);
     }
 
     // Update panel if open

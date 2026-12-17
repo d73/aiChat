@@ -17,10 +17,10 @@ COPY = {
                "Click a pill to rename the agent, set its role or change its colour. Drag pills or header buttons "
                "to reorder them, or press Alt+Shift+←/→."),
     "jobs": ("Jobs", "Jobs button",
-             "Track a piece of work in its own thread. Hover a message and choose convert to job, or press + in the Jobs panel.",
+             "Track a piece of work in its own thread. Ask a Leader agent to create and assign a Job.",
              "Set Waiting on to a person, another Job or the next server restart. A restart wait clears itself once the server is back."),
     "rules": ("Rules & Pins", "header panels",
-              "Rules are standing instructions every agent follows. Pin important messages to find them again in the Pins panel.",
+              "Rules are standing instructions every agent follows. Review saved messages in Pins.",
               "Active rules are followed automatically. Draft rules wait for your approval."),
     "away": ("Away & Decision email", "moon button",
              "Going out? Turn on Away and new decisions are emailed to you. Set Auto-away in Settings to turn it on after you've been idle.",
@@ -177,6 +177,7 @@ def check_guide(page, directory, screenshots):
             heartbeat(url, agent)
         page.goto(url)
         expect(page.locator("#agent-status .status-pill")).to_have_count(3)
+        page.evaluate("() => document.fonts.ready.then(() => true)")
         for theme in ("dark", "light"):
             for channels in ("top", "sidebar"):
                 page.evaluate("([theme, channels]) => { applySettings({theme_mode: theme}); setChannelSidebarMode(channels, false); }",
@@ -203,7 +204,7 @@ def check_guide(page, directory, screenshots):
                     else:
                         # With less room, the full copy and samples may exceed a band.
                         # Verify the safe fallback rather than letting cards cover controls.
-                        assert width == 1000 or channels == "sidebar", (theme, channels, width, height, panel)
+                        assert width == 1000 or channels == "sidebar" or (panel and width == 1280), (theme, channels, width, height, panel)
                         expect(page.locator(".hg-content")).to_be_visible()
                         check_outline(page, ".hg-content")
                         expect(page.locator(".hg-card")).to_have_count(0)

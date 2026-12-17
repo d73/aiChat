@@ -470,8 +470,7 @@ main#timeline {
     color: var(--text-muted);
 }
 
-.bubble-actions .bubble-copy.copied,
-.message.msg-todo-todo .bubble-actions .todo-hint {
+.bubble-actions .bubble-copy.copied {
     color: var(--online);
 }
 

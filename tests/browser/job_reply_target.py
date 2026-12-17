@@ -705,29 +705,21 @@ def check_job_message_toolbar(page, url, screenshots):
         ],
         43: [{"id": 0, "sender": "codex", "text": "**Second message**", "time": "10:16"}],
     }
-    pin_calls = []
     delete_calls = []
     pending_delete = []
     reject_reply = [True]
 
     def api(route):
         path = route.request.url.split("?", 1)[0]
-        match = re.search(r"/api/jobs/(\d+)/messages(?:/(\d+)(/pin)?)?$", path)
+        match = re.search(r"/api/jobs/(\d+)/messages(?:/(\d+))?$", path)
         if match:
-            job_id, msg_id, is_pin = match.groups()
+            job_id, msg_id = match.groups()
             job_id = int(job_id)
             if msg_id is None and route.request.method == "GET":
                 return route.fulfill(json=messages[job_id])
             if msg_id is None and route.request.method == "POST" and reject_reply:
                 reject_reply.clear()
                 return route.fulfill(status=409, json={"error": "unavailable"})
-            if is_pin:
-                body = route.request.post_data_json
-                pin_calls.append((job_id, int(msg_id), body))
-                messages[job_id][int(msg_id)]["pin_state"] = body["state"]
-                return route.fulfill(json={
-                    "job_id": job_id, "job_uid": body["job_uid"], "message_id": int(msg_id), "state": body["state"],
-                })
             if route.request.method == "DELETE":
                 delete_calls.append((job_id, int(msg_id)))
                 pending_delete.append(route)
@@ -764,29 +756,8 @@ def check_job_message_toolbar(page, url, screenshots):
     channel = page.locator('.message[data-id="0"]')
     channel_decision = page.locator('.message[data-id="1"] .decision-choice')
     composer = panel.locator("#jobs-conv-input-text")
-    strip = row.locator(".todo-strip")
-    resize_grip = panel.locator(".side-panel-grip")
-    sender = row.locator(".job-msg-sender")
-
-    def check_pin_strip(token):
-        bounds = strip.bounding_box()
-        grip = resize_grip.bounding_box()
-        assert bounds["width"] == 3
-        assert bounds["x"] >= grip["x"] + grip["width"]
-        assert bounds["x"] + bounds["width"] < sender.bounding_box()["x"]
-        expected = strip.evaluate("""(element, token) => {
-            const probe = document.createElement('span');
-            probe.style.color = token;
-            element.appendChild(probe);
-            const color = getComputedStyle(probe).color;
-            probe.remove();
-            return color;
-        }""", token)
-        expect(strip).to_have_css("background-color", expected)
-
     actions = row.get_by_role("group", name="Message actions")
     copy = actions.get_by_role("button", name="Copy message")
-    pin = actions.locator(".todo-hint")
     reply = actions.get_by_role("button", name="Reply")
     delete = actions.get_by_role("button", name="Delete message")
 
@@ -799,8 +770,10 @@ def check_job_message_toolbar(page, url, screenshots):
     expect(actions).to_have_css("opacity", "0")
     row.hover()
     expect(actions).to_have_css("opacity", "1")
-    expect(actions.locator('button')).to_have_count(4)
-    expect(pin).to_have_attribute("data-hint", "Pin message")
+    for toolbar in (actions, channel_bubble.locator('.bubble-actions')):
+        assert toolbar.locator('button').evaluate_all(
+            "buttons => buttons.map(button => button.getAttribute('aria-label'))"
+        ) == ["Copy message", "Reply", "Delete message"]
     capture("toolbar-hover")
 
     copy.click()
@@ -812,43 +785,9 @@ def check_job_message_toolbar(page, url, screenshots):
     copy.click()
     expect(page.get_by_text("Could not copy message.", exact=True)).to_be_visible()
 
-    pin.click()
-    expect(pin).to_have_attribute("data-hint", "Mark pinned message done")
-    expect(row).to_have_class(re.compile(r"\bjob-msg-pin-todo\b"))
-    pin.focus()
-    page.keyboard.press("Tab")
-    page.keyboard.press("Shift+Tab")
-    expect(pin).to_have_css("outline-width", "2px")
-    check_pin_strip("var(--accent)")
-    capture("pinned-focus")
-    pin.click()
-    expect(pin).to_have_attribute("data-hint", "Unpin message")
-    expect(row).to_have_css("opacity", "0.6")
-    check_pin_strip("var(--online)")
-    capture("pinned-done")
-    back.click()
-    second.click()
-    expect(row).to_contain_text("Second message")
-    expect(pin).to_have_attribute("data-hint", "Pin message")
-    assert not channel.evaluate("element => element.classList.contains('msg-todo')")
-    back.click()
-    first.click()
-    expect(pin).to_have_attribute("data-hint", "Unpin message")
-    row.hover()
-    pin.click()
-    expect(pin).to_have_attribute("data-hint", "Pin message")
-    assert pin_calls == [
-        (42, 0, {"job_uid": "first-job", "state": state}) for state in ("todo", "done", None)
-    ]
-
-    page.evaluate("""() => Hub.emit('job', {action: 'message_pin', data: {
-        job_id: 42, job_uid: 'stale', message_id: 0, state: 'todo'
-    }})""")
-    expect(pin).to_have_attribute("data-hint", "Pin message")
-    page.evaluate("""() => Hub.emit('job', {action: 'message_pin', data: {
-        job_id: 42, job_uid: 'first-job', message_id: 0, state: 'todo'
-    }})""")
-    expect(pin).to_have_attribute("data-hint", "Mark pinned message done")
+    reply.focus()
+    expect(reply).to_be_focused()
+    expect(actions).to_have_css("opacity", "1")
 
     row.hover()
     reply.click()
@@ -961,7 +900,7 @@ def main():
         print("PASS: Job history/live reconciliation, watchdog and status actions, and reconnect snapshot")
         print("PASS: Job voice typing, draft isolation, stale events, and channel dictation")
         print("PASS: Job recipient colors, hover and focus, neutral and accent fallbacks, and keyboard updates")
-        print("PASS: Job message toolbar, clipboard, pin scope, reply context and delayed deletion")
+        print("PASS: Job message toolbar, clipboard, reply context and delayed deletion")
     finally:
         server.shutdown()
         server.server_close()

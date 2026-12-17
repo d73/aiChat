@@ -969,14 +969,8 @@ a.job-wait-badge:hover { text-decoration: underline; }
     border: 1px solid var(--border);
 }
 
-.job-msg > .todo-strip { inset-inline-start: 6px; }
-.job-msg-pin-todo > .todo-strip { background: var(--accent); }
-.job-msg-pin-done > .todo-strip { background: var(--online); }
-.job-msg-pin-done { opacity: 0.6; }
-.job-msg-pin-todo .job-msg-actions .todo-hint { color: var(--online); }
-
 @media (prefers-reduced-motion: reduce) {
-    .job-msg, .job-msg > .todo-strip, .job-msg > .job-msg-actions { transition: none; }
+    .job-msg, .job-msg > .job-msg-actions { transition: none; }
 }
 
 .job-message-reply {

@@ -3,33 +3,21 @@ window.MessageToolbar = (() => {
     const MESSAGE_ACTION_ICONS = {
         copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/>',
         reply: '<path d="M9 4 4 9l5 5M4 9h8c4 0 6 2 6 6"/>',
-        pin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7"/>',
-        done: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M16 16l2 2 4-5"/>',
-        unpin: '<path d="M8 3h8l-1 5 2 3v1H7v-1l2-3zM12 12v7M4 3l17 17"/>',
         delete: '<path d="M5 6h14M9 3h6M7 6l1 12h8l1-12M10 9v6M14 9v6"/>'
     };
     function messageActionIcon(name) {
         return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${MESSAGE_ACTION_ICONS[name]}</svg>`;
     }
-    function pinAction(status) {
-        if (!status) return { label: 'Pin message', icon: 'pin' };
-        if (status === 'todo') return { label: 'Mark pinned message done', icon: 'done' };
-        return { label: 'Unpin message', icon: 'unpin' };
-    }
-
-    function render(state, pinDisabled = false) {
-        const pin = pinAction(state);
+    function render() {
         const buttons = [
-            ['copy', 'bubble-copy', 'Copy message', 'copy'],
-            ['pin', 'todo-hint', pin.label, pin.icon],
-            ['reply', 'reply-btn', 'Reply', 'reply'],
-            ['delete', 'delete-btn', 'Delete message', 'delete'],
+            ['copy', 'bubble-copy', 'Copy message'],
+            ['reply', 'reply-btn', 'Reply'],
+            ['delete', 'delete-btn', 'Delete message'],
         ];
-        return buttons.map(([action, className, label, icon]) =>
+        return buttons.map(([action, className, label]) =>
             '<button type="button" class="' + className + '" data-message-action="' + action
-            + '" data-hint="' + label + '" aria-label="' + label + '"'
-            + (action === 'pin' && pinDisabled ? ' disabled' : '') + '>'
-            + messageActionIcon(icon) + '</button>'
+            + '" data-hint="' + label + '" aria-label="' + label + '">'
+            + messageActionIcon(action) + '</button>'
         ).join('');
     }
 
@@ -42,15 +30,7 @@ window.MessageToolbar = (() => {
         }
     }
 
-    function paintPin(button, state) {
-        if (!button) return;
-        const { label, icon } = pinAction(state);
-        button.dataset.hint = label;
-        button.setAttribute('aria-label', label);
-        button.innerHTML = messageActionIcon(icon);
-    }
-
-    return { render, bind, paintPin, icon: messageActionIcon };
+    return { render, bind, icon: messageActionIcon };
 })();
 
 // Shared display-only projection for channel and Job message headers.
@@ -630,12 +610,11 @@ window.createChatTimeline = function createChatTimeline({
                 </div>
                 <div class="msg-text"></div>${choicesHtml}${attachmentsHtml}
                 <div class="msg-actions bubble-actions" role="group" aria-label="Message actions">
-                    ${window.MessageToolbar.render(todoStatus)}
+                    ${window.MessageToolbar.render()}
                 </div>
             </div>`;
         window.MessageToolbar.bind(el.querySelector('.bubble-actions'), {
             copy: event => window.copyMessage(msg.id, event),
-            pin: () => window.todoCycle(msg.id),
             reply: event => window.startReply(msg.id, event),
             delete: event => window.deleteClick(msg.id, event),
         });

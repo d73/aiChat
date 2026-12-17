@@ -80,7 +80,7 @@ function _helpCardDefs() {
             row: 'top',
             html:
             '<div class="hg-module-title">Rules &amp; Pins <span class="hg-loc">header panels</span></div>' +
-            '<p class="hg-module-desc">Rules are standing instructions every agent follows. Pin important messages to find them again in the Pins panel.</p>' +
+            '<p class="hg-module-desc">Rules are standing instructions every agent follows. Review saved messages in Pins.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Rules</span>' +

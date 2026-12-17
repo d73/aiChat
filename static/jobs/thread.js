@@ -16,12 +16,11 @@ function jobMessageRecipient(msg, assignment) {
 export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMarkup, startReply }) {
     let pendingJobMessages = null;
     let confirmation = null;
-    const pinRequests = new Map();
 
     async function loadJobMessages(jobId) {
         if (getActiveJobId() !== jobId) return null;
         const container = document.getElementById('jobs-conv-message-content');
-        const pending = { jobId, jobUid: getJob(jobId)?.uid, updates: new Map(), pins: new Map() };
+        const pending = { jobId, updates: new Map() };
         pendingJobMessages = pending;
         const isCurrent = () => getActiveJobId() === jobId && pendingJobMessages === pending;
 
@@ -36,10 +35,6 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             for (const [id, update] of pending.updates) {
                 if (update) messages.set(id, update);
                 else messages.delete(id);
-            }
-            for (const [id, state] of pending.pins) {
-                const message = messages.get(id);
-                if (message && !message.deleted) messages.set(id, { ...message, pin_state: state });
             }
             const currentMessages = [...messages.values()];
             const visibleMsgs = currentMessages.filter(msg => !msg?.deleted);
@@ -81,63 +76,6 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         if (getActiveJobId() !== jobId) return null;
         const row = document.querySelector('.job-msg[data-msg-id="' + CSS.escape(String(messageId)) + '"]');
         return row?.dataset.jobUid === (getJob(jobId)?.uid || '') ? row : null;
-    }
-
-    function paintPin(row, state) {
-        row.dataset.pinState = state || '';
-        row.classList.toggle('job-msg-pin-todo', state === 'todo');
-        row.classList.toggle('job-msg-pin-done', state === 'done');
-        window.MessageToolbar.paintPin(row.querySelector('.todo-hint'), state);
-    }
-
-    function receivePin({ job_id: jobId, job_uid: jobUid, message_id: messageId, state }) {
-        if (getJob(jobId)?.uid !== jobUid) return;
-        if (pendingJobMessages?.jobId === jobId && pendingJobMessages.jobUid === jobUid) {
-            pendingJobMessages.pins.set(String(messageId), state);
-        }
-        const row = getRow(jobId, messageId);
-        if (row && row.dataset.removing !== '1') paintPin(row, state);
-    }
-
-    window.Hub.on('job', ({ action, data }) => {
-        if (action !== 'message_pin') return;
-        const request = pinRequests.get(data.job_uid + ':' + data.message_id);
-        if (request) request.sawEvent = true;
-        receivePin(data);
-    });
-
-    function canPin(job) {
-        return Boolean(job?.uid && window.SESSION_TOKEN && job.lifecycle?.core_id !== 'core.closed'
-            && job.status !== 'archived');
-    }
-
-    function updatePinAvailability(job) {
-        for (const button of document.querySelectorAll('#jobs-conv-message-content .todo-hint')) {
-            button.disabled = !canPin(job);
-        }
-    }
-
-    async function cyclePin(jobId, jobUid, messageId, row) {
-        const key = jobUid + ':' + messageId;
-        if (pinRequests.has(key)) return;
-        const current = row.dataset.pinState;
-        const state = current === 'todo' ? 'done' : current === 'done' ? null : 'todo';
-        const request = { sawEvent: false };
-        pinRequests.set(key, request);
-        try {
-            const response = await fetch('/api/jobs/' + jobId + '/messages/' + messageId + '/pin', {
-                method: 'PUT',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-                body: JSON.stringify({ job_uid: jobUid, state }),
-            });
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const committed = await response.json();
-            if (!request.sawEvent) receivePin(committed);
-        } catch {
-            window.showToast('Could not update pin.', 'error');
-        } finally {
-            pinRequests.delete(key);
-        }
     }
 
     function _animateRemoveJobMessage(msgEl) {
@@ -305,22 +243,17 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         }
         div.querySelector('.job-msg-text')?.append(content);
         if (canAct) {
-            const strip = document.createElement('div');
-            strip.className = 'todo-strip';
-            div.prepend(strip);
             const actions = document.createElement('div');
             actions.className = 'msg-actions bubble-actions job-msg-actions';
             actions.setAttribute('role', 'group');
             actions.setAttribute('aria-label', 'Message actions');
-            actions.innerHTML = window.MessageToolbar.render(msg.pin_state, !canPin(job));
+            actions.innerHTML = window.MessageToolbar.render();
             div.append(actions);
             window.MessageToolbar.bind(actions, {
                 copy: () => window.copyMessageContent(div, '.job-msg-text'),
-                pin: () => cyclePin(activeJobId, job?.uid, msgId, div),
                 reply: () => startReply(activeJobId, msg, div.querySelector('.job-msg-text')?.textContent),
                 delete: () => startDeleteJobMessage(activeJobId, msgId),
             });
-            paintPin(div, msg.pin_state);
         }
         window.MentionAlerts?.decorate(div, msg);
         container.appendChild(div);
@@ -364,7 +297,6 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         append: appendJobMessage,
         remove: _animateRemoveJobMessage,
         queueUpdate,
-        updatePinAvailability,
         startDelete: startDeleteJobMessage,
         confirmDelete: confirmDeleteJobMessage,
         cancelDelete: cancelDeleteJobMessage,
