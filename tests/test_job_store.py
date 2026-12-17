@@ -135,6 +135,41 @@ class JobStoreTests(unittest.TestCase):
         self.store.add_message(job_id, "Derek", "Another answer", verified_operator=True)
         self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
 
+    def test_reply_update_preserves_wait_set_by_message_callback(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_waiting_on(job_id, "Derek")
+        updates = []
+
+        def on_change(action, data):
+            if action == "message":
+                self.store.update_waiting_on(job_id, "helper")
+            elif action == "update":
+                updates.append(data["waiting_on"])
+
+        self.store.on_change(on_change)
+        self.store.add_message(job_id, "Derek", "Answer", verified_operator=True)
+
+        self.assertEqual(updates[-1], "helper")
+        self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
+
+    def test_reply_update_preserves_wait_set_during_update_dispatch(self):
+        job = self.store.create("Example", "job", "general", "derek", status="done")
+        job_id = job["id"]
+        self.store.update_waiting_on(job_id, "Derek")
+        updates = []
+
+        def replace_wait(action, data):
+            if action == "update" and data["waiting_on"] is None:
+                self.store.update_waiting_on(job_id, "helper")
+
+        self.store.on_change(replace_wait)
+        self.store.on_change(lambda action, data: updates.append(data["waiting_on"]) if action == "update" else None)
+        self.store.add_message(job_id, "Derek", "Answer", verified_operator=True)
+
+        self.assertEqual(updates[-1], "helper")
+        self.assertEqual(JobStore(self.path).get(job_id)["waiting_on"], "helper")
+
     def test_create_applies_defaults_truncation_and_filters(self):
         long_title = "T" * 300
         long_body = "B" * 2000

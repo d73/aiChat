@@ -1059,15 +1059,26 @@ class JobRepository:
                         )
                         changes.update(wait_changes)
                     self._save_job_update_locked(a, changes)
-                    updated = self._snapshot(a) if was_stalled or wait_changes else None
+                    publish_update = was_stalled or bool(wait_changes)
                     result_msg = dict(msg)
                     result_msg["job_id"] = job_id
                     break
             else:
                 return None
         self._fire("message", {"job_id": job_id, "message": result_msg})
-        if updated is not None:
-            self._fire("update", updated)
+        if publish_update:
+            while True:
+                with self._lock:
+                    if a not in self._jobs:
+                        break
+                    updated = self._snapshot(a)
+                    wait = (a.get("waiting_on"), a.get(_WAIT_TARGET))
+                self._fire("update", updated)
+                # A callback can save and announce a replacement before a later
+                # listener receives this update. Publish the current wait again.
+                with self._lock:
+                    if wait == (a.get("waiting_on"), a.get(_WAIT_TARGET)):
+                        break
         return result_msg
 
     def tick_watchdog(self, job_id, now, operator, plan, publish):
