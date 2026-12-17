@@ -242,14 +242,14 @@ window.createPresenceUi = function createPresenceUi({
             if (reorderable) pill.dataset.reorderable = '';
             pill.dataset.baseTitle = reorderable ? `@${name} · Drag to reorder` : '';
             pill.dataset.hint = pill.dataset.baseTitle;
-            const unknown = document.createElement('span');
-            unknown.className = 'status-unknown';
-            unknown.textContent = 'ⓘ';
-            unknown.dataset.hint = 'Activity unknown · screen unavailable';
-            unknown.setAttribute('role', 'img');
-            unknown.setAttribute('aria-label', unknown.dataset.hint);
-            unknown.hidden = true;
-            pill.appendChild(unknown);
+            const unknownIcon = document.createElement('span');
+            unknownIcon.className = 'status-unknown';
+            unknownIcon.textContent = 'ⓘ';
+            unknownIcon.dataset.hint = 'Activity unknown · screen unavailable';
+            unknownIcon.setAttribute('role', 'img');
+            unknownIcon.setAttribute('aria-label', unknownIcon.dataset.hint);
+            unknownIcon.hidden = true;
+            pill.appendChild(unknownIcon);
             // Left-click to toggle pill popover (rename + role + color)
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
@@ -285,38 +285,26 @@ window.createPresenceUi = function createPresenceUi({
             const quota = info.quota_pause;
             const runtime = info.available ? info.managed_status : null;
             const needsReview = ['Blocked on You', 'Waiting for approval'].includes(runtime);
+            const unknown = !quota && info.available && info.activity_known === false;
+            const unknownIcon = pill.querySelector('.status-unknown');
+            if (unknownIcon) unknownIcon.hidden = !unknown;
             pill.dataset.managedRequest = String(!quota && needsReview);
             pill.classList.toggle('quota-paused', Boolean(quota));
             pill.dataset.hint = pill.dataset.baseTitle;
             let accessibleLabel = null;
-            const label = pill.querySelector('.status-quota-retry');
-            if (label) label.remove();
-            let detail = pill.querySelector('.pill-detail');
-            if (quota || !runtime || ['Idle', 'Working'].includes(runtime)) {
-                detail?.remove();
-            } else {
-                if (!detail) {
-                    detail = document.createElement('span');
-                    detail.className = 'pill-detail';
-                    pill.appendChild(detail);
-                }
-                const text = runtime.replace(/^Working · /, '');
-                if (detail.textContent !== text) detail.textContent = text;
-            }
             if (quota) {
                 const reason = { quota: 'usage limit', spend_limit: 'monthly spend limit',
                     both: 'usage limit and monthly spend limit' }[quota.reason];
                 const retry = quota.retry_at ? new Date(quota.retry_at).toLocaleTimeString([], {
                     hour: 'numeric', minute: '2-digit',
                 }).replace(/\s/g, '').toLowerCase() : '';
-                const retryLabel = document.createElement('span');
-                retryLabel.className = 'status-quota-retry';
-                retryLabel.textContent = retry || 'Quota paused';
-                pill.appendChild(retryLabel);
                 pill.dataset.hint = `Quota paused${retry ? ` · retries ~${retry}` : ''} (${reason})`;
-                accessibleLabel = `${info.label || name} · Quota paused${reason ? ` (${reason})` : ''}`;
-            } else if (runtime) {
-                pill.dataset.hint = runtime + (needsReview ? ' · Review request' : '');
+                accessibleLabel = `${info.label || name} · Quota paused${reason ? ` (${reason})` : ''}`
+                    + (retry ? ` · retries ~${retry}` : '');
+            } else if (runtime || unknown) {
+                pill.dataset.hint = [
+                    runtime, needsReview && 'Review request', unknown && 'Activity unknown · screen unavailable',
+                ].filter(Boolean).join(' · ');
                 accessibleLabel = `${info.label || name} · ${pill.dataset.hint}`;
             }
             if (accessibleLabel !== pill.getAttribute('aria-label')) {
@@ -326,9 +314,6 @@ window.createPresenceUi = function createPresenceUi({
             const wasNeedsInput = pill.classList.contains('needs-input');
             const needsInput = !quota && (pill.dataset.workflowAttention === undefined
                 ? !!(info.needs_input && info.available) : pill.dataset.workflowAttention === 'true');
-            const unknown = !quota && info.available && info.activity_known === false;
-            const unknownIcon = pill.querySelector('.status-unknown');
-            if (unknownIcon) unknownIcon.hidden = !unknown;
             pill.classList.toggle('needs-input', needsInput);
             // Sound once when a pill starts needing you (not on every status refresh, not during history replay).
             if (needsInput && !wasNeedsInput) playAttentionSound(name);
