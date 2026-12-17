@@ -764,7 +764,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 .job-detail-dropdown [aria-selected="true"] { color: var(--info); }
-.job-detail-dropdown [aria-selected="true"]::after { content: 'âœ“'; }
+.job-detail-dropdown [aria-selected="true"]::after { content: '\2713'; }
 .job-detail-dropdown [role="option"]:focus-visible { outline-offset: -2px; }
 
 .job-detail-option-group + .job-detail-option-group { border-top: 1px solid var(--border); }

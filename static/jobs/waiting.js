@@ -68,7 +68,6 @@ export function openWaitTarget(event, openJobConversation) {
 
 function ineligibleReason(source, candidate, byId) {
     if (candidate.id === source.id) return 'This Job';
-    if (jobIsClosed(candidate)) return 'Closed';
     const visited = new Set([source.id]);
     let target = candidate;
     while (target) {
@@ -112,6 +111,7 @@ export function waitingOptions(job, people, jobs) {
         options.push({ value: `person:${name}`, label, group: 'Agents', body: { waiting_on: name } });
     }
     for (const target of [...jobs].sort((a, b) => a.id - b.id)) {
+        if (jobIsClosed(target)) continue;
         const reason = ineligibleReason(job, target, byId);
         options.push({
             value: `job:${target.id}`,
