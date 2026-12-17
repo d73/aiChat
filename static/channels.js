@@ -1226,7 +1226,7 @@ function setupChannelSidebarGrip() {
         panel.style.transition = '';
         document.body.style.cursor = '';
         document.body.style.userSelect = '';
-        localStorage.setItem(SIDEBAR_WIDTH_KEY, panel.offsetWidth);
+        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, panel.offsetWidth); } catch {}
     });
 }
 
