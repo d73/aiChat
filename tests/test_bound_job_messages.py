@@ -69,9 +69,16 @@ class BoundJobMessageTests(unittest.TestCase):
         jobs.add_message(job_id, "Derek", "Deleted parent")
         jobs.delete_message(job_id, 2)
         jobs.add_message(job_id, "Derek", "Private parent", recipient_identity=other["identity_id"])
+        legacy_parent = jobs.add_message(
+            job_id, first["name"], "Name-only private parent", recipient_identity=other["identity_id"],
+        )
+        verified_parent = jobs.add_message(
+            job_id, replacement["name"], "Identity-bound author",
+            sender_identity=replacement["identity_id"], recipient_identity=other["identity_id"],
+        )
         before = jobs.get_messages(job_id)
         deliver.reset_mock()
-        for parent_id in (999, 2, 3, -2):
+        for parent_id in (999, 2, 3, legacy_parent["id"], -2):
             with self.subTest(parent_id=parent_id):
                 uploaded = root / "attachment.png"
                 uploaded.touch()
@@ -82,6 +89,14 @@ class BoundJobMessageTests(unittest.TestCase):
                 self.assertEqual(jobs.get(job_id)["waiting_on"], first["name"])
         deliver.assert_not_called()
 
+        self.assertEqual(JobStore(root / "jobs.json").get(job_id)["waiting_on"], first["name"])
+        self.assertTrue(send(other, reply_to=legacy_parent["id"]).startswith("Sent"))
+        self.assertEqual(jobs.get(job_id)["waiting_on"], first["name"])
+        self.assertTrue(send(replacement, reply_to=verified_parent["id"]).startswith("Sent"))
+        self.assertIsNone(jobs.get(job_id)["waiting_on"])
+
+        jobs.update_waiting_on(job_id, first["name"])
+        deliver.reset_mock()
         self.assertTrue(send(replacement, reply_to=0).startswith("Sent"))
         persisted = JobStore(root / "jobs.json")
         self.assertIsNone(persisted.get(job_id)["waiting_on"])

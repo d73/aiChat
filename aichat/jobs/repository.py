@@ -1018,9 +1018,8 @@ class JobRepository:
                         if source != a["uid"] or parent is None or parent.get("deleted"):
                             raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                         if reply.get("require_sender_visibility") and parent.get("recipient_identity"):
-                            parent_author = parent.get("sender_identity") or parent["sender"]
-                            caller = authenticated_agent_identity if parent.get("sender_identity") else sender
-                            if parent["recipient_identity"] != authenticated_agent_identity and parent_author != caller:
+                            permitted = (parent["recipient_identity"], parent.get("sender_identity"))
+                            if not authenticated_agent_identity or authenticated_agent_identity not in permitted:
                                 raise UnavailableJobReply("Cannot reply: original message is unavailable.")
                     msg = self._new_message(len(a["messages"]), sender, text.strip(), uid=uid, timestamp=timestamp,
                                             time_str=time_str, attachments=attachments)
