@@ -13,7 +13,7 @@
     };
     const feedbackText = {
         refreshed: 'Usage updated.',
-        partial: 'Usage updated.',
+        partial: 'Some usage readings could not be refreshed.',
         up_to_date: 'Up to date (local cache is fresh).',
         backoff: 'Retry paused after recent error — try again shortly.',
     };
@@ -26,7 +26,7 @@
     let pinned = false;
     let closing;
     let pending;
-    let feedback = '';
+    let feedback;
 
     function element(tag, className, text) {
         const node = document.createElement(tag);
@@ -108,7 +108,7 @@
 
         const control = { id, item, trigger, popover, rings, marker, stale, age, refresh, details, status };
         trigger.addEventListener('pointerenter', event => {
-            if (event.pointerType !== 'touch' && !row.classList.contains('is-reordering')) show(control);
+            if (event.pointerType !== 'touch' && !row.classList.contains('is-reordering')) show(control, true);
         });
         item.addEventListener('pointerenter', () => clearTimeout(closing));
         item.addEventListener('pointerleave', () => {
@@ -127,7 +127,7 @@
             if (opened === control && pinned) hide();
             else { show(control); pinned = true; }
         });
-        refresh.addEventListener('click', () => { void check(true); });
+        refresh.addEventListener('click', () => { void check(control); });
         return control;
     }
 
@@ -148,6 +148,7 @@
             const focused = item.contains(document.activeElement);
             row.insertBefore(item, after ? anchor.nextElementSibling : anchor);
             if (focused) trigger.focus({ preventScroll: true });
+            position();
             try { localStorage.setItem(orderKey, JSON.stringify([...row.children].map(node => node.dataset.provider))); }
             catch { /* The new order still applies to this page. */ }
             return true;
@@ -165,10 +166,10 @@
         opened.popover.style.setProperty('--usage-tooltip-top', (bounds.bottom + 8) + 'px');
     }
 
-    function show(control) {
+    function show(control, fromPointer = false) {
         clearTimeout(closing);
         if (opened === control) return;
-        if (opened && pinned && opened.item.contains(document.activeElement) && !control.item.contains(document.activeElement)) return;
+        if (fromPointer && opened?.item.contains(document.activeElement)) return;
         hide();
         opened = control;
         control.trigger.setAttribute('aria-expanded', 'true');
@@ -178,6 +179,10 @@
 
     function hide() {
         if (!opened) return;
+        if (feedback?.control === opened) {
+            feedback = undefined;
+            opened.status.textContent = '';
+        }
         opened.trigger.setAttribute('aria-expanded', 'false');
         opened.popover.hidden = true;
         opened = undefined;
@@ -190,8 +195,9 @@
     document.addEventListener('keydown', event => {
         if (!opened || event.key !== 'Escape') return;
         event.preventDefault();
-        const trigger = opened.trigger;
-        trigger.focus({ preventScroll: true });
+        if (opened.item.contains(document.activeElement)) {
+            opened.trigger.focus({ preventScroll: true });
+        }
         hide();
     });
     window.addEventListener('resize', position);
@@ -211,7 +217,10 @@
         const week = observedAt != null ? windowReading(reading.weekly, now) : null;
         const failed = reading?.state === 'error' ||
             (reading?.state === 'stale' && observedAt != null && observedAt < view.attemptedAt);
-        if (id === 'codex' && reading?.noFiveHourLimit === true && week) session = { left: 100, unlimited: true };
+        if (id === 'codex' && reading?.noFiveHourLimit === true && reading.state === 'fresh'
+            && observedAt != null && now - observedAt < 300 && !reading.fiveHour && week) {
+            session = { left: 100, unlimited: true };
+        }
         const hasReading = Boolean(session || week);
         const state = hasReading ? (reading.state === 'stale' || failed || now - observedAt >= 300 ? 'stale' : 'fresh')
             : failed ? 'error' : view ? 'unknown' : 'loading';
@@ -233,7 +242,8 @@
             arc.style.display = data?.left ? '' : 'none';
         }
         refresh.setAttribute('aria-disabled', String(Boolean(pending)));
-        status.textContent = feedback;
+        const message = feedback?.control === control ? feedback.text : '';
+        if (status.textContent !== message) status.textContent = message;
         details.replaceChildren();
         let summary;
         if (hasReading) {
@@ -269,11 +279,12 @@
         return response.json();
     }
 
-    function check(manual = false) {
+    function check(control) {
         if (pending) return pending;
         const token = window.__SESSION_TOKEN__;
         if (!token) { view ??= {}; renderAll(); return; }
-        if (manual) feedback = 'Checking usage…';
+        const announcement = control && { control, text: 'Checking usage…' };
+        if (announcement) feedback = announcement;
         pending = (async () => {
             try {
                 if (!view) {
@@ -282,10 +293,12 @@
                 }
                 const result = await request('/api/ai-usage/refresh', 'POST');
                 view = await request('/api/ai-usage');
-                if (manual) feedback = feedbackText[result.status] || "Couldn't check usage.";
+                if (feedback && feedback === announcement) {
+                    announcement.text = feedbackText[result.status] || "Couldn't check usage.";
+                }
             } catch {
                 view ??= {};
-                if (manual) feedback = "Couldn't check usage.";
+                if (feedback && feedback === announcement) announcement.text = "Couldn't check usage.";
             } finally {
                 pending = undefined;
                 renderAll();

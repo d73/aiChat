@@ -66,9 +66,18 @@ def parse_claude(output, now=None):
 def parse_codex(result):
     limits = (result.get("rateLimitsByLimitId") or {}).get("codex") or result["rateLimits"]
     windows = {}
+    unknown_duration = False
     for item in (limits.get("primary"), limits.get("secondary")):
-        if item and (key := {300: "fiveHour", 10080: "weekly"}.get(item.get("windowDurationMins"))):
-            windows[key] = _window(item["usedPercent"], item.get("resetsAt"))
+        if item is None:
+            continue
+        duration = item.get("windowDurationMins") if isinstance(item, dict) else None
+        key = {300: "fiveHour", 10080: "weekly"}.get(duration) if type(duration) is int else None
+        if key:
+            windows[key] = _window(item.get("usedPercent"), item.get("resetsAt"))
+        else:
+            unknown_duration = True
+    if unknown_duration:
+        windows.setdefault("fiveHour", None)
     return windows
 
 

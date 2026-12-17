@@ -371,6 +371,7 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
 
 .ai-usage-rings {
     --usage-outer: #38bdf8;
+    --usage-action: var(--usage-outer);
     --usage-inner: #818cf8;
     --usage-track: #34435a;
     display: flex;
@@ -382,6 +383,7 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
 
 :root[data-theme="light"] .ai-usage-rings {
     --usage-outer: #0284c7;
+    --usage-action: #0369a1;
     --usage-inner: #6366f1;
     --usage-track: #dce4ee;
 }
@@ -476,7 +478,7 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
     border: 0;
     border-radius: 4px;
     background: transparent;
-    color: var(--usage-outer);
+    color: var(--usage-action);
     font: inherit;
     cursor: pointer;
 }

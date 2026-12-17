@@ -114,6 +114,36 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(provider["fiveHour"])
         self.assertNotIn("noFiveHourLimit", provider)
 
+    async def test_incomplete_codex_probe_does_not_infer_unlimited_five_hour(self):
+        self.readings["codex"] = parse_codex({"rateLimits": {
+            "primary": {"usedPercent": 90},
+            "secondary": {"windowDurationMins": 10080, "usedPercent": 50, "resetsAt": None},
+        }})
+        self.assertEqual("partial", await self.coordinator.check())
+        reading = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertIsNone(reading["fiveHour"])
+        self.assertEqual(_quota(50), reading["weekly"])
+        self.assertNotIn("noFiveHourLimit", reading)
+
+    async def test_probe_repeating_an_expired_window_gets_backoff_after_one_reset_check(self):
+        self.readings["codex"]["fiveHour"] = _quota(90, _EPOCH + 10)
+        self.assertEqual("refreshed", await self.coordinator.check())
+        self.clock += 10
+        self.assertEqual("partial", await self.coordinator.check())
+        self.assertEqual(6, len(self.calls))
+        reading = (await self.coordinator.snapshot())["providers"]["codex"]
+        self.assertIsNone(reading["fiveHour"])
+        self.assertEqual(_quota(50), reading["weekly"])
+        self.assertNotIn("noFiveHourLimit", reading)
+        self.assertEqual("backoff", await self.coordinator.check())
+        self.clock += 59
+        self.assertEqual("backoff", await self.coordinator.check())
+        self.assertEqual(6, len(self.calls))
+        self.clock += 1
+        self.readings["codex"]["fiveHour"] = _quota(35, self.clock + 300)
+        self.assertEqual("refreshed", await self.coordinator.check())
+        self.assertEqual(9, len(self.calls))
+
     async def test_malformed_provider_readings_remain_unavailable_and_never_escape(self):
         self.readings["codex"] = {"weekly": _quota(float("nan")), "raw": "sensitive fixture"}
         self.readings["claude"] = {"fiveHour": _quota(101)}

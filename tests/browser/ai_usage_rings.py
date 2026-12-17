@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from functools import partial
@@ -23,6 +24,17 @@ def _reading(age, five_hour=None, weekly=None, state="fresh", **extra):
         return {"usedPercent": used, "resetsAt": None} if used is not None else None
 
     return dict(observedAt=_EPOCH - age, fiveHour=window(five_hour), weekly=window(weekly), state=state, **extra)
+
+
+def _contrast(foreground, background):
+    def luminance(color):
+        rgb = [int(channel) / 255 for channel in re.findall(r"\d+", color)]
+        linear = [channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+                  for channel in rgb]
+        return sum(a * b for a, b in zip((0.2126, 0.7152, 0.0722), linear))
+
+    low, high = sorted((luminance(foreground), luminance(background)))
+    return (high + 0.05) / (low + 0.05)
 
 
 def check(browser, url, width, theme, captures):
@@ -111,6 +123,21 @@ def check(browser, url, width, theme, captures):
     page.keyboard.press("Tab")
     refresh = popover.get_by_role("button", name="Check AI usage updates")
     expect(refresh).to_be_focused()
+    gemini.locator(".usage-ring-trigger").hover()
+    expect(popover).to_be_visible()
+    expect(gemini.locator(".ai-usage-popover")).to_be_hidden()
+    expect(refresh).to_be_focused()
+    if width == 340 and theme == "light":
+        for palette in ("indigo", "blue", "green", "amber"):
+            page.evaluate("palette => applySettings({theme_palette: palette})", palette)
+            fg, bg = refresh.evaluate("""button => [
+                getComputedStyle(button).color,
+                getComputedStyle(button.closest('.ai-usage-popover')).backgroundColor
+            ]""")
+            ratio = _contrast(fg, bg)
+            assert ratio >= 4.5, (palette, ratio)
+            print(f"Light {palette} Refresh contrast: {ratio:.2f}:1")
+        page.evaluate("applySettings({theme_palette: 'indigo'})")
     refresh.press("Enter")
     expect(popover.get_by_role("status")).to_have_text("Up to date (local cache is fresh).")
     mode["status"] = "hold"
@@ -125,6 +152,17 @@ def check(browser, url, width, theme, captures):
     refresh.click()
     expect(popover.get_by_role("status")).to_have_text("Couldn't check usage.")
     expect(popover).to_contain_text("50% left")
+    page.clock.set_fixed_time(datetime.fromtimestamp(_EPOCH + 301, timezone.utc))
+    refresh.press("Enter")
+    expect(codex).to_have_attribute("data-state", "stale")
+    expect(popover).to_contain_text("5h Session: unknown")
+    expect(popover).not_to_contain_text("no 5h limit")
+    expect(popover).to_contain_text("Weekly: 50% left")
+    expect(refresh).to_have_attribute("aria-disabled", "false")
+    page.clock.set_fixed_time(datetime.fromtimestamp(_EPOCH, timezone.utc))
+    mode["status"] = "partial"
+    refresh.press("Enter")
+    expect(popover.get_by_role("status")).to_have_text("Some usage readings could not be refreshed.")
     mode["status"] = "refreshed"
     refresh.press("Enter")
     expect(popover.get_by_role("status")).to_have_text("Usage updated.")
@@ -138,6 +176,7 @@ def check(browser, url, width, theme, captures):
     mouse_target.hover()
     stale_panel = gemini.locator(".ai-usage-popover")
     expect(stale_panel).to_contain_text("Showing last known values.")
+    expect(stale_panel.get_by_role("status")).to_be_empty()
     stale_panel.hover()
     expect(stale_panel).to_be_visible()
     capture("stale")
@@ -145,11 +184,30 @@ def check(browser, url, width, theme, captures):
     page.mouse.click(width - 10, 300)
     expect(stale_panel).to_be_hidden()
 
+    # Leaving the initiating popover also discards feedback from an unfinished check.
+    trigger.focus()
+    mode["status"] = "hold"
+    refresh.click()
+    expect(popover.get_by_role("status")).to_have_text("Checking usage…")
+    refresh.press("Escape")
+    composer = page.locator("#input")
+    composer.focus()
+    mouse_target.hover()
+    held.pop().fulfill(json={"status": "refreshed"})
+    expect(stale_panel.get_by_role("button", name="Check AI usage updates")).to_have_attribute("aria-disabled", "false")
+    expect(stale_panel.get_by_role("status")).to_be_empty()
+    page.keyboard.press("Escape")
+    expect(stale_panel).to_be_hidden()
+    expect(composer).to_be_focused()
+    mode["status"] = "refreshed"
+
     trigger.focus()
     trigger.press("Alt+Shift+ArrowLeft")
     expect(row.locator(":scope > :first-child")).to_have_attribute("data-provider", "codex")
     expect(trigger).to_be_focused()
     expect(page.locator("#ai-usage-order-status")).to_have_text("Codex moved to position 1 of 3.")
+    bounds = popover.bounding_box()
+    assert abs(bounds["x"] - max(8, min(trigger.bounding_box()["x"], width - bounds["width"] - 8))) < 1
     start = gemini.locator(".usage-ring-trigger").bounding_box()
     end = codex.locator(".usage-ring-trigger").bounding_box()
     page.mouse.move(start["x"] + 18, start["y"] + 18)
@@ -166,6 +224,7 @@ def check(browser, url, width, theme, captures):
 
     snapshot["providers"]["antigravity"] = _reading(30, weekly=40, state="stale")
     page.reload()
+    page.evaluate("theme => applySettings({theme_mode: theme})", theme)
     expect(gemini).to_have_attribute("data-state", "stale")
     expect(gemini.locator(".ai-usage-inner")).to_have_attribute("stroke-dasharray", "60 100")
     gemini.locator(".usage-ring-trigger").focus()
@@ -174,6 +233,8 @@ def check(browser, url, width, theme, captures):
     snapshot["providers"]["codex"] = _reading(30, weekly=50)
     snapshot["providers"]["antigravity"] = _reading(400, state="error")
     page.reload()
+    page.evaluate("theme => applySettings({theme_mode: theme})", theme)
+    expect(page.locator("html")).to_have_attribute("data-theme", theme)
     expect(row.locator(":scope > :first-child")).to_have_attribute("data-provider", "claude")
     expect(claude.locator(".ai-usage-marker")).to_have_text("?")
     expect(codex.locator(".ai-usage-track").first).to_have_attribute("stroke-dasharray", "3 3")

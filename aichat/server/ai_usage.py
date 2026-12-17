@@ -16,9 +16,13 @@ def _expired(window, now):
     return window["resetsAt"] is not None and window["resetsAt"] <= now
 
 
+def _unresolved(reading, now):
+    return any(reading[key] is None or _expired(reading[key], now) for key in _WINDOWS if key in reading)
+
+
 def _due(reading, now):
     return (not reading or not 0 <= now - reading["observedAt"] < _FRESH_SECONDS
-            or any(_expired(reading[key], now) for key in _WINDOWS if key in reading))
+            or _unresolved(reading, now))
 
 
 def _valid_window(value):
@@ -38,6 +42,7 @@ class UsageCoordinator:
         self._known = {}
         self._attempted = None
         self._failed = set()
+        self._retry_due = set()
 
     async def snapshot(self):
         now = int(self._clock())
@@ -72,7 +77,7 @@ class UsageCoordinator:
         due = {provider for provider in PROVIDER_IDS if _due(self._known.get(provider), now)}
         if not due:
             return "up_to_date"
-        if self._attempted is not None and 0 <= now - self._attempted < _RETRY_SECONDS and due <= self._failed:
+        if self._attempted is not None and 0 <= now - self._attempted < _RETRY_SECONDS and due <= self._retry_due:
             return "backoff"
 
         results = await asyncio.gather(*(self._query(provider) for provider in PROVIDER_IDS))
@@ -80,16 +85,21 @@ class UsageCoordinator:
         self._known.update(updates)
         self._attempted = now
         self._failed = set(PROVIDER_IDS) - updates.keys()
+        self._retry_due = self._failed | {
+            provider for provider, reading in updates.items() if _unresolved(reading, reading["observedAt"])
+        }
         if not updates:
             return "unavailable"
-        return "partial" if self._failed else "refreshed"
+        return "partial" if self._retry_due else "refreshed"
 
     async def _query(self, provider):
         try:
             windows = await self._probes[provider]()
-            if (isinstance(windows, dict) and windows and windows.keys() <= set(_WINDOWS)
-                    and all(_valid_window(window) for window in windows.values())):
-                return dict(windows, observedAt=int(self._clock()))
+            if isinstance(windows, dict) and windows.keys() <= set(_WINDOWS):
+                now = int(self._clock())
+                valid = {key: window if _valid_window(window) else None for key, window in windows.items()}
+                if any(window is not None and not _expired(window, now) for window in valid.values()):
+                    return dict(valid, observedAt=now)
         except Exception:
             # Probe errors may carry provider output or machine-specific paths.
             log.debug("Usage probe failed for %s", provider)
