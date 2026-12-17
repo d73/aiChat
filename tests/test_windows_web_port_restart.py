@@ -47,14 +47,32 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         config = re.sub(r"(?m)^http_port\s*=.*$", f"http_port = {self.mcp}", config)
         config = re.sub(r"(?m)^allow_lan\s*=.*$", "allow_lan = false", config)
         config = re.sub(r"(?m)^auto_shutdown\s*=.*$", "auto_shutdown = false", config)
-        (self.root / "config.toml").write_text(config, "utf-8")
-        self.local = self.root / "config.local.toml"
+        for action in ("start", "stop", "restart"):
+            shutil.copy2(ROOT / f"{action}.bat", self.root)
+        (self.root / "config").mkdir()
+        (self.root / "config" / "config.toml").write_text(config, "utf-8")
+        self.local = self.root / "config" / "config.local.toml"
         self.local.write_text('[operator]\nidentity = "Fixture"\n', "utf-8")
         self.env = {key: value for key, value in os.environ.items() if not key.startswith("AICHAT_")}
         self.store = WebPortStore(self.root)
         self.data_dir = self.root / "data"
         self.addCleanup(self.control, "stop", None)
         self.control("start")
+
+    def test_root_controls(self):
+        for action in ("stop", "start", "restart", "stop"):
+            result = subprocess.run(
+                ["cmd.exe", "/d", "/c", action + ".bat", "--no-pause"],
+                cwd=self.root, env=self.env, stdin=subprocess.DEVNULL, capture_output=True,
+                text=True, errors="replace", creationflags=HIDDEN, timeout=110,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            if action != "stop":
+                self.prove_running(self.old)
+            else:
+                with self.assertRaises(URLError):
+                    self.request(self.old, "/")
+        self.assertFalse(list(self.root.glob("*.lock")))
 
     def control(self, action, expected=0, *, rules_file=None):
         command = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",

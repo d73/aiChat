@@ -37,7 +37,7 @@ class DecisionTemplateVerifyTests(LocalServerTestCase):
 
     def test_verify_protects_local_paths_and_reads_fresh_edits(self):
         server, url, headers = self.start_room()
-        path = self.temp / "room" / "decision_email.html"
+        path = self.temp / "room" / "config" / "decision_email.html"
         for forbidden_headers in ({}, {**headers, "X-Agent-Token": "fixture"}, {
             **headers, "Origin": "https://example.invalid",
         }):

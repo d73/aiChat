@@ -8,6 +8,7 @@ __pycache__/
 .*.env
 config.local.toml
 /logs/
+/.*-web-port.json
 /config/web-port.json
 /config/settings.json*
 /config/hats.json*

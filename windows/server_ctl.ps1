@@ -503,7 +503,7 @@ try {
         [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
 } catch {
     if ($openTab) {
-        Write-Host 'A aiChat start or control operation is already in progress.'
+        Write-Host 'An aiChat start or control operation is already in progress.'
         exit 0
     }
     Write-Error 'Could not acquire the server-control lock. Another operation may be running.'

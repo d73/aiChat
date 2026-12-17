@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the user-facing aiChat-{version}.zip in the checkout root."""
+"""Build the user-facing aiChat-{version}.zip in dist/."""
 
 import shutil
 import tempfile
@@ -329,10 +329,12 @@ def build():
 
     version = (ROOT / "aichat/VERSION").read_text(encoding="utf-8").strip()
     archive_name = f"aiChat-{version}"
-    output = ROOT / f"{archive_name}.zip"
+    output = ROOT / "dist" / f"{archive_name}.zip"
 
     # Stage on the same volume so a failed build leaves the previous ZIP intact.
-    with tempfile.TemporaryDirectory(prefix=".release-", dir=ROOT) as tmp:
+    output.parent.mkdir(exist_ok=True)
+    (ROOT / "logs").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".release-", dir=ROOT / "logs") as tmp:
         staging = Path(tmp)
         package = staging / archive_name
         for name in DISTRIBUTION:

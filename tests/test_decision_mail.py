@@ -217,7 +217,8 @@ class DecisionMailTests(unittest.TestCase):
 
     def test_html_override_survives_coordinator_restart_and_bad_edit_falls_back(self):
         self.away = True
-        override = self.mail_path.with_name("decision_email.html")
+        override = self.mail_path.parent / "config" / "decision_email.html"
+        override.parent.mkdir(exist_ok=True)
         override.write_text("<h2>Operator layout</h2>{{question}}{{choices}}{{reference}}", encoding="utf-8")
         self.decision()
         self.coordinator().tick()
@@ -584,7 +585,7 @@ class DecisionMailWebTests(LocalServerTestCase):
             self.assertEqual(self.settings()["away"], state)
         self.stop_server(server)
 
-        settings_path = self.temp / "mail" / "settings.json"
+        settings_path = self.temp / "mail" / "config" / "settings.json"
         persisted = json.loads(settings_path.read_text(encoding="utf-8"))
         self.assertEqual(persisted["away"], {key: state[key] for key in ("on", "since", "expires_at")})
         persisted["away"]["expires_at"] = persisted["away"]["since"] + 8 * 60 * 60
