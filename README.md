@@ -676,7 +676,9 @@ python wrapper.py claude \
 - `AICHAT_CONEMU` — points the Windows team launcher at a ConEmu executable
 - `AICHAT_NO_PAUSE=1` — suppresses Windows launcher exit pauses
 
-To migrate a aiChat client from HTTP+SSE, select Streamable HTTP and point it to the configured HTTP port at `/mcp`. Gemini uses the `httpUrl` key.
+aiChat uses stateless Streamable HTTP at `/mcp`. To migrate from HTTP+SSE, select Streamable HTTP and point the client to that path on the configured HTTP port. Gemini uses the `httpUrl` key.
+
+Each request is independent. The server issues no `Mcp-Session-Id`, so clients do not need to track or close transport sessions. Include any required identity headers on every request.
 If you set `mcp_transport` explicitly, use `http`.
 
 To check existing JSON and TOML MCP settings offline, run

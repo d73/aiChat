@@ -1726,6 +1726,7 @@ def _create_server(port: int, plugin_tools=()) -> FastMCP:
         "aichat",
         host="127.0.0.1",
         port=port,
+        stateless_http=True,
         log_level="ERROR",
         instructions=_MCP_INSTRUCTIONS,
     )

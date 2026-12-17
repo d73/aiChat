@@ -124,11 +124,13 @@ class ReadinessTests(LocalServerTestCase):
 
         async def check_mcp_sessions():
             for url in (base_url(http), proxy.url):
-                async with asyncio.timeout(8), streamable_http_client(f"{url}/mcp") as (reader, writer, _):
+                async with asyncio.timeout(8), streamable_http_client(f"{url}/mcp") as (reader, writer, get_id):
                     async with ClientSession(reader, writer) as session:
                         initialized = await session.initialize()
                         self.assertEqual(initialized.serverInfo.name, "aichat")
+                        self.assertIsNone(get_id())
                         tools = await session.list_tools()
+                        self.assertIsNone(get_id())
                         self.assertIn("chat_read", {tool.name for tool in tools.tools})
 
         asyncio.run(check_mcp_sessions())
