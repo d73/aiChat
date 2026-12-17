@@ -63,6 +63,7 @@ DISTRIBUTION = (
     "aichat/server/__init__.py",
     "aichat/server/agent_status.py",
     "aichat/server/agents.py",
+    "aichat/server/ai_usage.py",
     "aichat/server/app.py",
     "aichat/server/context.py",
     "aichat/server/archive.py",

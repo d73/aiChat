@@ -522,7 +522,7 @@ def check_message_toolbar(page, url, screenshots):
         # Keyboard focus keeps the floating actions visible and usable off-pointer.
         reply.focus()
         page.keyboard.press("Tab")
-        expect(toolbar.get_by_role("button", name="Convert to Job")).to_be_focused()
+        expect(toolbar.get_by_role("button", name="Delete message", exact=True)).to_be_focused()
         expect(toolbar).to_have_css("opacity", "1")
         page.evaluate("document.activeElement.blur()")
 
