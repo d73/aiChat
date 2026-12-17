@@ -774,6 +774,7 @@
 .channel-tab.dimmed .channel-tab-label { opacity: 0.6; }
 
 .channel-sidebar-grip {
+    touch-action: none;
     position: absolute;
     right: 0;
     top: 0;
@@ -785,6 +786,7 @@
     transition: background 0.15s;
 }
 
+.channel-sidebar-grip:focus-visible,
 .channel-sidebar-grip:hover,
 .channel-sidebar-grip.dragging {
     background: var(--accent);

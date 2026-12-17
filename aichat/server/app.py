@@ -439,6 +439,7 @@ class Application(AppContext):
     def _load_settings(self):
         self.room_settings.pop(channel_work_folders.SETTING, None)
         self.room_settings.pop("toolbar_order", None)
+        self.room_settings.pop("channel_sidebar_width", None)
         self.room_settings.pop("agent_pill_order_names", None)
         self.room_settings["away"] = away.off()
         self.room_settings["idle_away_minutes"] = 0
@@ -453,6 +454,8 @@ class Application(AppContext):
                 self.room_settings.update(saved)
             except Exception as exc:
                 self._quarantine_corrupt(p, exc)
+        if not settings.valid_sidebar_width(self.room_settings.get("channel_sidebar_width")):
+            self.room_settings.pop("channel_sidebar_width", None)
         # One-time move off the old default ("all"): loading every message per channel on
         # connect grows without bound. Users can still pick All in Settings afterwards.
         if not self.room_settings.get("history_default_v2"):

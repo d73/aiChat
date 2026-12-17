@@ -131,6 +131,7 @@ function applySettings(data, appearanceRequestId) {
     for (const [key, pending] of pendingAppearanceSettings) {
         if (pending.requestId === appearanceRequestId) pendingAppearanceSettings.delete(key);
     }
+    applySidebarWidth(data.channel_sidebar_width);
     if (Array.isArray(data.agent_pill_order) && !pendingAppearanceSettings.has('agent_pill_order')) {
         presenceUi.applyOrder(data.agent_pill_order, new Map(Object.entries(data.agent_pill_order_names || {})));
     }

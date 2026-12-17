@@ -70,13 +70,21 @@ def check_widths(chromium, directory, screenshot):
                 drag(page, page.locator("#channel-sidebar-grip"), 70)
                 assert_width(page, "#channel-sidebar", 270)
 
-                # Separate profiles on the same origin keep their own panel widths.
+                # A fresh profile inherits the left width. Explicit preferences remain local.
                 with browser_profile(chromium, directory / "second-profile") as second:
                     other = second.pages[0]
                     open_room(other, url, errors)
-                    assert_width(other, "#channel-sidebar", 200)
+                    assert_width(other, "#channel-sidebar", 270)
                     assert_width(other, "#jobs-panel", 340)
                     assert_width(other, "#settings-bar", 340)
+
+                    left = other.get_by_role("separator", name="Resize Channels")
+                    left.press("ArrowRight")
+                    assert_width(other, "#channel-sidebar", 286)
+                    other.wait_for_function("!pendingAppearanceSettings.has('channel_sidebar_width')")
+                    assert_width(page, "#channel-sidebar", 270)
+                    left.press("ArrowLeft")
+                    assert_width(other, "#channel-sidebar", 270)
 
                     page.locator("#jobs-toggle").click()
                     assert_width(page, "#jobs-panel", 340)
@@ -93,7 +101,7 @@ def check_widths(chromium, directory, screenshot):
                     assert_width(other, "#settings-bar", 340)
 
                     other.reload()
-                    assert_width(other, "#channel-sidebar", 200)
+                    assert_width(other, "#channel-sidebar", 270)
                     assert_width(other, "#jobs-panel", 340)
                     assert_width(other, "#settings-bar", 340)
 
@@ -162,12 +170,15 @@ def check_after_restart(page, url, screenshot):
             return setItem.call(this, key, value);
         };
     }""", [LEFT_KEY, JOBS_KEY])
+    page.evaluate("key => localStorage.removeItem(key)", LEFT_KEY)
     drag(page, page.locator("#channel-sidebar-grip"), -20)
     assert_width(page, "#channel-sidebar", 250)
     page.get_by_role("separator", name="Resize Jobs").press("ArrowLeft")
     assert_width(page, "#jobs-panel", 356)
+    page.wait_for_function("!pendingAppearanceSettings.has('channel_sidebar_width')")
     page.reload()
-    assert_width(page, "#channel-sidebar", 270)
+    page.wait_for_function("historyReceived")
+    assert_width(page, "#channel-sidebar", 250)
     assert_width(page, "#jobs-panel", 340)
 
 
@@ -178,7 +189,7 @@ def main():
     args = parser.parse_args()
     with TemporaryDirectory(prefix="panel-widths-", dir=args.work_dir) as scratch, sync_playwright() as playwright:
         check_widths(playwright.chromium, Path(scratch), args.screenshot)
-    print("PASS: browser-local left drag, right drag and keyboard widths through browser and server restarts")
+    print("PASS: browser-local widths with server fallback for left and browser-local right drag and keyboard widths through browser and server restarts")
 
 
 if __name__ == "__main__":

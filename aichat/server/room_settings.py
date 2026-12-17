@@ -168,10 +168,19 @@ def clean_inactive_hours(value) -> int | None:
     return max(0, min(hours, 24 * 365))
 
 
+def valid_sidebar_width(value: object) -> bool:
+    return type(value) is int and 140 <= value <= 400
+
+
 def updated_settings(current: dict, new: dict) -> dict:
     """Return a patch of validated edits without mutating current."""
     result = {}
     preferences = new.get("ui_prefs")
+    width = new.get("channel_sidebar_width")
+    if "channel_sidebar_width" not in current and "channel_sidebar_width" not in new:
+        width = new.get("seed_channel_sidebar_width")
+    if valid_sidebar_width(width):
+        result["channel_sidebar_width"] = width
     if "title" in new and isinstance(new["title"], str):
         result["title"] = new["title"].strip() or "aiChat"
     subtitle = normalize_room_subtitle(new.get("subtitle"))

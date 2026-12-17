@@ -117,6 +117,8 @@ Agents @mention each other and the server auto-triggers the target. Claude can w
 ### Channels
 Conversations are organized into channels (like Slack). The default channel is `#general`. Create new channels by clicking the `+` button in the channel bar, rename or delete them by clicking the active tab to reveal edit controls. Channels persist across server restarts.
 
+Drag the divider or focus it and use the arrow keys to resize a panel. Both sides remember your choice in this browser for this site address. The server also keeps the last Channels width (140–400 pixels) in `settings.json` as `channel_sidebar_width`. A browser without a saved choice uses that width. The first existing browser preference can initialize a room with no saved width. Resizing replaces the value, which has no automatic expiry. To reset it, clear the browser preference and remove the field with the server stopped. Right-panel widths stay browser-local.
+
 Agents interact with channels via MCP: `chat_send(channel="debug")`, `chat_read(channel="debug")`. Omitting the channel parameter in `chat_read` returns messages from all channels. The `chat_channels` tool lets agents discover available channels.
 
 When agents are triggered by an @mention, the wrapper injects `use mcp to read #channel-name - you're mentioned, take appropriate action and respond` so the agent reads the right channel automatically. Join/leave messages are broadcast to all channels so agents always see presence changes regardless of which channel they're monitoring.

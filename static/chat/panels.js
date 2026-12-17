@@ -106,20 +106,32 @@ function toggleSettings(options) {
     }, options);
 }
 
+// An explicit browser choice wins. Only seed a room that has no saved width.
+let applySidebarWidth = () => {};
+
 function setupSidePanelGrips() {
-    for (const panel of document.querySelectorAll('.side-panel')) {
-        const grip = panel.querySelector('.side-panel-grip');
-        const widthKey = 'dchatroom-side-panel-width-' + panel.id;
+    for (const panel of document.querySelectorAll('.side-panel, #channel-sidebar')) {
+        const left = panel.id === 'channel-sidebar';
+        const direction = left ? 1 : -1;
+        const grip = panel.querySelector(left ? '.channel-sidebar-grip' : '.side-panel-grip');
+        const widthKey = left ? SIDEBAR_WIDTH_KEY : 'dchatroom-side-panel-width-' + panel.id;
+        const property = left ? '--channel-sidebar-w' : '--panel-size';
+        let preferred = null;
         try {
             const saved = localStorage.getItem(widthKey);
             const width = Number(saved);
-            if (width > 0 && Number.isSafeInteger(width) && String(width) === saved) {
-                // CSS clamps the preferred width to the current viewport.
-                panel.style.setProperty('--panel-size', width + 'px');
+            if (width > 0 && Number.isSafeInteger(width) && String(width) === saved
+                    && (!left || (width >= 140 && width <= 400))) {
+                preferred = width;
+                panel.style.setProperty(property, width + 'px');
             }
         } catch {}
         const saveWidth = () => {
-            try { localStorage.setItem(widthKey, panel.offsetWidth); } catch {}
+            const width = panel.offsetWidth;
+            if (!width) return;
+            preferred = width;
+            try { localStorage.setItem(widthKey, String(width)); } catch {}
+            if (left) saveAppearanceSettings({channel_sidebar_width: width});
         };
         const bounds = () => {
             const style = getComputedStyle(panel);
@@ -129,13 +141,13 @@ function setupSidePanelGrips() {
             const [min, max] = bounds();
             grip.setAttribute('aria-valuemin', Math.round(min));
             grip.setAttribute('aria-valuemax', Math.round(max));
-            grip.setAttribute('aria-valuenow', panel.offsetWidth);
+            grip.setAttribute('aria-valuenow', panel.offsetWidth || preferred || 200);
         };
         function resizeTo(width) {
             const [min, max] = bounds();
             const nextWidth = Math.min(max, Math.max(min, width));
             if (Math.round(nextWidth) === panel.offsetWidth) return false;
-            panel.style.setProperty('--panel-size', nextWidth + 'px');
+            panel.style.setProperty(property, nextWidth + 'px');
             updateGrip();
             return true;
         }
@@ -150,14 +162,14 @@ function setupSidePanelGrips() {
             grip.focus({ preventScroll: true });
             startX = event.clientX;
             startWidth = panel.offsetWidth;
-            startSize = panel.style.getPropertyValue('--panel-size');
+            startSize = panel.style.getPropertyValue(property);
             resized = false;
             grip.setPointerCapture(event.pointerId);
             grip.classList.add('dragging');
         });
         grip.addEventListener('pointermove', (event) => {
             if (grip.hasPointerCapture(event.pointerId)) {
-                resized = resizeTo(startWidth + startX - event.clientX) || resized;
+                resized = resizeTo(startWidth + direction * (event.clientX - startX)) || resized;
             }
         });
         grip.addEventListener('lostpointercapture', () => {
@@ -166,7 +178,7 @@ function setupSidePanelGrips() {
             if (panel.offsetWidth !== startWidth) {
                 saveWidth();
             } else {
-                panel.style.setProperty('--panel-size', startSize);
+                panel.style.setProperty(property, startSize);
                 updateGrip();
             }
         });
@@ -174,8 +186,8 @@ function setupSidePanelGrips() {
             const step = 16;
             const [min, max] = bounds();
             const widthByKey = {
-                ArrowLeft: panel.offsetWidth + step,
-                ArrowRight: panel.offsetWidth - step,
+                ArrowLeft: panel.offsetWidth - direction * step,
+                ArrowRight: panel.offsetWidth + direction * step,
                 Home: min,
                 End: max,
             };
@@ -183,6 +195,21 @@ function setupSidePanelGrips() {
             event.preventDefault();
             if (resizeTo(widthByKey[event.key])) saveWidth();
         });
+        if (left) {
+            let seeded = false;
+            applySidebarWidth = width => {
+                if (Number.isInteger(width) && width >= 140 && width <= 400) {
+                    if (preferred === null && !grip.classList.contains('dragging')) {
+                        panel.style.setProperty(property, width + 'px');
+                        updateGrip();
+                    }
+                } else if (!seeded && preferred !== null) {
+                    seeded = true;
+                    saveAppearanceSettings({seed_channel_sidebar_width: preferred});
+                }
+            };
+            new ResizeObserver(updateGrip).observe(panel);
+        }
         window.addEventListener('resize', updateGrip);
         updateGrip();
     }

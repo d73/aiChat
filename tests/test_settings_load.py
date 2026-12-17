@@ -318,6 +318,35 @@ class SettingsLoadTests(unittest.TestCase):
         self.assertEqual([f["data"]["title"] for f in frames if "typography_request_id" in f],
                          ["Original", "Saved"])
 
+    def test_sidebar_width_migrates_once_and_survives_restart(self):
+        app.room_settings.pop("channel_sidebar_width", None)
+        self.exchange_settings_frames([
+            {"type": "update_settings", "data": {"seed_channel_sidebar_width": 215}},
+            {"type": "update_settings", "data": {"seed_channel_sidebar_width": 333}},
+        ])
+        self.assertEqual(app.room_settings["channel_sidebar_width"], 215)
+        self.exchange_settings_frames([
+            {"type": "update_settings", "data": {"channel_sidebar_width": 270}},
+            {"type": "update_settings", "data": {"ui_prefs": {"sidebar_mode": "top"}}},
+            {"type": "update_settings", "data": {"seed_channel_sidebar_width": 350}},
+        ])
+        saved = json.loads(self.path.read_text("utf-8"))
+        self.assertNotIn("seed_channel_sidebar_width", saved)
+        self.assertEqual(saved["channel_sidebar_width"], 270)
+        app.room_settings.pop("channel_sidebar_width")
+        app._load_settings()
+        self.assertEqual(app.room_settings["channel_sidebar_width"], 270)
+
+    def test_invalid_widths_never_replace_valid_edits_or_survive_loading(self):
+        for value in (None, True, 139, 401, "270", 271.5, [], {}):
+            with self.subTest(value=value):
+                self.path.write_text(json.dumps({"channel_sidebar_width": value}), "utf-8")
+                app._load_settings()
+                self.assertNotIn("channel_sidebar_width", app.room_settings)
+                app.room_settings["channel_sidebar_width"] = 140
+                app._update_room_settings({"channel_sidebar_width": value})
+                self.assertEqual(app.room_settings["channel_sidebar_width"], 140)
+
     def test_chat_typography_is_persisted_and_acknowledged_over_the_socket(self):
         frames = self.exchange_settings_frames([
             {"type": "update_settings", "typography_request_id": "1-1", "data": {"font": "mono"}},

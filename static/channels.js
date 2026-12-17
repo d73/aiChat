@@ -1190,56 +1190,7 @@ function setChannelSidebarMode(mode, persist = true) {
     if (on) renderChannelSidebar();
 }
 
-function setupChannelSidebarGrip() {
-    const grip = document.getElementById('channel-sidebar-grip');
-    const panel = document.getElementById('channel-sidebar');
-    if (!grip || !panel) return;
-
-    let dragging = false;
-    let startX = 0;
-    let startWidth = 0;
-
-    grip.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        dragging = true;
-        startX = e.clientX;
-        startWidth = panel.offsetWidth;
-        grip.classList.add('dragging');
-        panel.style.transition = 'none';
-        document.body.style.cursor = 'col-resize';
-        document.body.style.userSelect = 'none';
-    });
-
-    document.addEventListener('mousemove', (e) => {
-        if (!dragging) return;
-        // Sidebar is on the left, so dragging right grows it (positive delta).
-        const delta = e.clientX - startX;
-        const newWidth = Math.min(Math.max(startWidth + delta, 140), 400);
-        panel.style.setProperty('--channel-sidebar-w', newWidth + 'px');
-        panel.style.width = newWidth + 'px';
-    });
-
-    document.addEventListener('mouseup', () => {
-        if (!dragging) return;
-        dragging = false;
-        grip.classList.remove('dragging');
-        panel.style.transition = '';
-        document.body.style.cursor = '';
-        document.body.style.userSelect = '';
-        try { localStorage.setItem(SIDEBAR_WIDTH_KEY, panel.offsetWidth); } catch {}
-    });
-}
-
 function _restoreSidebarState() {
-    let savedWidth;
-    try { savedWidth = parseInt(localStorage.getItem(SIDEBAR_WIDTH_KEY) || '', 10); } catch {}
-    if (savedWidth && savedWidth >= 140 && savedWidth <= 400) {
-        const panel = document.getElementById('channel-sidebar');
-        if (panel) {
-            panel.style.setProperty('--channel-sidebar-w', savedWidth + 'px');
-            panel.style.width = savedWidth + 'px';
-        }
-    }
     let savedMode = 'top';
     try { savedMode = localStorage.getItem(SIDEBAR_MODE_KEY) || savedMode; } catch {}
     setChannelSidebarMode(savedMode, false);
@@ -1261,7 +1212,6 @@ function _syncClearChatWidth() {
 }
 
 function _channelsInit() {
-    setupChannelSidebarGrip();
     _restoreSidebarState();
 
     const setting = document.getElementById('setting-channel-sidebar');
