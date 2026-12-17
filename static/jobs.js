@@ -30,9 +30,15 @@ const dismissedWatchdogAlerts = new Set();
 const jobLinkParam = new URLSearchParams(window.location.search).get('job');
 const linkedJobId = /^\d+$/.test(jobLinkParam ?? '') ? Number(jobLinkParam) : null;
 let openInitialJob = null;
+let mainJob = null;
+
+function isViewingJob(id) {
+    return activeJobId === id && !document.getElementById('jobs-conversation-view').closest('.hidden, [hidden], [inert]');
+}
+
 const jobAttention = window.createJobAttention({
     getJobs: () => jobsData,
-    isViewing: id => activeJobId === id && !document.getElementById('jobs-panel')?.classList.contains('hidden'),
+    isViewing: isViewingJob,
     onChange: refreshJobAttention,
     lookupDecision: async id => {
         const response = await fetch(`/api/messages/${id}`, {
@@ -82,15 +88,13 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=13').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=15').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => {
             activeJobId = id;
             if (mainJob && id) {
                 mainJob.id = id;
-                const channel = jobsData.find(job => job.id === id)?.channel || 'general';
-                document.getElementById('main-job-return').textContent = '#' + channel;
             }
             refreshSidebarJobs();
         },
@@ -370,42 +374,59 @@ for (const button of jobFilterButtons) {
 }
 refreshJobFilter();
 
-// Keep one Job thread and composer. Only sidebar entries expand their
-// existing panel into the center, without changing the saved panel preference.
-let mainJob = null;
-
+// Move the one live thread and composer between their two hosts.
 function openSidebarJob(id) {
-    const job = jobsData.find(item => item.id === id);
-    if (!job) return;
+    if (!jobsData.some(job => job.id === id)) return;
+    let movedCurrentJob = false;
     if (!mainJob) {
-        window.setSidePanelOpen('jobs', true);
-        mainJob = { scroll: document.getElementById('timeline').scrollTop };
+        const timeline = document.getElementById('timeline');
+        const host = document.getElementById('main-job-view');
+        const conversation = document.getElementById('jobs-conversation-view');
+        const viewport = document.getElementById('jobs-conv-messages');
+        const sideJobId = activeJobId !== null && isViewingJob(activeJobId) ? activeJobId : null;
+        const conversationScroll = viewport.scrollTop;
+        movedCurrentJob = sideJobId === id;
+        mainJob = { scroll: timeline.scrollTop, sideJobId };
+        host.append(conversation);
+        host.hidden = host.inert = false;
+        timeline.inert = document.getElementById('chat-composer').inert = true;
         document.body.classList.add('main-job');
-        document.getElementById('jobs-panel').setAttribute('role', 'main');
+        document.getElementById('main-job-return').textContent = '#' + (window.activeChannel || 'general');
+        document.getElementById('jobs-list-view').classList.remove('hidden');
+        viewport.scrollTop = conversationScroll;
+        if (_isJobsListVisible() && sideJobId !== null) renderJobsList();
     }
+    if (mainJob.id === id && isViewingJob(id)) return;
     mainJob.id = id;
     const requested = mainJob;
     return withJobDetail(detail => {
         if (requested !== mainJob || requested.id !== id) return;
+        if (movedCurrentJob) {
+            document.getElementById('jobs-conv-input-text').placeholder = 'Message Job #' + id + '…';
+            refreshJobAttention([], { render: false });
+            document.querySelector('#main-job-view .jobs-back-btn').focus({ preventScroll: true });
+            return;
+        }
         return detail.openJobConversation(id);
     });
 }
 
-function restoreChannelView() {
-    if (!mainJob) return;
-    const { scroll } = mainJob;
-    mainJob = null;
-    document.body.classList.remove('main-job');
-    document.getElementById('jobs-panel').removeAttribute('role');
-    document.getElementById('main-job-return').textContent = '';
-    document.getElementById('timeline').scrollTop = scroll;
-    refreshJobAttention([], { render: false });
-}
-
 function closeMainJob() {
     if (!mainJob) return false;
-    const { id } = mainJob;
-    window.setSidePanelOpen('jobs', false);
+    const { id, scroll, sideJobId } = mainJob;
+    const host = document.getElementById('main-job-view');
+    const panel = document.getElementById('jobs-panel');
+    const timeline = document.getElementById('timeline');
+    jobDetail?.showJobsListView();
+    panel.append(document.getElementById('jobs-conversation-view'));
+    host.hidden = host.inert = true;
+    mainJob = null;
+    document.body.classList.remove('main-job');
+    document.getElementById('main-job-return').textContent = '';
+    timeline.inert = document.getElementById('chat-composer').inert = false;
+    timeline.scrollTop = scroll;
+    refreshJobAttention([], { render: false });
+    if (sideJobId !== null && !panel.inert) openJobConversation(sideJobId, '', { focus: false });
     const entry = document.querySelector('.sidebar-job-open[data-job-id="' + id + '"]');
     (entry || document.getElementById('input')).focus({ preventScroll: true });
     return true;
@@ -413,7 +434,7 @@ function closeMainJob() {
 
 document.getElementById('sidebar-show-jobs').onclick = () => {
     window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
-    jobDetail?.showJobsListView();
+    if (!mainJob) jobDetail?.showJobsListView();
     renderJobsList();
     document.querySelector('#jobs-list-view .job-filter-trigger').focus({ preventScroll: true });
 };
@@ -433,9 +454,8 @@ function refreshSidebarJobs() {
 }
 
 function toggleJobsPanel(options) {
-    if (mainJob) closeMainJob();
     window.toggleSidePanel('jobs', () => {
-        jobDetail?.showJobsListView();
+        if (!mainJob) jobDetail?.showJobsListView();
         const targets = jobAttention.attentionJobs();
         if (targets.length) withJobsBoard(board => board.revealAttention(targets));
         else renderJobsList();
@@ -493,7 +513,7 @@ function refreshJobAttention(newRequests = [], { render = true } = {}) {
 
     const targets = newRequests.filter(id => ids.includes(id));
     const panel = document.getElementById('jobs-panel');
-    const opening = targets.length > 0 && panel?.classList.contains('hidden');
+    const opening = !mainJob && targets.length > 0 && panel?.classList.contains('hidden');
     if (opening) {
         const focused = document.activeElement;
         const replaced = focused?.closest('#rules-panel, #schedules-panel, #settings-bar, #pins-panel');
@@ -537,8 +557,7 @@ function _applyLocalJobOrder(status, orderedIds) {
 }
 
 function _isJobsListVisible() {
-    const panel = document.getElementById('jobs-panel');
-    return Boolean(panel && !panel.classList.contains('hidden') && !activeJobId);
+    return !document.getElementById('jobs-list-view').closest('.hidden, [inert]');
 }
 
 function _beginJobReorderMute({ ids = [], channel = window.activeChannel, status = null, durationMs = 650 } = {}) {
@@ -731,8 +750,7 @@ function handleJobEvent(action, data) {
     refreshJobAttention(requests, { render: false });
     if (requests.length && _isJobsListVisible()) return;
     // Re-render list if visible
-    const panel = document.getElementById('jobs-panel');
-    if (panel && !panel.classList.contains('hidden') && !activeJobId) {
+    if (_isJobsListVisible()) {
         if (suppressListRender) return;
         renderJobsList();
     }
@@ -1204,20 +1222,27 @@ window.handleJobEvent = handleJobEvent;
 window.Jobs = {
     applyFilters: applyJobFilters,
     openSidebarJob, closeMainJob,
-    resetMainJob() {
-        if (!mainJob) return;
-        restoreChannelView();
-        jobDetail?.showJobsListView();
+    onSidePanelClose() {
+        if (mainJob) {
+            mainJob.sideJobId = null;
+            return;
+        }
+        jobDetail?.stopVoice();
+        jobDetail?.saveJobScroll();
+        window.closeJobMentionMenu?.();
     },
     sidebarItems: () => jobsData.filter(jobMatchesFilter).map(job => ({
         id: job.id, channel: job.channel || 'general', title: job.title,
         assignee: job.assignee || '', waiting_on: job.waiting_on || '',
         status: job.status, unread: jobUnread[job.id] || 0,
         reasons: jobAttention.reasons(job.id),
-        selected: activeJobId === job.id && !document.getElementById('jobs-panel').classList.contains('hidden'),
+        selected: isViewingJob(job.id),
     })),
     init: _jobsInit,
-    handleEscape: () => jobDetail?.handleJobEscape() ?? false,
+    handleEscape: () => {
+        if (mainJob && document.activeElement?.closest('.side-panel')) return false;
+        return jobDetail?.handleJobEscape() ?? false;
+    },
     saveScroll: () => jobDetail?.saveJobScroll(),
     stopVoice: () => jobDetail?.stopVoice(),
     refreshAgentOrder: rosterChanged => jobDetail?.refreshMentionOrder(rosterChanged),

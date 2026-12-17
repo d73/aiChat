@@ -24,6 +24,9 @@ def check_waiting(page, theme, panel_width, screenshots):
         {"id": 12, "title": "Previously completed", "status": "archived", "channel": "general",
          "lifecycle": {"core_id": "core.closed", "close_outcome": "completed", "version": 1}},
         {"id": 11, "title": "Open target", "status": "done", "channel": "general"},
+        {"id": 14, "title": "Cancelled target", "status": "done", "channel": "general",
+         "lifecycle": {"core_id": "core.closed", "close_outcome": "cancelled", "version": 1}},
+        {"id": 15, "title": "Legacy archived target", "status": "archived", "channel": "general"},
     ]
     source = jobs[1]
     sockets, requests, errors = [], [], []
@@ -34,11 +37,21 @@ def check_waiting(page, theme, panel_width, screenshots):
     ))
     page.add_init_script("window.__SESSION_TOKEN__ = 'browser-test-token';")
 
+    def publish_job(job):
+        sockets[-1].send(json.dumps({"type": "job", "action": "update", "data": job}))
+
+    def update_target(job):
+        publish_job(job)
+        page.wait_for_function(
+            "({id, status}) => jobsData.some(job => job.id === id && job.status === status)",
+            arg=job,
+        )
+
     def send_update(**fields):
         source.update(waiting_on=None, **fields)
         if "wait_target" not in fields:
             source.pop("wait_target", None)
-        sockets[-1].send(json.dumps({"type": "job", "action": "update", "data": source}))
+        publish_job(source)
 
     def patch(route):
         assert route.request.method == "PATCH"
@@ -46,7 +59,7 @@ def check_waiting(page, theme, panel_width, screenshots):
         body = route.request.post_data_json
         requests.append(body)
         if len(requests) == 1:
-            route.fulfill(status=409, json={"error": "This would create a cycle"})
+            route.fulfill(status=409, json={"error": "The target Job is closed."})
             return
         if "wait_target" in body:
             target = body["wait_target"]
@@ -131,18 +144,34 @@ def check_waiting(page, theme, panel_width, screenshots):
         "options => options.map(option => option.dataset.value)"
     )
     assert values == ["", "person:agy", "person:codex", "person:Derek", "person:user", "person:worker",
-          "job:10", "job:11", "job:12", "job:13", "job:20", "restart"], values
+                     "job:10", "job:11", "job:13", "job:20", "restart"], values
     expect(picker.get_by_role("option", name="Derek")).to_be_focused()
-    for value, description in [("job:10", "This Job"), ("job:12", "Closed"),
-                               ("job:13", "Would create a cycle")]:
+    for value, description in [("job:10", "This Job"), ("job:13", "Would create a cycle")]:
         option = picker.locator(f'[data-value="{value}"]')
         expect(option).to_be_disabled()
         expect(option).to_have_accessible_description(description)
     capture("4-waiting-dropdown")
     candidate = picker.get_by_role("option", name="#11 Open target")
     candidate.click()
-    expect(panel.get_by_role("alert")).to_have_text("This would create a cycle")
-    candidate.click()
+    expect(panel.get_by_role("alert")).to_have_text("The target Job is closed.")
+    expect(toggle).to_have_text("Waiting On: Derek")
+    page.keyboard.press("Escape")
+    target = next(job for job in jobs if job["id"] == 11)
+    update_target({**target, "status": "archived",
+                   "lifecycle": {"core_id": "core.closed", "close_outcome": "completed", "version": 1}})
+    toggle.press("Enter")
+    expect(candidate).to_have_count(0)
+    page.keyboard.press("Escape")
+
+    update_target({**target, "lifecycle": {"core_id": "core.active", "version": 2}})
+    toggle.press("Enter")
+    expect(candidate).to_be_enabled()
+    page.keyboard.press("End")
+    page.keyboard.press("ArrowUp")
+    expect(picker.get_by_role("option", name="#20 Another target")).to_be_focused()
+    page.keyboard.press("ArrowUp")
+    expect(candidate).to_be_focused()
+    page.keyboard.press("Enter")
     expect(picker).to_be_hidden()
     expect(toggle).to_be_focused()
     expect(toggle).to_have_text("Waiting On: Job #11")
