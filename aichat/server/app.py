@@ -39,6 +39,12 @@ from aichat.mail.templates import DECISION_TEMPLATE_FILENAME, check_decision_tem
 from aichat.server.schedules import ScheduleStore
 from aichat.server.router import Router
 from aichat.server.agents import AgentTrigger
+from aichat.server import room_settings as settings
+from aichat.server.room_settings import (
+    DEFAULT_CHAT_FONT, DEFAULT_CHAT_FONT_SIZE, DEFAULT_THEME_MODE, DEFAULT_THEME_PALETTE,
+    DEFAULT_TOOLBAR_ORDER, ROOM_SUBTITLE_MAX as ROOM_SUBTITLE_MAX, THEME_MODES, THEME_PALETTES,
+    CHAT_FONTS as CHAT_FONTS, _AWAY_MUTE_PREF, _HEX_COLOR_RE, _MAX_AGENT_PILL_ORDER,
+)
 from aichat.server.registry import RuntimeRegistry, chat_id_format_error, sanitize_chat_id
 from aichat.common.role_labels import PRESET_ROLES, configure_role_groups, configured_role_titles
 from aichat.sessions.session_drafts import store_session_draft
@@ -77,45 +83,6 @@ log = logging.getLogger(__name__)
 
 from aichat.server.context import AppContext
 
-DEFAULT_CHAT_FONT = "open-sans"
-
-CHAT_FONTS = frozenset({DEFAULT_CHAT_FONT, "roboto", "helvetica", "montserrat", "avenir", "mono"})
-
-DEFAULT_CHAT_FONT_SIZE = 13
-
-DEFAULT_THEME_MODE = "dark"
-
-DEFAULT_THEME_PALETTE = "indigo"
-
-THEME_MODES = (DEFAULT_THEME_MODE, "light", "auto")
-
-THEME_PALETTES = (DEFAULT_THEME_PALETTE, "green", "blue", "amber")
-
-_AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
-
-_MAX_AGENT_PILL_ORDER = 4096
-
-DEFAULT_TOOLBAR_ORDER = (
-    "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
-    "pins-toggle", "away-toggle", "help-btn",
-)
-
-_HIDEABLE_CONTROLS = frozenset((
-    *DEFAULT_TOOLBAR_ORDER, "session-launch-btn", "mic", "schedule-btn",
-    "composer-hints", "add-channel", "clear-chat-btn",
-))
-
-# "ui_prefs" follows the same rule as "agent_colors" below.
-# "agent_colors" ({name: "#rrggbb"}) is deliberately absent until a client first
-# sets it. Absent = never initialized (a client may seed it from its legacy
-# localStorage); present, even as {}, = authoritative (an explicit Reset).
-_AWAY_MUTE_PREF = "mute_sounds_while_away"
-
-# Channel validation
-_HEX_COLOR_RE = _re.compile(r'#[0-9a-fA-F]{6}')
-
-ROOM_SUBTITLE_MAX = 40
-
 # --- REST endpoints ---
 ALLOWED_UPLOAD_EXTS = IMAGE_UPLOAD_EXTS  # backwards-compatible image policy
 
@@ -141,6 +108,17 @@ BUILD_VERSION = _compute_build_version()
 
 class Application(AppContext):
     """Own the service graph and bind routes to this instance."""
+
+    _clean_agent_pill_order = staticmethod(settings.clean_agent_pill_order)
+    _clean_pill_order_names = staticmethod(settings.clean_pill_order_names)
+    _clean_ui_prefs = staticmethod(settings.clean_ui_prefs)
+    _clean_agent_colors = staticmethod(settings.clean_agent_colors)
+    _normalize_chat_font = staticmethod(settings.normalize_chat_font)
+    _valid_chat_font_size = staticmethod(settings.valid_chat_font_size)
+    normalize_room_subtitle = staticmethod(settings.normalize_room_subtitle)
+    _normalize_toolbar_order = staticmethod(settings.normalize_toolbar_order)
+    _normalize_hidden_controls = staticmethod(settings.normalize_hidden_controls)
+    _clean_inactive_hours = staticmethod(settings.clean_inactive_hours)
 
     def __init__(self):
         super().__init__()
@@ -312,19 +290,6 @@ class Application(AppContext):
         log.exception("File operation failed: %s", exc)
         return JSONResponse({"error": str(exc), "path": path}, status_code=500)
 
-    def _clean_agent_pill_order(self, raw: object) -> list[str] | None:
-        if not isinstance(raw, list) or len(raw) > _MAX_AGENT_PILL_ORDER:
-            return None
-        if any(not isinstance(identity, str) or not _AGENT_IDENTITY_RE.fullmatch(identity) for identity in raw):
-            return None
-        return list(dict.fromkeys(raw))
-
-    def _clean_pill_order_names(self, order: list[str], raw: object) -> dict[str, str]:
-        if not isinstance(raw, dict):
-            return {}
-        return {identity: raw[identity] for identity in order
-                if identity in raw and chat_id_format_error(raw[identity]) is None}
-
     def _known_pill_order_names(self) -> dict[str, str]:
         if self.registry is None:
             return {}
@@ -357,47 +322,6 @@ class Application(AppContext):
                 newest_by_name[name] = (rank, identity)
         return {identity: name for name, (_, identity) in newest_by_name.items()}
 
-    def _clean_ui_prefs(self, raw: dict) -> dict:
-        """Whitelist + validate synced per-user UI options (absent key = unset)."""
-        out: dict = {}
-        sounds = raw.get("sounds")
-        if isinstance(sounds, dict):
-            out["sounds"] = {
-                str(k)[:64]: v for k, v in sounds.items()
-                if isinstance(v, str) and _re.fullmatch(r"[a-z0-9-]{0,40}", v)
-            }
-        if isinstance(raw.get("user_color"), str) and _HEX_COLOR_RE.fullmatch(raw["user_color"]):
-            out["user_color"] = raw["user_color"]
-        if raw.get("attention_style") in ("highlight", "full-highlight", "flash"):
-            out["attention_style"] = raw["attention_style"]
-        att = raw.get("attention_sound")
-        if isinstance(att, str) and _re.fullmatch(r"[a-z0-9-]{1,40}", att):  # sound name, "none", or legacy on/off
-            out["attention_sound"] = att
-        if raw.get("sidebar_mode") in ("top", "sidebar"):
-            out["sidebar_mode"] = raw["sidebar_mode"]
-        if raw.get("channel_attention") in ("off", "highlight", "flash"):
-            out["channel_attention"] = raw["channel_attention"]
-        color = raw.get("attention_color")
-        if isinstance(color, str) and _HEX_COLOR_RE.fullmatch(color):
-            out["attention_color"] = color
-        shortcuts = raw.get("composer_shortcuts")
-        if isinstance(shortcuts, str) and len(shortcuts) <= 48:
-            pair = shortcuts.split("|")
-            if len(pair) == 2 and pair[0] != pair[1] and all(
-                _re.fullmatch(r"(?:Ctrl\+)?(?:Shift\+)?(?:Alt\+)?Enter", key) for key in pair
-            ):
-                out["composer_shortcuts"] = shortcuts
-        filters = raw.get("job_filters")
-        allowed = ("open", "done", "archived", "attention")
-        if (isinstance(filters, list) and len(filters) <= len(allowed)
-                and all(value in allowed for value in filters)):
-            out["job_filters"] = [key for key in allowed if key in filters]
-        if raw.get("mention_alerts") in ("off", "highlight"):
-            out["mention_alerts"] = raw["mention_alerts"]
-        if type(raw.get(_AWAY_MUTE_PREF)) is bool:
-            out[_AWAY_MUTE_PREF] = raw[_AWAY_MUTE_PREF]
-        return out
-
     def _save_away_mute(self, enabled: bool) -> None:
         previous = self.room_settings.get("ui_prefs")
         self.room_settings["ui_prefs"] = {**(previous or {}), _AWAY_MUTE_PREF: enabled}
@@ -413,15 +337,6 @@ class Application(AppContext):
     def _hats_path(self) -> Path:
         data_dir = self.config.get("server", {}).get("data_dir", "./data")
         return Path(data_dir) / "hats.json"
-
-    def _clean_agent_colors(self, raw) -> dict:
-        """Validate a {name: "#rrggbb"} map (live updates and file loads share this)."""
-        if not isinstance(raw, dict):
-            return {}
-        return {
-            str(k)[:64]: v for k, v in raw.items()
-            if isinstance(v, str) and _HEX_COLOR_RE.fullmatch(v)
-        }
 
     def _save_agent_color_changes(self, changes: dict, seed) -> dict:
         """Persist one client's edits without replacing other clients' overrides."""
@@ -512,28 +427,6 @@ class Application(AppContext):
         data_dir = self.config.get("server", {}).get("data_dir", "./data")
         return Path(data_dir) / "settings.json"
 
-    def _normalize_chat_font(self, value):
-        if not isinstance(value, str):
-            return None
-        # Older clients could save either of these IDs for the default sans stack.
-        if value in ("sans", "serif"):
-            return DEFAULT_CHAT_FONT
-        return value if value in CHAT_FONTS else None
-
-    def _valid_chat_font_size(self, value):
-        return type(value) is int and 10 <= value <= 32
-
-    def normalize_room_subtitle(self, value):
-        """Clean a room subtitle, or return None if it is not usable.
-
-        Collapses any internal whitespace so a pasted newline cannot break the
-        header across two lines, and caps the length so a long name cannot crowd
-        out the rest of the header.
-        """
-        if not isinstance(value, str):
-            return None
-        return " ".join(value.split())[:ROOM_SUBTITLE_MAX]
-
     def apply_room_subtitle(self, new: dict):
         """Apply a subtitle from a settings payload, if present and usable."""
         if "subtitle" not in new:
@@ -541,26 +434,6 @@ class Application(AppContext):
         cleaned = self.normalize_room_subtitle(new["subtitle"])
         if cleaned is not None:
             self.room_settings["subtitle"] = cleaned
-
-    def _normalize_toolbar_order(self, value: object) -> list[str] | None:
-        if not isinstance(value, list) or len(value) not in (len(DEFAULT_TOOLBAR_ORDER) - 1, len(DEFAULT_TOOLBAR_ORDER)):
-            return None
-        if not all(isinstance(button, str) for button in value):
-            return None
-        buttons = set(value)
-        if len(buttons) != len(value):
-            return None
-        expected = set(DEFAULT_TOOLBAR_ORDER)
-        if buttons == expected:
-            return value
-        if buttons == expected - {"away-toggle"}:
-            return [*value, "away-toggle"]
-        return None
-
-    def _normalize_hidden_controls(self, value: object) -> list[str] | None:
-        if not isinstance(value, list):
-            return None
-        return list(dict.fromkeys(item for item in value if isinstance(item, str) and item in _HIDEABLE_CONTROLS))
 
     def _load_settings(self):
         self.room_settings.pop(channel_work_folders.SETTING, None)
@@ -633,14 +506,6 @@ class Application(AppContext):
             self.room_settings["quota_handoff_grace_minutes"] = 10
         self.room_settings["away"] = away.current(self.room_settings.get("away"), time.time())
         self.room_settings["idle_away_minutes"] = away.idle_minutes(self.room_settings.get("idle_away_minutes")) or 0
-
-    def _clean_inactive_hours(self, value) -> int | None:
-        """0 turns the Inactive group off; otherwise 1 hour to one year. None = invalid."""
-        try:
-            hours = int(value)
-        except (TypeError, ValueError):
-            return None
-        return max(0, min(hours, 24 * 365))
 
     def _normalise_channel_prefs(self):
         """Keep archive/inactive settings valid: only real, non-general channels can be archived."""
@@ -723,6 +588,29 @@ class Application(AppContext):
                 if ts > latest.get(channel, 0):
                     latest[channel] = ts
         return latest
+
+    def _update_room_settings(self, new: dict) -> None:
+        previous = self.room_settings.copy()
+        previous_names = self._loaded_pill_order_names
+        candidate = settings.updated_settings(previous, new)
+        order = candidate.get("agent_pill_order")
+        hops = candidate.get("max_agent_hops")
+        try:
+            self.room_settings.update(candidate)
+            if isinstance(order, list):
+                self._set_pill_order(order)
+            if "away" in new or "idle_away_minutes" in new:
+                self._away_state.update_settings(toggle=new.get("away"), minutes=new.get("idle_away_minutes"))
+            else:
+                self._save_settings()
+        except Exception:
+            # AwayState holds this dictionary by reference.
+            self.room_settings.clear()
+            self.room_settings.update(previous)
+            self._loaded_pill_order_names = previous_names
+            raise
+        if isinstance(hops, int) and self.router is not None:
+            self.router.max_hops = hops
 
     def _save_settings(self):
         p = self._settings_path()
@@ -2145,92 +2033,18 @@ class Application(AppContext):
                                 continue
                         await websocket.send_text(self._settings_event(request_id))
                         continue
-                    if "title" in new and isinstance(new["title"], str):
-                        self.room_settings["title"] = new["title"].strip() or "aiChat"
-                    self.apply_room_subtitle(new)
-                    if "username" in new and isinstance(new["username"], str):
-                        self.room_settings["username"] = new["username"].strip() or "user"
-                    font = self._normalize_chat_font(new.get("font"))
-                    if font is not None:
-                        self.room_settings["font"] = font
-                    if self._valid_chat_font_size(new.get("font_size")):
-                        self.room_settings["font_size"] = new["font_size"]
-                    if new.get("theme_mode") in THEME_MODES:
-                        self.room_settings["theme_mode"] = new["theme_mode"]
-                    if new.get("theme_palette") in THEME_PALETTES:
-                        self.room_settings["theme_palette"] = new["theme_palette"]
-                    pill_order = self._clean_agent_pill_order(new.get("agent_pill_order"))
-                    if pill_order is not None:
-                        self._set_pill_order(pill_order)
-                    if "max_agent_hops" in new:
-                        try:
-                            hops = int(new["max_agent_hops"])
-                            hops = max(1, min(hops, 50))
-                            self.room_settings["max_agent_hops"] = hops
-                            self.require_router().max_hops = hops
-                        except (ValueError, TypeError):
-                            pass
-                    if "contrast" in new and new["contrast"] in ("normal", "high"):
-                        self.room_settings["contrast"] = new["contrast"]
-                    toolbar_order = self._normalize_toolbar_order(new.get("toolbar_order"))
-                    if toolbar_order is not None:
-                        self.room_settings["toolbar_order"] = toolbar_order
-                    hidden_controls = self._normalize_hidden_controls(new.get("hidden_controls"))
-                    if hidden_controls is not None:
-                        self.room_settings["hidden_controls"] = hidden_controls
-                    if isinstance(preferences, dict):
-                        # Older clients replace their preferences from a browser cache.
-                        # Keep separately saved settings when older clients omit them.
-                        previous = self.room_settings.get("ui_prefs", {})
-                        saved_mute = previous.get(_AWAY_MUTE_PREF)
-                        self.room_settings["ui_prefs"] = self._clean_ui_prefs(preferences)
-                        for key in ("composer_shortcuts", "attention_color"):
-                            if key in previous:
-                                self.room_settings["ui_prefs"].setdefault(key, previous[key])
-                        if "job_filters" in previous:
-                            self.room_settings["ui_prefs"].setdefault("job_filters", previous["job_filters"])
-                        if "mention_alerts" in previous:
-                            self.room_settings["ui_prefs"].setdefault("mention_alerts", previous["mention_alerts"])
-                        self.room_settings["ui_prefs"].pop(_AWAY_MUTE_PREF, None)
-                        if type(saved_mute) is bool:
-                            self.room_settings["ui_prefs"][_AWAY_MUTE_PREF] = saved_mute
-                    if "agent_colors" not in self.room_settings and isinstance(new.get("agent_colors"), dict):
-                        self.room_settings["agent_colors"] = self._clean_agent_colors(new["agent_colors"])
-                        self.room_settings["agent_colors_revision"] = self.room_settings.get("agent_colors_revision", 0) + 1
-                    if "rules_refresh_interval" in new:
-                        try:
-                            ri = int(new["rules_refresh_interval"])
-                            self.room_settings["rules_refresh_interval"] = max(0, min(ri, 100))
-                        except (ValueError, TypeError):
-                            pass
-                    if "history_limit" in new:
-                        val = str(new["history_limit"]).strip().lower()
-                        if val == "all":
-                            self.room_settings["history_limit"] = "all"
-                        else:
-                            try:
-                                val_int = int(val)
-                                self.room_settings["history_limit"] = max(1, min(val_int, 10000))
-                            except (ValueError, TypeError):
-                                pass
-                    if "inactive_hours" in new:
-                        hours = self._clean_inactive_hours(new["inactive_hours"])
-                        if hours is not None:
-                            self.room_settings["inactive_hours"] = hours
-                    if "custom_roles" in new and isinstance(new["custom_roles"], list):
-                        self.room_settings["custom_roles"] = [
-                            str(r).strip()[:20] for r in new["custom_roles"]
-                            if isinstance(r, str) and r.strip()
-                        ][:20]
-                    if "away" in new or "idle_away_minutes" in new:
-                        previous_revision = self._away_state.revision
-                        self._away_state.update_settings(toggle=new.get("away"), minutes=new.get("idle_away_minutes"))
-                        if self._away_state.revision != previous_revision:
-                            action = "set_manual" if self._away_state.is_on() else "cleared_manual"
-                            self._system_event(f"away:{self._away_state.revision}:{action}", category="away",
-                                          action=action, actor="operator")
-                    else:
-                        self._save_settings()
+                    previous_revision = self._away_state.revision
+                    try:
+                        self._update_room_settings(new)
+                    except OSError:
+                        log.exception("Could not save room settings")
+                        await send_action_error("update_settings", "Could not save settings.")
+                        await websocket.send_text(self._settings_event(event.get("typography_request_id")))
+                        continue
+                    if self._away_state.revision != previous_revision:
+                        action = "set_manual" if self._away_state.is_on() else "cleared_manual"
+                        self._system_event(f"away:{self._away_state.revision}:{action}", category="away",
+                                           action=action, actor="operator")
                     await self.broadcast_settings(event.get("typography_request_id"))
 
                 elif event_type == "rename_agent":
