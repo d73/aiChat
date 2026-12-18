@@ -151,7 +151,7 @@ def check_waiting(page, theme, panel_width, screenshots):
         expect(option).to_be_disabled()
         expect(option).to_have_accessible_description(description)
     capture("4-waiting-dropdown")
-    candidate = picker.get_by_role("option", name="#11 Open target")
+    candidate = picker.get_by_role("option", name="#11", exact=True)
     candidate.click()
     expect(panel.get_by_role("alert")).to_have_text("The target Job is closed.")
     expect(toggle).to_have_text("Waiting On: Derek")
@@ -168,7 +168,7 @@ def check_waiting(page, theme, panel_width, screenshots):
     expect(candidate).to_be_enabled()
     page.keyboard.press("End")
     page.keyboard.press("ArrowUp")
-    expect(picker.get_by_role("option", name="#20 Another target")).to_be_focused()
+    expect(picker.get_by_role("option", name="#20", exact=True)).to_be_focused()
     page.keyboard.press("ArrowUp")
     expect(candidate).to_be_focused()
     page.keyboard.press("Enter")
@@ -198,12 +198,13 @@ def check_waiting(page, theme, panel_width, screenshots):
     expect(toggle).to_have_text("Waiting On: Job")
 
     toggle.press("Enter")
-    restart = picker.get_by_role("option", name="Wait for next server restart")
+    restart = picker.get_by_role("option", name="Server restart", exact=True)
     expect(restart).to_have_accessible_description(
         "Clears automatically when the next server starts successfully and is ready, then wakes the assignee."
     )
     page.keyboard.press("End")
     expect(restart).to_be_focused()
+    capture('4b-waiting-targets')
     page.keyboard.press("Enter")
     expect(toggle).to_have_text("Waiting On: Server restart")
     assert requests[-1] == {"wait_target": {"kind": "server_restart"}}

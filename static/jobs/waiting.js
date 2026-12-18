@@ -115,7 +115,7 @@ export function waitingOptions(job, people, jobs) {
         const reason = ineligibleReason(job, target, byId);
         options.push({
             value: `job:${target.id}`,
-            label: `#${target.id} ${target.title}`,
+            label: `#${target.id}`,
             group: 'Jobs',
             description: reason || 'Clears when the target Job completes.',
             disabled: Boolean(reason),
@@ -123,7 +123,7 @@ export function waitingOptions(job, people, jobs) {
         });
     }
     options.push({
-        value: 'restart', label: 'Wait for next server restart', group: 'Server restart',
+        value: 'restart', label: 'Server restart', group: 'System',
         description: restartHint, body: { wait_target: { kind: 'server_restart' } },
     });
     return options;
