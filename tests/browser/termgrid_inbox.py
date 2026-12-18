@@ -95,7 +95,7 @@ def check(page, termgrid, screenshots):
     expect(panel.get_by_text("No pending choices.")).to_be_visible()
     assert posts == [("/api/messages/9/resolve_decision", {"choice": "YES"}),
                      ("/api/jobs/42/messages/0/resolve", {"resolution": "accepted"})], posts
-    # Escape hides only the selected entry. No decision request is sent.
+    # Backspace hides only the selected entry. No decision request is sent.
     rows.extend([
         dict(job=None, id=10, channel="general", sender="worker", timestamp=1797562600,
              summary="First decision", choices=["YES", "NO"]),
@@ -108,7 +108,7 @@ def check(page, termgrid, screenshots):
     expect(panel.locator("article")).to_have_count(2)
     panel.locator(".inbox-body").first.click()
     expect(panel).to_have_js_property("inert", True)
-    page.keyboard.press("Escape")
+    page.keyboard.press("Backspace")
     expect(frame.locator("#inbox-badge")).to_have_text("1")
     assert len(posts) == 2
     page.set_viewport_size({"width": 1280, "height": 800})
@@ -121,7 +121,20 @@ def check(page, termgrid, screenshots):
     expect(panel.locator(".inbox-body")).to_contain_text("Second decision")
     panel.locator(".inbox-body").click()
     page.keyboard.press("Escape")
+    expect(panel).to_have_js_property("inert", True)
+    expect(toggle).to_have_attribute("aria-label", "Inbox, 1 unanswered")
+    toggle.click()
+    panel.locator(".inbox-body").click()
+    composer = frame.locator("#input")
+    composer.fill("draft")
+    composer.press("Backspace")
+    expect(composer).to_have_value("draf")
+    expect(panel.locator("article")).to_have_count(1)
+    panel.locator(".inbox-body").focus()
+    page.keyboard.press("Backspace")
     expect(panel.get_by_text("No pending choices.")).to_be_visible()
+    page.keyboard.press("Backspace")
+    expect(panel).to_have_js_property("inert", False)
     assert len(posts) == 2
     page.keyboard.press("Escape")
     expect(panel).to_have_js_property("inert", True)

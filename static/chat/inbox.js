@@ -29,8 +29,15 @@
             navigation++;
         }
 
-        window.dismissSelectedInboxItem = () => {
-            if (!selected?.isConnected || busy.has(selected.dataset.key)) return false;
+        document.addEventListener('keydown', event => {
+            if (event.key !== 'Backspace' || event.defaultPrevented || event.isComposing || event.repeat
+                || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+            // On narrow screens opening a message returns focus to the Inbox toggle.
+            const target = event.target;
+            if (!panel.contains(target) && target !== toggle && target !== document.body) return;
+            if (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]')) return;
+            if (!selected?.isConnected || busy.has(selected.dataset.key)) return;
+            event.preventDefault();
             const row = selected;
             const next = row.nextElementSibling || row.previousElementSibling;
             const focused = row.contains(document.activeElement);
@@ -40,10 +47,9 @@
             row.remove();
             updateCount();
             if (focused) (next?.querySelector('.inbox-body') || close).focus();
-            return true;
-        };
+        });
         // Navigation can move focus into the timeline. A later click elsewhere
-        // ends the selection so an unrelated Escape cannot dismiss a decision.
+        // ends the selection so an unrelated Backspace cannot dismiss a decision.
         document.addEventListener('pointerdown', event => {
             if (selected && !panel.contains(event.target)) clearSelection();
         }, true);
@@ -59,7 +65,7 @@
         panel.addEventListener('keydown', event => {
             if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
                 event.stopPropagation();
-                if (!event.repeat && !window.dismissSelectedInboxItem()) close.click();
+                if (!event.repeat) close.click();
             }
         });
 
@@ -104,6 +110,7 @@
             const body = document.createElement('button');
             body.type = 'button';
             body.className = 'inbox-body';
+            body.setAttribute('aria-keyshortcuts', 'Backspace');
             body.innerHTML = '<span><b></b><strong></strong><time></time></span><span></span>';
             body.querySelector('b').textContent = '#' + item.channel;
             body.querySelector('strong').textContent = item.job ? 'Job #' + item.job : item.sender;
