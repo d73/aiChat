@@ -33,10 +33,41 @@
         '.sheet': '.team-wizard .sheet',
         '.foot': '.team-wizard .foot',
     }));
+    // Pack roles are public names. Only these fixed, app-local selectors reach CSSOM.
+    const roles = new Map([
+        ['.ui-theme', ':root:root'],
+        ['.ui-header', chat ? '#app > header' : '.topbar, .team-wizard .mast'],
+        ['.ui-panel', chat ? '#channel-sidebar, .side-panel:not(#settings-bar)'
+            : '.grid .tile, .team-wizard .rail, .builder-home'],
+        ['.ui-content', chat ? '#messages, #timeline, #main-job-view'
+            : '.grid, .team-wizard .sheet, .managed-view'],
+        ['.ui-control', chat ? '#app > header :is(button,input,select), #chat-composer :is(button,input,textarea,select)'
+            : ':is(.topbar,.team-wizard,.builder-home,.managed-view) :is(button,input,textarea,select)'],
+    ]);
+    // Rebind aliases at the declaration site. Root-level var() aliases have
+    // already resolved by the time a descendant overrides the palette.
+    const aliases = new Map([
+        ['--ui-canvas', ['--bg']],
+        ['--ui-paper', ['--surface', '--paper', '--bg-header', '--bg-input', '--bg-elevated', '--bg-msg']],
+        ['--ui-control', ['--control', '--bg-msg-hover']],
+        ['--ui-ink', ['--text', '--ink', '--surface-ink']],
+        ['--ui-muted', ['--muted', '--text-dim', '--text-system']],
+        ['--ui-secondary', ['--text-muted']],
+        ['--ui-line', ['--border']],
+        ['--ui-edge', ['--border-strong']],
+        ['--ui-mark', ['--mark']],
+        ['--ui-link', ['--accent']],
+        ['--ui-good', ['--ok', '--success']],
+        ['--ui-bad', ['--danger', '--error-color']],
+    ]);
+    const fills = new Map([
+        ['.ui-header', '--ui-paper'], ['.ui-panel', '--ui-paper'],
+        ['.ui-content', '--ui-canvas'], ['.ui-control', '--ui-control'],
+    ]);
     const ansi = 'black red green yellow blue magenta cyan white'.split(' ');
     const terminalColors = new Set(['foreground', 'background', 'selection-background', 'cursor', 'cursor-accent',
         ...ansi, ...ansi.map(name => 'bright-' + name)].map(name => '--terminal-' + name));
-    const colors = new Set(['--paper', '--ink', '--mark', '--surface', '--control', '--muted', '--bg', '--bg-header', '--bg-input', '--bg-msg', '--bg-msg-hover',
+    const colors = new Set([...aliases.keys(), '--paper', '--ink', '--mark', '--surface', '--control', '--muted', '--bg', '--bg-header', '--bg-input', '--bg-msg', '--bg-msg-hover',
         '--bg-elevated', '--text', '--text-muted', '--text-dim', '--border', '--accent', '--accent-ink']);
     const properties = new Set(['background', 'background-color', 'background-image', 'color',
         'border-color', 'caret-color', 'accent-color']);
@@ -144,12 +175,18 @@
             end = match.index + match[0].length;
             const names = match[1].split(',').map(part => part.trim());
             for (const name of names) {
-                if (!targets.has(name) && !gridTargets.has(name)) throw Error('Unsupported selector ' + name.slice(0, 60));
+                if (!roles.has(name) && !targets.has(name) && !gridTargets.has(name)) throw Error('Unsupported selector ' + name.slice(0, 60));
             }
-            const selectors = names.filter(name => local.has(name)).map(name => local.get(name));
+            const selectors = new Set(names.map(name => roles.get(name) || local.get(name)).filter(Boolean));
             // Validate both applications' rules but only mount this application's selectors.
-            const index = sheet.insertRule((selectors.join(',') || ':not(*)') + '{}', sheet.cssRules.length);
+            const index = sheet.insertRule(([...selectors].join(',') || ':not(*)') + '{}', sheet.cssRules.length);
             const style = sheet.cssRules[index].style;
+            const paints = new Map();
+            for (const name of new Set(names)) {
+                if (!fills.has(name)) continue;
+                const paint = sheet.insertRule(roles.get(name) + '{}', sheet.cssRules.length);
+                paints.set(name, sheet.cssRules[paint].style);
+            }
             for (const declaration of match[2].split(';')) {
                 if (!declaration.trim()) continue;
                 const colon = declaration.indexOf(':');
@@ -176,6 +213,15 @@
                 const property = key === 'background'
                     ? (CSS.supports('color', value) ? 'background-color' : 'background-image') : key;
                 style.setProperty(property, value, 'important');
+                for (const alias of aliases.get(key) || []) style.setProperty(alias, value, 'important');
+                // A role can paint a surface even when it originally inherited
+                // its text or had a transparent background. Preserve rule order.
+                for (const [name, paint] of paints) {
+                    if (key === fills.get(name)) paint.setProperty('background-color', value, 'important');
+                    if (key === '--ui-ink') paint.setProperty('color', value, 'important');
+                    if (key === '--ui-line') paint.setProperty('border-color', value, 'important');
+                    if (properties.has(key)) paint.removeProperty(property);
+                }
                 if (property === 'background-image') {
                     // Replace the built-in dotted grid's small repeat size.
                     style.setProperty('background-size', 'cover', 'important');

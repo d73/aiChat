@@ -37,4 +37,3 @@
 #pack-conflict button { padding:10px 14px; border:1px solid var(--border,#545962); border-radius:7px; font:600 14px system-ui; background:transparent; color:inherit; cursor:pointer; }
 #pack-conflict [data-answer=yes] { background:#ffbe90; color:#271a11; border-color:transparent; }
 #pack-reset[hidden] { display:none; }
-

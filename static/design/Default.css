@@ -3,14 +3,30 @@
    Change colors, then save under a new name.
    Modes: day, night, both. */
 
+/* SHARED • defaults, headers, panels, content and controls.
+   Local rules override inherited colors. Keep app-specific exceptions below.
+   Color names: --ui-canvas, --ui-paper, --ui-control, --ui-ink,
+   --ui-secondary, --ui-muted, --ui-line, --ui-edge, --ui-mark,
+   --ui-link, --ui-good, --ui-bad. Use literal colors, not var(). */
+.ui-theme {
+  --ui-muted: #a5afb9;
+  --ui-line: #353c43;
+  --ui-mark: #ff5a00;
+}
+
+.ui-header {
+  --ui-paper: #191e22;
+  --ui-ink: #f4f4f5;
+}
+
+/* Try .ui-panel { --ui-paper: #191e22; }
+   .ui-content { --ui-canvas: #111517; }
+   .ui-control { --ui-control: #262d32; } */
+
 /* TERMGRID */
 .topbar {
-  background-color: #191e22;
-  color: #f4f4f5;
-  --surface: #191e22;
   --control: #262d32;
   --muted: #a5afb9;
-  --text: #f4f4f5;
   --border: #353c43;
   --accent: #ff8447;
 }
@@ -95,10 +111,6 @@
   border-color: #353c43;
 }
 
-.mast {
-  background-color: #191e22;
-  color: #f4f4f5;
-}
 
 .rail {
   background-color: #191e22;
@@ -117,9 +129,6 @@
 
 /* AICHAT */
 header {
-  background-color: #191e22;
-  color: #f4f4f5;
-  --bg-header: #191e22;
   --accent: #ff9863;
   --accent-ink: #ffb994;
 }
