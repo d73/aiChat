@@ -423,26 +423,31 @@
 
 .channel-folder-header button:hover { color: var(--text); }
 .channel-folder-popover label { color: var(--text-muted); }
-.channel-folder-actions { display: flex; gap: 8px; }
-.channel-folder-actions button {
-    background: var(--bg);
-    color: var(--text);
-    font: inherit;
-    padding: 5px 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-lg);
+.channel-folder-field { position: relative; min-width: 0; }
+.channel-folder-browse {
+    position: absolute;
+    inset: 3px 3px 3px auto;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--accent);
     cursor: pointer;
 }
-.channel-folder-actions button:hover { border-color: var(--accent); }
+.channel-folder-browse:is(:hover, :focus-visible) { background: var(--bg-elevated); }
+.channel-folder-browse:focus-visible { outline: 1px solid var(--accent); }
+.channel-folder-browse:disabled { opacity: .45; cursor: default; }
 .channel-folder-popover input {
-    cursor: pointer;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
     min-height: 34px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
-    padding: 6px 9px;
+    padding: 6px 38px 6px 9px;
     background: var(--bg);
     color: var(--text);
     font: inherit;
