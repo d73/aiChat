@@ -180,6 +180,7 @@ def check(page, url, screenshots):
     expect(side.locator('[data-job-id="4"]')).to_have_count(0)
     expect(closed).to_be_visible()
     expect(list_trigger).to_have_text("Filter: 2 filters")
+    assert list_trigger.evaluate("el => getComputedStyle(el, '::after').content") == '" \u25be"'
     expect(page.locator("#job-filter-count")).to_have_text("(3)")
     option("attention").uncheck()
     expect(cards).to_have_count(105)

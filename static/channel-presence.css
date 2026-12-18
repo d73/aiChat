@@ -971,7 +971,7 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
 .sidebar-jobs-closed::before { content: 'â–¸ '; }
 .sidebar-jobs-closed[aria-expanded="true"]::before { content: 'â–¾ '; }
 
-#jobs-list-view .job-filter-trigger::after { content: ' â–¾'; }
+#jobs-list-view .job-filter-trigger::after { content: ' \25BE'; }
 #jobs-view-filter {
     position: fixed;
     inset: auto;
