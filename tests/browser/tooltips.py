@@ -31,6 +31,23 @@ def check(page, url):
     expect(settings).to_be_visible()
     expect(settings).to_have_accessible_name("Settings")
     assert settings.get_attribute("title") is None
+    # A visible box can still be painted behind the padded header.
+    page.locator("#agent-status").evaluate("""row => {
+        const pill = document.createElement("button");
+        pill.className = "status-pill";
+        pill.dataset.hint = "Idle";
+        pill.innerHTML = '<span class="status-dot"></span><span class="status-label">Reviewer</span>';
+        row.append(pill);
+    }""")
+    pill = page.locator('#agent-status [data-hint="Idle"]')
+    pill.hover()
+    expect(hint).to_have_text("Idle")
+    assert hint.evaluate("""tip => {
+        const rect = tip.getBoundingClientRect();
+        return document.elementFromPoint(rect.left + rect.width / 2, rect.top + 2) === tip;
+    }""")
+    pill.evaluate("el => el.remove()")
+    expect(hint).to_have_count(0)
     settings.hover()
     page.wait_for_timeout(400)
     expect(hint).to_have_count(0, timeout=50)

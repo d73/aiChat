@@ -1214,7 +1214,7 @@ a.file-attachment:hover { border-color: var(--accent); }
 
 .app-hint {
     position: fixed;
-    z-index: var(--z-tooltip);
+    z-index: var(--z-tooltip, 1000);
     max-width: min(26rem, calc(100vw - 24px));
     padding: 5px 8px;
     border: 1px solid var(--border-strong);
