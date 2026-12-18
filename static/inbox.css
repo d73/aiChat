@@ -1,5 +1,5 @@
 #inbox-panel { --panel-size: 392px; border-left: 1px solid var(--border); }
-#inbox-panel .side-panel-header span { font-size: var(--fs-sm); color: var(--text-dim); }
+#inbox-panel .side-panel-header small { font-size: var(--fs-sm); color: var(--text-dim); }
 #inbox-panel .side-panel-header button { margin-left: auto; }
 .inbox-list { overflow: auto; min-height: 0; }
 .inbox-list article { padding: 16px; border-bottom: 1px solid var(--border); }

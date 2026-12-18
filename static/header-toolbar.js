@@ -26,6 +26,10 @@
 
     function apply(order) {
         const buttons = new Map(reorderableButtons().map(button => [button.id, button]));
+        if (Array.isArray(order) && order.includes('jobs-toggle') && !order.includes('inbox-toggle')) {
+            order = [...order];
+            order.splice(order.indexOf('jobs-toggle') + 1, 0, 'inbox-toggle');
+        }
         if (Array.isArray(order) && order.length === buttons.size - 1 && !order.includes(awayButton.id)) {
             order = [...order, awayButton.id];
         }

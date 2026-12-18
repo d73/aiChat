@@ -62,7 +62,8 @@ def check(page, termgrid, screenshots):
     page.route(CHAT + "/api/inbox", api)
     page.route(CHAT + "/api/**/resolve*", api)
     page.goto(HOST)
-    button = page.get_by_role("button", name="Inbox, 2 unanswered")
+    expect(page.locator(".workspace-inbox")).to_have_count(0)
+    button = page.frame_locator("iframe").get_by_role("button", name="Inbox, 2 unanswered")
     expect(button).to_be_visible()
     frame = page.frames[1]
     frame.evaluate("""() => {
@@ -95,7 +96,7 @@ def check(page, termgrid, screenshots):
     assert posts == [("/api/messages/9/resolve_decision", {"choice": "YES"}),
                      ("/api/jobs/42/messages/0/resolve", {"resolution": "accepted"})], posts
     page.evaluate("window.select({type:'terminal'}, [window.chat])")
-    expect(page.locator(".workspace-inbox")).to_be_hidden()
+    expect(button).to_be_hidden()
     assert not errors, errors
 
 

@@ -54,6 +54,7 @@ def show_all_from_menu(page):
 def check(browser, directory, screenshots):
     job_id = seed(directory)
     settings_path = directory / "config" / "settings.json"
+    settings_path.parent.mkdir(exist_ok=True)
     settings_path.write_text(json.dumps({"hidden_controls": ["clear-chat-btn", "room-menu-button"]}), encoding="utf-8")
     ports = free_ports()
     first = browser.new_page(viewport={"width": 1400, "height": 960})
@@ -104,11 +105,11 @@ def check(browser, directory, screenshots):
         # Hidden IDs retain their slots even when a visible button moves over them.
         wait_for_order(first, DEFAULT_ORDER)
         first.locator("#schedules-toggle").press("Alt+Shift+ArrowLeft")
-        keyboard_order = [*DEFAULT_ORDER[:2], "schedules-toggle", "rules-toggle", *DEFAULT_ORDER[4:]]
+        keyboard_order = [*DEFAULT_ORDER[:3], "schedules-toggle", "rules-toggle", *DEFAULT_ORDER[5:]]
         wait_for_order(second, keyboard_order)
-        expect(first.locator("#header-toolbar-order-status")).to_contain_text("moved to position 1 of 5.")
+        expect(first.locator("#header-toolbar-order-status")).to_contain_text("moved to position 2 of 6.")
         drag_before(first, "pins-toggle", "schedules-toggle")
-        saved_order = [*DEFAULT_ORDER[:2], "pins-toggle", "schedules-toggle", "rules-toggle", *DEFAULT_ORDER[5:]]
+        saved_order = [*DEFAULT_ORDER[:3], "pins-toggle", "schedules-toggle", "rules-toggle", *DEFAULT_ORDER[6:]]
         wait_for_order(second, saved_order)
         if screenshots:
             second.locator("#visible-controls").screenshot(path=screenshots / "visible-controls-settings-dark.png")

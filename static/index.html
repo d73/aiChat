@@ -25,13 +25,13 @@
     <link rel="stylesheet" href="/static/composer.css?v=2">
     <link rel="stylesheet" href="/static/settings-panels.css?v=12">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=3">
-    <link rel="stylesheet" href="/static/style.css?v=295">
+    <link rel="stylesheet" href="/static/style.css?v=296-inbox">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
     <link rel="stylesheet" href="/static/visible-controls.css?v=1">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
     <link rel="stylesheet" href="/static/jobs.css?v=257">
-    <link rel="stylesheet" href="/static/inbox.css?v=1">
+    <link rel="stylesheet" href="/static/inbox.css?v=2">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
 </head>
 <body>
@@ -66,6 +66,12 @@
                             <path d="M6 5h4M6 8h4M6 11h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>
                         </svg>
                         <span class="jobs-badge hidden" id="jobs-badge">0</span>
+                    </button>
+                    <button type="button" class="settings-btn" data-reorderable id="inbox-toggle" data-hint="Inbox" aria-label="Inbox" aria-controls="inbox-panel" aria-expanded="false">
+                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                            <path d="M2 9L4.5 2.5H11.5L14 9V13H2ZM2 9H5.5L6.5 10.5H9.5L10.5 9H14" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+                        </svg>
+                        <span class="jobs-badge hidden" id="inbox-badge">0</span>
                     </button>
                     <button type="button" class="settings-btn" data-reorderable id="rules-toggle" onclick="toggleRulesPanel()" data-hint="Rules" aria-label="Rules" aria-controls="rules-panel" aria-expanded="false">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
@@ -183,6 +189,14 @@
                 </div>
             </main>
             <main id="main-job-view" aria-label="Job conversation" hidden inert></main>
+            <aside id="inbox-panel" class="side-panel hidden" aria-label="Inbox" inert>
+                <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="inbox-panel" aria-label="Resize Inbox"></div>
+                <div class="side-panel-header"><span class="side-panel-title">Inbox</span><small>Oldest first</small>
+                    <button type="button" class="side-panel-icon side-panel-close" data-hint="Close Inbox" aria-label="Close Inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+                </div>
+                <div class="inbox-list"></div>
+                <div class="inbox-feedback" role="status"></div>
+            </aside>
             <aside id="jobs-panel" class="side-panel hidden" aria-label="Jobs" inert>
                 <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="jobs-panel" aria-label="Resize Jobs"></div>
                 <div id="jobs-list-view">
@@ -494,6 +508,7 @@
                                     <div class="visible-control-options">
                                         <label><input type="checkbox" value="settings-toggle" checked>Settings</label>
                                         <label><input type="checkbox" value="jobs-toggle" checked>Jobs</label>
+                                        <label><input type="checkbox" value="inbox-toggle" checked>Inbox</label>
                                         <label><input type="checkbox" value="rules-toggle" checked>Rules</label>
                                         <label><input type="checkbox" value="schedules-toggle" checked>Scheduled tasks</label>
                                         <label><input type="checkbox" value="pins-toggle" checked>Pinned messages</label>
@@ -892,7 +907,7 @@
     <script src="/static/mention-alerts.js?v=6"></script>
     <script src="/static/channel-attention.js?v=5"></script>
     <script src="/static/horizontal-reorder.js?v=5"></script>
-    <script src="/static/header-toolbar.js?v=6"></script>
+    <script src="/static/header-toolbar.js?v=7"></script>
     <script src="/static/visible-controls.js?v=1"></script>
     <script src="/static/timeline.js?v=16"></script>
     <script type="module" src="/static/composer/index.js?v=16"></script>
@@ -907,7 +922,7 @@
     <script src="/static/chat/history.js?v=1"></script>
     <script src="/static/chat/socket.js?v=3"></script>
     <script src="/static/chat/settings.js?v=2"></script>
-    <script src="/static/chat/panels.js?v=6"></script>
+    <script src="/static/chat/panels.js?v=7"></script>
     <script src="/static/chat/roles.js?v=2"></script>
     <script src="/static/chat/agents.js?v=1"></script>
     <script src="/static/chat/message-actions.js?v=3"></script>
@@ -918,7 +933,7 @@
     <script src="/static/chat/composer.js?v=1"></script>
     <script src="/static/chat/message-list.js?v=1"></script>
     <script src="/static/chat.js?v=337"></script>
-    <script src="/static/chat/inbox.js?v=1"></script>
+    <script src="/static/chat/inbox.js?v=2"></script>
     <script src="/static/ai-usage-rings.js?v=1"></script>
 </body>
 </html>

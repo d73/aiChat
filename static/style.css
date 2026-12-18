@@ -842,6 +842,7 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
 
 #rules-toggle,
 #jobs-toggle,
+#inbox-toggle,
 #schedules-toggle {
     position: relative;
 }

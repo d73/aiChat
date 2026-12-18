@@ -12,7 +12,7 @@ from agent_pill_order import free_ports, heartbeat, register, server, wait_for_p
 
 
 DEFAULT_ORDER = [
-    "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+    "settings-toggle", "jobs-toggle", "inbox-toggle", "rules-toggle", "schedules-toggle",
     "pins-toggle", "away-toggle", "help-btn",
 ]
 
@@ -87,6 +87,27 @@ def check_browser(page, directory, screenshot):
         page.evaluate("order => saveAppearanceSettings({ agent_pill_order: order })", agent_order)
         page.wait_for_function("!pendingAppearanceSettings.has('agent_pill_order')")
 
+        inbox = page.locator("#inbox-toggle")
+        drag_before(page, "inbox-toggle", "jobs-toggle")
+        moved = [DEFAULT_ORDER[0], "inbox-toggle", "jobs-toggle", *DEFAULT_ORDER[3:]]
+        wait_for_order(page, moved)
+        page.wait_for_function("!pendingAppearanceSettings.has('toolbar_order')")
+        expect(inbox).to_have_attribute("aria-expanded", "false")
+        inbox.click()
+        panel = page.locator("#inbox-panel")
+        expect(panel).to_be_visible()
+        panel.get_by_role("separator").press("ArrowLeft")
+        width = panel.evaluate("el => el.offsetWidth")
+        assert width > 392
+        page.reload()
+        wait_for_order(page, moved)
+        expect(inbox).to_have_attribute("aria-expanded", "true")
+        expect(panel).to_have_css("width", f"{width}px")
+        panel.get_by_role("button", name="Close Inbox").click()
+        expect(inbox).to_be_focused()
+        inbox.press("Alt+Shift+ArrowRight")
+        wait_for_order(page, DEFAULT_ORDER)
+
         jobs = toolbar.get_by_role("button", name="Jobs", exact=True)
         box = jobs.bounding_box()
         assert box
@@ -117,7 +138,7 @@ def check_browser(page, directory, screenshot):
         expect(settings_button).to_have_attribute("data-hint", "Settings")
         expect(settings_button).to_have_attribute("aria-controls", "settings-bar")
         expect(jobs.locator("#jobs-badge")).to_have_count(1)
-        expect(page.locator("#header-toolbar-order-status")).to_have_text("Settings moved to position 1 of 7.")
+        expect(page.locator("#header-toolbar-order-status")).to_have_text("Settings moved to position 1 of 8.")
         page.wait_for_function("!pendingAppearanceSettings.has('toolbar_order')")
 
         # Hold one outgoing update to exercise a stale snapshot and reconnect retry.

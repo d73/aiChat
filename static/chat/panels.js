@@ -1,6 +1,6 @@
 // All right-hand slide-out panels are mutually exclusive: opening one closes the others.
 const SIDE_PANELS = {
-    jobs: 'jobs-panel', rules: 'rules-panel', schedules: 'schedules-panel',
+    jobs: 'jobs-panel', inbox: 'inbox-panel', rules: 'rules-panel', schedules: 'schedules-panel',
     settings: 'settings-bar', pins: 'pins-panel',
 };
 const SIDE_PANEL_KEY = 'aichat-open-side-panel';
@@ -85,6 +85,7 @@ function restoreSidePanel() {
     if (document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) return;
     const options = { restore: true };
     switch (panel) {
+        case 'inbox': window.toggleInboxPanel(options); break;
         case 'jobs': window.toggleJobsPanel(options); break;
         case 'rules': window.toggleRulesPanel(options); break;
         case 'schedules': toggleSchedulesPanel(true, options); break;

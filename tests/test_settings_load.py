@@ -122,13 +122,17 @@ class SettingsLoadTests(unittest.TestCase):
                 self.assertEqual(app.room_settings["font"], expected)
 
     def test_toolbar_order_loads_new_and_legacy_permutations(self):
-        default = ["settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+        default = ["settings-toggle", "jobs-toggle", "inbox-toggle", "rules-toggle", "schedules-toggle",
                    "pins-toggle", "away-toggle", "help-btn"]
         custom = list(reversed(default))
         legacy = [button for button in custom if button != "away-toggle"]
         self.assertEqual(list(app.DEFAULT_TOOLBAR_ORDER), default)
         for saved, expected in (
             (custom, custom),
+            ([key for key in default if key != "inbox-toggle"], default),
+            (["rules-toggle", "jobs-toggle", "settings-toggle", "schedules-toggle", "pins-toggle", "help-btn"],
+             ["rules-toggle", "jobs-toggle", "inbox-toggle", "settings-toggle", "schedules-toggle",
+              "pins-toggle", "help-btn", "away-toggle"]),
             (legacy, [*legacy, "away-toggle"]),
             (default[:-1], default),
             ([default[0]] * len(default), default),

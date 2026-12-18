@@ -26,7 +26,7 @@ def toolbar_fits(page, narrow):
         const pills = box('#agent-status');
         const toolbar = box('#header-toolbar');
         const controls = [...document.querySelectorAll('#header-toolbar > button')];
-        return controls.length === 7 && controls.every(button => {
+        return controls.length === 8 && controls.every(button => {
             const rect = button.getBoundingClientRect();
             return rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
         }) && (narrow
@@ -82,7 +82,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         wait_for_order(second, keyboard)
         expect(moon).to_be_focused()
         expect(first.locator("#header-toolbar-order-status")).to_have_text(
-            "Away moved to position 6 of 7.", use_inner_text=False,
+            "Away moved to position 7 of 8.", use_inner_text=False,
         )
         drag_before(first, "away-toggle", keyboard[0])
         saved_order = ["away-toggle", *legacy]
@@ -119,13 +119,13 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
 
         # Most activity is ignored while Away. The first actual visible input clears it.
         first.mouse.move(20, 140)
-        first.locator("#room-title").dispatch_event("click")
-        first.locator("#room-title").dispatch_event("keydown", {"key": "a"})
+        first.locator(".header-logo").dispatch_event("click")
+        first.locator(".header-logo").dispatch_event("keydown", {"key": "a"})
         first.keyboard.press("Shift")
         first.evaluate("""Object.defineProperty(document, 'visibilityState', {
             configurable: true, value: 'hidden',
         })""")
-        first.locator("#room-title").click()
+        first.locator(".header-logo").click()
         first.evaluate("delete document.visibilityState")
         expect(moon).to_have_attribute("aria-pressed", "true")
         assert not any(frame.get("type") == "operator_activity" for frame in activity)
@@ -134,7 +134,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
             return (await response.json()).away.revision;
         }""")
         assert stale_revision
-        first.locator("#room-title").click()
+        first.locator(".header-logo").click()
         expect(banner).to_be_hidden()
         expect(other_moon).to_have_attribute("aria-pressed", "false")
         assert [frame for frame in activity if frame.get("type") == "operator_activity"] == [
@@ -142,7 +142,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         ]
         # A second off-state click arrives immediately. Only its first ping is sent.
         activity.clear()
-        first.locator("#room-title").dblclick()
+        first.locator(".header-logo").dblclick()
         first.wait_for_function("true")
         assert sum(frame.get("type") == "operator_activity" for frame in activity) == 1
 
@@ -155,8 +155,8 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         panel.get_by_text("Away & Email", exact=True).click()
         minutes = panel.get_by_role("spinbutton", name="Auto-away after idle")
         idle_section = panel.locator('details[data-section="away"]')
-        idle_status = idle_section.get_by_role("status")
-        idle_error = idle_section.get_by_role("alert")
+        idle_status = idle_section.locator("#idle-away-status")
+        idle_error = idle_section.locator("#idle-away-error")
         other_minutes = second.locator("#idle-away-minutes")
         expect(minutes).to_have_value("0")
         expect(idle_status).to_have_text("Disabled")
@@ -239,7 +239,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         first.goto("about:blank")
         second.goto("about:blank")
 
-    # Disposable restart preserves Away, the seven-control order, and the selected timer.
+    # Disposable restart preserves Away, the eight-control order, and the selected timer.
     with server(directory, ports) as url:
         open_room(first, url)
         wait_for_order(first, wrapped_order)
@@ -258,7 +258,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         ))
         open_room(touch, url)
         expect(touch.locator("#away-banner")).to_be_visible()
-        touch.locator("#room-title").tap()
+        touch.locator(".header-logo").tap()
         expect(moon).to_have_attribute("aria-pressed", "false")
         touch.close()
 

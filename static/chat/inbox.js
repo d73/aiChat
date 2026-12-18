@@ -1,40 +1,19 @@
-// TermGrid hosts the toggle. The embedded room owns navigation and writes.
 (() => {
-    if (window.parent === window) return;
-    window.addEventListener('message', function connect(event) {
-        if (event.source !== window.parent || event.data !== 'termgrid-inbox-v1'
-            || !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(event.origin) || !event.ports[0]) return;
-        window.removeEventListener('message', connect);
-        mount(event.ports[0]);
-    });
-
-    function mount(port) {
-        const panel = document.createElement('aside');
-        panel.id = SIDE_PANELS.inbox = 'inbox-panel';
-        panel.setAttribute('aria-label', 'Inbox');
-        panel.className = 'side-panel hidden';
-        panel.inert = true;
-        panel.innerHTML = '<div class="side-panel-header"><strong>Inbox</strong><span>Oldest first</span>'
-            + '<button type="button" class="side-panel-icon" aria-label="Close Inbox">×</button></div>'
-            + '<div class="inbox-list"></div><div class="inbox-feedback" role="status"></div>';
-        document.getElementById('jobs-panel').before(panel);
+    function mount() {
+        const panel = document.getElementById('inbox-panel');
+        const toggle = document.getElementById('inbox-toggle');
+        const badge = document.getElementById('inbox-badge');
         const list = panel.querySelector('.inbox-list');
         const feedback = panel.querySelector('[role=status]');
         const close = panel.querySelector('button');
         let count = null, timer, revision = 0, selected;
         const busy = new Set();
-        const publish = () => port.postMessage({ type: 'inbox-state', count, open: !panel.inert });
-        new MutationObserver(publish).observe(panel, { attributes: true, attributeFilter: ['inert'] });
-        close.onclick = () => setSidePanelOpen('inbox', false);
-        port.onmessage = ({ data }) => {
-            if (data !== 'toggle') return;
-            const opening = panel.inert;
-            window._preserveScroll(() => setSidePanelOpen('inbox', opening));
-            if (opening) {
-                close.focus();
-                refresh();
-            }
-        };
+        close.onclick = () => closeSidePanel('inbox');
+        window.toggleInboxPanel = options => toggleSidePanel('inbox', () => {
+            if (!options?.restore) close.focus();
+            refresh();
+        }, options);
+        toggle.onclick = () => window.toggleInboxPanel();
         panel.addEventListener('keydown', event => {
             if (event.key === 'Escape') {
                 event.stopPropagation();
@@ -147,7 +126,9 @@
                 list.replaceChildren();
                 feedback.textContent = 'Inbox unavailable. Reopen to retry.';
             }
-            publish();
+            badge.textContent = String(count ?? 0);
+            badge.classList.toggle('hidden', !count);
+            toggle.setAttribute('aria-label', count ? `Inbox, ${count} unanswered` : 'Inbox');
         }
 
         function schedule() {
@@ -165,6 +146,7 @@
     }
 
     let navigation = 0;
+    mount();
     async function reveal(item) {
         const turn = ++navigation;
         window.switchChannel(item.channel);

@@ -24,7 +24,7 @@ _AGENT_IDENTITY_RE = _re.compile(r"[0-9a-f]{32}")
 _MAX_AGENT_PILL_ORDER = 4096
 
 DEFAULT_TOOLBAR_ORDER = (
-    "settings-toggle", "jobs-toggle", "rules-toggle", "schedules-toggle",
+    "settings-toggle", "jobs-toggle", "inbox-toggle", "rules-toggle", "schedules-toggle",
     "pins-toggle", "away-toggle", "help-btn",
 )
 
@@ -138,7 +138,7 @@ def normalize_room_subtitle(value):
 
 
 def normalize_toolbar_order(value: object) -> list[str] | None:
-    if not isinstance(value, list) or len(value) not in (len(DEFAULT_TOOLBAR_ORDER) - 1, len(DEFAULT_TOOLBAR_ORDER)):
+    if not isinstance(value, list) or len(value) not in range(len(DEFAULT_TOOLBAR_ORDER) - 2, len(DEFAULT_TOOLBAR_ORDER) + 1):
         return None
     if not all(isinstance(button, str) for button in value):
         return None
@@ -146,11 +146,14 @@ def normalize_toolbar_order(value: object) -> list[str] | None:
     if len(buttons) != len(value):
         return None
     expected = set(DEFAULT_TOOLBAR_ORDER)
-    if buttons == expected:
-        return value
-    if buttons == expected - {"away-toggle"}:
-        return [*value, "away-toggle"]
-    return None
+    if buttons - expected or (expected - buttons) - {"away-toggle", "inbox-toggle"}:
+        return None
+    order = value.copy()
+    if "inbox-toggle" not in buttons:
+        order.insert(order.index("jobs-toggle") + 1, "inbox-toggle")
+    if "away-toggle" not in buttons:
+        order.append("away-toggle")
+    return order
 
 
 def normalize_hidden_controls(value: object) -> list[str] | None:
