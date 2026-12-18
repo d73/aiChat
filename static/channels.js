@@ -814,12 +814,15 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     save.className = 'channel-folder-save';
     save.dataset.hint = folder.paths ? 'Save channel settings' : 'Save local work folder';
     save.setAttribute('aria-label', save.dataset.hint);
-    save.textContent = 'Save';
-    footer.append(feedback, save);
+    save.textContent = '✓';
     const paths = folder.paths || (folder.path ? [folder.path] : []);
     const rows = document.createElement('div');
     rows.className = 'channel-directory-list';
-    const add = action('+ Add folder', () => appendRow('').focus());
+    const add = action('+', () => appendRow('').focus());
+    add.className = 'channel-folder-add';
+    add.dataset.hint = 'Add folder';
+    add.setAttribute('aria-label', add.dataset.hint);
+    footer.append(feedback, add, save);
     const instructions = document.createElement('details');
     instructions.className = 'channel-instructions';
     instructions.open = Boolean(folder.has_instructions);
@@ -834,7 +837,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     instructions.append(summary, markdown, note);
     const help = document.createElement('small');
     help.textContent = 'The first folder is the default. Remove links without deleting files.';
-    form.append(header, label, rows, add, help, instructions, footer);
+    form.append(header, label, rows, help, instructions, footer);
     let loading = Boolean(folder.has_instructions);
     let loadFailed = false;
 

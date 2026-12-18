@@ -487,8 +487,14 @@ def check_popover(page, url, mode, screenshots):
 
     open_editor()
     field.fill(git)
-    dialog.get_by_text("+ Add folder", exact=True).click()
+    add = dialog.get_by_role("button", name="Add folder", exact=True)
+    expect(add).to_have_text("+")
+    expect(save).to_have_text("✓")
+    left, right = add.bounding_box(), save.bounding_box()
+    assert left["y"] == right["y"] and 0 <= right["x"] - left["x"] - left["width"] <= 10
+    add.click()
     additional = dialog.get_by_label("Additional folder")
+    expect(additional).to_be_focused()
     additional.fill(flat)
     dialog.locator("summary").click()
     instructions = dialog.get_by_label("Channel instructions in Markdown")

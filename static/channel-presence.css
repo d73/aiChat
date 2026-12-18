@@ -382,7 +382,7 @@
 }
 
 .channel-folder-popover {
-    z-index: var(--z-tooltip);
+    z-index: var(--z-tooltip, 1000);
     pointer-events: auto;
     display: grid;
     gap: 7px;
@@ -406,6 +406,7 @@
 .channel-folder-header strong,
 .channel-folder-footer [role] { min-width: 0; }
 .channel-folder-header button,
+.channel-folder-add,
 .channel-folder-save {
     flex: none;
     border-radius: var(--radius-lg);
@@ -463,16 +464,25 @@
 .channel-folder-footer { min-height: 32px; color: var(--text-dim); }
 .channel-folder-footer [data-state="valid"] { color: var(--success); }
 .channel-folder-footer [data-state="invalid"] { color: var(--error-color); }
-.channel-folder-save {
-    min-width: 72px;
-    white-space: nowrap;
+.channel-folder-add {
+    margin-left: auto;
+    color: var(--accent);
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    font-size: 18px;
+}
+.channel-folder-add:hover { background: var(--bg-elevated); }
+.channel-folder-add, .channel-folder-save {
+    width: 32px;
     height: 32px;
+}
+.channel-folder-save {
     border: 1px solid var(--accent);
     background: var(--accent-action);
     color: var(--text-on-accent);
     font-weight: 600;
 }
-.channel-folder-save:disabled { opacity: .45; cursor: default; }
+.channel-folder-add:disabled, .channel-folder-save:disabled { opacity: .45; cursor: default; }
 
 .channel-name-tooltip {
     z-index: var(--z-tooltip);
@@ -1019,7 +1029,7 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
 .channel-directory-list { display: grid; gap: 7px; min-width: 0; }
 .channel-directory { display: flex; gap: 6px; align-items: center; min-width: 0; }
 .channel-directory .channel-folder-field { flex: 1; }
-.channel-directory > button, .channel-folder-popover > button {
+.channel-directory > button {
     background: var(--bg);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
@@ -1028,7 +1038,6 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
     cursor: pointer;
     font: inherit;
 }
-.channel-folder-popover > button { justify-self: start; color: var(--accent); }
 .channel-folder-popover small { color: var(--text-muted); line-height: 1.4; }
 .channel-instructions { border-top: 1px solid var(--border-strong); margin-top: 5px; padding-top: 10px; }
 .channel-instructions summary { cursor: pointer; font-weight: 600; }
