@@ -157,6 +157,26 @@ class MentionRecoveryTests(unittest.TestCase):
     def take(self):
         return take_trigger(self.queue, self.identity)
 
+    def test_decision_reply_tracks_only_author_without_automatic_recovery(self):
+        client = self.receipt_client()
+        decision = self.resolve_decision()
+        wake = self.take()
+        self.assertNotIn("mention_id", wake)
+
+        def receipt():
+            row, = client.get("/api/mention-receipts").json()
+            self.assertEqual(("worker", decision), (row["name"], row["message"]))
+            return row
+
+        row = receipt()
+        self.assertEqual("sent", row["state"])
+        self.assertEqual([row["key"]], wake["receipts"])
+        self.assertIsNone(self.exchange([dict(accepted=True, receipts=wake["receipts"])], ready=True))
+        self.assertIn(decision, self.read(self.other, channel="general"))
+        self.assertEqual("delivered", receipt()["state"])
+        self.assertIn(decision, self.read(channel="general"))
+        self.assertEqual("seen", receipt()["state"])
+
     def test_decision_and_same_channel_mentions_coalesce_without_losing_newest_id(self):
         self.send("context")
         self.read(channel="general")

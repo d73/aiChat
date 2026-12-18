@@ -142,6 +142,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         registry.resolve_to_instances.side_effect = lambda target: [target]
         agents = Mock()
         agents.is_available.return_value = True
+        agents.mentions.history.sent.return_value = "decision-receipt"
         agents.trigger = AsyncMock(side_effect=lambda *args, **kwargs: wake.set())
         self.browser.get_registry = lambda: registry
         self.messages.on_message(chat_app._on_store_message)
@@ -155,6 +156,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         expected_reply = "@asker Change\n\nUse port 9000"
         agents.trigger.assert_awaited_once_with(
             "asker", message=f"Derek: {expected_reply}", channel="ops", prompt="", identity_id="asker-id",
+            receipt="decision-receipt",
         )
         self.assertEqual(self.messages.get_by_id(self.card["id"])["metadata"], {
             "choices": CHOICES, "chosen": "Change", "resolved": True,
