@@ -67,7 +67,9 @@ def check(page, url):
     composer = page.locator("#jobs-conv-input-text")
     expect(composer).to_be_visible()
     expect(channel).to_be_hidden()
-    assert page.locator("#chat-composer #job-send, #chat-composer #job-waiting-toggle").count() == 0
+    expect(page.locator("#chat-composer #input-row #job-send")).to_be_visible()
+    expect(page.locator("#chat-composer #job-waiting-toggle")).to_have_count(0)
+    expect(page.locator("#reply-preview")).to_be_hidden()
     composer.fill("Job A draft")
     with page.expect_request("**/api/upload"):
         page.evaluate("() => { void uploadJobImage(new File(['sample'], 'draft.txt')); }")

@@ -58,7 +58,7 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
 
             const target = document.elementFromPoint(e.clientX, e.clientY) || e.target;
             if (!(target instanceof Element)) return;
-            const conversation = target.closest('#jobs-conversation-view');
+            const conversation = target.closest('#jobs-conversation-view, .main-job #chat-composer');
             const inJob = Boolean(conversation && !conversation.closest('.hidden, [hidden], [inert]'));
             // The Jobs list and resize grip are outside the Job composer and the channel.
             if (!inJob && (target.closest('#jobs-panel') || document.body.classList.contains('main-job'))) return;

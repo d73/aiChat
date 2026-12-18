@@ -1558,7 +1558,37 @@ a.job-wait-badge:hover { text-decoration: underline; }
 
 /* Sidebar details share the live Job view, including its scoped composer. */
 #main-job-return:empty,
-.main-job :is(#timeline, #chat-composer, #scroll-anchor, #job-detail-channel),
+#job-destination:empty { display: none; }
+#job-destination {
+    margin-left: auto;
+    color: var(--accent-ink);
+    font-size: var(--fs-sm);
+}
+
+.main-job #chat-composer :is(#mention-toggles, #clear-chat-btn, #slash-menu, #mention-menu,
+    #attachments, #attachment-status, #reply-preview, #input, #mic, .send-group,
+    #schedule-popover, .channel-command-hint) { display: none; }
+#input-row .jobs-conv-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+}
+#input-row .job-input-row { gap: 8px; }
+#input-row .job-message-box {
+    min-height: 40px;
+    padding: 8px 12px;
+    border-radius: var(--radius-lg);
+}
+#input-row .job-message-box:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
+#input-row #job-send {
+    min-height: 40px;
+    padding: 0 20px;
+    border-radius: var(--radius-lg);
+    font-size: var(--fs-base);
+}
+
+.main-job :is(#timeline, #scroll-anchor, #job-detail-channel),
 .main-job .jobs-detail-actions .side-panel-close { display: none; }
 #main-job-view:not([hidden]) {
     display: flex;

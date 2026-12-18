@@ -94,7 +94,7 @@ const jobDetailReady = import('./jobs/detail.js?v=17').then(({ createJobDetail }
         onActiveJobChange: id => {
             activeJobId = id;
             if (mainJob && id) {
-                mainJob.id = id;
+                setMainJobDestination(id);
             }
             refreshSidebarJobs();
         },
@@ -374,7 +374,12 @@ for (const button of jobFilterButtons) {
 }
 refreshJobFilter();
 
-// Move the one live thread and composer between their two hosts.
+function setMainJobDestination(id) {
+    mainJob.id = id;
+    document.getElementById('job-destination').textContent = 'Replying to Job #' + id;
+}
+
+// Keep the Job input, recipient picker and upload state together in the shared footer.
 function openSidebarJob(id) {
     if (!jobsData.some(job => job.id === id)) return;
     let movedCurrentJob = false;
@@ -387,9 +392,10 @@ function openSidebarJob(id) {
         const conversationScroll = viewport.scrollTop;
         movedCurrentJob = sideJobId === id;
         mainJob = { scroll: timeline.scrollTop, sideJobId };
+        document.getElementById('input').before(conversation.querySelector('.jobs-conv-input'));
         host.append(conversation);
         host.hidden = host.inert = false;
-        timeline.inert = document.getElementById('chat-composer').inert = true;
+        timeline.inert = true;
         document.body.classList.add('main-job');
         document.getElementById('main-job-return').textContent = '#' + (window.activeChannel || 'general');
         document.getElementById('jobs-list-view').classList.remove('hidden');
@@ -397,7 +403,7 @@ function openSidebarJob(id) {
         if (_isJobsListVisible() && sideJobId !== null) renderJobsList();
     }
     if (mainJob.id === id && isViewingJob(id)) return;
-    mainJob.id = id;
+    setMainJobDestination(id);
     const requested = mainJob;
     return withJobDetail(detail => {
         if (requested !== mainJob || requested.id !== id) return;
@@ -418,12 +424,15 @@ function closeMainJob() {
     const panel = document.getElementById('jobs-panel');
     const timeline = document.getElementById('timeline');
     jobDetail?.showJobsListView();
-    panel.append(document.getElementById('jobs-conversation-view'));
+    const conversation = document.getElementById('jobs-conversation-view');
+    conversation.append(document.querySelector('#input-row .jobs-conv-input'));
+    document.getElementById('job-destination').textContent = '';
+    panel.append(conversation);
     host.hidden = host.inert = true;
     mainJob = null;
     document.body.classList.remove('main-job');
     document.getElementById('main-job-return').textContent = '';
-    timeline.inert = document.getElementById('chat-composer').inert = false;
+    timeline.inert = false;
     timeline.scrollTop = scroll;
     refreshJobAttention([], { render: false });
     if (sideJobId !== null && !panel.inert) openJobConversation(sideJobId, '', { focus: false });
