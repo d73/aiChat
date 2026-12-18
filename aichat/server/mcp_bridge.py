@@ -1259,16 +1259,30 @@ def chat_channels() -> str:
 
 
 def chat_channel_work_folder(channel: str, ctx: Context | None = None) -> str:
-    """Read the saved local work folder for one channel using your authenticated agent session."""
+    """Read linked directories and channel Markdown before starting work.
+
+    work_folder is the default or null. Multiple links or channel instructions
+    also include work_folders (ordered) and instructions (Markdown).
+    """
     if not _authenticated_instance(ctx):
         return "Error: authenticated agent session required."
-    from aichat.server.channel_work_folders import saved_folders
+    from aichat.paths import config_dir
+    from aichat.server.channel_work_folders import channel_context, read_instructions, saved_folders
 
     settings = room_settings or {}
     name = match_channel_name(channel, settings.get("channels", ["general"]))
     if name is None:
         return "Error: unknown channel."
-    return json.dumps({"channel": name, "work_folder": saved_folders(settings).get(name)})
+    paths, filename = channel_context(saved_folders(settings).get(name))
+    if not filename and len(paths) <= 1:
+        return json.dumps({"channel": name, "work_folder": paths[0] if paths else None})
+    data_dir = Path((config or {}).get("server", {}).get("data_dir", "./data"))
+    try:
+        markdown = read_instructions(config_dir(data_dir) / "channel-instructions", filename) if filename else ""
+    except (OSError, UnicodeError):
+        return "Error: could not read the channel instructions."
+    return json.dumps({"channel": name, "work_folder": paths[0] if paths else None,
+                       "work_folders": paths, "instructions": markdown})
 
 
 def chat_summary(

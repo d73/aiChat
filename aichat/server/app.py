@@ -149,7 +149,10 @@ class Application(AppContext):
             "hidden_controls": [],
             "custom_roles": [],
         }
-        self._channel_work_folders = channel_work_folders.ChannelWorkFolders(lambda: self.room_settings, lambda: self._save_settings())
+        self._channel_work_folders = channel_work_folders.ChannelWorkFolders(
+            lambda: self.room_settings, lambda: self._save_settings(),
+            lambda: self._settings_path().parent / "channel-instructions",
+        )
         self._away_state = away.AwayState(self.room_settings, lambda: self._save_settings())
         self.app.on_event("startup")(self._start_decision_mail)
         self.app.on_event("shutdown")(self._stop_decision_mail)
@@ -1646,6 +1649,7 @@ class Application(AppContext):
         channels = self.room_settings["channels"]
         rename = None
         archive_action = None
+        removed_file = None
 
         if event_type == "channel_rename":
             old_value = event.get("old_name")
@@ -1698,6 +1702,7 @@ class Application(AppContext):
                 was_archived = name in self.room_settings.get("archived_channels", [])
                 if deleting:
                     channels.remove(name)
+                    removed_file = self._channel_work_folders.context(name)[1]
                     self._channel_work_folders.delete(name)
                 archived = [c for c in self.room_settings.get("archived_channels", []) if c != name]
                 if not deleting and event.get("archived", True):
@@ -1719,6 +1724,8 @@ class Application(AppContext):
                 return
 
         self._save_settings()
+        if removed_file:
+            self._channel_work_folders.discard_file(removed_file)
         if archive_action is not None:
             self._record_channel_transition(*archive_action, actor)
         if rename is not None:

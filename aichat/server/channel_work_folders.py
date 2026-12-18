@@ -1,6 +1,7 @@
 """Operator-managed channel folder links, validation, and Explorer dispatch."""
 
 import asyncio
+import logging
 import os
 import re
 import shutil
@@ -30,6 +31,38 @@ OPEN_FAILED = "Could not open the local work folder in Explorer."
 def saved_folders(settings):
     value = settings.get(SETTING)
     return value if isinstance(value, dict) else {}
+
+
+def channel_context(value):
+    """Support the original single path without rewriting existing settings."""
+    if isinstance(value, str):
+        return ([value] if value else []), None
+    if not isinstance(value, dict):
+        return [], None
+    paths = value.get("paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p for p in paths):
+        paths = []
+    filename = value.get("instructions_file")
+    if not isinstance(filename, str) or not re.fullmatch(r"[a-f0-9]{32}\.md", filename):
+        filename = None
+    return paths, filename
+
+
+def _redirected(directory):
+    return directory.is_symlink() or getattr(directory, "is_junction", lambda: False)()
+
+
+def read_instructions(directory, filename):
+    if not filename:
+        return ""
+    path = directory / filename
+    if _redirected(directory) or path.is_symlink() or path.resolve().parent != directory.resolve():
+        raise OSError("Invalid instruction file")
+    with path.open("rb") as source:
+        data = source.read(65537)
+    if len(data) > 65536:
+        raise OSError("Channel instructions exceed 64 KiB")
+    return data.decode("utf-8")
 
 
 def _is_local_absolute(value):
@@ -165,7 +198,8 @@ def launch_explorer(path):
 class ChannelWorkFolders:
     """Persist paths in room settings and fence in-flight requests in memory."""
 
-    def __init__(self, get_settings, save_settings):
+    def __init__(self, get_settings, save_settings, instruction_dir):
+        self.instruction_dir = instruction_dir
         self.get_settings = get_settings
         self.save_settings = save_settings
         self.revisions = {}
@@ -175,7 +209,7 @@ class ChannelWorkFolders:
         settings = self.get_settings()
         self._replace({
             name: path for name, path in saved_folders(settings).items()
-            if self.contains(name) and isinstance(path, str) and path
+            if self.contains(name) and any(channel_context(path))
         })
 
     def contains(self, channel):
@@ -206,10 +240,55 @@ class ChannelWorkFolders:
     def snapshot(self):
         settings = self.get_settings()
         folders = saved_folders(settings)
-        return {
-            name: {"path": folders.get(name), "revision": self.revisions.setdefault(name, uuid4().hex)}
-            for name in settings.get("channels", ()) if not is_system_channel(name)
-        }
+        result = {}
+        for name in settings.get("channels", ()):
+            if not is_system_channel(name):
+                paths, filename = channel_context(folders.get(name))
+                result[name] = {"path": paths[0] if paths else None, "paths": paths,
+                                "has_instructions": bool(filename),
+                                "revision": self.revisions.setdefault(name, uuid4().hex)}
+        return result
+
+    def context(self, channel):
+        return channel_context(saved_folders(self.get_settings()).get(channel))
+
+    def save_context(self, channel, paths, markdown):
+        # Publish the new file before switching the settings pointer. A failed
+        # settings write must leave the previous file and links intact.
+        _, previous = self.context(channel)
+        directory = self.instruction_dir()
+        filename = previous
+        if not markdown.strip():
+            filename = None
+        elif not previous or read_instructions(directory, previous) != markdown:
+            directory.mkdir(parents=True, exist_ok=True)
+            if _redirected(directory):
+                raise OSError("Invalid instruction directory")
+            filename = uuid4().hex + ".md"
+            with (directory / filename).open("xb") as target:
+                target.write(markdown.encode("utf-8"))
+        record = {"paths": paths, "instructions_file": filename}
+        if not filename and len(paths) <= 1:
+            record = paths[0] if paths else None
+        try:
+            revision = self.save(channel, record)
+        except OSError:
+            if filename and filename != previous:
+                (directory / filename).unlink(missing_ok=True)
+            raise
+        if previous and previous != filename:
+            self.discard_file(previous)
+        return revision
+
+    def discard_file(self, filename):
+        directory = self.instruction_dir()
+        if _redirected(directory) or any(channel_context(v)[1] == filename
+                                         for v in saved_folders(self.get_settings()).values()):
+            return
+        try:
+            (directory / filename).unlink(missing_ok=True)
+        except OSError:
+            logging.getLogger(__name__).warning("Could not clean up replaced channel instructions", exc_info=True)
 
     def matches(self, channel, revision):
         return isinstance(revision, str) and self.contains(channel) and self.revisions.get(channel) == revision
@@ -295,6 +374,64 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
             return respond({"error": STALE}, 409)
         return respond(result, 400 if result["status"] == "invalid" else 200)
 
+    @router.get("/instructions")
+    async def instructions(request: Request, channel: str, revision: str):
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        if not folders.matches(channel, revision):
+            return respond({"error": STALE}, 409)
+        try:
+            text = read_instructions(folders.instruction_dir(), folders.context(channel)[1])
+        except (OSError, UnicodeError):
+            return respond({"error": "Could not read channel instructions."}, 503)
+        return respond({"instructions": text})
+
+    @router.put("/context")
+    async def save_context(request: Request):
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or set(body) != {"channel", "revision", "paths", "instructions"}:
+            return respond({"error": "Invalid channel settings."}, 400)
+        channel, revision = body["channel"], body["revision"]
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        if not isinstance(channel, str) or not folders.matches(channel, revision):
+            return respond({"error": STALE}, 409)
+        paths, markdown = body["paths"], body["instructions"]
+        if not isinstance(paths, list) or not all(isinstance(path, str) and path for path in paths):
+            return respond({"error": INVALID}, 400)
+        try:
+            if not isinstance(markdown, str) or len(markdown.encode("utf-8")) > 65536 or "\0" in markdown:
+                raise ValueError()
+        except ValueError:
+            return respond({"error": "Use UTF-8 Markdown up to 64 KiB."}, 400)
+        resolved = []
+        seen = set()
+        for index, path in enumerate(paths):
+            result = await asyncio.to_thread(resolve_folder, path)
+            if not is_operator(request):
+                return respond({"error": OPERATOR_REQUIRED}, 403)
+            if not folders.matches(channel, revision):
+                return respond({"error": STALE}, 409)
+            if result["status"] != "local":
+                return respond({"error": f"Folder {index + 1}: {result['error']}"}, 400)
+            key = os.path.normcase(result["path"])
+            if key in seen:
+                return respond({"error": f"Folder {index + 1} is already linked."}, 400)
+            seen.add(key)
+            resolved.append(result["path"])
+        try:
+            updated = folders.save_context(channel, resolved, markdown)
+        except (OSError, UnicodeError):
+            return respond({"error": "Could not save channel settings."}, 503)
+        if updated != revision:
+            await publish_settings()
+        return respond({"channel": channel, "revision": revision, "paths": resolved})
+
     @router.post("/open")
     async def open_folder(request: Request):
         if not is_operator(request):
@@ -303,8 +440,9 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
             body = await request.json()
         except ValueError:
             body = None
-        if (not isinstance(body, dict) or set(body) != {"channel", "revision"}
-                or not all(isinstance(value, str) and value for value in body.values())):
+        if (not isinstance(body, dict) or set(body) - {"channel", "revision", "index"}
+                or not all(isinstance(body.get(k), str) and body[k] for k in ("channel", "revision"))
+                or type(body.get("index", 0)) is not int or body.get("index", 0) < 0):
             return respond({"error": INVALID_OPEN}, 400)
         if not is_operator(request):
             return respond({"error": OPERATOR_REQUIRED}, 403)
@@ -312,14 +450,16 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
         channel, revision = body["channel"], body["revision"]
         if not folders.matches(channel, revision):
             return respond({"error": STALE, "status": "stale"}, 409)
-        path = saved_folders(folders.get_settings()).get(channel)
+        paths, _ = folders.context(channel)
+        index = body.get("index", 0)
+        path = paths[index] if index < len(paths) else None
         if not path:
             return respond({"error": STALE, "status": "stale"}, 409)
         result = await asyncio.to_thread(resolve_folder, path)
         if not is_operator(request):
             return respond({"error": OPERATOR_REQUIRED}, 403)
         if (not folders.matches(channel, revision)
-                or saved_folders(folders.get_settings()).get(channel) != path):
+                or folders.context(channel)[0] != paths):
             return respond({"error": STALE, "status": "stale"}, 409)
         if result["status"] == "invalid":
             return respond({"error": result["error"]}, 404 if result["error"] == MISSING else 400)
@@ -356,6 +496,9 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
             return respond({**result, "channel": channel, "revision": revision}, 400)
         if save:
             try:
+                paths, filename = folders.context(channel)
+                if filename or len(paths) > 1:
+                    return respond({"error": "Reopen channel settings to edit all links."}, 409)
                 updated_revision = folders.save(channel, result["path"])
             except OSError:
                 return respond({"error": "Could not save the local work folder."}, 503)

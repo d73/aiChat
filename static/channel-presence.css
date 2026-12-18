@@ -464,12 +464,13 @@
 .channel-folder-footer [data-state="valid"] { color: var(--success); }
 .channel-folder-footer [data-state="invalid"] { color: var(--error-color); }
 .channel-folder-save {
-    width: 34px;
+    min-width: 72px;
+    white-space: nowrap;
     height: 32px;
     border: 1px solid var(--accent);
     background: var(--accent-action);
     color: var(--text-on-accent);
-    font-size: var(--fs-lg);
+    font-weight: 600;
 }
 .channel-folder-save:disabled { opacity: .45; cursor: default; }
 
@@ -1007,4 +1008,33 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
 :is(#jobs-view-filter input, .job-filter-trigger, .channel-sidebar-header button, .sidebar-jobs button):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 2px;
+}
+
+.channel-folder-popover {
+    width: 500px;
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    grid-template-columns: minmax(0, 1fr);
+}
+.channel-directory-list { display: grid; gap: 7px; min-width: 0; }
+.channel-directory { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.channel-directory .channel-folder-field { flex: 1; }
+.channel-directory > button, .channel-folder-popover > button {
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    color: var(--text);
+    padding: 6px 9px;
+    cursor: pointer;
+    font: inherit;
+}
+.channel-folder-popover > button { justify-self: start; color: var(--accent); }
+.channel-folder-popover small { color: var(--text-muted); line-height: 1.4; }
+.channel-instructions { border-top: 1px solid var(--border-strong); margin-top: 5px; padding-top: 10px; }
+.channel-instructions summary { cursor: pointer; font-weight: 600; }
+.channel-instructions textarea {
+    display: block; box-sizing: border-box; width: 100%; margin: 8px 0;
+    resize: vertical; padding: 9px; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+    font: 13px/1.5 ui-monospace, Consolas, monospace;
 }

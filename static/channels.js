@@ -630,9 +630,15 @@ function setFolderControlState(button, folder) {
     if (!button) return;
     const path = folder?.path;
     button.hidden = !folder;
-    button.classList.toggle('linked', Boolean(path));
+    button.classList.toggle('linked', Boolean(path || folder?.has_instructions));
     button.dataset.hint = path ? path + '\nClick to edit · Double-click to open in Explorer' : 'Local work folder';
-    button.setAttribute('aria-label', path ? 'Local work folder — ' + path : button.dataset.hint);
+    if (folder?.paths?.length > 1 || folder?.has_instructions) {
+        const labels = [...folder.paths];
+        if (folder.has_instructions) labels.push('Channel instructions.md');
+        if (path) labels.push('Double-click to open the first folder');
+        button.dataset.hint = labels.join('\n');
+        button.setAttribute('aria-label', labels.join(', '));
+    } else button.setAttribute('aria-label', path ? 'Local work folder — ' + path : button.dataset.hint);
 }
 
 function addChannelWorkFolderControl(name, entry, containerId) {
@@ -664,7 +670,7 @@ function addChannelWorkFolderControl(name, entry, containerId) {
     setFolderControlState(button, channelWorkFolders.get(name));
 }
 
-async function openLinkedFolder(name, containerId) {
+async function openLinkedFolder(name, containerId, index = 0) {
     const folder = channelWorkFolders.get(name);
     if (!folder?.path || openingFolders.has(name)) return;
     openingFolders.add(name);
@@ -674,7 +680,7 @@ async function openLinkedFolder(name, containerId) {
         const response = await fetch(CHANNEL_FOLDER_API + '/open', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
-            body: JSON.stringify({ channel: name, revision: folder.revision }),
+            body: JSON.stringify({ channel: name, revision: folder.revision, ...(index ? { index } : {}) }),
         });
         if (response.ok) return;
         if (response.status === 409 || response.status === 403) {
@@ -686,6 +692,10 @@ async function openLinkedFolder(name, containerId) {
         error = 'Could not open the local work folder in Explorer.';
     } finally {
         openingFolders.delete(name);
+    }
+    if (error && workFolderEditor?.name === name) {
+        workFolderEditor.openError(error);
+        return;
     }
     if (!error || activeChannel !== window.activeChannel || workFolderEditor
         || channelWorkFolders.get(name)?.revision !== folder.revision) return;
@@ -775,9 +785,10 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
 
     const label = document.createElement('label');
     label.htmlFor = 'channel-work-folder';
-    label.textContent = 'Local work folder';
+    label.textContent = 'Linked folders';
     const input = document.createElement('input');
     input.id = label.htmlFor;
+    input.setAttribute('aria-label', 'Local work folder');
     input.type = 'text';
     input.spellcheck = false;
     input.autocomplete = 'off';
@@ -801,11 +812,73 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     const save = document.createElement('button');
     save.type = 'submit';
     save.className = 'channel-folder-save';
-    save.dataset.hint = 'Save local work folder';
+    save.dataset.hint = folder.paths ? 'Save channel settings' : 'Save local work folder';
     save.setAttribute('aria-label', save.dataset.hint);
-    save.textContent = '✓';
+    save.textContent = 'Save';
     footer.append(feedback, save);
-    form.append(header, label, field, footer);
+    const paths = folder.paths || (folder.path ? [folder.path] : []);
+    const rows = document.createElement('div');
+    rows.className = 'channel-directory-list';
+    const add = action('+ Add folder', () => appendRow('').focus());
+    const instructions = document.createElement('details');
+    instructions.className = 'channel-instructions';
+    instructions.open = Boolean(folder.has_instructions);
+    const summary = document.createElement('summary');
+    summary.textContent = 'Channel instructions.md';
+    const markdown = document.createElement('textarea');
+    markdown.setAttribute('aria-label', 'Channel instructions in Markdown');
+    markdown.placeholder = 'What should agents know when working in this channel?';
+    markdown.rows = 6;
+    const note = document.createElement('small');
+    note.textContent = 'Shared with agents in this channel. Clear the text and save to remove the file.';
+    instructions.append(summary, markdown, note);
+    const help = document.createElement('small');
+    help.textContent = 'The first folder is the default. Remove links without deleting files.';
+    form.append(header, label, rows, add, help, instructions, footer);
+    let loading = Boolean(folder.has_instructions);
+    let loadFailed = false;
+
+    function action(text, fn) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = text;
+        button.onclick = fn;
+        return button;
+    }
+
+    function appendRow(value, index = -1) {
+        const row = document.createElement('div');
+        row.className = 'channel-directory';
+        const fieldNode = index === 0 ? field : field.cloneNode(true);
+        const path = fieldNode.querySelector('input');
+        const picker = fieldNode.querySelector('button');
+        path.defaultValue = path.value = value;
+        if (index !== 0) {
+            path.removeAttribute('id');
+            path.removeAttribute('aria-invalid');
+            path.setAttribute('aria-label', 'Additional folder');
+            path.placeholder = 'Enter a local directory';
+            path.oninput = validateInput;
+        }
+        picker.onclick = () => pick(path);
+        const remove = action('×', () => {
+            if (index === 0) input.value = '';
+            else row.remove();
+            validateInput();
+        });
+        remove.setAttribute('aria-label', 'Remove folder link');
+        const open = action('Open', () => openLinkedFolder(name, containerId, index));
+        open.hidden = !value;
+        row.append(fieldNode, open, remove);
+        rows.append(row);
+        if (index === -1) {
+            validateInput();
+            editor.position();
+        }
+        return path;
+    }
+    appendRow(paths[0] || '', 0);
+    paths.slice(1).forEach((path, index) => appendRow(path, index + 1));
     document.body.appendChild(form);
 
     let timer;
@@ -813,6 +886,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     const editor = {
         name, anchor: trigger, containerId, revision: folder.revision, saving: false,
         position: () => placeChannelPopover(form, editor.anchor),
+        openError: message => report(message, 'invalid'),
         close: () => {
             clearTimeout(timer);
             request?.abort();
@@ -840,12 +914,22 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     }
 
     function report(text, state) {
+        if (loadFailed) {
+            text = 'Could not load instructions. Reopen channel settings.';
+            state = 'invalid';
+        }
         feedback.dataset.state = state;
         feedback.setAttribute('role', state === 'invalid' ? 'alert' : 'status');
         feedback.textContent = text;
-        save.disabled = !['empty', 'valid'].includes(state);
-        browse.disabled = editor.saving || state === 'picking';
-        input.readOnly = state === 'picking';
+        save.disabled = loading || loadFailed || !['empty', 'valid'].includes(state);
+        const picking = state === 'picking';
+        rows.inert = add.disabled = picking || editor.saving;
+        markdown.disabled = loading || loadFailed || editor.saving;
+        for (const row of rows.children) {
+            const path = row.querySelector('input');
+            const open = row.children[1];
+            open.hidden = !path.value || path.value !== path.defaultValue;
+        }
         if (state === 'invalid') input.setAttribute('aria-invalid', 'true');
         else input.removeAttribute('aria-invalid');
         editor.position();
@@ -861,10 +945,14 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         input.disabled = saving;
         let data;
         try {
-            const response = await fetch(CHANNEL_FOLDER_API + (saving ? '' : '/validate'), {
+            const values = Array.from(rows.querySelectorAll('input'), el => el.value).filter(Boolean);
+            const extended = saving && (Array.isArray(folder.paths) || values.length > 1 || markdown.value);
+            const payload = extended ? { paths: values, instructions: markdown.value }
+                : { path: saving ? values[0] || '' : input.value };
+            const response = await fetch(CHANNEL_FOLDER_API + (saving ? (extended ? '/context' : '') : '/validate'), {
                 method: saving ? 'PUT' : 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
-                body: JSON.stringify({ channel: name, path: input.value, revision: editor.revision }),
+                body: JSON.stringify({ channel: name, ...payload, revision: editor.revision }),
                 signal: controller.signal,
             });
             data = await response.json();
@@ -898,7 +986,8 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         request?.abort();
         request = null;
         if (input.value === '') {
-            report('Leave empty and save to unlink.', 'empty');
+            const hasLinks = Array.from(rows.querySelectorAll('input')).some(el => el.value);
+            report(hasLinks ? 'Folders will be checked when you save.' : 'Leave empty and save to unlink.', 'empty');
         } else {
             report('Checking…', 'pending');
             timer = setTimeout(() => submitFolder(false), 180);
@@ -910,7 +999,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         event.preventDefault();
         if (!save.disabled) submitFolder(true);
     });
-    browse.onclick = async () => {
+    async function pick(target) {
         clearTimeout(timer);
         request?.abort();
         const controller = new AbortController();
@@ -929,15 +1018,37 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
                 report(data.error || 'Could not choose a folder.', 'invalid');
                 return;
             }
-            if (data.path) input.value = data.path;
+            if (data.path) target.value = data.path;
             validateInput();
-            input.focus();
-            input.select();
+            target.focus();
+            target.select();
         } catch {
             if (!controller.signal.aborted) report('Could not choose a folder.', 'invalid');
         }
     };
     input.addEventListener('input', validateInput);
+    instructions.ontoggle = editor.position;
+    markdown.oninput = () => {
+        if (feedback.dataset.state === 'invalid' && !loadFailed) validateInput();
+    };
+    if (loading) {
+        const query = new URLSearchParams({ channel: name, revision: editor.revision });
+        fetch(CHANNEL_FOLDER_API + '/instructions?' + query, {
+            headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+        }).then(async response => {
+            if (!response.ok) throw new Error();
+            const data = await response.json();
+            if (typeof data.instructions !== 'string') throw new Error();
+            if (workFolderEditor !== editor) return;
+            markdown.value = data.instructions;
+            loading = markdown.disabled = false;
+            save.disabled = !['empty', 'valid'].includes(feedback.dataset.state);
+        }).catch(() => {
+            if (workFolderEditor !== editor) return;
+            loadFailed = true;
+            report('Could not load instructions. Reopen channel settings.', 'invalid');
+        });
+    }
     window.addEventListener('resize', editor.position);
     document.addEventListener('scroll', editor.position, true);
     document.addEventListener('click', outside, true);

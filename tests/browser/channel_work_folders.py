@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -183,6 +184,7 @@ def check_popover(page, url, mode, screenshots):
         "other": {"path": None, "revision": "other"},
     }
     saved, pending, sockets = [], [], []
+    contexts = []
     selections = []
     errors = []
     page.on("pageerror", lambda error: errors.append(error))
@@ -209,6 +211,17 @@ def check_popover(page, url, mode, screenshots):
         route.fulfill(status=status, json=result)
 
     def folders(route):
+        if "/instructions?" in route.request.url:
+            route.fulfill(json={"instructions": contexts[-1]["instructions"]})
+            return
+        if route.request.url.endswith("/context"):
+            body = route.request.post_data_json
+            contexts.append(body)
+            entry = links[body["channel"]]
+            entry.update(paths=body["paths"], path=next(iter(body["paths"]), None),
+                         has_instructions=bool(body["instructions"]), revision=entry["revision"] + "-saved")
+            route.fulfill(json=body)
+            return
         if route.request.method == "GET":
             route.fulfill(json={"channels": links})
             return
@@ -236,7 +249,7 @@ def check_popover(page, url, mode, screenshots):
     label = row.locator(".channel-sidebar-row-label, .channel-tab-label")
     dialog = page.get_by_role("dialog", name="#termgrid")
     field = dialog.get_by_role("textbox", name="Local work folder")
-    save = dialog.get_by_role("button", name="Save local work folder")
+    save = dialog.get_by_role("button", name=re.compile("^Save (local work folder|channel settings)$"))
 
     def choose(path):
         selections.append(path)
@@ -471,6 +484,38 @@ def check_popover(page, url, mode, screenshots):
     page.mouse.click(x, y)
     expect(dialog).to_have_count(0)
     expect(trigger).to_be_focused()
+
+    open_editor()
+    field.fill(git)
+    dialog.get_by_text("+ Add folder", exact=True).click()
+    additional = dialog.get_by_label("Additional folder")
+    additional.fill(flat)
+    dialog.locator("summary").click()
+    instructions = dialog.get_by_label("Channel instructions in Markdown")
+    instructions.fill("# Release\nCheck both directories before publishing.")
+    expect(save).to_be_enabled()
+    assert save.evaluate("button => button.scrollWidth <= button.clientWidth")
+    if screenshots:
+        dialog.screenshot(path=screenshots / f"channel-context-{mode}.png", animations="disabled")
+    save.click()
+    expect(dialog).to_have_count(0)
+    expect(trigger).to_have_attribute("data-hint", re.compile("instructions.md"))
+    assert contexts[-1]["paths"] == [git, flat]
+    open_editor()
+    expect(additional).to_have_value(flat)
+    expect(instructions).to_have_value(contexts[-1]["instructions"])
+    dialog.get_by_label("Remove folder link").last.click()
+    field.fill("")
+    save.click()
+    expect(dialog).to_have_count(0)
+    expect(trigger).to_have_attribute("data-hint", "Channel instructions.md")
+    assert contexts[-1]["paths"] == [] and contexts[-1]["instructions"]
+    open_editor()
+    expect(instructions).to_have_value(contexts[-1]["instructions"])
+    instructions.fill("")
+    save.click()
+    expect(dialog).to_have_count(0)
+    expect(trigger).to_have_attribute("data-hint", "Local work folder")
 
     open_editor()
     with page.expect_request(lambda request: request_matches(request, "POST", r"C:\Projects\late")):

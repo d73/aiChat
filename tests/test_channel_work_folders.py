@@ -376,6 +376,59 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(folders, "run_hidden", side_effect=subprocess.TimeoutExpired("git", 1.5)):
             self.assertEqual((await self.edit(str(repo), save=True)).json()["status"], "local")
 
+    async def test_multiple_links_and_independent_markdown(self):
+        url = "/api/channel-work-folders"
+        second = self.root / "second"
+        second.mkdir()
+        paths = [str(self.root.resolve()), str(second.resolve())]
+        text = "# Review\nUse both folders. ✓"
+        body = {"channel": "ops", "revision": (await self.entries())["ops"]["revision"],
+                "paths": paths, "instructions": text}
+        self.assertEqual((await self.client.put(url + "/context", json=body)).status_code, 403)
+        for invalid in ([paths[0], paths[0]], [paths[0], "relative"], "not an array"):
+            response = await self.client.put(url + "/context", headers=self.headers, json=body | {"paths": invalid})
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual((await self.client.put(url + "/context", json=body, headers=self.headers)).status_code, 200)
+        self.assertEqual((await self.client.put(url + "/context", json=body, headers=self.headers)).status_code, 409)
+        app._load_settings()
+        entry = (await self.entries())["ops"]
+        self.assertEqual(entry["paths"], paths)
+        self.assertTrue(entry["has_instructions"])
+        self.assertNotIn("work_folder", app._settings_payload())
+        files = list((self.root / "channel-instructions").glob("*.md"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].read_text(encoding="utf-8"), text)
+        params = {"channel": "ops", "revision": entry["revision"]}
+        self.assertEqual((await self.client.get(url + "/instructions", params=params)).status_code, 403)
+        response = await self.client.get(url + "/instructions", params=params, headers=self.headers)
+        self.assertEqual(response.json()["instructions"], text)
+        self.assertEqual((await self.open_link(params | {"index": 1})).status_code, 200)
+        self.launcher.assert_called_once_with(paths[1])
+        self.assertEqual((await self.open_link(params | {"index": -1})).status_code, 400)
+        self.assertEqual((await self.open_link(params | {"index": 2})).status_code, 409)
+        with patch.object(mcp_bridge, "_authenticated_instance", return_value={"name": "agent"}), \
+                patch("aichat.paths.config_dir", return_value=self.root):
+            result = json.loads(mcp_bridge.chat_channel_work_folder("ops"))
+            self.assertEqual(result["work_folders"], paths)
+            self.assertEqual(result["work_folder"], paths[0])
+            self.assertEqual(result["instructions"], text)
+        await app._handle_channel_event({"type": "channel_rename", "old_name": "ops", "new_name": "renamed"})
+        entry = (await self.entries())["renamed"]
+        self.assertEqual(entry["paths"], paths)
+        body.update(channel="renamed", revision=entry["revision"], paths=[])
+        response = await self.client.put(url + "/context", headers=self.headers, json=body)
+        self.assertEqual(response.status_code, 200)
+        entry = (await self.entries())["renamed"]
+        self.assertTrue(entry["has_instructions"])
+        self.assertEqual(entry["paths"], [])
+        body.update(revision=entry["revision"], instructions="Updated")
+        with patch.object(app._channel_work_folders, "save_settings", side_effect=OSError()):
+            self.assertEqual((await self.client.put(url + "/context", headers=self.headers, json=body)).status_code, 503)
+        self.assertEqual(files[0].read_text(encoding="utf-8"), text)
+        await app._handle_channel_event({"type": "channel_delete", "name": "renamed"})
+        self.assertFalse(files[0].exists())
+        self.assertTrue(second.is_dir())
+
     async def test_mcp_requires_auth_and_reads_only_explicit_channel_metadata(self):
         await self.edit(str(self.root), save=True)
         self.assertIn("authenticated", mcp_bridge.chat_channel_work_folder("ops"))
