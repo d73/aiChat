@@ -28,6 +28,7 @@ from pathlib import Path
 import urllib.error
 import urllib.request
 from aichat.common.config_loader import PROVIDER_CREDENTIALS, config_file
+from aichat.common.emergency import NOTICE, Brake
 from aichat.paths import INSTALL_ROOT
 
 from aichat.server.agents import take_trigger
@@ -125,6 +126,7 @@ def main():
     agent = args.agent
     agent_cfg = config["agents"][agent]
     server_port = configured_port(config)
+    brake = Brake(server_port)
     data_dir = ROOT / config.get("server", {}).get("data_dir", "./data")
     data_dir.mkdir(parents=True, exist_ok=True)
 
@@ -323,7 +325,14 @@ def main():
             )
             print(f"  [{channel}] Calling model with {len(messages)} messages...")
 
+            if brake.trip():
+                print(NOTICE, flush=True)
+                return
             response = call_model(messages)
+            # A remote HTTP call cannot be recalled. Never publish a pre-stop reply.
+            if brake.trip():
+                print(NOTICE, flush=True)
+                return
             response = response.strip()
             if not response:
                 return
@@ -356,6 +365,9 @@ def main():
                 current_name = get_name()
                 qf = data_dir / f"{current_name}_queue.jsonl"
 
+                if brake.trip() or brake.held():
+                    time.sleep(.25)
+                    continue
                 entry = take_trigger(qf, get_identity_id())
                 if entry is not None:
                     handle_trigger(channel=entry.get("channel", "general"))

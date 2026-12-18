@@ -32,6 +32,7 @@
     <link rel="stylesheet" href="/static/sessions.css?v=225">
     <link rel="stylesheet" href="/static/jobs.css?v=256">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
+    <link rel="stylesheet" href="/static/emergency.css">
 </head>
 <body>
     <div id="app">
@@ -534,6 +535,10 @@
                                 </select>
                             </div>
                             <div class="settings-field">
+                                <label for="show-emergency-stop">Show emergency stop button</label>
+                                <input id="show-emergency-stop" type="checkbox" role="switch" checked>
+                            </div>
+                            <div class="settings-field">
                                 <label for="setting-channel-attention">Attention highlights</label>
                                 <select id="setting-channel-attention">
                                     <option value="off">Off</option>
@@ -917,5 +922,6 @@
     <script src="/static/chat/message-list.js?v=1"></script>
     <script src="/static/chat.js?v=337"></script>
     <script src="/static/ai-usage-rings.js?v=1"></script>
+    <script src="/static/emergency.js"></script>
 </body>
 </html>
