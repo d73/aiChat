@@ -183,6 +183,7 @@ def check_popover(page, url, mode, screenshots):
         "other": {"path": None, "revision": "other"},
     }
     saved, pending, sockets = [], [], []
+    selections = []
     errors = []
     page.on("pageerror", lambda error: errors.append(error))
 
@@ -212,6 +213,10 @@ def check_popover(page, url, mode, screenshots):
             route.fulfill(json={"channels": links})
             return
         request = route.request.post_data_json
+        if route.request.url.endswith("/pick"):
+            assert set(request) == {"channel", "revision"}
+            route.fulfill(json={"path": selections.pop()})
+            return
         if request["path"] in (flat, flat + "x") or request["path"].endswith("late"):
             pending.append((route, request))
         else:
@@ -233,6 +238,10 @@ def check_popover(page, url, mode, screenshots):
     field = dialog.get_by_role("textbox", name="Local work folder")
     save = dialog.get_by_role("button", name="Save local work folder")
 
+    def choose(path):
+        selections.append(path)
+        dialog.get_by_role("button", name="Browse…").click()
+
     def open_editor():
         row.hover()
         trigger.click()
@@ -249,7 +258,7 @@ def check_popover(page, url, mode, screenshots):
 
     def request_matches(request, method, value):
         return (request.method == method and "/api/channel-work-folders" in request.url
-                and request.post_data_json["path"] == value)
+                and request.post_data_json.get("path") == value)
 
     def capture(state):
         if screenshots is not None and mode == "sidebar":
@@ -370,7 +379,11 @@ def check_popover(page, url, mode, screenshots):
     assert field.evaluate("el => [el.selectionStart, el.selectionEnd]") == [0, len(git)]
     capture("git")
 
-    field.fill(missing)
+    expect(field).not_to_be_editable()
+    choose(None)
+    expect(dialog.get_by_role("status")).to_have_text("✓ Git repo (main)")
+    expect(field).to_have_value(git)
+    choose(missing)
     expect(dialog.get_by_role("alert")).to_have_text("Folder not found.")
     expect(field).to_have_attribute("aria-invalid", "true")
     expect(save).to_be_disabled()
@@ -379,16 +392,15 @@ def check_popover(page, url, mode, screenshots):
     assert saved == []
 
     with page.expect_request(lambda request: request_matches(request, "POST", flat + "x")):
-        field.fill(flat + "x")
+        choose(flat + "x")
     expect(dialog.get_by_role("status")).to_have_text("Checking…")
-    expect(field).to_be_editable()
+    expect(field).not_to_be_editable()
     expect(save).to_be_disabled()
     capture("checking")
     with page.expect_event("requestfailed",
                            predicate=lambda request: request_matches(request, "POST", flat + "x")):
         with page.expect_request(lambda request: request_matches(request, "POST", flat)):
-            field.press("End")
-            field.press("Backspace")
+            choose(flat)
     expect(field).to_have_value(flat)
     expect(field).to_be_focused()
     expect(save).to_be_disabled()
@@ -415,12 +427,12 @@ def check_popover(page, url, mode, screenshots):
 
     with page.expect_request(lambda request: request_matches(request, "POST", flat)):
         open_editor()
-    expect(field).to_be_editable()
+    expect(field).not_to_be_editable()
     expect(save).to_be_disabled()
     finish(*pending.pop(0))
     expect(save).to_be_enabled()
-    field.fill("")
-    expect(dialog.get_by_role("status")).to_have_text("Leave empty and save to unlink.")
+    dialog.get_by_role("button", name="Unlink").click()
+    expect(dialog.get_by_role("status")).to_have_text("Save to unlink.")
     expect(save).to_be_enabled()
     capture("empty")
     field.press("Escape")
@@ -429,11 +441,11 @@ def check_popover(page, url, mode, screenshots):
     assert len(saved) == 1
     with page.expect_request(lambda request: request_matches(request, "POST", flat)):
         open_editor()
-    expect(field).to_be_editable()
+    expect(field).not_to_be_editable()
     expect(save).to_be_disabled()
     finish(*pending.pop(0))
     expect(save).to_be_enabled()
-    field.fill("")
+    dialog.get_by_role("button", name="Unlink").click()
     save.click()
     expect(dialog).to_have_count(0)
     expect(trigger).to_have_accessible_name("Local work folder")
@@ -456,8 +468,8 @@ def check_popover(page, url, mode, screenshots):
 
     open_editor()
     with page.expect_request(lambda request: request_matches(request, "POST", r"C:\Projects\late")):
-        field.fill(r"C:\Projects\late")
-    expect(field).to_be_editable()
+        choose(r"C:\Projects\late")
+    expect(field).not_to_be_editable()
     late = pending.pop(0)
     settings["channels"] = ["general", "system", "aichat", "renamed", "other"]
     links["renamed"] = {"path": None, "revision": "renamed"}

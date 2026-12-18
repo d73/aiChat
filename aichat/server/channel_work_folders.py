@@ -6,6 +6,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import time
 from pathlib import Path, PureWindowsPath
 from uuid import uuid4
@@ -231,6 +232,27 @@ class ChannelWorkFolders:
         return self.revisions[channel]
 
 
+def pick_folder():
+    # Keep Tk on its own main thread, separate from the server event loop.
+    initial = Path.home() / "Documents" / "Github"
+    result = run_hidden(
+        [sys.executable, "-I", "-c", """
+import sys
+from tkinter import Tk, filedialog
+root = Tk()
+root.withdraw()
+root.attributes("-topmost", True)
+path = filedialog.askdirectory(parent=root, title="Local work folder",
+                               initialdir=sys.argv[1], mustexist=True)
+root.destroy()
+if path:
+    sys.stdout.buffer.write(path.encode("utf-8"))
+""", str(initial if initial.is_dir() else Path.home())],
+        stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=300,
+    )
+    return result.stdout.decode("utf-8")
+
+
 def build_router(folders, is_operator, publish_settings, *, launcher=None):
     router = APIRouter(prefix="/api/channel-work-folders")
 
@@ -242,6 +264,36 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
         if not is_operator(request):
             return respond({"error": OPERATOR_REQUIRED}, 403)
         return respond({"channels": folders.snapshot(), "double_click_ms": double_click_time_ms()})
+
+    picker_lock = asyncio.Lock()
+
+    @router.post("/pick")
+    async def choose_folder(request: Request):
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if (not isinstance(body, dict) or set(body) != {"channel", "revision"}
+                or not all(isinstance(value, str) and value for value in body.values())):
+            return respond({"error": "Invalid folder picker request."}, 400)
+        channel, revision = body["channel"], body["revision"]
+        if not folders.matches(channel, revision):
+            return respond({"error": STALE}, 409)
+        if picker_lock.locked():
+            return respond({"error": "A folder picker is already open."}, 409)
+        async with picker_lock:
+            try:
+                selected = await asyncio.to_thread(pick_folder)
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                return respond({"error": "Folder picker unavailable or timed out."}, 503)
+        result = await asyncio.to_thread(resolve_folder, selected)
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        if not folders.matches(channel, revision):
+            return respond({"error": STALE}, 409)
+        return respond(result, 400 if result["status"] == "invalid" else 200)
 
     @router.post("/open")
     async def open_folder(request: Request):

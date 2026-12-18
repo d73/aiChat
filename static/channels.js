@@ -781,7 +781,17 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     input.type = 'text';
     input.spellcheck = false;
     input.autocomplete = 'off';
-    input.placeholder = 'Leave empty to unlink';
+    input.readOnly = true;
+    input.placeholder = 'Choose a folder';
+    const actions = document.createElement('div');
+    actions.className = 'channel-folder-actions';
+    const browse = document.createElement('button');
+    const unlink = document.createElement('button');
+    browse.type = unlink.type = 'button';
+    browse.textContent = 'Browse…';
+    unlink.textContent = 'Unlink';
+    unlink.hidden = !folder.path;
+    actions.append(browse, unlink);
     input.value = folder.path || '';
     input.setAttribute('aria-describedby', 'channel-work-folder-status');
 
@@ -796,7 +806,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     save.setAttribute('aria-label', save.dataset.hint);
     save.textContent = '✓';
     footer.append(feedback, save);
-    form.append(header, label, input, footer);
+    form.append(header, label, input, actions, footer);
     document.body.appendChild(form);
 
     let timer;
@@ -834,7 +844,8 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         feedback.dataset.state = state;
         feedback.setAttribute('role', state === 'invalid' ? 'alert' : 'status');
         feedback.textContent = text;
-        save.disabled = !['empty', 'valid'].includes(state);
+        save.disabled = state !== 'valid' && !(state === 'empty' && folder.path);
+        browse.disabled = unlink.disabled = editor.saving || state === 'picking';
         if (state === 'invalid') input.setAttribute('aria-invalid', 'true');
         else input.removeAttribute('aria-invalid');
         editor.position();
@@ -879,7 +890,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
             const suffix = data.branch ? ' (' + data.branch + ')' : data.detached ? ' (detached HEAD)' : '';
             report('✓ Git repo' + suffix, 'valid');
         } else if (data.status === 'local') report('✓ Local folder', 'valid');
-        else report('Leave empty and save to unlink.', 'empty');
+        else report(folder.path ? 'Save to unlink.' : 'Browse to choose a folder.', 'empty');
     }
 
     function validateInput() {
@@ -887,7 +898,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         request?.abort();
         request = null;
         if (input.value === '') {
-            report('Leave empty and save to unlink.', 'empty');
+            report(folder.path ? 'Save to unlink.' : 'Browse to choose a folder.', 'empty');
         } else {
             report('Checking…', 'pending');
             timer = setTimeout(() => submitFolder(false), 180);
@@ -899,7 +910,38 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         event.preventDefault();
         if (!save.disabled) submitFolder(true);
     });
-    input.addEventListener('input', validateInput);
+    unlink.onclick = () => {
+        input.value = '';
+        validateInput();
+    };
+    input.onclick = () => browse.click();
+    browse.onclick = async () => {
+        clearTimeout(timer);
+        request?.abort();
+        const controller = new AbortController();
+        request = controller;
+        report('Choosing folder…', 'picking');
+        try {
+            const response = await fetch(CHANNEL_FOLDER_API + '/pick', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+                body: JSON.stringify({ channel: name, revision: editor.revision }),
+                signal: controller.signal,
+            });
+            const data = await response.json();
+            if (workFolderEditor !== editor || request !== controller) return;
+            if (!response.ok) {
+                report(data.error || 'Could not choose a folder.', 'invalid');
+                return;
+            }
+            if (data.path) input.value = data.path;
+            validateInput();
+            input.focus();
+            input.select();
+        } catch {
+            if (!controller.signal.aborted) report('Could not choose a folder.', 'invalid');
+        }
+    };
     window.addEventListener('resize', editor.position);
     document.addEventListener('scroll', editor.position, true);
     document.addEventListener('click', outside, true);

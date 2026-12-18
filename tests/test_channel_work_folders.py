@@ -84,6 +84,39 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
             self.settings["work_folder"] = {"ops": str(path)}
         return {"channel": "ops", "revision": (await self.entries())["ops"]["revision"]}
 
+    async def test_picker_defaults_to_github_and_preserves_unicode(self):
+        home = self.root
+        github = home / "Documents" / "Github"
+        github.mkdir(parents=True)
+        with patch.object(Path, "home", return_value=home), patch.object(folders, "run_hidden") as run:
+            run.return_value.stdout = "café".encode()
+            self.assertEqual(folders.pick_folder(), "café")
+            self.assertEqual(run.call_args.args[0][-1], str(github))
+            run.return_value.stdout = b""
+            self.assertEqual(folders.pick_folder(), "")
+
+    async def test_picker_checks_operator_revision_and_never_saves(self):
+        url = "/api/channel-work-folders/pick"
+        body = await self.payload("")
+        del body["path"]
+        with patch.object(folders, "pick_folder") as pick:
+            self.assertEqual((await self.client.post(url, json=body)).status_code, 403)
+            async def post(payload):
+                return await self.client.post(url, json=payload, headers=self.headers)
+
+            self.assertEqual((await post(body | {"path": "extra"})).status_code, 400)
+            self.assertEqual((await post(body | {"revision": "old"})).status_code, 409)
+            pick.assert_not_called()
+            pick.return_value = ""
+            self.assertIsNone((await post(body)).json()["path"])
+            pick.return_value = str(self.root)
+            self.assertEqual((await post(body)).json()["path"], str(self.root.resolve()))
+            self.assertIsNone((await self.entries())["ops"]["path"])
+            pick.side_effect = OSError
+            self.assertEqual((await post(body)).status_code, 503)
+            pick.side_effect = lambda: app._channel_work_folders.delete("ops") or ""
+            self.assertEqual((await post(body)).status_code, 409)
+
     async def test_open_checks_operator_before_lookup(self):
         body = await self.open_payload(self.root)
         for headers in ({}, {"X-Session-Token": "wrong"},

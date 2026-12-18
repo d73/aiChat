@@ -423,7 +423,19 @@
 
 .channel-folder-header button:hover { color: var(--text); }
 .channel-folder-popover label { color: var(--text-muted); }
+.channel-folder-actions { display: flex; gap: 8px; }
+.channel-folder-actions button {
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    padding: 5px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    cursor: pointer;
+}
+.channel-folder-actions button:hover { border-color: var(--accent); }
 .channel-folder-popover input {
+    cursor: pointer;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;
