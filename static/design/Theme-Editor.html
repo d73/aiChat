@@ -143,7 +143,7 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
         const images = [];
         const flat = css.replace(raster, image => '@' + (images.push(image) - 1) + '@');
         if (flat.length > 32768) throw Error('Limit the CSS to 32 KiB excluding embedded images.');
-        if (/[\\!"'\x00]/.test(flat)) throw Error('Use flat rules and embedded PNG, JPEG, WebP or GIF images only.');
+        if (/[\\!"']/.test(flat) || flat.includes('\0')) throw Error('Use flat rules and embedded PNG, JPEG, WebP or GIF images only.');
         const sheet = new CSSStyleSheet();
         const rules = /\s*([^{}]+)\{([^{}]*)\}/gy;
         let end = 0;
