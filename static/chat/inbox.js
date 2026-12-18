@@ -6,18 +6,60 @@
         const list = panel.querySelector('.inbox-list');
         const feedback = panel.querySelector('[role=status]');
         const close = panel.querySelector('button');
-        let count = null, timer, revision = 0, selected;
+        let timer, revision = 0, selected;
+        const storageKey = 'aichat-inbox-dismissed';
+        const keyOf = item => [item.job ?? 'message', item.id, item.timestamp].join(':');
+        const dismissed = new Set();
+        try {
+            const saved = JSON.parse(localStorage.getItem(storageKey));
+            if (Array.isArray(saved)) saved.forEach(key => dismissed.add(key));
+        } catch {}
         const busy = new Set();
-        close.onclick = () => closeSidePanel('inbox');
+        function updateCount() {
+            const count = list.childElementCount;
+            badge.textContent = String(count);
+            badge.classList.toggle('hidden', !count);
+            toggle.setAttribute('aria-label', count ? `Inbox, ${count} unanswered` : 'Inbox');
+            feedback.textContent = count ? '' : 'No pending choices.';
+        }
+
+        function clearSelection() {
+            selected?.removeAttribute('aria-current');
+            selected = null;
+            navigation++;
+        }
+
+        window.dismissSelectedInboxItem = () => {
+            if (!selected?.isConnected || busy.has(selected.dataset.key)) return false;
+            const row = selected;
+            const next = row.nextElementSibling || row.previousElementSibling;
+            const focused = row.contains(document.activeElement);
+            dismissed.add(row.dataset.key);
+            try { localStorage.setItem(storageKey, JSON.stringify([...dismissed])); } catch {}
+            clearSelection();
+            row.remove();
+            updateCount();
+            if (focused) (next?.querySelector('.inbox-body') || close).focus();
+            return true;
+        };
+        // Navigation can move focus into the timeline. A later click elsewhere
+        // ends the selection so an unrelated Escape cannot dismiss a decision.
+        document.addEventListener('pointerdown', event => {
+            if (selected && !panel.contains(event.target)) clearSelection();
+        }, true);
+        close.onclick = () => {
+            clearSelection();
+            closeSidePanel('inbox');
+        };
         window.toggleInboxPanel = options => toggleSidePanel('inbox', () => {
             if (!options?.restore) close.focus();
             refresh();
         }, options);
         toggle.onclick = () => window.toggleInboxPanel();
         panel.addEventListener('keydown', event => {
-            if (event.key === 'Escape') {
+            if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
                 event.stopPropagation();
-                close.click();
+                if (!event.repeat && !window.dismissSelectedInboxItem()) close.click();
             }
         });
 
@@ -57,7 +99,7 @@
 
         function card(item) {
             const row = document.createElement('article');
-            row.dataset.key = (item.job || 'message') + '-' + item.id;
+            row.dataset.key = keyOf(item);
             row.style.setProperty('--bubble-color', getColor(item.sender));
             const body = document.createElement('button');
             body.type = 'button';
@@ -73,7 +115,7 @@
                 selected?.removeAttribute('aria-current');
                 selected = row;
                 row.setAttribute('aria-current', 'true');
-                if (matchMedia('(max-width: 700px)').matches) close.click();
+                if (matchMedia('(max-width: 700px)').matches) closeSidePanel('inbox');
                 if (item.job) {
                     navigation++;
                     window.Jobs.openSidebarJob(item.job);
@@ -105,8 +147,9 @@
                 const items = await request('/api/inbox');
                 if (version !== revision) return;
                 const previous = new Map([...list.children].map(row => [row.dataset.key, row]));
-                items.forEach((item, index) => {
-                    const key = (item.job || 'message') + '-' + item.id;
+                const visible = items.filter(item => item.choices?.length && !dismissed.has(keyOf(item)));
+                visible.forEach((item, index) => {
+                    const key = keyOf(item);
                     let row = previous.get(key);
                     const signature = JSON.stringify(item);
                     if (row?.signature !== signature) {
@@ -118,17 +161,15 @@
                     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
                 });
                 previous.forEach(row => row.remove());
-                count = items.length;
-                feedback.textContent = count ? '' : 'No unanswered mentions.';
+                if (selected && !selected.isConnected) clearSelection();
+                updateCount();
             } catch {
                 if (version !== revision) return;
-                count = null;
+                clearSelection();
                 list.replaceChildren();
+                updateCount();
                 feedback.textContent = 'Inbox unavailable. Reopen to retry.';
             }
-            badge.textContent = String(count ?? 0);
-            badge.classList.toggle('hidden', !count);
-            toggle.setAttribute('aria-label', count ? `Inbox, ${count} unanswered` : 'Inbox');
         }
 
         function schedule() {
@@ -138,9 +179,11 @@
         for (const type of ['jobs', 'job', 'edit', 'delete', 'clear', 'message_update', 'channel_renamed', 'settings']) {
             Hub.on(type, schedule);
         }
-        document.addEventListener('job-suggestion-resolved', schedule);
+        document.addEventListener('job-suggestion-resolved', refresh);
+        document.addEventListener('decision-answered', refresh);
         Hub.on('message', ({ data }) => {
-            if (data.reply_to || data.text?.includes('@')) schedule();
+            if (data.reply_to != null) refresh();
+            else if (data.type === 'decision') schedule();
         });
         refresh();
     }

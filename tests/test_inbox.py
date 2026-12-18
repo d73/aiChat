@@ -36,10 +36,14 @@ class InboxTests(unittest.TestCase):
     def test_mentions_and_replies(self):
         self.assertEqual(self.client.get("/api/inbox").status_code, 403)
         for text in ("@Derek-2", "`@Derek`", "name@Derek", "@Derek2"):
-            self.chat.add("dev", text)
-        first = self.chat.add("dev", "@derek one")
-        second = self.chat.add("dev", "@Derek two", channel="other")
-        self.chat.add("dev", "@Derek done", msg_type="decision", metadata={"resolved": True})
+            self.chat.add("dev", text, msg_type="decision", metadata={"choices": ["YES", "NO"]})
+        for choices in ([], None, "YES", [""]):
+            self.chat.add("dev", "@Derek invalid", msg_type="decision", metadata={"choices": choices})
+        self.chat.add("dev", "@Derek plain text")
+        decision = dict(msg_type="decision", metadata={"choices": ["YES", "NO"]})
+        first = self.chat.add("dev", "@derek one", **decision)
+        second = self.chat.add("dev", "@Derek two", channel="other", **decision)
+        self.chat.add("dev", "@Derek done", msg_type="decision", metadata={"resolved": True, "choices": ["YES", "NO"]})
         self.chat.add("Derek", "unrelated")
         self.chat.add("other", "reply", reply_to=first["id"])
         self.assertEqual([i["id"] for i in self.items()], [first["id"], second["id"]])
@@ -66,4 +70,13 @@ class InboxTests(unittest.TestCase):
         self.jobs.add_message(job["id"], "Derek", "done")
         self.assertEqual(len(self.items()), 1)
         self.jobs.add_message(job["id"], "dev", "@Derek again")
-        self.assertEqual(self.items()[-1]["summary"], "@Derek again")
+        self.assertEqual([row["job"] for row in self.items()], [None])
+
+    def test_plain_job_mention_does_not_mask_pending_choices(self):
+        job = self.jobs.create("Review", "body", "general", "dev")
+        for text in ("one", "two"):
+            self.jobs.add_message(job["id"], "dev", "@Derek " + text, msg_type="suggestion")
+        self.jobs.add_message(job["id"], "dev", "@Derek plain")
+        self.assertEqual([item["summary"] for item in self.items()], ["@Derek one", "@Derek two"])
+        self.jobs.add_message(job["id"], "Derek", "answered")
+        self.assertEqual(self.items(), [])

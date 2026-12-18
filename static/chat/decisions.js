@@ -26,6 +26,7 @@ async function resolveBoundJobDecision(msg, choice, button) {
         stale = response.status === 409;
         await window.requireOk(response);
         const result = await response.json();
+        document.dispatchEvent(new Event('decision-answered'));
         const label = result.choice || choice;
         const recorded = document.createElement('div');
         recorded.className = 'decision-resolved';
@@ -73,6 +74,7 @@ async function resolveDecision(msgId, choice) {
             }
         }
         await window.requireOk(res);
+        document.dispatchEvent(new Event('decision-answered'));
     } catch (e) {
         if (document.getElementById(`message-${msgId}`)?.querySelector('.decision-job-closed')) return;
         window.showActionError('Could not record your decision. Please try again.', e);

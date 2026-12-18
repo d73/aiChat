@@ -12,6 +12,7 @@ function setupKeyboardShortcuts() {
             const deleteJobModal = document.getElementById('delete-job-modal');
             if (deleteJobModal && !deleteJobModal.classList.contains('hidden')) { closeDeleteJobModal(); return; }
             if (modalOpen) { closeImageModal(); return; }
+            if (window.dismissSelectedInboxItem?.()) { e.preventDefault(); return; }
             if (Jobs.handleEscape()) { e.preventDefault(); return; }
             if (composer.replies.replyingTo) { composer.replies.cancelReply(); }
         }
