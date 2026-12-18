@@ -603,6 +603,16 @@ class MessageStore:
             )
             return self._decode_history_rows(rows)
 
+    def inbox_candidates(self, username: str) -> list[dict]:
+        """Include direct replies even when their text has no mentions."""
+        with self._lock:
+            rows = self._db.execute(
+                """SELECT payload FROM messages
+                   WHERE instr(lower(payload), lower(?)) OR instr(payload, '"reply_to"')
+                   ORDER BY position""", ("@" + username if username.isascii() else "@",)
+            )
+            return self._decode_history_rows(rows)
+
     def decision_messages_since(self, cutoff: float) -> list[dict]:
         with self._lock:
             rows = self._db.execute(

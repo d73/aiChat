@@ -14,6 +14,7 @@ from aichat.common.attachment_storage import IMAGE_UPLOAD_EXTS, image_upload_lim
 from aichat.common.channel_names import SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, match_channel_name
 from aichat.common.upload_layout import resolve_upload_root
 from aichat.jobs.jobs import JobStore
+from aichat.server.inbox import unanswered
 from aichat.server.rules import RuleStore
 from aichat.server.store import MessageStore
 from aichat.server.summaries import SummaryStore
@@ -140,6 +141,14 @@ def build_router(
         return JSONResponse(report)
 
 
+    def inbox(request: Request):
+        headers = {"Cache-Control": "no-store"}
+        if not operator_for(request):
+            return JSONResponse({"error": "Local operator session required"}, status_code=403, headers=headers)
+        username = get_room_settings().get("username") or "user"
+        jobs = request.app.state.job_service.list_jobs("", "")
+        return JSONResponse(unanswered(get_store().inbox_candidates(username), jobs, username), headers=headers)
+
     async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
         ch = SYSTEM_CHANNEL if is_system_channel(channel) else channel or None
         store = get_store()
@@ -226,6 +235,7 @@ def build_router(
     router.add_api_route("/api/export", export_history, methods=["GET"])
     router.add_api_route("/api/import", import_history, methods=["POST"])
     router.add_api_route("/api/history/clear", clear_history, methods=["POST"])
+    router.add_api_route("/api/inbox", inbox, methods=["GET"])
     router.add_api_route("/api/messages", get_messages, methods=["GET"])
     router.add_api_route("/api/messages/{msg_id}", get_message, methods=["GET"])
     router.add_api_route("/api/send", api_send, methods=["POST"])

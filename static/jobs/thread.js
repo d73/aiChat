@@ -259,32 +259,23 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         container.appendChild(div);
     }
 
-    async function acceptSuggestion(jobId, msgIndex) {
+    async function resolveSuggestion(jobId, msgIndex, resolution) {
         try {
-            await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
+            const response = await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-                body: JSON.stringify({ resolution: 'accepted' }),
+                body: JSON.stringify({ resolution }),
             });
-            // Reload conversation to reflect change
+            await window.requireOk(response);
+            document.dispatchEvent(new Event('job-suggestion-resolved'));
             if (getActiveJobId() === jobId && scroll.current) await loadJobMessages(jobId);
-        } catch (e) {
-            console.error('Failed to accept suggestion:', e);
+        } catch (error) {
+            window.showActionError('Could not resolve the suggestion.', error);
         }
     }
 
-    async function dismissSuggestion(jobId, msgIndex) {
-        try {
-            await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-                body: JSON.stringify({ resolution: 'dismissed' }),
-            });
-            if (getActiveJobId() === jobId && scroll.current) await loadJobMessages(jobId);
-        } catch (e) {
-            console.error('Failed to dismiss suggestion:', e);
-        }
-    }
+    const acceptSuggestion = (jobId, index) => resolveSuggestion(jobId, index, 'accepted');
+    const dismissSuggestion = (jobId, index) => resolveSuggestion(jobId, index, 'dismissed');
 
     function queueUpdate(jobId, messageId, message) {
         if (pendingJobMessages?.jobId === jobId) {

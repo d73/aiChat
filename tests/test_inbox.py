@@ -1,0 +1,69 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from aichat.jobs.jobs import JobStore
+from aichat.server.store import MessageStore
+from aichat.server.web_routes.messaging import build_router
+
+
+class InboxTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.chat = MessageStore(root / "messages.jsonl")
+        self.jobs = JobStore(root / "jobs.json", message_store=self.chat)
+        app = FastAPI()
+        app.state.job_service = Mock()
+        app.state.job_service.list_jobs.side_effect = lambda *_: self.jobs.list_all()
+        app.include_router(build_router(
+            lambda: None, get_config=dict, get_store=lambda: self.chat, get_archive_stores=Mock(),
+            get_room_settings=lambda: {"username": "Derek"}, resolve_agent_token=Mock(),
+            archive_job_authorizer=Mock(), missing_message=Mock(), archive_imported=Mock(),
+            operator_for=lambda r: r.headers.get("x-session-token") == "fixture", broadcast_clear=Mock(),
+        ))
+        self.client = self.enterContext(TestClient(app))
+
+    def items(self):
+        response = self.client.get("/api/inbox", headers={"x-session-token": "fixture"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()
+
+    def test_mentions_and_replies(self):
+        self.assertEqual(self.client.get("/api/inbox").status_code, 403)
+        for text in ("@Derek-2", "`@Derek`", "name@Derek", "@Derek2"):
+            self.chat.add("dev", text)
+        first = self.chat.add("dev", "@derek one")
+        second = self.chat.add("dev", "@Derek two", channel="other")
+        self.chat.add("dev", "@Derek done", msg_type="decision", metadata={"resolved": True})
+        self.chat.add("Derek", "unrelated")
+        self.chat.add("other", "reply", reply_to=first["id"])
+        self.assertEqual([i["id"] for i in self.items()], [first["id"], second["id"]])
+        self.chat.add("Derek", "done", reply_to=first["id"])
+        self.assertEqual([i["id"] for i in self.items()], [second["id"]])
+
+    def test_closed_job_still_surfaces_new_mentions_and_dismissal_clears_them(self):
+        job = self.jobs.create("Review", "body", "general", "dev")
+        self.jobs.update_status(job["id"], "archived")
+        self.jobs.add_message(job["id"], "dev", "@Derek review", msg_type="suggestion")
+        item, = self.items()
+        self.assertEqual(item["job"], job["id"])
+        self.jobs.resolve_message(job["id"], item["id"], "dismissed")
+        self.assertEqual(self.items(), [])
+
+    def test_job_reply_and_decisions(self):
+        job = self.jobs.create("Review", "body", "general", "dev")
+        self.jobs.add_message(job["id"], "dev", "@Derek review", msg_type="suggestion")
+        self.chat.add("dev", "@Derek approve?", msg_type="decision", metadata={"choices": ["YES", "NO"]})
+        rows = self.items()
+        self.assertEqual([row["job"] for row in rows], [job["id"], None])
+        self.assertEqual(rows[0]["choices"], ["Dismiss", "Accept"])
+        self.assertEqual(rows[1]["choices"], ["YES", "NO"])
+        self.jobs.add_message(job["id"], "Derek", "done")
+        self.assertEqual(len(self.items()), 1)
+        self.jobs.add_message(job["id"], "dev", "@Derek again")
+        self.assertEqual(self.items()[-1]["summary"], "@Derek again")
