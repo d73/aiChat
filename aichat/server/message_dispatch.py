@@ -310,8 +310,10 @@ class MessageDispatcher:
             if inst and mention_id is not None:
                 wake = {"identity_id": inst["identity_id"], "mention_id": mention_id}
             available = agents.is_available(target)
-            if (inst and (mention_id is not None or (sender_is_agent and msg_type == "chat"
-                    and not decision_author_id and router.parse_mentions(text))) and msg.get("id") is not None):
+            # Decision replies carry receipt keys, but no automatic recovery mention ID.
+            if (inst and msg_type == "chat" and msg.get("id") is not None
+                    and (mention_id is not None or (sender_kind == "human" and decision_author_id)
+                         or (sender_is_agent and not decision_author_id and router.parse_mentions(text)))):
                 identity = inst["identity_id"]
                 wake.update(identity_id=identity, receipt=agents.mentions.history.sent(
                     identity, channel, msg["id"], human=not sender_is_agent,
