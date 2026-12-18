@@ -350,6 +350,9 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
     if server_port is None:
         server_port = configured_port({})
 
+    from aichat.common.emergency import Brake
+    brake = Brake(server_port)
+
     first_mention = True
     last_rules_revision = None
     trigger_count = 0
@@ -374,7 +377,7 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 else:
                     attempts.clear()
                     next_recovery_poll = 0
-            if managed and (not identity_id or input_ready is None or not input_ready()):
+            if brake.held() or (managed and (not identity_id or input_ready is None or not input_ready())):
                 time.sleep(.25)
                 continue
             entry = take_trigger(queue_file, identity_id)
@@ -467,6 +470,8 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     if managed:
                         delivered = dispatch_managed(queue_file, identity_id, entry, lambda: inject_fn(prompt))
                     else:
+                        while brake.held():
+                            time.sleep(.2)
                         delivered = inject_fn(prompt.replace("\n", " "))
                 except Exception as exc:
                     unconfirmed = True
@@ -978,6 +983,7 @@ def main():
                 queue_file=queue_file,
                 agent=agent,
                 no_restart=args.no_restart,
+                room_port=server_port,
                 start_watcher=start_watcher,
                 strip_env=list(strip_vars),
                 inject_env=inject_env,

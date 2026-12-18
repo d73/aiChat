@@ -101,7 +101,7 @@ class WrapperPlatformTests(unittest.TestCase):
                     "wrapper_unix": {"session_name"},
                 }
                 self.assertEqual(set(kwargs) - {
-                    "command", "extra_args", "cwd", "env", "queue_file", "agent", "no_restart",
+                    "command", "extra_args", "cwd", "env", "queue_file", "agent", "no_restart", "room_port",
                     "start_watcher", "strip_env", "pid_holder", "inject_env", "inject_delay",
                 }, expected_extras[selected])
 

@@ -476,7 +476,7 @@ def _vt_keepalive_thread():
     t.start()
 
 
-def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, start_watcher, strip_env=None, pid_holder=None, session_name=None, inject_env=None, inject_delay: float = 0.3, enter_backend: str = "console_input"):
+def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, start_watcher, strip_env=None, pid_holder=None, session_name=None, inject_env=None, inject_delay: float = 0.3, enter_backend: str = "console_input", room_port=None):
     """Run agent as a direct subprocess, inject via Win32 console."""
     # Newer codex/claude/etc TUIs require VT processing on the parent console;
     # without this, ANSI escape sequences leak as text into the terminal.
@@ -488,16 +488,43 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
         env = {**env, **inject_env}
     start_watcher(lambda text: inject(text, delay=inject_delay, enter_backend=enter_backend))
 
+    from aichat.common.emergency import Brake, NOTICE
+    from aichat.wrappers.windows_job import ProviderJob
+    brake = Brake(room_port) if room_port else None
     restart = RestartPolicy()
     while True:
         try:
+            while brake and brake.trip():
+                time.sleep(.2)
             started_at = time.monotonic()
-            proc = subprocess.Popen([command] + extra_args, cwd=cwd, env=env)
+            job = ProviderJob([command, *extra_args], cwd, env) if brake else None
+            proc = job.process if job else subprocess.Popen([command] + extra_args, cwd=cwd, env=env)
             if pid_holder is not None:
                 pid_holder[0] = proc.pid
-            proc.wait()
-            if pid_holder is not None:
-                pid_holder[0] = None
+            try:
+                if job:
+                    while proc.poll() is None and not brake.trip():
+                        time.sleep(.15)
+                    if proc.poll() is None or brake.held():
+                        try:
+                            handle = kernel32.GetStdHandle(STD_INPUT_HANDLE)
+                            for down in (True, False):
+                                _write_key(handle, "\x1b", down, 27, 1)
+                        except OSError:
+                            pass
+                        try:
+                            print(NOTICE, flush=True)
+                            time.sleep(.15)
+                        finally:
+                            job.terminate()
+                        continue
+                else:
+                    proc.wait()
+            finally:
+                if job:
+                    job.close()
+                if pid_holder is not None:
+                    pid_holder[0] = None
 
             if no_restart:
                 break

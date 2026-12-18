@@ -156,6 +156,8 @@ class Application(AppContext):
         from aichat.server.web_routes import mention_receipts
         self.app.include_router(mention_receipts.build_router(self))
         self.app.get("/api/settings/decision-email-template/verify")(self.verify_decision_email_template)
+        self.app.get("/api/emergency")(self.emergency)
+        self.app.post("/api/emergency")(self.emergency)
         # --- broadcasting ---
         self._websockets = WebSocketTransport(get_clients=lambda: self.ws_clients)
         self._broadcast = self._websockets.broadcast
@@ -1117,6 +1119,21 @@ class Application(AppContext):
 
     def _away_operator(self, request: Request | WebSocket, *, browser_token: str | None = None) -> bool:
         return self._browser_operator(request, browser_token=browser_token) is not None
+
+    async def emergency(self, request: Request):
+        from aichat.common.emergency import Brake
+
+        if not self._browser_operator(request):
+            return JSONResponse({"error": "Local operator required"}, status_code=403)
+        brake = Brake(configured_port(self.config))
+        key = brake.path.stem
+        if request.method == "POST":
+            body = await request.json()
+            try:
+                brake.update(body["action"], body["tokens"].get(key))
+            except (KeyError, TypeError, AttributeError, ValueError):
+                return JSONResponse({"error": "Invalid emergency action"}, status_code=400)
+        return JSONResponse({"tokens": {key: brake.read()}}, headers={"Cache-Control": "no-store"})
 
     async def verify_decision_email_template(self, request: Request):
         headers = {"Cache-Control": "no-store"}

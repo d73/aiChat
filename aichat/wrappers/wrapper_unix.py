@@ -17,6 +17,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -227,8 +228,11 @@ def run_agent(
     session_name=None,
     inject_env=None,
     inject_delay: float = 0.3,
+    room_port=None,
 ):
     """Run agent inside a tmux session, inject via tmux send-keys."""
+    from aichat.common.emergency import NOTICE, Brake
+    brake = Brake(room_port) if room_port else None
     _check_tmux()
 
     session_name = session_name or f"aichat-{agent}"
@@ -266,6 +270,8 @@ def run_agent(
     restart = RestartPolicy()
     while True:
         try:
+            while brake and brake.trip():
+                time.sleep(.2)
             # Clean up stale session from a previous crash
             _run_tmux(
                 "kill-session", "-t", session_name,
@@ -283,17 +289,37 @@ def run_agent(
                 print(f"  Error: failed to create tmux session (exit {result.returncode})")
                 break
 
-            # Attach — blocks until agent exits or user detaches (Ctrl+B, D)
-            _run_tmux("attach-session", "-t", session_name)
+            finished = threading.Event()
+            stopped = threading.Event()
 
-            # Check: did the agent exit, or did the user just detach?
-            if _session_exists(session_name):
-                # Session still alive — user detached, agent running in background.
-                # Keep the wrapper alive so the local proxy and heartbeats survive.
-                print(f"\n  Detached. {agent.capitalize()} still running in tmux.")
-                print(f"  Reattach: tmux attach -t {session_name}")
-                while _session_exists(session_name):
-                    time.sleep(1)
+            def monitor(done, tripped, target):
+                while not done.wait(.15):
+                    if brake.trip():
+                        tripped.set()
+                        _run_tmux("send-keys", "-t", target, "Escape", capture_output=True)
+                        print(NOTICE, flush=True)
+                        _run_tmux("kill-session", "-t", target, capture_output=True)
+                        return
+
+            thread = None
+            if brake:
+                thread = threading.Thread(target=monitor, args=(finished, stopped, "=" + session_name), daemon=True)
+                thread.start()
+            try:
+                _run_tmux("attach-session", "-t", session_name)
+                detached = _session_exists(session_name)
+                if detached:
+                    print(f"\n  Detached. {agent.capitalize()} still running in tmux.")
+                    print(f"  Reattach: tmux attach -t {session_name}")
+                    while _session_exists(session_name):
+                        time.sleep(1)
+            finally:
+                finished.set()
+                if thread:
+                    thread.join()
+            if stopped.is_set():
+                continue
+            if detached:
                 break
 
             # Session gone — agent exited
