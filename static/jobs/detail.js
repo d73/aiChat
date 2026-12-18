@@ -2,7 +2,7 @@ import { comparePersonOptions } from '../composer/menus.js';
 import { createVoiceInput } from '../composer/voice.js?v=4';
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js?v=4';
-import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=2';
+import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [
     { value: 'open', label: 'To Do' },
