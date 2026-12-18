@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>aiChat</title>
+    <link rel="stylesheet" href="/static/design/theme-packs.css">
     <link rel="stylesheet" href="/static/mention-receipts.css?v=1">
     <script src="/static/mention-receipts.js?v=1"></script>
     <script>
@@ -33,6 +34,8 @@
     <link rel="stylesheet" href="/static/jobs.css?v=257">
     <link rel="stylesheet" href="/static/inbox.css?v=3">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
+  <link rel="stylesheet" href="/static/design/shared.css">
+  <link rel="stylesheet" href="/static/design/chat.css">
 </head>
 <body>
     <div id="app">
@@ -385,6 +388,7 @@
                     <details class="settings-section" name="settings-sections" data-section="appearance">
                         <summary>Appearance</summary>
                         <div class="settings-section-fields">
+                            <button type="button" data-theme-packs>Theme packs</button>
                             <div class="theme-mode-field">
                                 <span id="theme-mode-label" class="theme-field-label">Mode</span>
                                 <div class="theme-mode-options" role="radiogroup" aria-labelledby="theme-mode-label">
@@ -935,5 +939,6 @@
     <script src="/static/chat.js?v=337"></script>
     <script src="/static/chat/inbox.js?v=4"></script>
     <script src="/static/ai-usage-rings.js?v=1"></script>
+    <script src="/static/design/theme-packs.js" data-app="chat"></script>
 </body>
 </html>

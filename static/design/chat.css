@@ -1,0 +1,44 @@
+/* Preserve user-selected fonts, accent palettes, status colors and chat text size. */
+:root:root {
+  --bg-header: var(--ui-paper);
+  --bg-input: var(--ui-paper);
+  --bg-elevated: var(--ui-paper);
+  --bg-msg: var(--ui-paper);
+  --bg-msg-hover: var(--ui-control);
+  --border-strong: var(--ui-edge);
+  --text-dim: var(--ui-muted);
+  --text-muted: var(--ui-secondary);
+  --text-system: var(--ui-muted);
+  --surface-ink: var(--ui-ink);
+  --success: var(--ui-good);
+  --error-color: var(--ui-bad);
+  --radius-sm: var(--ui-corner);
+  --radius-md: var(--ui-corner);
+  --radius-lg: var(--ui-panel);
+  --radius-xl: var(--ui-panel);
+  --sb-card-radius: var(--ui-panel);
+  --shadow-md: var(--ui-shadow);
+  --shadow-lg: var(--ui-lift);
+}
+#messages { background-image: var(--ui-grid); background-size: var(--ui-step); }
+#channel-sidebar, #jobs-panel, #inbox-panel { background-color: var(--ui-paper); }
+.channel-sidebar-row, .channel-tab, .settings-btn, #input, .chat-bubble,
+.msg-actions button, .settings-section, .job-card { border-radius: var(--ui-corner); }
+.channel-sidebar-row.active, .channel-tab.active, .channel-tab.active:hover {
+  background: var(--text);
+  color: var(--surface);
+  border-color: var(--text);
+  box-shadow: inset 3px 0 var(--ui-mark);
+}
+.channel-sidebar-row.active .channel-sidebar-row-label, .channel-tab.active .channel-tab-label {
+  color: inherit;
+}
+.send-group:not(.inactive) :is(#send, .send-clock):enabled {
+  background: var(--text);
+  color: var(--surface);
+  box-shadow: inset 0 -2px var(--ui-mark);
+}
+.send-group:not(.inactive) .send-clock:enabled:hover { opacity: .85; }
+#input:focus { border-color: var(--ui-mark); }
+.msg-text :is(code,pre), .msg-num { font-family: var(--ui-mono); }
+.msg-time, .msg-num { font-variant-numeric: tabular-nums; }

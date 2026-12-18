@@ -1,0 +1,351 @@
+// Theme packs use ordinary, flat CSS rules. Only compiled declarations reach the page.
+(() => {
+    const chat = document.currentScript.dataset.app === 'chat';
+    const targets = new Map(Object.entries({
+        'header': '#app > header',
+        '#channel-bar': '#channel-bar',
+        '#channel-sidebar': '#channel-sidebar',
+        '.channel-sidebar-row.active': '#channel-sidebar .channel-sidebar-row.active',
+        '.side-panel': '.side-panel:not(#settings-bar)',
+        '.side-panel-header': '.side-panel:not(#settings-bar) .side-panel-header',
+        '#messages': '#messages',
+        '#timeline': '#timeline',
+        '#main-job-view': '#main-job-view',
+        '.chat-bubble': '#messages .chat-bubble',
+        '.message.self .chat-bubble': '#messages .message.self .chat-bubble',
+        '.msg-text': '#messages .msg-text',
+        '#chat-composer': '#chat-composer',
+        '#input': '#input',
+        '#send': '#send',
+    }));
+    const gridTargets = new Map(Object.entries({
+        '.topbar': '.topbar',
+        '.tab': '.topbar .tab',
+        '.grid': '.grid',
+        '.tile': '.tile',
+        '.tile-head': '.tile-head',
+        '.terminal': '.tile .terminal',
+        '.managed-view': '.managed-view',
+        '.team-wizard': '.team-wizard',
+        '.team-wizard main': '.team-wizard main',
+        '.mast': '.team-wizard .mast',
+        '.rail': '.team-wizard .rail',
+        '.sheet': '.team-wizard .sheet',
+        '.foot': '.team-wizard .foot',
+    }));
+    const ansi = 'black red green yellow blue magenta cyan white'.split(' ');
+    const terminalColors = new Set(['foreground', 'background', 'selection-background', 'cursor', 'cursor-accent',
+        ...ansi, ...ansi.map(name => 'bright-' + name)].map(name => '--terminal-' + name));
+    const colors = new Set(['--paper', '--ink', '--mark', '--surface', '--control', '--muted', '--bg', '--bg-header', '--bg-input', '--bg-msg', '--bg-msg-hover',
+        '--bg-elevated', '--text', '--text-muted', '--text-dim', '--border', '--accent', '--accent-ink']);
+    const properties = new Set(['background', 'background-color', 'background-image', 'color',
+        'border-color', 'caret-color', 'accent-color']);
+    const functions = /^(?:(?:repeating-)?(?:linear|radial|conic)-gradient|rgba?|hsla?|oklch|oklab|color-mix)$/i;
+    const raster = /url\(\s*(["']?)data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*\1\s*\)/gi;
+
+    // A dedicated comment keeps packs usable as ordinary CSS.
+    function themeMode(source) {
+        const modes = [...source.matchAll(/\/\*\s*Theme-Mode\s*:\s*([\s\S]*?)\*\//gi)];
+        if (!modes.length) return 'both';
+        const mode = modes[0][1].trim().toLowerCase();
+        if (modes.length !== 1 || !['night', 'day', 'both'].includes(mode)) {
+            throw Error('Use one Theme-Mode comment with night, day or both.');
+        }
+        return mode;
+    }
+
+    function compatible(sheet, theme) {
+        const mode = ['light', 'day'].includes(theme) ? 'day' : 'night';
+        return !sheet || sheet.themeMode === 'both' || sheet.themeMode === mode;
+    }
+
+    function modePolicy(storageKey, display) {
+        const prompt = document.createElement('dialog');
+        prompt.id = 'pack-conflict';
+        prompt.setAttribute('aria-labelledby', 'pack-question');
+        prompt.innerHTML = '<strong id="pack-question"></strong>' +
+            '<p></p><div><button type="button" data-answer="yes">Disable, enable later</button>' +
+            '<button type="button" data-answer="no">Keep enabled</button></div>' +
+            '<label><input type="checkbox"> Do not ask again</label>';
+        document.body.append(prompt);
+        const remember = prompt.querySelector('input');
+        let current, answer;
+        function preference(value) {
+            try {
+                if (value === null) localStorage.removeItem(current.key);
+                else if (value) localStorage.setItem(current.key, value);
+                const stored = localStorage.getItem(current.key);
+                return ['yes', 'no'].includes(stored) ? stored : null;
+            } catch { return null; }
+        }
+        function render() {
+            const paused = answer === 'yes';
+            display(paused ? null : current.sheet, current.sheet?.themeMode, paused, Boolean(preference()));
+        }
+        function choose(value) {
+            answer = value;
+            if (remember.checked && preference(value) !== value) {
+                prompt.querySelector('p').textContent = 'Could not save this preference. Uncheck the box to continue.';
+                return;
+            }
+            prompt.close();
+            render();
+        }
+        prompt.onkeydown = event => event.stopPropagation();
+        prompt.oncancel = event => {
+            event.preventDefault();
+            remember.checked = false;
+            choose('no');
+        };
+        for (const button of prompt.querySelectorAll('button')) {
+            button.onclick = () => choose(button.dataset.answer);
+        }
+        function update(sheet, name, theme, reset = false) {
+            const key = storageKey + ':mode:' + JSON.stringify([name, sheet?.themeMode]);
+            const mismatch = !compatible(sheet, theme);
+            if (reset || key !== current?.key || !mismatch) answer = undefined;
+            current = { key, sheet, name, theme };
+            if (reset) preference(null);
+            if (mismatch) answer ||= preference();
+            if (!mismatch || answer) {
+                if (prompt.open) prompt.close();
+                render();
+                return;
+            }
+            const period = sheet.themeMode === 'night' ? 'day' : 'night';
+            const title = name.replace(/\.css$/i, '');
+            prompt.querySelector('strong').textContent = 'The ' + title + ' theme does not support ' + period +
+                ' mode. Do you want to disable it during the ' + period + '?';
+            prompt.querySelector('p').textContent = 'If disabled, it will turn back on automatically in ' + sheet.themeMode + ' mode.';
+            remember.checked = false;
+            if (!prompt.open) prompt.showModal();
+        }
+        return {
+            update,
+            reset() { update(current.sheet, current.name, current.theme, true); },
+        };
+    }
+
+
+    function compile(source) {
+        const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
+        // Keep encoded image bytes out of the declaration splitter. Never allow
+        // imports, remote resources, escaped identifiers or free-form selectors.
+        if (css.includes('@')) throw Error('Imports and at-rules are not supported.');
+        const images = [];
+        const flat = css.replace(raster, image => '@' + (images.push(image) - 1) + '@');
+        if (flat.length > 32768) throw Error('Limit the CSS to 32 KiB excluding embedded images.');
+        if (/[\\!"'\x00]/.test(flat)) throw Error('Use flat rules and embedded PNG, JPEG, WebP or GIF images only.');
+        const sheet = new CSSStyleSheet();
+        const rules = /\s*([^{}]+)\{([^{}]*)\}/gy;
+        let end = 0;
+        const local = chat ? targets : gridTargets;
+        for (const match of flat.matchAll(rules)) {
+            end = match.index + match[0].length;
+            const names = match[1].split(',').map(part => part.trim());
+            for (const name of names) {
+                if (!targets.has(name) && !gridTargets.has(name)) throw Error('Unsupported selector ' + name.slice(0, 60));
+            }
+            const selectors = names.filter(name => local.has(name)).map(name => local.get(name));
+            // Validate both applications' rules but only mount this application's selectors.
+            const index = sheet.insertRule((selectors.join(',') || ':not(*)') + '{}', sheet.cssRules.length);
+            const style = sheet.cssRules[index].style;
+            for (const declaration of match[2].split(';')) {
+                if (!declaration.trim()) continue;
+                const colon = declaration.indexOf(':');
+                const key = declaration.slice(0, colon).trim();
+                const raw = declaration.slice(colon + 1).trim();
+                if (terminalColors.has(key) && names.every(name => name === '.terminal')) {
+                    if (!/^#[0-9a-f]{6}$/i.test(raw)) throw Error('Use six-digit hex for ' + key);
+                    style.setProperty(key, raw, 'important');
+                    continue;
+                }
+                if (colon < 1 || !(properties.has(key) || colors.has(key))) {
+                    throw Error('Unsupported property ' + key.slice(0, 60));
+                }
+                if (raw.length > 1024 || /[^a-z0-9@#%.,+()\s/-]/i.test(raw)) throw Error('Invalid value for ' + key);
+                for (const fn of raw.matchAll(/([\w-]+)\s*\(/g)) {
+                    if (!functions.test(fn[1])) throw Error('Unsupported CSS function ' + fn[1].slice(0, 60));
+                }
+                const value = raw.replace(/@(\d+)@/g, (_, n) => images[n]);
+                const type = colors.has(key) ? 'color' : key;
+                if (key === 'background' && !CSS.supports('color', value) && !CSS.supports('background-image', value)) {
+                    throw Error('Use a color or an image for background.');
+                }
+                if (!CSS.supports(type, value)) throw Error('Invalid value for ' + key);
+                const property = key === 'background'
+                    ? (CSS.supports('color', value) ? 'background-color' : 'background-image') : key;
+                style.setProperty(property, value, 'important');
+                if (property === 'background-image') {
+                    // Replace the built-in dotted grid's small repeat size.
+                    style.setProperty('background-size', 'cover', 'important');
+                    style.setProperty('background-position', 'center', 'important');
+                } else if (key === 'background') {
+                    style.setProperty('background-image', 'none', 'important');
+                }
+            }
+            if (!style.length) throw Error('Each rule needs at least one decoration.');
+        }
+        if (!end || flat.slice(end).trim()) throw Error('Expected CSS rules. Download the example to get started.');
+        sheet.themeMode = themeMode(source);
+        return sheet;
+    }
+
+    const key = (chat ? 'aichat' : 'termgrid') + '-theme-packs-v1';
+    const field = document.createElement('dialog');
+    field.id = 'theme-packs';
+    field.setAttribute('aria-labelledby', 'pack-title');
+    field.innerHTML = `
+        <div class="pack-row"><strong id="pack-title">Theme packs</strong>
+            <button id="pack-close" aria-label="Close theme packs">×</button></div>
+        <label for="pack-list">Active theme</label>
+        <select id="pack-list"></select>
+        <div class="pack-row">
+            <button id="pack-import">Preview CSS…</button>
+            <input type="file" accept=".css" id="pack-file" hidden>
+            <button id="pack-remove">Remove</button>
+        </div>
+        <div id="pack-mode" aria-live="polite" hidden></div>
+        <button id="pack-reset" type="button" hidden>Forget mode choice for this pack</button>
+        <div id="pack-status" role="status"></div>
+        <div id="pack-preview" class="pack-row" hidden>
+            <button id="pack-apply">Install</button><button id="pack-cancel">Cancel</button>
+        </div>
+        <p>Colors, gradients and embedded images only. Saved in this browser for this address.</p>
+        <div class="pack-row">
+            <a href="/static/design/Theme-Editor.html" download>Download theme editor</a>
+            <a href="/static/design/Default.css" download>Default.css</a>
+        </div>
+        <a href="/static/design/Aurora.css" download>Aurora.css</a>
+        <a href="/static/design/Midnight-Lake.css" download>Download Midnight Lake · Night</a>`;
+    document.body.append(field);
+    document.addEventListener('click', event => {
+        if (event.target.closest('[data-theme-packs]')) field.showModal();
+    });
+    field.addEventListener('keydown', event => event.stopPropagation());
+    field.addEventListener('close', () => { if (pending) restore(); });
+    field.querySelector('#pack-close').onclick = () => field.close();
+    const find = id => field.querySelector('#pack-' + id);
+    const select = find('list');
+    const status = find('status');
+    status.setAttribute('aria-live', 'assertive');
+    const file = find('file');
+    const maxBytes = 1024 * 1024;
+    let packs = new Map();
+    let active = '';
+    let pending;
+    let applied;
+    let selected;
+    const policy = modePolicy(key, (sheet, mode, paused, remembered) => {
+        const label = find('mode');
+        label.hidden = !mode;
+        label.textContent = ({ both: 'Day and night', day: 'Day only', night: 'Night only' }[mode] || '')
+            + (paused ? ' · Disabled until ' + mode + ' mode returns' : '');
+        find('reset').hidden = !remembered;
+        const sheets = document.adoptedStyleSheets.filter(item => item !== applied);
+        document.adoptedStyleSheets = sheet ? [...sheets, sheet] : sheets;
+        applied = sheet;
+        if (!chat) document.dispatchEvent(new Event('termgrid:theme-pack'));
+    });
+    find('reset').onclick = () => policy.reset();
+    function paint(sheet, name = active) {
+        selected = { sheet, name };
+        policy.update(sheet, name, document.documentElement.dataset.theme);
+    }
+    new MutationObserver(() => {
+        if (selected) paint(selected.sheet, selected.name);
+    }).observe(document.documentElement, { attributeFilter: ['data-theme'] });
+
+    function refresh(message = '') {
+        pending = null;
+        select.replaceChildren(new Option('Built-in appearance', ''));
+        for (const name of packs.keys()) select.add(new Option(name, name));
+        select.value = active;
+        find('remove').disabled = !active;
+        find('preview').hidden = true;
+        status.textContent = message;
+    }
+
+    function load() {
+        try {
+            const saved = JSON.parse(localStorage.getItem(key) || '{}');
+            packs = new Map(saved.packs);
+            active = packs.has(saved.active) ? saved.active : '';
+            paint(active ? compile(packs.get(active)) : null);
+            refresh();
+        } catch {
+            paint(null);
+            active = '';
+            refresh('Could not restore the theme. Using the built-in appearance.');
+        }
+    }
+
+    function save(next, name, sheet) {
+        try {
+            localStorage.setItem(key, JSON.stringify({ packs: [...next], active: name }));
+            packs = next;
+            active = name;
+            paint(sheet);
+            refresh();
+        } catch {
+            status.textContent = 'Could not save in this browser. Check storage or try a smaller pack.';
+        }
+    }
+
+    function restore() {
+        paint(active ? compile(packs.get(active)) : null);
+        refresh();
+    }
+
+    select.onchange = () => {
+        const name = select.value;
+        try {
+            save(packs, name, name ? compile(packs.get(name)) : null);
+        } catch (error) {
+            status.textContent = error.message;
+        }
+        select.value = active;
+    };
+    find('import').onclick = () => file.click();
+    file.onchange = async () => {
+        const [chosen] = file.files;
+        file.value = '';
+        if (!chosen) return;
+        restore();
+        try {
+            if (!/\.css$/i.test(chosen.name) || chosen.size > maxBytes) throw Error('Choose a CSS file up to 1 MiB.');
+            const css = await chosen.text();
+            if (!field.open) return;
+            const sheet = compile(css);
+            pending = { name: chosen.name, css, sheet };
+            paint(sheet, chosen.name);
+            const replacing = packs.has(chosen.name);
+            find('apply').textContent = replacing ? 'Replace' : 'Install';
+            find('preview').hidden = false;
+            find('remove').disabled = true;
+            status.textContent = 'Previewing ' + chosen.name + (replacing ? ' over the saved copy.' : '.');
+        } catch (error) {
+            status.textContent = error.message;
+        }
+    };
+    find('apply').onclick = () => {
+        const { name, css, sheet } = pending;
+        save(new Map(packs).set(name, css), name, sheet);
+    };
+    find('cancel').onclick = restore;
+    find('remove').onclick = () => {
+        if (!active || !confirm('Remove ' + active + ' from this browser?')) return;
+        const next = new Map(packs);
+        next.delete(active);
+        const removed = active;
+        const mode = selected.sheet?.themeMode;
+        save(next, '', null);
+        if (!active) {
+            try { localStorage.removeItem(key + ':mode:' + JSON.stringify([removed, mode])); } catch { /* optional */ }
+        }
+    };
+    window.addEventListener('storage', event => {
+        if (event.key === key || event.key === null) load();
+    });
+    load();
+})();

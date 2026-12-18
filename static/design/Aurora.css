@@ -1,0 +1,90 @@
+/* Aurora — save under a different filename to keep several looks.
+   Install the same file in aiChat, TermGrid or standalone Team Builder.
+   Delete any rule to keep that part of the built-in appearance.
+   Flat rules only. Use colors, gradients or embedded images, for example
+   background-image: url("data:image/png;base64,...");
+   Supported images are PNG, JPEG, WebP and GIF. Total file limit 1 MiB.
+   Colors can also use border-color, caret-color and accent-color. */
+
+/* Chat header and channel tabs */
+header, #channel-bar {
+    background-image: linear-gradient(105deg, #102a43, #22445b, #234b50);
+    color: #e0faff;
+    --text: #e0faff;
+    --text-dim: #b1dadf;
+    --accent: #83edd5;
+}
+
+/* Left and right panels */
+#channel-sidebar, .side-panel, .side-panel-header {
+    background-color: #132938;
+    color: #e0faff;
+    --text: #e0faff;
+    --text-muted: #c5dce8;
+    --text-dim: #abc6d7;
+    --bg-elevated: #183345;
+    --bg-input: #162b3c;
+    --border: #36556a;
+}
+.channel-sidebar-row.active { background-color: #74e5cc; color: #102737; }
+
+/* Center conversation and message bubbles */
+#timeline, #messages, #main-job-view {
+    background-color: #0b1c2c;
+    background-image: radial-gradient(ellipse at top left, #15464c, #0b1c2c 70%);
+    --text: #edfaff;
+    --text-dim: #a6c6da;
+}
+.chat-bubble { background-color: #193449; border-color: #31576c; }
+.message.self .chat-bubble { background-color: #164441; }
+.msg-text { color: #edfaff; }
+
+/* Bottom text bar */
+#chat-composer { background-color: #122939; --text: #e0faff; --text-dim: #abc6d7; }
+#input { background-color: #0b1c2c; color: #edfaff; caret-color: #74e5cc; }
+#send { background-color: #74e5cc; color: #102737; }
+
+/* TermGrid tabs, terminal frames and managed panes */
+.topbar, .tile-head {
+    background-image: linear-gradient(105deg, #102a43, #234b50);
+    color: #e0faff;
+    --text: #e0faff;
+    --control: #183345;
+    --surface: #132938;
+    --muted: #abc6d7;
+}
+.grid { background-color: #0b1c2c; }
+.tile { border-color: #36556a; }
+.managed-view { background-color: #102737; color: #e0faff; --accent: #74e5cc; }
+
+/* xterm colors use six-digit hex. Also supports cursor-accent, black, red,
+   green, yellow, blue, magenta, cyan, white and their bright- variants. */
+.terminal {
+    --terminal-background: #0b1c2c;
+    --terminal-foreground: #e0faff;
+    --terminal-cursor: #74e5cc;
+    --terminal-selection-background: #366074;
+    --terminal-green: #74e5cc;
+    --terminal-bright-blue: #8dcaff;
+    background-image: linear-gradient(150deg, #102737, #0b1c2c);
+}
+
+/* Team Builder directory, top bar, step rail, form and footer */
+.team-wizard {
+    background-color: #0b1c2c;
+    background-image: none;
+    color: #edfaff;
+    --bg: #0b1c2c;
+    --surface: #132938;
+    --control: #193449;
+    --border: #36556a;
+    --text: #edfaff;
+    --muted: #abc6d7;
+    --accent: #74e5cc;
+    --paper: #132938;
+    --ink: #edfaff;
+    --mark: #74e5cc;
+}
+.team-wizard main, .rail { background-color: #132938; }
+.mast { background-image: linear-gradient(105deg, #102a43, #234b50); }
+.sheet, .foot { background-color: #0b1c2c; }

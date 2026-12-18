@@ -1,0 +1,206 @@
+/* Theme-Mode: both */
+/* Start here. Hover a rule to find its target.
+   Change colors, then save under a new name.
+   Modes: day, night, both. */
+
+/* TERMGRID */
+.topbar {
+  background-color: #191e22;
+  color: #f4f4f5;
+  --surface: #191e22;
+  --control: #262d32;
+  --muted: #a5afb9;
+  --text: #f4f4f5;
+  --border: #353c43;
+  --accent: #ff8447;
+}
+
+.tab {
+  border-color: #424b53;
+  accent-color: #ff8447;
+}
+
+.grid {
+  background: #111517;
+}
+
+.tile {
+  background-color: #191e22;
+  border-color: #353c43;
+}
+
+.tile-head {
+  background-color: #191e22;
+  color: #f4f4f5;
+}
+
+/* Use six-digit hex for the terminal palette.
+   For a picture, replace none with an embedded
+   PNG, JPEG, WebP or GIF data URL. */
+.terminal {
+  background-image: none;
+  --terminal-background: #111622;
+  --terminal-foreground: #e2e8f0;
+  --terminal-cursor: #f8fafc;
+  --terminal-cursor-accent: #111622;
+  --terminal-selection-background: #384766;
+
+  --terminal-black: #263044;
+  --terminal-red: #ef767a;
+  --terminal-green: #78dba4;
+  --terminal-yellow: #e9c576;
+  --terminal-blue: #7eb6ff;
+  --terminal-magenta: #c899ed;
+  --terminal-cyan: #6edbd6;
+  --terminal-white: #dce4ee;
+
+  --terminal-bright-black: #77849b;
+  --terminal-bright-red: #ff9b9b;
+  --terminal-bright-green: #a2f4be;
+  --terminal-bright-yellow: #ffdf93;
+  --terminal-bright-blue: #a1cbff;
+  --terminal-bright-magenta: #e7bbff;
+  --terminal-bright-cyan: #92f6f4;
+  --terminal-bright-white: #ffffff;
+}
+
+.managed-view {
+  background-color: #191e22;
+  background-image: none;
+  color: #f4f4f5;
+  --accent: #ff9863;
+  --control: #262d32;
+  --text: #f4f4f5;
+  --border: #424b53;
+}
+
+/* TEAM BUILDER */
+.team-wizard {
+  background-color: #111517;
+  color: #f4f4f5;
+  --paper: #191e22;
+  --ink: #f4f4f5;
+  --mark: #ff6427;
+  --bg: #111517;
+  --surface: #191e22;
+  --control: #262d32;
+  --border: #424b53;
+  --text: #f4f4f5;
+  --muted: #a5afb9;
+  --accent: #ff9863;
+}
+
+.team-wizard main {
+  background-color: #111517;
+  border-color: #353c43;
+}
+
+.mast {
+  background-color: #191e22;
+  color: #f4f4f5;
+}
+
+.rail {
+  background-color: #191e22;
+  border-color: #353c43;
+}
+
+.sheet {
+  background-color: #111517;
+  color: #f4f4f5;
+}
+
+.foot {
+  background-color: #111517;
+  border-color: #353c43;
+}
+
+/* AICHAT */
+header {
+  background-color: #191e22;
+  color: #f4f4f5;
+  --bg-header: #191e22;
+  --accent: #ff9863;
+  --accent-ink: #ffb994;
+}
+
+#channel-bar {
+  background-color: #20262b;
+  color: #d8dee9;
+  border-color: #353c43;
+}
+
+#channel-sidebar {
+  background-color: #191e22;
+  color: #f4f4f5;
+  --text: #f4f4f5;
+  --text-muted: #c3cad1;
+  --text-dim: #a5afb9;
+}
+
+.channel-sidebar-row.active {
+  background-color: #ff9863;
+  color: #24160d;
+}
+
+.side-panel {
+  background-color: #191e22;
+  color: #f4f4f5;
+  --bg-elevated: #262d32;
+  --border: #353c43;
+}
+
+.side-panel-header {
+  background-color: #262d32;
+  color: #f4f4f5;
+}
+
+#timeline {
+  background-color: #111517;
+  --bg: #111517;
+  --text: #f4f4f5;
+}
+
+#messages {
+  background-color: #111517;
+  --bg-msg: #20262b;
+  --bg-msg-hover: #293137;
+}
+
+.chat-bubble {
+  background-color: #20262b;
+  color: #f4f4f5;
+  border-color: #353c43;
+}
+
+.message.self .chat-bubble {
+  background-color: #33302d;
+  border-color: #594538;
+}
+
+.msg-text {
+  color: #e7eaf0;
+}
+
+#main-job-view {
+  background-color: #191e22;
+  color: #d8dee9;
+  border-color: #353c43;
+}
+
+#chat-composer {
+  background-color: #191e22;
+  --bg-input: #111517;
+  --text: #f4f4f5;
+}
+
+#input {
+  background-color: #111517;
+  color: #f4f4f5;
+  caret-color: #ff9863;
+}
+
+#send {
+  background-color: #ff9863;
+  color: #24160d;
+}

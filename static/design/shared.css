@@ -1,0 +1,72 @@
+/* Shared visual language. Edit this file in TermGrid, then run node scripts/sync-design.cjs. */
+@font-face {
+  font-family: "Workspace Sans";
+  src: url("./Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Workspace Mono";
+  src: url("./GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --ui-sans: "Workspace Sans", "Segoe UI", sans-serif;
+  --ui-mono: "Workspace Mono", Consolas, monospace;
+  --ui-canvas: #fafafa;
+  --ui-paper: #fff;
+  --ui-control: #f0f0f2;
+  --ui-ink: #27272a;
+  --ui-secondary: #52525b;
+  --ui-muted: #66666f;
+  --ui-line: #d4d4d8;
+  --ui-edge: #969696;
+  --ui-mark: #ff5a00;
+  --ui-link: #aa3900;
+  --ui-good: #246c49;
+  --ui-bad: #a32131;
+  --ui-shadow: 4px 4px 0 rgb(60 60 70 / 8%);
+  --ui-lift: 8px 8px 0 rgb(60 60 70 / 12%);
+  --ui-corner: 2px;
+  --ui-panel: 3px;
+  --ui-grid: linear-gradient(#9696960a 1px,transparent 1px),
+             linear-gradient(90deg,#9696960a 1px,transparent 1px);
+  --ui-step: 30px 30px;
+}
+:root:is([data-theme=night], [data-theme=dark]), :root:not([data-theme]) {
+  --ui-canvas: #111517;
+  --ui-paper: #191e22;
+  --ui-control: #262d32;
+  --ui-ink: #f4f4f5;
+  --ui-secondary: #d8dee9;
+  --ui-muted: #a5afb9;
+  --ui-line: #363d44;
+  --ui-edge: #667079;
+  --ui-link: #ff9762;
+  --ui-good: #89dcb1;
+  --ui-bad: #ff9fa8;
+  --ui-shadow: 4px 4px 0 #0003;
+  --ui-lift: 8px 8px 0 #0004;
+}
+:root:root {
+  --bg: var(--ui-canvas);
+  --surface: var(--ui-paper);
+  --control: var(--ui-control);
+  --border: var(--ui-line);
+  --text: var(--ui-ink);
+  --muted: var(--ui-muted);
+  --ok: var(--ui-good);
+  --danger: var(--ui-bad);
+}
+body { font-family: var(--ui-sans); }
+::selection { background: var(--ui-mark); color: #171717; }
+:where(button, select, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--ui-link);
+  outline-offset: 2px;
+}
+:where(h1,h2,h3) { letter-spacing: -.025em; }
+:where(input[type=checkbox], input[type=radio]) { accent-color: var(--ui-link); }
+@media (forced-colors: active) {
+  :where(button,select,input,textarea,[tabindex]):focus-visible { outline-color: Highlight; }
+}
