@@ -292,9 +292,9 @@ def run_agent(
             finished = threading.Event()
             stopped = threading.Event()
 
-            def monitor(done, tripped, target):
+            def monitor(done, tripped, target, room_brake):
                 while not done.wait(.15):
-                    if brake.trip():
+                    if room_brake.trip():
                         tripped.set()
                         _run_tmux("send-keys", "-t", target, "Escape", capture_output=True)
                         print(NOTICE, flush=True)
@@ -303,7 +303,7 @@ def run_agent(
 
             thread = None
             if brake:
-                thread = threading.Thread(target=monitor, args=(finished, stopped, "=" + session_name), daemon=True)
+                thread = threading.Thread(target=monitor, args=(finished, stopped, "=" + session_name, brake), daemon=True)
                 thread.start()
             try:
                 _run_tmux("attach-session", "-t", session_name)

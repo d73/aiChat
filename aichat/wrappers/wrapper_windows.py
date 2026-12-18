@@ -502,7 +502,7 @@ def run_agent(command, extra_args, cwd, env, queue_file, agent, no_restart, star
             if pid_holder is not None:
                 pid_holder[0] = proc.pid
             try:
-                if job:
+                if job and brake is not None:
                     while proc.poll() is None and not brake.trip():
                         time.sleep(.15)
                     if proc.poll() is None or brake.held():

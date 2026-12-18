@@ -5,7 +5,12 @@ import subprocess
 import sys
 from ctypes import wintypes
 
+if sys.platform != "win32":
+    raise ImportError("Provider jobs require Windows")
+
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel.OpenProcess.restype = wintypes.HANDLE
 kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
 kernel.CreateJobObjectW.restype = wintypes.HANDLE
 kernel.CreateEventW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.BOOL, wintypes.LPCWSTR]
@@ -44,7 +49,11 @@ class ProviderJob:
             self.handle = checked(kernel.CreateJobObjectW(None, None))
             self.process = subprocess.Popen([sys.executable, "-I", "-c", BOOT, name, *argv], cwd=cwd, env=env)
             try:
-                checked(kernel.AssignProcessToJobObject(self.handle, int(self.process._handle)))
+                process = checked(kernel.OpenProcess(0x100 | 0x1, False, self.process.pid))
+                try:
+                    checked(kernel.AssignProcessToJobObject(self.handle, process))
+                finally:
+                    kernel.CloseHandle(process)
                 checked(kernel.SetEvent(self.gate))
             except BaseException:
                 self.process.kill()
