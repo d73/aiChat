@@ -103,9 +103,9 @@ def check_panels(page, url, screenshots):
         expect(panel).to_have_css("width", "640px")
         grip.press("ArrowRight")
         expect(grip).to_have_attribute("aria-valuenow", "624")
-        panel.evaluate("""panel => {
-            localStorage.removeItem('aichat-side-panel-width-' + panel.id);
-            panel.style.removeProperty('--panel-size');
+        page.evaluate("""() => {
+            localStorage.removeItem('aichat-side-panel-width');
+            document.documentElement.style.removeProperty('--panel-size');
         }""")
 
         if screenshots and name != "settings":

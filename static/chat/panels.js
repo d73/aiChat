@@ -115,16 +115,19 @@ function setupSidePanelGrips() {
         const left = panel.id === 'channel-sidebar';
         const direction = left ? 1 : -1;
         const grip = panel.querySelector(left ? '.channel-sidebar-grip' : '.side-panel-grip');
-        const widthKey = left ? SIDEBAR_WIDTH_KEY : 'aichat-side-panel-width-' + panel.id;
+        const widthKey = left ? SIDEBAR_WIDTH_KEY : 'aichat-side-panel-width';
+        const sizeOwner = left ? panel : document.documentElement;
         const property = left ? '--channel-sidebar-w' : '--panel-size';
         let preferred = null;
         try {
-            const saved = localStorage.getItem(widthKey);
+            // Use the former Jobs preference until the first shared resize.
+            const saved = localStorage.getItem(widthKey)
+                ?? (left ? null : localStorage.getItem('aichat-side-panel-width-jobs-panel'));
             const width = Number(saved);
             if (width > 0 && Number.isSafeInteger(width) && String(width) === saved
                     && (!left || (width >= 140 && width <= 400))) {
                 preferred = width;
-                panel.style.setProperty(property, width + 'px');
+                sizeOwner.style.setProperty(property, width + 'px');
             }
         } catch {}
         const saveWidth = () => {
@@ -148,7 +151,7 @@ function setupSidePanelGrips() {
             const [min, max] = bounds();
             const nextWidth = Math.min(max, Math.max(min, width));
             if (Math.round(nextWidth) === panel.offsetWidth) return false;
-            panel.style.setProperty(property, nextWidth + 'px');
+            sizeOwner.style.setProperty(property, nextWidth + 'px');
             updateGrip();
             return true;
         }
@@ -163,7 +166,7 @@ function setupSidePanelGrips() {
             grip.focus({ preventScroll: true });
             startX = event.clientX;
             startWidth = panel.offsetWidth;
-            startSize = panel.style.getPropertyValue(property);
+            startSize = sizeOwner.style.getPropertyValue(property);
             resized = false;
             grip.setPointerCapture(event.pointerId);
             grip.classList.add('dragging');
@@ -179,7 +182,7 @@ function setupSidePanelGrips() {
             if (panel.offsetWidth !== startWidth) {
                 saveWidth();
             } else {
-                panel.style.setProperty(property, startSize);
+                sizeOwner.style.setProperty(property, startSize);
                 updateGrip();
             }
         });
@@ -201,7 +204,7 @@ function setupSidePanelGrips() {
             applySidebarWidth = width => {
                 if (Number.isInteger(width) && width >= 140 && width <= 400) {
                     if (preferred === null && !grip.classList.contains('dragging')) {
-                        panel.style.setProperty(property, width + 'px');
+                        sizeOwner.style.setProperty(property, width + 'px');
                         updateGrip();
                     }
                 } else if (!seeded && preferred !== null) {
@@ -209,8 +212,8 @@ function setupSidePanelGrips() {
                     saveAppearanceSettings({seed_channel_sidebar_width: preferred});
                 }
             };
-            new ResizeObserver(updateGrip).observe(panel);
         }
+        new ResizeObserver(updateGrip).observe(panel);
         window.addEventListener('resize', updateGrip);
         updateGrip();
     }
