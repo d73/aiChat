@@ -221,11 +221,31 @@ function Stop-ProcessSnapshot($Server) {
     throw "Server PID $serverPid did not exit within 30 seconds."
 }
 
-function Stop-Server($Launch) {
+function Wait-RestartNotice($Server) {
+    # Only the external controller needs a handoff. Settings restarts announce
+    # from the parent after the child confirms readiness.
+    $folder = Join-Path $root 'logs'
+    $marker = Join-Path $folder "restart-notice-$($Server.ProcessId)"
+    $null = [IO.Directory]::CreateDirectory($folder)
+    [IO.File]::Open($marker, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write).Dispose()
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        # Bound the wait when replacing an older or unresponsive service.
+        do {
+            Start-Sleep -Milliseconds 50
+        } while ($clock.ElapsedMilliseconds -lt 5000 -or
+            ($clock.ElapsedMilliseconds -lt 7000 -and [IO.File]::Exists($marker)))
+    } finally {
+        [IO.File]::Delete($marker)
+    }
+}
+
+function Stop-Server($Launch, [switch]$Restarting) {
     # The recorded listener can differ from config if the file was edited while running.
     if ($Launch.runtime -and (@(Get-Owners $Launch.runtime.port) -contains $Launch.runtime.pid)) {
         $server = Get-CheckoutListener $Launch.runtime.port
         if ($server) {
+            if ($Restarting) { Wait-RestartNotice $server }
             $null = Stop-VerifiedServer $Launch.runtime.port $server
             return @{ old_port = $Launch.runtime.port; old_pid = $server.ProcessId }
         }
@@ -233,6 +253,7 @@ function Stop-Server($Launch) {
     }
     $server = Get-CheckoutListener $Launch.port
     if ($server) {
+        if ($Restarting) { Wait-RestartNotice $server }
         $null = Stop-VerifiedServer $Launch.port $server
         return @{ old_port = $Launch.port; old_pid = $server.ProcessId }
     }
@@ -427,7 +448,7 @@ function Restart-Server($Launch) {
         $predecessor = if ($GracefulPid) {
             Wait-GracefulExit
             @{ old_port = $Launch.port; old_pid = $GracefulPid }
-        } else { Stop-Server $Launch }
+        } else { Stop-Server $Launch -Restarting }
         $null = Start-Server $Launch -Predecessor $predecessor
         return
     }
@@ -445,7 +466,10 @@ function Restart-Server($Launch) {
         # Persist the attempt before handoff. If signaling fails, recovery
         # verifies and keeps the original listener instead of replacing it.
         if ($GracefulPid) { Wait-GracefulExit }
-        else { $null = Stop-VerifiedServer $attempt.old_port $old }
+        else {
+            Wait-RestartNotice $old
+            $null = Stop-VerifiedServer $attempt.old_port $old
+        }
         $null = Start-Server $Launch -Candidate $attempt.new_port -Predecessor $attempt
         $null = Invoke-PortState @('finish', "$($attempt.new_port)", 'ready')
     } catch {

@@ -9,6 +9,7 @@ function renderLogStatus(data) {
 }
 
 function handleServerEvent(event) {
+    if (event.type === 'restart_countdown') return window.showRestartNotice(event);
     if (event.type === 'mention_receipts') return window.MentionReceipts?.refresh();
     if (event.type === 'log_status') {
         renderLogStatus(event.data);

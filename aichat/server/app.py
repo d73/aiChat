@@ -1535,6 +1535,9 @@ class Application(AppContext):
         data = json.dumps({"type": "message", "data": msg})
         await self._broadcast(data)
 
+    async def broadcast_restart(self, frame: dict):
+        await self._broadcast(json.dumps(frame))
+
     async def broadcast_status(self):
         await self._websockets.broadcast_status(self.require_agents(), self.require_router(), self.room_settings)
 

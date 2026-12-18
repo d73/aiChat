@@ -1,0 +1,29 @@
+#restart-banner {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 2147483647;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: #ffd581;
+    color: #321f08;
+    pointer-events: none;
+    font: 600 16px/1.2 "Segoe UI", sans-serif;
+}
+#restart-banner > div {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 5px;
+    height: 45px;
+    box-sizing: border-box;
+    border-bottom: 2px solid #d88f1b;
+    white-space: nowrap;
+}
+#restart-banner > div::before { content: "↻"; font-size: 21px; margin-right: 4px; }
+#restart-banner span { overflow: hidden; text-overflow: ellipsis; }
+body.restart-pending { padding-top: 45px; box-sizing: border-box; }
+body.restart-pending #app { height: calc(100vh - 45px); }

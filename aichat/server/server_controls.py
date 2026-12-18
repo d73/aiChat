@@ -1,5 +1,6 @@
 """Local operator actions for the running aiChat process."""
 import asyncio
+from contextlib import suppress
 import os
 from pathlib import Path
 import subprocess
@@ -8,12 +9,44 @@ import tempfile
 
 
 class ServerControls:
-    def __init__(self, server, root: Path, managed: bool):
+    def __init__(self, server, root: Path, managed: bool, *, broadcast=None):
         self.server = server
         self.root = root
         self.managed = managed
         self.busy = False
         self.controller = None
+        self.broadcast = broadcast
+        self.notice = root / "logs" / f"restart-notice-{os.getpid()}"
+        self.watcher = None
+
+    async def countdown(self):
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + 5
+        for seconds in range(5, 0, -1):
+            if self.broadcast:
+                await self.broadcast({"type": "restart_countdown", "title": "aiChat", "seconds": seconds})
+            await asyncio.sleep(max(0, deadline - (seconds - 1) - loop.time()))
+
+    async def start_notices(self):
+        if sys.platform == "win32":
+            self.watcher = asyncio.create_task(self._watch_controller())
+
+    async def stop_notices(self):
+        if self.watcher:
+            self.watcher.cancel()
+            with suppress(asyncio.CancelledError):
+                await self.watcher
+
+    async def _watch_controller(self):
+        # The external controller owns its lock and rechecks process identity.
+        # The marker can only display a warning, never initiate a shutdown.
+        while True:
+            await asyncio.sleep(0.25)
+            if not self.notice.is_file():
+                continue
+            await self.countdown()
+            with suppress(OSError):
+                self.notice.unlink(missing_ok=True)
 
     @property
     def actions(self):
@@ -28,6 +61,7 @@ class ServerControls:
         try:
             if action == "restart":
                 await self._prepare_restart()
+                await self.countdown()
             self.server.should_exit = True
         finally:
             self.busy = False

@@ -59,6 +59,21 @@ class ServerControlTests(unittest.TestCase):
         self.assertFalse(self.server.should_exit)
         self.assertFalse(controls.busy)
 
+    def test_restart_warns_after_handoff_and_before_exit(self):
+        frames = []
+
+        async def capture(frame):
+            self.controls._prepare_restart.assert_awaited_once()
+            self.assertFalse(self.server.should_exit)
+            frames.append(frame)
+
+        self.controls.broadcast = capture
+        response = self.client.post(self.path, headers=self.headers, json={"action": "restart"})
+        self.assertEqual(response.status_code, 202)
+        self.assertTrue(self.server.should_exit)
+        self.assertEqual([frame["seconds"] for frame in frames], [5, 4, 3, 2, 1])
+        self.assertTrue(all(frame["type"] == "restart_countdown" for frame in frames))
+
     def test_restart_failure_leaves_server_available(self):
         self.controls._prepare_restart.side_effect = OSError("controller unavailable")
         with self.assertLogs("aichat.server.web_routes.runtime", level="ERROR"):

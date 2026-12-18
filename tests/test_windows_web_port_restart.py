@@ -59,6 +59,23 @@ class WindowsWebPortRestartTests(unittest.TestCase):
         self.addCleanup(self.control, "stop", None)
         self.control("start")
 
+    def test_controller_restart_countdown(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        token = self.token(self.old)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with connect(f"ws://127.0.0.1:{self.old}/ws?token={token}", proxy=None, close_timeout=2) as ws:
+                result = executor.submit(self.control, "restart")
+                ticks = []
+                while len(ticks) < 5:
+                    frame = json.loads(ws.recv(timeout=20))
+                    if frame["type"] == "restart_countdown":
+                        ticks.append((frame["seconds"], time.monotonic()))
+                self.assertEqual([value for value, _ in ticks], [5, 4, 3, 2, 1])
+                self.assertGreater(ticks[-1][1] - ticks[0][1], 3.5)
+            result.result(timeout=110)
+        self.prove_running(self.old)
+
     def test_root_controls(self):
         for action in ("stop", "start", "restart", "stop"):
             result = subprocess.run(
