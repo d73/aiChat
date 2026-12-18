@@ -1031,26 +1031,9 @@ a.file-attachment:hover { border-color: var(--accent); }
     line-height: 1;
 }
 
-/* --- Scrollbar --- */
-
-::-webkit-scrollbar {
-    width: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--border);
-    border-radius: var(--radius-sm);
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: var(--border-strong);
-}
-
-
+/* Hide scrollbars without disabling scrolling or panel resize handles. */
+* { scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
 
 @property --border-angle {
     syntax: "<angle>";
