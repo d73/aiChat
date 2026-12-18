@@ -79,23 +79,27 @@ class UsageCoordinator:
             else:
                 state = "error" if failed else "unknown"
             view[provider] = dict(observedAt=observed, **windows, state=state)
+            if reading:
+                for key in ("model", "effort"):
+                    if key in reading:
+                        view[provider][key] = reading[key]
             if provider == "codex" and state == "fresh" and reading is not None and "fiveHour" not in reading and windows["weekly"]:
                 view[provider]["noFiveHourLimit"] = True
         return {"attemptedAt": attempted, "providers": view}
 
-    async def check(self):
+    async def check(self, *, manual=False):
         if self._closed:
             return "unavailable"
         if self._pending is None or self._pending.done():
-            self._pending = asyncio.create_task(self._check())
+            self._pending = asyncio.create_task(self._check(manual))
         return await asyncio.shield(self._pending)
 
-    async def _check(self):
+    async def _check(self, manual):
         now = int(self._clock())
-        due = {provider for provider in PROVIDER_IDS if _due(self._known.get(provider), now)}
-        if not due:
+        due = {provider for provider in PROVIDER_IDS if _due(self._known.get(provider), now)} | self._failed
+        if not due and not manual:
             return "up_to_date"
-        if self._attempted is not None and 0 <= now - self._attempted < _RETRY_SECONDS and due <= self._retry_due:
+        if not manual and self._attempted is not None and 0 <= now - self._attempted < _RETRY_SECONDS and due <= self._retry_due:
             return "backoff"
 
         results = await asyncio.gather(*(self._query(provider) for provider in PROVIDER_IDS))
@@ -114,12 +118,18 @@ class UsageCoordinator:
     async def _query(self, provider):
         try:
             windows = await self._probes[provider]()
-            if isinstance(windows, dict) and windows.keys() <= set(_WINDOWS):
+            if isinstance(windows, dict) and windows.keys() <= {*_WINDOWS, "model", "effort"}:
+                windows = windows.copy()
+                labels = {}
+                for key in ("model", "effort"):
+                    value = windows.pop(key, None)
+                    if isinstance(value, str) and 0 < len(value) <= 100 and value.isprintable():
+                        labels[key] = value
                 now = int(self._clock())
                 valid = {key: window if _valid_window(window) and not _expired(window, now) else None
                          for key, window in windows.items()}
                 if any(window is not None for window in valid.values()):
-                    return dict(valid, observedAt=now)
+                    return dict(valid, observedAt=now, **labels)
         except Exception:
             # Probe errors may carry provider output or machine-specific paths.
             log.debug("Usage probe failed for %s", provider)

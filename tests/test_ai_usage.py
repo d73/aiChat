@@ -2,12 +2,13 @@ import asyncio
 from datetime import datetime, timezone
 import json
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfoNotFoundError
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from aichat.server import ai_usage_probes as probes
 from aichat.server.ai_usage import PROVIDER_IDS, UsageCoordinator
 from aichat.server.ai_usage_probes import parse_antigravity, parse_claude, parse_codex
 from aichat.server.operator_auth import verify_operator
@@ -19,6 +20,37 @@ _EPOCH = 1767225600
 
 def _quota(used, reset=None):
     return {"usedPercent": used, "resetsAt": reset}
+
+
+class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_codex_uses_display_name_and_default_effort_without_returning_config(self):
+        process = Mock()
+        process.stdin.drain = AsyncMock()
+        process.stdout = asyncio.StreamReader()
+        results = [
+            {}, {"rateLimits": {"primary": {"windowDurationMins": 10080, "usedPercent": 8}}},
+            {"config": {"other": "private"}},
+            {"data": [{"isDefault": True, "displayName": "Fixture", "defaultReasoningEffort": "medium"}]},
+        ]
+        for index, result in enumerate(results, 1):
+            process.stdout.feed_data((json.dumps({"id": index, "result": result}) + "\n").encode())
+        process.stdout.feed_eof()
+        self.assertEqual(await probes._codex_read(process),
+                         {"weekly": _quota(8), "model": "Fixture", "effort": "medium"})
+
+    async def test_optional_lookups_and_settings_fallback(self):
+        usage = "Current session: 10% used"
+        model = json.dumps({"result": "Current model: \x60Sonnet\x60 (effort: high)"})
+        with (patch.object(probes, "_settings", return_value={"model": "alias"}),
+              patch.object(probes, "_run", side_effect=[usage, model, usage, OSError()])):
+            self.assertEqual(await probes.claude(), {"model": "Sonnet", "effort": "high", "fiveHour": _quota(10)})
+            self.assertEqual(await probes.claude(), {"model": "alias", "fiveHour": _quota(10)})
+        buckets = [{"window": "5h", "remaining_fraction": 0.75}]
+        data = {"groups": [{"name": "Gemini Models", "buckets": buckets}]}
+        output = json.dumps({"command": {"data": data}})
+        with (patch.object(probes, "_settings", return_value={"model": "Gemini (Medium)"}),
+              patch.object(probes, "_run", side_effect=[output, "Reasoning effort high"])):
+            self.assertEqual(await probes.antigravity(), {"model": "Gemini", "effort": "high", "fiveHour": _quota(25)})
 
 
 class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
@@ -73,6 +105,18 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("refreshed", await self.coordinator.check())
         self.assertEqual(6, len(self.calls))
         self.assertEqual(_quota(60), (await self.coordinator.snapshot())["providers"]["codex"]["weekly"])
+
+    async def test_operator_refresh_bypasses_cache_and_sanitizes_labels(self):
+        await self.coordinator.check()
+        self.readings["claude"].update(model="Sonnet", effort="high")
+        self.readings["codex"].update(model={"raw": "private"}, effort="bad\nlabel")
+        self.assertEqual("refreshed", await self.coordinator.check(manual=True))
+        self.assertEqual(6, len(self.calls))
+        view = (await self.coordinator.snapshot())["providers"]
+        self.assertEqual("Sonnet", view["claude"]["model"])
+        self.assertEqual("high", view["claude"]["effort"])
+        self.assertNotIn("model", view["codex"])
+        self.assertNotIn("effort", view["codex"])
 
     async def test_earlier_reset_and_failure_backoff_retain_only_current_windows(self):
         self.readings["codex"]["fiveHour"] = _quota(55, _EPOCH + 10)
@@ -243,6 +287,13 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ProbeParserTests(unittest.TestCase):
+    def test_optional_reset_formats_do_not_drop_valid_quota(self):
+        self.assertEqual({"fiveHour": _quota(11.5)}, parse_claude("Current session: 11.5% used (resets later)"))
+        buckets = [{"window": "weekly", "remaining_fraction": 0.065, "reset_time": "1970-01-01T00:00:00Z"},
+                   {"window": "weekly", "remaining_fraction": 0.8}]
+        data = {"groups": [{"name": "Gemini Models", "buckets": buckets}]}
+        self.assertEqual({"weekly": _quota(93.5)}, parse_antigravity(json.dumps({"command": {"data": data}})))
+
     def test_provider_parser_fixtures(self):
         now = datetime(2026, 1, 1, 0, 0, tzinfo=timezone.utc)
         try:
@@ -311,6 +362,10 @@ class MiddlewareTests(unittest.TestCase):
             self.assertEqual({"status": "up_to_date"}, response.json())
             self.assertEqual("no-store", response.headers["cache-control"])
         self.assertEqual(2, coordinator.check.await_count)
+        for headers, manual in ((browser, True), (registered, False)):
+            response = client.post(refresh, headers={**headers, "X-Usage-Refresh": "manual"})
+            self.assertEqual(200, response.status_code)
+            coordinator.check.assert_awaited_with(manual=manual)
         del agents["registered"]
         self.assertEqual(403, client.post(refresh, headers=registered).status_code)
-        self.assertEqual(2, coordinator.check.await_count)
+        self.assertEqual(4, coordinator.check.await_count)

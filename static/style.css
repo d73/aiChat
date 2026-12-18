@@ -413,7 +413,7 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
 .ai-usage-gauge { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ai-usage-track { stroke: var(--usage-track); }
 .ai-usage-track[data-unknown="true"] { opacity: 0.6; }
-.ai-usage-arc { stroke-linecap: round; }
+.ai-usage-arc { stroke-linecap: butt; }
 .ai-usage-outer { stroke: var(--usage-outer); }
 .ai-usage-inner { stroke: var(--usage-inner); }
 .ai-usage-logo {

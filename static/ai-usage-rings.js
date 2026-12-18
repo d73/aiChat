@@ -18,7 +18,7 @@
         backoff: 'Retry paused after recent error — try again shortly.',
     };
     const resetFormat = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+        timeZoneName: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
     });
 
     let view;
@@ -206,7 +206,7 @@
         if (!raw || !Number.isFinite(raw.usedPercent) || raw.usedPercent < 0 || raw.usedPercent > 100) return null;
         if (raw.resetsAt != null && (!Number.isFinite(raw.resetsAt) || raw.resetsAt <= now)) return null;
         const retainedAt = Number.isFinite(raw.observedAt) && raw.observedAt <= now ? raw.observedAt : null;
-        return { left: Math.round(100 - raw.usedPercent), resetsAt: raw.resetsAt, retainedAt };
+        return { left: 100 - raw.usedPercent, resetsAt: raw.resetsAt, retainedAt };
     }
 
     function elapsedSince(observedAt, now) {
@@ -239,7 +239,7 @@
         const labels = ['5h Session', 'Weekly'];
         const readings = [session, week];
         const descriptions = readings.map((data, i) => {
-            const left = data ? data.left + '% left' : 'unknown';
+            const left = data ? Math.round(data.left * 10) / 10 + '% left' : 'unknown';
             const retained = data?.retainedAt != null ? ' (retained ' + elapsedSince(data.retainedAt, now) + ')' : '';
             return labels[i] + ': ' + left + retained;
         });
@@ -256,11 +256,13 @@
         details.replaceChildren();
         let summary;
         if (hasReading) {
+            const label = [reading.model, reading.effort && reading.effort + ' effort'].filter(Boolean).join(' · ');
+            if (label) details.append(element('div', 'ai-usage-notice', label));
             summary = descriptions.join(', ') + (state === 'stale' ? ', stale' : '');
             for (const [i, description] of descriptions.entries()) {
                 const data = readings[i];
                 const reset = data?.unlimited ? 'no 5h limit' : data?.resetsAt
-                    ? 'resets ' + resetFormat.format(data.resetsAt * 1000) + ' PT' : 'reset time unavailable';
+                    ? 'resets ' + resetFormat.format(data.resetsAt * 1000) : 'reset time unavailable';
                 const line = element('div', 'ai-usage-detail');
                 line.append(element('strong', '', description), element('span', 'ai-usage-reset', reset));
                 details.append(line);
@@ -281,11 +283,30 @@
         position();
     }
 
-    const headers = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
-    async function request(url, method = 'GET') {
+    const sessionHeaders = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
+    async function request(url, method = 'GET', headers = sessionHeaders) {
         const response = await fetch(url, { method, headers, cache: 'no-store' });
         if (!response.ok) throw Error('Usage request failed.');
         return response.json();
+    }
+
+    let timer;
+    function schedule() {
+        clearTimeout(timer);
+        const now = Date.now() / 1000;
+        let next = now + 300;
+        for (const id of ids) {
+            const reading = view?.providers?.[id];
+            if (reading?.state !== 'fresh' || !Number.isFinite(reading.observedAt)) {
+                next = Math.min(next, now + 60);
+            } else {
+                next = Math.min(next, reading.observedAt + 300);
+            }
+            for (const reset of [reading?.fiveHour?.resetsAt, reading?.weekly?.resetsAt]) {
+                if (reset > now) next = Math.min(next, reset + 1);
+            }
+        }
+        timer = setTimeout(() => { if (!document.hidden) void check(); }, next <= now ? 60000 : (next - now) * 1000);
     }
 
     function check(control) {
@@ -300,7 +321,8 @@
                     view = await request('/api/ai-usage');
                     renderAll();
                 }
-                const result = await request('/api/ai-usage/refresh', 'POST');
+                const headers = control ? { ...sessionHeaders, 'X-Usage-Refresh': 'manual' } : sessionHeaders;
+                const result = await request('/api/ai-usage/refresh', 'POST', headers);
                 view = await request('/api/ai-usage');
                 if (feedback && feedback === announcement) {
                     announcement.text = feedbackText[result.status] || "Couldn't check usage.";
@@ -310,6 +332,7 @@
                 if (feedback && feedback === announcement) announcement.text = "Couldn't check usage.";
             } finally {
                 pending = undefined;
+                schedule();
                 renderAll();
             }
         })();
@@ -319,6 +342,5 @@
 
     renderAll();
     if (!document.hidden) void check();
-    setInterval(() => { if (!document.hidden) void check(); }, 60000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void check(); });
 })();
