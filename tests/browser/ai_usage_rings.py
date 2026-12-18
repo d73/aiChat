@@ -47,7 +47,7 @@ def check(browser, url, width, theme, captures):
     snapshot = {"attemptedAt": _EPOCH - 30, "providers": {
         "claude": _reading(30, 25, 38),
         "codex": _reading(30, weekly=50, noFiveHourLimit=True),
-        "antigravity": _reading(400, 60, 40, "stale"),
+        "antigravity": _reading(400, 60, 93.5, "stale", model="Gemini Fixture", effort="medium"),
     }}
     requests, held, loading = [], [], []
     mode = {"status": "up_to_date"}
@@ -64,6 +64,8 @@ def check(browser, url, width, theme, captures):
     page.route("**/api/ai-usage", read_route)
 
     def check_route(route):
+        if requests and mode["status"] == "hold":
+            assert route.request.headers["x-usage-refresh"] == "manual"
         requests.append((route.request.method, route.request.post_data))
         assert route.request.headers["x-session-token"] == "usage-fixture"
         if mode["status"] == "hold":
@@ -109,7 +111,7 @@ def check(browser, url, width, theme, captures):
     expect(claude.locator(".ai-usage-outer")).to_have_attribute("stroke-dasharray", "75 100")
     expect(codex.locator(".ai-usage-outer")).to_have_attribute("stroke-dasharray", "100 100")
     expect(codex.locator(".ai-usage-inner")).to_have_attribute("stroke-dasharray", "50 100")
-    expect(gemini.locator(".ai-usage-inner")).to_have_attribute("stroke-dasharray", "60 100")
+    expect(gemini.locator(".ai-usage-inner")).to_have_attribute("stroke-dasharray", "6.5 100")
     expect(gemini.locator(".ai-usage-marker")).to_have_text("!")
     capture("header")
 
@@ -176,6 +178,8 @@ def check(browser, url, width, theme, captures):
     mouse_target.hover()
     stale_panel = gemini.locator(".ai-usage-popover")
     expect(stale_panel).to_contain_text("Showing last known values.")
+    expect(stale_panel).to_contain_text("Gemini Fixture · medium effort")
+    expect(stale_panel).to_contain_text("6.5% left")
     expect(stale_panel.get_by_role("status")).to_be_empty()
     stale_panel.hover()
     expect(stale_panel).to_be_visible()

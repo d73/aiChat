@@ -7,15 +7,15 @@ import re
 import shutil
 import subprocess
 from datetime import datetime, timezone
-from zoneinfo import ZoneInfo
+from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-_TIMEOUT = 20
+_TIMEOUT = 30
 _MAX_OUTPUT = 256 * 1024
 _CODEX_MAX = 2 * 1024 * 1024
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _CLAUDE_WINDOW = re.compile(
-    r"^\s*(Current session|Current week(?: \(all models\))?):\s*(\d+(?:\.\d+)?)% used"
-    r"(?:\s*[·•](?:(?!\s*resets\b)\s*[^\s·•][^·•]*[·•])*\s*resets\s+(.+))?\s*$", re.I,
+    r"^\s*(Current session|Current week(?: \(all models\))?):\s*(\d+(?:\.\d+)?)% used(.*)$", re.I,
 )
 _CLAUDE_RESET = re.compile(
     r"([a-z]{3}) (\d{1,2})(?:, (\d{4}))?,\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)", re.I,
@@ -59,7 +59,12 @@ def parse_claude(output, now=None):
         if match:
             label, used, reset = match.groups()
             key = "fiveHour" if label.lower() == "current session" else "weekly"
-            result[key] = _window(float(used), _claude_reset(reset, now) if reset else None)
+            match_reset = re.search(r"\bresets\s+(.+)", reset, re.I)
+            try:
+                when = _claude_reset(match_reset[1], now) if match_reset else None
+            except (ValueError, ZoneInfoNotFoundError, OverflowError, OSError):
+                when = None
+            result.setdefault(key, _window(float(used), when))
     return result
 
 
@@ -73,7 +78,7 @@ def parse_codex(result):
         duration = item.get("windowDurationMins") if isinstance(item, dict) else None
         key = {300: "fiveHour", 10080: "weekly"}.get(duration) if type(duration) is int else None
         if key:
-            windows[key] = _window(item.get("usedPercent"), item.get("resetsAt"))
+            windows.setdefault(key, _window(item.get("usedPercent"), item.get("resetsAt")))
         else:
             unknown_duration = True
     if unknown_duration:
@@ -82,23 +87,25 @@ def parse_codex(result):
 
 
 def parse_antigravity(output):
-    result = json.loads(output)
-    if result["status"] != "SUCCESS":
+    result = json.loads(_ANSI.sub("", output))
+    if result.get("status", "SUCCESS") != "SUCCESS":
         raise ValueError("Usage unavailable")
     groups = result["command"]["data"]["groups"]
     gemini = next((group for group in groups if group.get("name") == "Gemini Models"), None)
     windows = {}
     for item in gemini["buckets"] if gemini else []:
         key = {"5h": "fiveHour", "weekly": "weekly"}.get(item.get("window"))
-        if key:
+        if key and key not in windows:
             reset = item.get("reset_time")
-            when = datetime.fromisoformat(reset) if reset is not None else None
-            if when is not None and when.tzinfo is None:
-                raise ValueError("Reset time zone unavailable")
+            try:
+                when = datetime.fromisoformat(reset) if isinstance(reset, str) else None
+                stamp = int(when.timestamp()) if when and when.tzinfo else None
+            except (ValueError, OverflowError, OSError):
+                stamp = None
             remaining = item["remaining_fraction"]
             if type(remaining) not in (float, int) or not 0 <= remaining <= 1:
                 raise ValueError("Quota fraction out of range")
-            windows[key] = _window(round((1 - remaining) * 100, 10), int(when.timestamp()) if when else None)
+            windows[key] = _window(round((1 - remaining) * 100, 10), stamp if stamp and stamp > 0 else None)
     return windows
 
 
@@ -108,7 +115,7 @@ async def _run(name, args, read, *, interactive=False):
         raise FileNotFoundError(name)
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     process = await asyncio.create_subprocess_exec(
-        executable, *args, stdin=subprocess.PIPE if interactive else subprocess.DEVNULL,
+        executable, *args, cwd=Path.home(), stdin=subprocess.PIPE if interactive else subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=flags, limit=_MAX_OUTPUT + 1,
     )
     try:
@@ -173,11 +180,59 @@ async def _codex_read(process):
         raise ValueError("Quota initialization failed")
     await send("initialized")
     await send("account/rateLimits/read", 2)
-    return parse_codex(await reply(2))
+    windows = parse_codex(await reply(2))
+
+    async def model_info():
+        await send("config/read", 3, {"includeLayers": False})
+        config = (await reply(3))["config"]
+        model = config.get("model")
+        await send("model/list", 4, {"includeHidden": True})
+        models = (await reply(4))["data"]
+        row = next((item for item in models if (
+            item.get("isDefault") if model is None else model in (item.get("model"), item.get("id"))
+        )), {})
+        return row.get("displayName") or model, config.get("model_reasoning_effort") or row.get("defaultReasoningEffort")
+
+    return await _decorate(windows, model_info)
+
+
+def _settings(relative):
+    try:
+        with (Path.home() / relative).open("rb") as file:
+            value = json.loads(file.read(_MAX_OUTPUT))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
+
+
+async def _decorate(windows, lookup, fallback=(None, None)):
+    # Optional labels must never invalidate a successful quota check.
+    try:
+        model, effort = await asyncio.wait_for(lookup(), timeout=8)
+    except Exception:
+        model, effort = fallback
+    if isinstance(model, str) and 0 < len(model) <= 100 and model.isprintable():
+        windows["model"] = model
+    if isinstance(effort, str) and re.fullmatch(r"[A-Za-z-]{1,20}", effort):
+        windows["effort"] = effort.lower()
+    return windows
 
 
 async def claude():
-    return parse_claude(await _run("claude", ("--print", "/usage"), _command_output))
+    windows = parse_claude(await _run("claude", ("--print", "/usage"), _command_output))
+    settings = _settings(".claude/settings.json")
+    model = settings.get("model")
+    options = settings.get("modelSettings")
+    selected = options.get(model) if isinstance(model, str) and isinstance(options, dict) else None
+    effort = selected.get("effortLevel") if isinstance(selected, dict) else None
+
+    async def model_info():
+        output = await _run("claude", ("--print", "/model", "--output-format", "json"), _command_output)
+        label = json.loads(_ANSI.sub("", output))["result"]
+        match = re.search(r"Current model:\s*\x60([^\x60]+)\x60(?:\s*\(effort:\s*([\w-]+)\))?", label, re.I)
+        return (match[1], match[2] or effort) if match else (model, effort)
+
+    return await _decorate(windows, model_info, (model, effort))
 
 
 async def codex():
@@ -185,7 +240,20 @@ async def codex():
 
 
 async def antigravity():
-    return parse_antigravity(await _run("agy", ("--print", "/usage", "--output-format", "json"), _command_output))
+    output = await _run("agy", ("--print", "/usage", "--output-format", "json"), _command_output)
+    windows = parse_antigravity(output)
+    model = _settings(".gemini/antigravity-cli/settings.json").get("model")
+    suffix = re.search(r"(?: \(|-)(none|minimal|low|medium|high|xhigh|max|ultra)\)?$", model, re.I) if isinstance(model, str) else None
+    effort = suffix[1] if suffix else None
+    if isinstance(model, str) and suffix:
+        model = model[:suffix.start()]
+
+    async def model_info():
+        text = await _run("agy", ("--print", "/effort"), _command_output)
+        match = re.search(r"^\s*reasoning effort\s+(\w+)", _ANSI.sub("", text), re.I | re.M)
+        return model, match[1] if match else effort
+
+    return await _decorate(windows, model_info, (model, effort))
 
 
 PROBES = {"claude": claude, "codex": codex, "antigravity": antigravity}
