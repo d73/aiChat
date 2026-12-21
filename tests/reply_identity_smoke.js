@@ -41,8 +41,8 @@ vm.runInContext([
 ].join('\n'), context);
 const mentions = {
     reconcileNames(fn) { elements.input.value = context.renameRecipients(elements.input.value, fn); },
-    selectReplyTarget(name) {
-        elements.input.value = context.editRecipients(elements.input.value, context.replyRecipients(context.agentConfig, name));
+    selectReplyTarget(...args) {
+        elements.input.value = context.editRecipients(elements.input.value, context.replyRecipients(context.agentConfig, ...args));
     },
 };
 const replies = context.createReplies({ ...context, selectReplyTarget: mentions.selectReplyTarget });
@@ -77,6 +77,18 @@ const offline = context.senderAppearance(context.renderedSender(message));
 assert.equal(offline.agent, null);
 assert.equal(offline.color, 'offline-codex');
 assert.equal(offline.avatar, 'codex-avatar');
+
+// The same handle can return with a new session after restart.
+context.applyAgentConfig({ a5: { base: 'codex', identity_id: 'new-session' }, c7: roster.c7 });
+Object.assign(message.dataset, { sender: 'a5', senderIdentity: 'old-session' });
+elements.input.value = '@c7 hello';
+replies.startReply(1);
+assert.equal(elements.input.value, '@a5 hello');
+assert.equal(context.senderAppearance(context.renderedSender(message)).agent, null);
+context.applyAgentConfig({ a5: { base: 'codex', identity_id: 'new-session', state: 'pending' } });
+elements.input.value = '';
+replies.startReply(1);
+assert.equal(elements.input.value, '');
 
 const prefixRoster = { c7: roster.c7, 'c7-build': roster['build-agent'] };
 for (const entries of [Object.entries(prefixRoster), Object.entries(prefixRoster).reverse()]) {

@@ -11,7 +11,9 @@ export function createReplies({ renderedSender, senderAppearance, escapeHtml, se
         renderReplyPreview();
 
         const resolved = senderAppearance(sender).agent;
-        if (!replyingTo.bound) selectReplyTarget(resolved);
+        // Prefer verified renames. A restart can replace the session behind a handle.
+        const handle = sender.sender_kind === 'agent' ? sender.sender.toLowerCase() : null;
+        if (!replyingTo.bound) selectReplyTarget(resolved, handle, sender.sender_base);
 
         document.getElementById('input').focus();
     }

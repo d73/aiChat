@@ -22,7 +22,8 @@ export function editRecipients(text, changes) {
     return missing.map(([name]) => '@' + name + ' ').join('') + body;
 }
 
-export function replyRecipients(config, resolved) {
+export function replyRecipients(config, resolved, handle, base) {
+    if (!resolved && handle && base && config[handle]?.base === base) resolved = handle;
     const changes = new Map([['all', false], ['both', false]]);
     for (const [name, cfg] of Object.entries(config)) {
         if (cfg.state !== 'pending') changes.set(name, name === resolved);
@@ -193,9 +194,9 @@ export function createMentions({ state, orderedAgentEntries }) {
         buildMentionToggles();
     }
 
-    function selectReplyTarget(resolved) {
+    function selectReplyTarget(resolved, handle, base) {
         close();
-        const changes = replyRecipients(state.agentConfig, resolved);
+        const changes = replyRecipients(state.agentConfig, resolved, handle, base);
         for (const alias of groups.keys()) {
             if (alias && !changes.has(alias)) changes.set(alias, false);
         }
