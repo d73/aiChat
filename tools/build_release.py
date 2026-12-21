@@ -111,6 +111,7 @@ DISTRIBUTION = (
     "aichat/server/web_routes/runtime.py",
     "aichat/server/web_routes/schedules.py",
     "aichat/server/web_routes/sessions.py",
+    "aichat/server/web_routes/theme_packs.py",
     "aichat/server/web_routes/quota_pause.py",
     "aichat/server/web_socket.py",
     "aichat/server/channel_work_folders.py",
