@@ -609,15 +609,16 @@
     color: var(--text);
     font: inherit;
 }
-/* Keep chat beside Settings when both columns fit. Leave an edge of chat
-   visible on phones even when another panel saved a wider preference. */
-#settings-bar.suite-panel {
-    --panel-min: min(260px, 85vw);
-    --panel-max: max(50vw, min(260px, 85vw));
+/* TermGrid supplies the workspace navigation around this frame. */
+#app:has(#settings-bar.suite-panel) > header,
+#content-area:has(#settings-bar.suite-panel) > :not(#settings-bar),
+#settings-bar.suite-panel > .side-panel-grip {
+    display: none;
 }
-@media (min-width: 640px) {
-    #content-area #settings-bar.suite-panel { position: relative; inset: auto; }
-}
-@media (min-width: 640px) and (max-width: 950px) {
-    #content-area:has(#settings-bar.suite-panel) #channel-sidebar { display: none; }
+#content-area #settings-bar.suite-panel {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    width: 100%;
+    max-width: none;
 }
