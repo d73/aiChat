@@ -24,7 +24,7 @@ export function createVoiceInput({ inputId, buttonId }) {
             return;
         }
         if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
-            alert('Speech recognition not supported — use Chrome or Edge.');
+            alert('Speech recognition is unavailable here. On Windows, click the message box and press Win + H.');
             return;
         }
         const micButton = document.getElementById(buttonId);
@@ -98,8 +98,10 @@ export function createVoiceInput({ inputId, buttonId }) {
                 if (!isListening || recognition !== current) return;
                 if (e.error === 'no-speech' || e.error === 'aborted') return;
                 stopVoice();
-                if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-                    alert('Microphone access was blocked. Allow microphone access in Chrome and try again.');
+                if (e.error === 'not-allowed') {
+                    alert('Voice access was denied. Check microphone permissions in your app and system settings. On Windows, try Win + H in the message box.');
+                } else if (e.error === 'service-not-allowed') {
+                    alert('The speech recognition service is blocked here. On Windows, click the message box and press Win + H.');
                 } else {
                     console.error('Speech error:', e.error);
                 }
