@@ -76,7 +76,7 @@ from aichat.common.loop_guard_state import GuardScope
 from aichat.server.wake_delivery import WakeDelivery
 from aichat.server.web_socket import WebSocketTransport
 from aichat.server.socket_session import SocketSession
-from aichat.server.web_routes import ai_usage, decision_mail, quota_pause
+from aichat.server.web_routes import ai_usage, decision_mail, quota_pause, theme_packs
 from aichat.server.web_routes import identity, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
 
 _SERVER_BOOT_ID = uuid.uuid4().hex
@@ -279,6 +279,7 @@ class Application(AppContext):
         self.open_path = runtime.open_path
         self.app.include_router(runtime.build_router(self.runtime_handlers))
         self.app.include_router(decision_mail.router)
+        self.app.include_router(theme_packs.theme_router(self._theme_data_directory))
         self.app.patch("/api/settings/quota-handoff")(self.edit_quota_handoff_grace)
         self.app.include_router(quota_pause.build_router(
             lambda: getattr(self.app.state, "quota_producers", None), self._quota_report_changed, self._away_operator,
@@ -937,6 +938,9 @@ class Application(AppContext):
         # Browser mention notifications match the room username. Operator authentication
         # below still uses the configured approval identity and session credentials.
         return username or "user"
+
+    def _theme_data_directory(self):
+        return Path(self.config.get("server", {}).get("data_dir", "./data"))
 
     def _decision_mail_asker(self, card):
         identity = card.get("sender_identity") if card.get("sender_kind") == "agent" else None

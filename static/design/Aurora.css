@@ -3,7 +3,7 @@
    Delete any rule to keep that part of the built-in appearance.
    Flat rules only. Use colors, gradients or embedded images, for example
    background-image: url("data:image/png;base64,...");
-   Supported images are PNG, JPEG, WebP and GIF. Total file limit 1 MiB.
+   Supported images are PNG, JPEG, WebP and GIF. Total file limit 10 MiB.
    Colors can also use border-color, caret-color and accent-color. */
 
 /* Chat header and channel tabs */

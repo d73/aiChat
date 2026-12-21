@@ -285,7 +285,7 @@
         <div id="pack-preview" class="pack-row" hidden>
             <button id="pack-apply">Install</button><button id="pack-cancel">Cancel</button>
         </div>
-        <p>Colors, gradients and embedded images only. Saved in this browser for this address.</p>
+        <p>CSS up to 10 MiB with colors, gradients and embedded images. Saved in the app’s local data folder.</p>
         <div class="pack-row">
             <a href="/static/design/Theme-Editor.html" download>Download theme editor</a>
             <a href="/static/design/Default.css" download>Default.css</a>
@@ -304,7 +304,7 @@
     const status = find('status');
     status.setAttribute('aria-live', 'assertive');
     const file = find('file');
-    const maxBytes = 1024 * 1024;
+    const maxBytes = 10 * 1024 * 1024;
     let packs = new Map();
     let active = '';
     let pending;
@@ -359,29 +359,102 @@
         status.textContent = message;
     }
 
-    function load() {
+    // Only the selection and unmigrated legacy packs live in browser storage.
+    let legacy = new Map();
+    let termgridToken;
+    window.suitePacks.connect = token => { termgridToken = token; };
+    async function library(method = 'GET', name, body) {
+        const path = name === undefined ? '' : '/file?name=' + encodeURIComponent(name);
+        const headers = chat ? { 'X-Session-Token': window.__SESSION_TOKEN__ || '' }
+            : { 'X-Termgrid-Token': termgridToken || '' };
+        const response = await fetch('/api/theme-packs' + path, { method, headers, body, cache: 'no-store' });
+        if (!response.ok) throw Error('Could not access the local theme folder.');
+        return response.json();
+    }
+
+    function busy(value) {
+        for (const control of [select, find('import'), find('apply'), find('cancel')]) {
+            control.disabled = value;
+        }
+        find('remove').disabled = value || !active;
+    }
+
+    let revision = 0;
+    async function load() {
+        const version = ++revision;
+        busy(true);
         try {
             const saved = JSON.parse(localStorage.getItem(key) || '{}');
-            packs = new Map(saved.packs);
-            active = packs.has(saved.active) ? saved.active : '';
+            legacy = new Map(saved.packs);
+            if (legacy.has(saved.active)) {
+                packs = new Map(legacy);
+                active = saved.active;
+                paint(compile(packs.get(active)));
+                refresh();
+            }
+            if (dash) return;
+            let files;
+            try {
+                files = await library();
+            } catch {
+                if (!following && version === revision) {
+                    status.textContent = 'Could not load local theme files. Check the app server.';
+                }
+                return;
+            }
+            if (following || version !== revision) return;
+            const next = new Map(legacy);
+            for (const name of files) {
+                next.set(name, null);
+                legacy.delete(name);
+            }
+            const name = next.has(saved.active) ? saved.active : '';
+            if (name && !next.get(name)) next.set(name, await library('GET', name));
+            if (following || version !== revision) return;
+            packs = next;
+            active = name;
             paint(active ? compile(packs.get(active)) : null);
             refresh();
         } catch {
+            if (following || version !== revision) return;
             paint(null);
             active = '';
             refresh('Could not restore the theme. Using the built-in appearance.');
+        } finally {
+            if (version === revision) busy(false);
         }
     }
 
-    function save(next, name, sheet) {
+    async function save(name, preview, remove = false) {
+        const version = ++revision;
+        busy(true);
         try {
-            localStorage.setItem(key, JSON.stringify({ packs: [...next], active: name }));
+            const next = new Map(packs);
+            const remaining = new Map(legacy);
+            const css = name ? preview?.css ?? next.get(name) ?? await library('GET', name) : '';
+            const sheet = name ? preview?.sheet ?? compile(css) : null;
+            if (preview || remaining.has(name)) {
+                await library('PUT', name, css);
+                remaining.delete(name);
+            } else if (remove) {
+                if (!remaining.has(active)) await library('DELETE', active);
+                remaining.delete(active);
+                next.delete(active);
+            }
+            if (active && !remaining.has(active) && next.has(active)) next.set(active, null);
+            if (name) next.set(name, css);
+            localStorage.setItem(key, JSON.stringify({ active: name, packs: [...remaining], updated: Date.now() }));
+            if (following || version !== revision) return;
+            legacy = remaining;
             packs = next;
             active = name;
             paint(sheet);
             refresh();
-        } catch {
-            status.textContent = 'Could not save in this browser. Check storage or try a smaller pack.';
+        } catch (error) {
+            select.value = active;
+            status.textContent = 'Could not save the theme. ' + error.message;
+        } finally {
+            if (version === revision) busy(false);
         }
     }
 
@@ -390,15 +463,7 @@
         refresh();
     }
 
-    select.onchange = () => {
-        const name = select.value;
-        try {
-            save(packs, name, name ? compile(packs.get(name)) : null);
-        } catch (error) {
-            status.textContent = error.message;
-        }
-        select.value = active;
-    };
+    select.onchange = () => save(select.value);
     find('import').onclick = () => file.click();
     file.onchange = async () => {
         const [chosen] = file.files;
@@ -406,7 +471,7 @@
         if (!chosen) return;
         restore();
         try {
-            if (!/\.css$/i.test(chosen.name) || chosen.size > maxBytes) throw Error('Choose a CSS file up to 1 MiB.');
+            if (!/\.css$/i.test(chosen.name) || chosen.size > maxBytes) throw Error('Choose a CSS file up to 10 MiB.');
             const css = await chosen.text();
             if (!field.open) return;
             const sheet = compile(css);
@@ -422,17 +487,14 @@
         }
     };
     find('apply').onclick = () => {
-        const { name, css, sheet } = pending;
-        save(new Map(packs).set(name, css), name, sheet);
+        save(pending.name, pending);
     };
     find('cancel').onclick = restore;
-    find('remove').onclick = () => {
-        if (!active || !confirm('Remove ' + active + ' from this browser?')) return;
-        const next = new Map(packs);
-        next.delete(active);
+    find('remove').onclick = async () => {
+        if (!active || !confirm('Remove ' + active + ' from the local theme folder?')) return;
         const removed = active;
         const mode = selected.sheet?.themeMode;
-        save(next, '', null);
+        await save('', null, true);
         if (!active) {
             try { localStorage.removeItem(key + ':mode:' + JSON.stringify([removed, mode])); } catch { /* optional */ }
         }
