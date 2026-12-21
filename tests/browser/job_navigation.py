@@ -50,7 +50,7 @@ def check(page, url, screenshots):
     waiting = work.locator('[data-job-id="2"]')
     highlighted = side.locator(".sidebar-job-open.needs-you")
     expect(highlighted).to_have_count(2)
-    expect(waiting).to_have_css("animation-name", "channel-needs-you-pulse")
+    expect(waiting).to_have_css("animation-name", "none")
     assert "Waiting on Derek" in waiting.get_attribute("aria-label")
     other = side.locator('[data-job-id="1"]')
     expect(waiting.locator('.sidebar-job-operator')).to_have_text('Derek')
@@ -95,16 +95,14 @@ def check(page, url, screenshots):
     expect(worker).to_have_css("color", "rgb(163, 163, 163)")
     expect(waiting.locator('.sidebar-job-operator')).to_have_text('Derek')
     mode = page.locator("#setting-channel-attention")
-    for value, count, animation in [
-        ("off", 0, "none"), ("flash", 2, "channel-needs-you-blink"),
-        ("highlight", 2, "channel-needs-you-pulse"),
-    ]:
+    for value, count in [("off", 0), ("flash", 2), ("highlight", 2)]:
         mode.evaluate("(el, value) => { el.value = value; el.dispatchEvent(new Event('change')); }", value)
         expect(highlighted).to_have_count(count)
-        expect(waiting).to_have_css("animation-name", animation)
+        expect(waiting).to_have_css("animation-name", "none")
+        expect(page.locator("#jobs-toggle")).to_have_css("animation-name", "none")
     page.emulate_media(reduced_motion="reduce")
     expect(waiting).to_have_css("animation-name", "none")
-    assert waiting.evaluate("el => getComputedStyle(el).boxShadow !== 'none'")
+    expect(waiting).to_have_css("box-shadow", "none")
     page.emulate_media(reduced_motion="no-preference")
     closed = work.get_by_role("button", name="Closed (105)")
     closed.press("Enter")
@@ -210,6 +208,14 @@ def check(page, url, screenshots):
     expect(appearance).to_have_attribute("open", "")
     footer = page.locator("#chat-composer")
     footer.locator("#input").fill("Unsent channel message")
+    composer = page.locator("#input")
+    composer.focus()
+    for person, count in [("Derek", 1), ("agy", 0)]:
+        sockets[-1].send(json.dumps({"type": "job", "action": "update",
+                                     "data": {**jobs[0], "waiting_on": person}}))
+        expect(side.locator('[data-job-id="4"].needs-you')).to_have_count(count)
+        expect(settings_toggle).to_have_attribute("aria-expanded", "true")
+        expect(composer).to_be_focused()
     work.locator('[data-job-id="2"]').press("Enter")
     expect(page.locator("#job-detail-id")).to_have_text("#2")
     expect(page.locator("#jobs-conv-input-text")).to_be_visible()

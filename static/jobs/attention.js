@@ -80,7 +80,8 @@ window.createJobAttention = function ({ getJobs, isViewing, onChange, lookupDeci
             const seen = acknowledged.get(job.id);
             if (seen) for (const key of seen) if (!next.has(key)) seen.delete(key);
             if (isViewing(job.id)) acknowledged.set(job.id, new Set(next.keys()));
-            else if (notify && [...next.keys()].some(key => !previous?.has(key)) && reasons(job.id).length) {
+            // Waiting assignments update labels and counts without opening or scrolling Jobs.
+            else if (notify && [...next.keys()].some(key => key !== 'wait' && !previous?.has(key)) && reasons(job.id).length) {
                 added.push(job.id);
             }
         }
