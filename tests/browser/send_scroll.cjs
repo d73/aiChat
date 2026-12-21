@@ -38,10 +38,10 @@ test('sending a message resumes auto-scroll and jumps to the latest message', ()
     assert.equal(s.input.value, '');
 });
 
-test('a selected mention is suppressed only by the same active mention', () => {
+test('send never restores deleted recipients', () => {
     for (const [text, expected] of [
-        ['@builder-tools hello', '@builder @builder-tools hello'],
-        ['Use `@builder`', '@builder Use `@builder`'],
+        ['@builder-tools hello', '@builder-tools hello'],
+        ['Use `@builder`', 'Use `@builder`'],
         ['@Builder hello', '@Builder hello'],
     ]) {
         const s = setup({ text });

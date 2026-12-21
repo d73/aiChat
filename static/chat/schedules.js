@@ -379,9 +379,7 @@ function updateSchedulePopoverState() {
     const submitBtn = pop.querySelector('.sched-pop-submit');
     const input = document.getElementById('input');
     const text = input ? input.value.trim() : '';
-    const mentionMatches = text.match(/@(\w[\w-]*)/g) || [];
-    const targets = new Set(mentionMatches.map(m => m.slice(1)));
-    for (const name of composer.mentions.activeMentions) targets.add(name);
+    const { targets } = composer.mentions.draftRecipients(text);
 
     let problem = '';
     if (targets.size === 0) {
@@ -412,10 +410,7 @@ async function submitSchedulePopover() {
     const text = input ? input.value.trim() : '';
 
     // Gather targets
-    const mentionMatches = text.match(/@(\w[\w-]*)/g) || [];
-    const targets = new Set(mentionMatches.map(m => m.slice(1)));
-    for (const name of composer.mentions.activeMentions) targets.add(name);
-    let prompt = text.replace(/@\w[\w-]*/g, '').trim();
+    const { targets, prompt } = composer.mentions.draftRecipients(text);
 
     const errEl = document.getElementById('sched-pop-error');
 

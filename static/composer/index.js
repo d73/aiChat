@@ -1,5 +1,5 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js?v=8';
-import { createMentions } from './mentions.js?v=2';
+import { createMenus } from './menus.js?v=8';
+import { createMentions } from './mentions.js?v=3';
 import { createReplies } from './replies.js';
 import { createUploads } from './uploads.js?v=5';
 import { createVoiceInput } from './voice.js?v=4';
@@ -57,6 +57,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     }
 
     function updateSendButton() {
+        mentions.sync();
         const input = document.getElementById('input');
         const group = document.querySelector('.send-group');
         if (!input || !group) return;
@@ -69,7 +70,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         if (document.body?.classList.contains('main-job')) return;
         if (state.activeChannel === 'system') return;
         const input = document.getElementById('input');
-        let text = input.value.trim();
+        const text = input.value.trim();
         const { replyingTo } = replies;
 
         if (uploads.channelUploads > 0 || (!text && uploads.pendingAttachments.length === 0)) return;
@@ -78,26 +79,10 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
             return;
         }
 
-        // Prepend active mention toggles if the message doesn't already mention them
-        // Skip for recognized slash commands (e.g. /clear, /continue)
-        const cmdWord = text.split(/\s/, 1)[0].toLowerCase();
-        const skipMentions = cmdWord.startsWith('/') && SLASH_COMMANDS.some(
-            ({ cmd }) => cmd.startsWith(cmdWord) || cmdWord.startsWith(cmd),
-        );
         if (replyingTo?.bound && replyingTo.channel !== state.activeChannel) {
             document.getElementById('attachment-status').textContent = `Return to #${replyingTo.channel} to send this Job reply.`;
             return;
         }
-        if (mentions.activeMentions.size > 0 && text && !skipMentions && !replyingTo?.bound) {
-            // A longer ID or a mention shown as code does not reach this agent.
-            const visible = text.replace(/(`+)([\s\S]*?)\1/g, '');
-            const mentioned = new Set(visible.toLowerCase().match(/@[\p{L}\p{N}_-]+/gu) || []);
-            const missing = [...mentions.activeMentions].filter(name => !mentioned.has(`@${name}`));
-            if (missing.length > 0) {
-                text = missing.map(n => `@${n}`).join(' ') + ' ' + text;
-            }
-        }
-
         const payload = {
             type: 'message',
             text: text,

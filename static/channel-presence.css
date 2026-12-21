@@ -834,15 +834,13 @@ body.channels-in-sidebar #channel-bar {
 #mention-toggles {
     display: flex;
     gap: 6px;
-    overflow-x: auto;
-    scrollbar-width: none;
     flex: 1;
     min-width: 0;
+    flex-wrap: wrap;
+    max-height: 6em;
+    overflow: auto;
+    scrollbar-width: thin;
 }
-#mention-toggles::-webkit-scrollbar { display: none; }
-
-/* Hide the whole row only when BOTH the mention toggles are empty AND the
-   clear button is absent â€” otherwise keep the row so clear chat is reachable. */
 #mention-toggles-row:has(#mention-toggles:empty) {
     display: none;
 }
@@ -865,11 +863,6 @@ body.channels-in-sidebar #channel-bar {
     flex-shrink: 0;
 }
 
-.mention-toggle[data-reorderable] {
-    cursor: grab;
-    flex-shrink: 0;
-    user-select: none;
-}
 #agent-status > [data-reorderable] { user-select: none; }
 #agent-status:not(.is-reordering) > [data-reorderable] { cursor: grab; }
 #agent-status > [data-reorderable]:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: -2px; }
@@ -1074,3 +1067,38 @@ body.hide-clear-chat .ch-clear-btn { display: none; }
     cursor: pointer;
 }
 #clear-chat-confirm button:hover { border-color: var(--accent); }
+
+#mention-toggles .mention-all-toggle {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+#recipient-picker {
+    position: fixed;
+    z-index: 1100;
+    width: min(440px, calc(100vw - 16px));
+    box-sizing: border-box;
+    padding: 12px;
+    overflow: auto;
+    background: var(--bg-panel, var(--bg, #202633));
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: 0 8px 28px #0004;
+}
+.recipient-grid {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+    gap: 7px;
+}
+.recipient-grid .mention-toggle {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    min-height: 32px;
+}
+.recipient-grid .mention-toggle.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+}
+.recipient-grid .active::before { content: "✓ "; }

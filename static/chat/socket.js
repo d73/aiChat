@@ -150,7 +150,6 @@ function handleServerEvent(event) {
             channelUnread[event.new_name] = channelUnread[event.old_name];
             delete channelUnread[event.old_name];
         }
-        composer.mentions.renameChannel(event.old_name, event.new_name);
         if (pendingChannelSwitch === event.old_name) {
             pendingChannelSwitch = event.new_name;
         }

@@ -43,7 +43,7 @@ MEASURE_LAYOUT = """() => {
     const selectors = {
         agents: '#agent-status', jobs: '#jobs-toggle', rules: '#rules-toggle, #pins-toggle',
         away: '#away-toggle', channels: '#channel-tabs, .channel-sidebar-header',
-        mentions: '.mention-toggle', sessions: '#session-launch-btn', scheduling: '#schedule-btn',
+        mentions: '#mention-all-toggle', sessions: '#session-launch-btn', scheduling: '#schedule-btn',
     };
     const visible = element => {
         const rect = element?.getBoundingClientRect();

@@ -76,10 +76,12 @@ def verify(page, url, marked):
     assert input_box.get_attribute("aria-activedescendant") is None
     print("PASS: cold load with Sessions, mention autocomplete, keyboard focus, and slash selection")
 
+    input_box.fill("@c10 @c2 @c2 draft")
     page.locator("#message-10").get_by_role("button", name="Reply", exact=True).press("Enter")
     expect(page.locator("#reply-preview")).to_contain_text("agent message")
     expect(input_box).to_be_focused()
-    expect(page.locator('.mention-toggle[data-agent="c2"]')).to_have_class(re.compile(r"\bactive\b"))
+    expect(input_box).to_have_value("@c2 draft")
+    expect(page.locator("#mention-all-toggle")).to_contain_text("All 1/")
     input_box.fill("line one")
     input_box.press("Shift+Enter")
     input_box.type("line two")
@@ -93,7 +95,7 @@ def verify(page, url, marked):
         return [frame for frame in frames if frame["type"] == "message"]
 
     assert sent() == [{
-        "type": "message", "text": "@c2 line one\nline two", "sender": "user",
+        "type": "message", "text": "line one\nline two", "sender": "user",
         "channel": "general", "attachments": [], "reply_to": 10,
     }], sent()
     page.locator("#message-11").get_by_role("button", name="Reply", exact=True).press("Enter")
@@ -136,11 +138,11 @@ def verify(page, url, marked):
     expect(page.locator("#attachments .attachment-preview")).to_have_count(0)
     expect(input_box).to_have_value("")
     assert sent()[-1] == {
-        "type": "message", "text": "@c2 unsent draft", "sender": "user",
+        "type": "message", "text": "unsent draft", "sender": "user",
         "channel": "general", "attachments": [attachment],
     }, sent()
     stored = page.evaluate("JSON.parse(localStorage.getItem('aichat-channel-mentions'))")
-    assert stored["general"]["agents"] == ["c2"], stored
+    assert stored is None
     slash_menu = page.locator("#slash-menu")
     input_box.fill("/")
     expect(slash_menu.locator(".slash-cmd")).to_have_text(["/ping", "/status", "/summary", "/continue", "/clear"])
@@ -182,7 +184,7 @@ def verify(page, url, marked):
         assert sent()[-1]["text"] == command, sent()
     input_box.fill("/artchallenge Night sky")
     input_box.press("Enter")
-    assert sent()[-1]["text"] == "@c2 /artchallenge Night sky", sent()
+    assert sent()[-1]["text"] == "/artchallenge Night sky", sent()
 
     input_box.fill("/status @all")
     input_box.press("Tab")
@@ -203,7 +205,7 @@ def verify(page, url, marked):
     assert card.locator(".msg-text").text_content().splitlines() == [
         "c2 · Idle for <1 min", "c10 · Working · details pending",
     ]
-    with page.expect_response(re.compile(r"/composer/index\.js\?v=13$")) as entry, \
+    with page.expect_response(re.compile(r"/composer/index\.js\?v=17$")) as entry, \
             page.expect_response(re.compile(r"/composer/menus\.js\?v=8$")) as menus:
         page.reload()
     assert entry.value.ok and menus.value.ok
@@ -215,7 +217,7 @@ def verify(page, url, marked):
     assert [frame["text"] for frame in sent()[before_reload_send:]] == ["/summary"], sent()
     assert not errors, errors
     print("PASS: retired slash suggestions are gone, operational commands and mention toggles still work")
-    print("PASS: pasted file upload, authenticated multipart request, attachment payload, and sticky mentions")
+    print("PASS: pasted file upload, authenticated multipart request, attachment payload, and draft-only mentions")
     print("PASS: bare and explicit commands, keyboard and pointer menu selection, status snapshot, and reload")
 
 

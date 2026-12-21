@@ -28,19 +28,12 @@ window.createPresenceUi = function createPresenceUi({
     }
 
     function setup() {
-        const mentionRow = document.getElementById('mention-toggles');
-        enableDragScroll(mentionRow, '[data-reorderable]');
         const statusRow = document.getElementById('agent-status');
         enableDragScroll(statusRow, '[data-reorderable]');
         setupHorizontalReorder(statusRow, {
             move: (item, anchor, after) => movePill(statusPillKey(item), statusPillKey(anchor), after),
             status: document.getElementById('agent-pill-order-status'),
             label: item => item.querySelector('.status-label').textContent,
-        });
-        setupHorizontalReorder(mentionRow, {
-            move: (item, anchor, after) => moveAgentPill(item.dataset.agent, anchor.dataset.agent, after),
-            status: document.getElementById('agent-pill-order-status'),
-            label: item => item.textContent,
         });
     }
 
@@ -110,12 +103,6 @@ window.createPresenceUi = function createPresenceUi({
     function syncPillRows() {
         const entries = orderedAgentEntries();
         const focused = document.activeElement;
-        const mentions = document.getElementById('mention-toggles');
-        const individualPills = [...mentions.querySelectorAll('.mention-toggle')];
-        const mentionPills = new Map(individualPills.map(pill => [pill.dataset.agent, pill]));
-        reorderPillRow(mentions, entries.map(([name]) => mentionPills.get(name)).filter(Boolean),
-            individualPills[0] || null);
-
         const status = document.getElementById('agent-status');
         const positions = new Map(canonicalPillOrder().map((key, index) => [key, index]));
         const agents = new Map(entries.map(([name], index) => [name, index]));
@@ -132,10 +119,6 @@ window.createPresenceUi = function createPresenceUi({
             next = pill.nextElementSibling;
         }
         row.scrollLeft = scroll;
-    }
-
-    function moveAgentPill(name, anchorName, after) {
-        return movePill(pillKey(name), pillKey(anchorName), after);
     }
 
     function movePill(identity, anchor, after) {
