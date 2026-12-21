@@ -53,6 +53,7 @@ from aichat.sessions.session_engine import SessionEngine
 from aichat.server.plugin_host import ASSET_PREFIX
 from aichat.server.quota_reports import QuotaProducers
 from aichat.server.ai_usage import UsageCoordinator
+from aichat.server.ai_usage_dlbd import UsageStore
 from aichat.server.ai_usage_probes import PROBES as USAGE_PROBES
 from aichat.server.operator_auth import verify_operator
 from aichat.server import channel_work_folders
@@ -283,7 +284,7 @@ class Application(AppContext):
         self.app.include_router(quota_pause.build_router(
             lambda: getattr(self.app.state, "quota_producers", None), self._quota_report_changed, self._away_operator,
         ))
-        self._ai_usage = UsageCoordinator(USAGE_PROBES)
+        self._ai_usage = UsageCoordinator(USAGE_PROBES, store=UsageStore())
         self.app.on_event("shutdown")(self._ai_usage.close)
         self.app.include_router(ai_usage.build_router(
             self._ai_usage, self._away_operator, self._resolve_authenticated_agent,

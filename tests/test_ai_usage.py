@@ -100,6 +100,42 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator = UsageCoordinator(self.probes, lambda: self.clock)
         self.addAsyncCleanup(self.coordinator.close)
 
+    async def test_shared_cache_cutoff_and_reporting(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from aichat.server.ai_usage_dlbd import UsageStore
+
+        with TemporaryDirectory() as folder, patch("aichat.server.ai_usage_dlbd.subprocess.run") as run:
+            root = Path(folder)
+            run.return_value.returncode = 0
+            run.return_value.stdout = b'{"ok":true}'
+            for name, age in (("Codex", 299), ("Claude", 300), ("Gemini", 0)):
+                record = {"AI": name, "time": self.clock - age, "CurrentModel": "demo",
+                          "CurrentEffort": None, "5hUsed": None, "5hResets": None,
+                          "WeeklyUsed": 12, "WeeklyResets": None}
+                (root / f"{name}.json").write_text(json.dumps(record))
+            self.readings["claude"]["model"] = "test"
+            coordinator = UsageCoordinator(self.probes, lambda: self.clock, store=UsageStore(root))
+            self.addAsyncCleanup(coordinator.close)
+            self.assertEqual("refreshed", await coordinator.check())
+            self.assertEqual(["claude"], self.calls)
+            run.assert_called_once()
+            self.assertEqual("set-ai-usage", run.call_args.args[0][1])
+            payload, = json.loads(run.call_args.kwargs["input"])
+            self.assertEqual(("Claude", 25, None), (payload["AI"], payload["5hUsed"], payload["WeeklyUsed"]))
+            self.assertEqual("up_to_date", await coordinator.check())
+            self.clock += 1
+            self.failures.add("codex")
+            self.assertEqual("partial", await coordinator.check())
+            self.assertEqual(["claude", "codex"], self.calls)
+            self.assertEqual("stale", (await coordinator.snapshot())["providers"]["codex"]["state"])
+            run.assert_called_once()
+            (root / "Gemini.json").write_text("{")
+            (root / "Claude.json").unlink()
+            self.assertEqual({"codex"}, set(UsageStore(root).read(self.clock)))
+
     async def test_initial_checks_are_coalesced_and_future_requests_reuse_the_local_cache(self):
         empty = await self.coordinator.snapshot()
         self.assertIsNone(empty["attemptedAt"])
@@ -153,11 +189,11 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("noFiveHourLimit", provider)
         self.clock += 59
         self.assertEqual("backoff", await self.coordinator.check())
-        self.assertEqual(6, len(self.calls))
+        self.assertEqual(4, len(self.calls))
         self.clock += 1
         self.failures.update(PROVIDER_IDS)
-        self.assertEqual("unavailable", await self.coordinator.check())
-        self.assertEqual(9, len(self.calls))
+        self.assertEqual("partial", await self.coordinator.check())
+        self.assertEqual(5, len(self.calls))
         self.assertEqual(self.clock, (await self.coordinator.snapshot())["attemptedAt"])
         self.assertEqual(_EPOCH, (await self.coordinator.snapshot())["providers"]["codex"]["observedAt"])
 
@@ -193,7 +229,7 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("refreshed", await self.coordinator.check())
         self.clock += 10
         self.assertEqual("partial", await self.coordinator.check())
-        self.assertEqual(6, len(self.calls))
+        self.assertEqual(4, len(self.calls))
         reading = (await self.coordinator.snapshot())["providers"]["codex"]
         self.assertIsNone(reading["fiveHour"])
         self.assertEqual(_quota(50), reading["weekly"])
@@ -201,11 +237,11 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("backoff", await self.coordinator.check())
         self.clock += 59
         self.assertEqual("backoff", await self.coordinator.check())
-        self.assertEqual(6, len(self.calls))
+        self.assertEqual(4, len(self.calls))
         self.clock += 1
         self.readings["codex"]["fiveHour"] = _quota(35, self.clock + 300)
         self.assertEqual("refreshed", await self.coordinator.check())
-        self.assertEqual(9, len(self.calls))
+        self.assertEqual(5, len(self.calls))
 
     async def test_partial_refresh_retains_the_other_window_with_its_original_observation(self):
         for failed, used in (("weekly", None), ("weekly", 120), ("fiveHour", None), ("fiveHour", 120)):
@@ -230,14 +266,14 @@ class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
                     self.clock = _EPOCH + offset
                     self.assertEqual("backoff", await coordinator.check())
                     self.assertEqual(reading, (await coordinator.snapshot())["providers"]["codex"])
-                self.assertEqual(6, len(self.calls))
+                self.assertEqual(4, len(self.calls))
                 self.clock = _EPOCH + 70
                 self.readings["codex"][failed] = _quota(55, _EPOCH + 1000)
                 self.assertEqual("refreshed", await coordinator.check())
                 recovered = (await coordinator.snapshot())["providers"]["codex"]
                 self.assertEqual("fresh", recovered["state"])
                 self.assertEqual(_quota(55, _EPOCH + 1000), recovered[failed])
-                self.assertEqual(9, len(self.calls))
+                self.assertEqual(5, len(self.calls))
 
     async def test_retained_weekly_window_expires_independently(self):
         self.readings["codex"] = {"fiveHour": _quota(25, _EPOCH + 10), "weekly": _quota(50, _EPOCH + 12)}

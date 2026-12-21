@@ -51,7 +51,8 @@ def _retain_windows(previous, updated):
 
 
 class UsageCoordinator:
-    def __init__(self, probes, clock=time.time):
+    def __init__(self, probes, clock=time.time, *, store=None):
+        self._store = store
         self._probes = probes
         self._clock = clock
         self._pending = None
@@ -96,22 +97,34 @@ class UsageCoordinator:
 
     async def _check(self, manual):
         now = int(self._clock())
+        if self._store:
+            cached = await asyncio.to_thread(self._store.read, now)
+            for provider, reading in cached.items():
+                previous = self._known.get(provider)
+                if not previous or previous["observedAt"] > now or reading["observedAt"] > previous["observedAt"]:
+                    self._known[provider] = reading
+                    self._failed.discard(provider)
+                    self._retry_due.discard(provider)
         due = {provider for provider in PROVIDER_IDS if _due(self._known.get(provider), now)} | self._failed
         if not due and not manual:
             return "up_to_date"
         if not manual and self._attempted is not None and 0 <= now - self._attempted < _RETRY_SECONDS and due <= self._retry_due:
             return "backoff"
 
-        results = await asyncio.gather(*(self._query(provider) for provider in PROVIDER_IDS))
+        targets = [p for p in PROVIDER_IDS if manual or p in due]
+        results = await asyncio.gather(*(self._query(provider) for provider in targets))
+        if self._store:
+            await asyncio.gather(*(asyncio.to_thread(self._store.report, provider, reading)
+                                   for provider, reading in zip(targets, results) if reading))
         updates = {provider: _retain_windows(self._known.get(provider), reading)
-                   for provider, reading in zip(PROVIDER_IDS, results) if reading is not None}
+                   for provider, reading in zip(targets, results) if reading is not None}
         self._known.update(updates)
         self._attempted = now
-        self._failed = set(PROVIDER_IDS) - updates.keys()
+        self._failed = set(targets) - updates.keys()
         self._retry_due = self._failed | {
             provider for provider, reading in updates.items() if _unresolved(reading, reading["observedAt"])
         }
-        if not updates:
+        if not updates and len(targets) == len(PROVIDER_IDS):
             return "unavailable"
         return "partial" if self._retry_due else "refreshed"
 
