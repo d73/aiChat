@@ -546,10 +546,6 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
     #header-toolbar { flex-wrap: wrap; }
 }
 
-@media (min-width: 701px) {
-    #jobs-panel .side-panel-close { display: none; }
-}
-
 @media (max-width: 700px) {
     #content-area { position: relative; }
     .side-panel {

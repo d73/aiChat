@@ -331,9 +331,6 @@ def check_panels(page, url, screenshots):
         page.locator(f"#{name}-toggle").click()
         expect(page.locator(f"#{panel_id}")).to_have_css("transition-property", "none")
         expect(page.locator(f"#{panel_id}")).to_have_css("margin-right", "0px")
-        if name == "jobs":
-            expect(page.locator("#jobs-panel .side-panel-close")).to_be_hidden()
-            continue
         page.locator(f"#{panel_id} .side-panel-close:visible").click()
         expect(page.locator(f"#{name}-toggle")).to_be_focused()
 

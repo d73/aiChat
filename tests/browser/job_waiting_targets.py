@@ -83,6 +83,7 @@ def check_waiting(page, theme, panel_width, screenshots):
         });
         Hub.emit('jobs', {data: jobs});
     }""", {"theme": theme, "jobs": jobs})
+    expect(page.locator("#jobs-panel")).to_have_js_property("inert", True)
     page.locator("#jobs-toggle").click()
     panel = page.locator("#jobs-panel")
     panel.evaluate("(panel, width) => panel.style.setProperty('--panel-size', width)", f"{panel_width}px")

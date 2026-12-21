@@ -128,10 +128,13 @@ def check_browser(browser, directory, screenshot):
             page.locator(f"#{name}-toggle").click()
             assert_panel(page, name)
             assert saved_panel(page) == name
-            page.reload()
-            assert_restored(page, name)
             if screenshot and name == "jobs":
                 page.screenshot(path=screenshot, animations="disabled")
+            page.reload()
+            if name == "jobs":
+                assert_panel(page, None)
+            else:
+                assert_restored(page, name)
 
         # Internal closes are transient; the close button and toolbar toggle are explicit.
         page.evaluate("closeSidePanels()")
@@ -153,7 +156,7 @@ def check_browser(browser, directory, screenshot):
         check_links(page, url, job_id)
         page.goto(url)
         assert_restored(page, "pins")
-        page.locator("#pins-toggle").press("Enter")
+        page.locator("#pins-panel .side-panel-close").press("Enter")
         assert_panel(page, None)
         expect(page.locator("#pins-toggle")).to_be_focused()
         assert saved_panel(page) is None
@@ -169,8 +172,10 @@ def check_browser(browser, directory, screenshot):
     # Restart the actual server at the identical origin with the same page and profile.
     with server(directory, ports) as url:
         page.goto(url)
-        assert_restored(page, "jobs")
+        assert_panel(page, None)
         page.locator("#jobs-toggle").click()
+        assert_panel(page, "jobs")
+        page.locator("#jobs-panel .side-panel-close:visible").click()
         assert_panel(page, None)
         assert saved_panel(page) is None
         page.reload()
@@ -214,7 +219,7 @@ def main():
         )
         check_browser(browser, Path(scratch), args.screenshot)
         browser.close()
-    print("PASS: restored all five panels, focus, narrow layout, Job links, blocked storage, and real restart")
+    print("PASS: manual Jobs and restored other panels, focus, narrow layout, Job links, blocked storage, and real restart")
 
 
 if __name__ == "__main__":

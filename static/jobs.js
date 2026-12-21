@@ -522,19 +522,6 @@ function refreshJobAttention(newRequests = [], { render = true } = {}) {
     }
 
     const targets = newRequests.filter(id => ids.includes(id));
-    const panel = document.getElementById('jobs-panel');
-    const opening = !mainJob && targets.length > 0 && panel?.classList.contains('hidden');
-    if (opening) {
-        const focused = document.activeElement;
-        const replaced = focused?.closest('#rules-panel, #schedules-panel, #settings-bar, #pins-panel');
-        window._preserveScroll(() => {
-            window.setSidePanelOpen('jobs', true);
-            jobDetail?.showJobsListView();
-            if (replaced?.classList.contains('hidden')) {
-                document.getElementById('jobs-list')?.focus({ preventScroll: true });
-            }
-        });
-    }
     if (_isJobsListVisible()) {
         if (targets.length) withJobsBoard(board => board.revealAttention(targets));
         else if (render) renderJobsList();
@@ -543,7 +530,7 @@ function refreshJobAttention(newRequests = [], { render = true } = {}) {
         const status = document.getElementById('job-attention-status');
         if (status) status.textContent = targets.map(id =>
             `Job #${id} needs your input: ${jobAttention.reasons(id).join(', ')}.`
-        ).join(' ') + (opening ? ' Jobs panel opened.' : '');
+        ).join(' ');
     }
 }
 
