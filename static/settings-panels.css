@@ -622,3 +622,6 @@
     width: 100%;
     max-width: none;
 }
+
+#settings-bar[data-page] details[hidden],
+#settings-bar[data-page=appearance] :is(.settings-field:has(#setting-font,#setting-font-size),[data-theme-packs]) {display:none}

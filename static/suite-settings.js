@@ -2,8 +2,8 @@
 function connectSuite(adapter) {
   if (window.parent === window) return;
   let origin, showing = false;
-  function send(action) {
-    if (origin) parent.postMessage({suite:'settings-v1', action, product:adapter.product},origin);
+  function send(action, extra = {}) {
+    if (origin) parent.postMessage({suite:'settings-v1', action, ...extra, product:adapter.product},origin);
   }
   document.addEventListener('click',event=>{
     if (origin && event.target.closest('[data-theme-packs]')) {
@@ -17,20 +17,21 @@ function connectSuite(adapter) {
         !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(event.origin)) return;
     if (msg.action === 'hello') {
       origin = event.origin;
-      adapter.connect(()=>send('request'),()=>{
+      adapter.connect(()=>send('search'),()=>{
         if (showing) { showing = false; send('closed'); }
       });
       send('ready');
       return;
     }
     if (origin !== event.origin) return;
+    if (msg.action === 'typography') send('typography',adapter.typography(msg));
     if (msg.action === 'pack') window.suitePacks?.follow(msg.source);
     if (msg.action === 'preferences' || msg.action === 'open') {
       if (['system','light','dark'].includes(msg.theme) && Number.isFinite(msg.volume) &&
           msg.volume >= 0 && msg.volume <= 1) adapter.preferences(msg.theme,msg.volume);
     }
     if (msg.action === 'open') {
-      if (!showing) adapter.open();
+      if (!showing) adapter.open(msg.section);
       showing = true;
       send('shown');
     } else if (msg.action === 'focus-trigger') {
@@ -50,6 +51,8 @@ function connectSuite(adapter) {
     function finish() {
         if (!bar.classList.contains('suite-panel')) return;
         bar.classList.remove('suite-panel');
+        delete bar.dataset.page;
+        for (const item of bar.querySelectorAll('details.settings-section')) item.hidden = false;
         bar.querySelector('.side-panel-title').textContent = 'Settings';
         setSidePanelOpen('settings', false);
         if (!previous() && restore && restore !== 'settings') setSidePanelOpen(restore,true);
@@ -66,7 +69,13 @@ function connectSuite(adapter) {
     });
     connectSuite({
         product: 'aichat',
-        connect(_open, close) {
+        connect(search, close) {
+            bar.onkeydown = event => {
+                if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+                    event.preventDefault();
+                    search();
+                }
+            };
             closed = close;
             // TermGrid now owns the Settings entry point for this workspace.
             const toggle = document.getElementById('settings-toggle');
@@ -81,12 +90,35 @@ function connectSuite(adapter) {
             window.suiteVolume = volume;
             if (systemTheme) renderTheme();
         },
-        open() {
+        typography({font, size}) {
+            const family = document.getElementById('setting-font');
+            const input = document.getElementById('setting-font-size');
+            if (typeof font === 'string' && [...family.options].some(o=>o.value === font)) {
+                family.value = font;
+                family.dispatchEvent(new Event('change'));
+            }
+            if (Number.isInteger(size) && size >= 10 && size <= 32) {
+                input.value = size;
+                input.dispatchEvent(new Event('input'));
+            }
+            return {font:family.value, size:currentChatFontSize(input),
+                options:[...family.options].map(o=>[o.value,o.text])};
+        },
+        open(section) {
             restore = previous();
             bar.classList.add('suite-panel');
             bar.querySelector('.side-panel-title').textContent = 'aiChat';
             setSidePanelOpen('settings',true);
-            bar.querySelector('summary')?.focus();
+            const key = section === 'palette' ? 'appearance' : section;
+            const sections = [...bar.querySelectorAll('details.settings-section')];
+            const target = sections.find(item=>item.dataset.section === key);
+            if (target) {
+                for (const item of sections) item.hidden = item !== target;
+                target.open = true;
+                bar.dataset.page = key;
+                bar.querySelector('.side-panel-title').textContent = 'aiChat · ' + target.querySelector('summary').textContent;
+            }
+            (target || bar).querySelector('summary')?.focus();
         },
         close:finish,
         focusTrigger() {
