@@ -9,7 +9,7 @@
     --panel-grip-width: 6px;
     --panel-min: 260px;
     --panel-max: 50vw;
-    --panel-width: clamp(var(--panel-min), var(--panel-size, 340px), var(--panel-max));
+    --panel-width: clamp(var(--panel-min), var(--panel-size, 400px), var(--panel-max));
     width: var(--panel-width);
     min-width: var(--panel-min);
     max-width: var(--panel-max);

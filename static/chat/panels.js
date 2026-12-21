@@ -6,12 +6,28 @@ const SIDE_PANELS = {
 const SIDE_PANEL_KEY = 'aichat-open-side-panel';
 // A deliberate panel action takes priority over a Job link still loading.
 let sidePanelChosen = false;
+const dockedPanel = matchMedia('(min-width: 701px)');
 
-function setSidePanelOpen(name, opening, { remember = false } = {}) {
+function defaultSidePanel() {
+    return document.getElementById('jobs-toggle')?.hasAttribute('data-hidden-control') ? 'settings' : 'jobs';
+}
+
+dockedPanel.addEventListener('change', () => {
+    if (dockedPanel.matches && !document.querySelector('.side-panel:not(.hidden)')) {
+        openStoredPanel(defaultSidePanel());
+    }
+});
+
+function setSidePanelOpen(name, opening, { remember = false, switching = false } = {}) {
     if (!Object.hasOwn(SIDE_PANELS, name)) return;
     const panel = document.getElementById(SIDE_PANELS[name]);
     if (!panel) return;
     const wasOpen = !panel.classList.contains('hidden');
+    if (!opening && wasOpen && !switching && dockedPanel.matches) {
+        const next = defaultSidePanel();
+        if (next !== name) openStoredPanel(next, { forceOpen: true });
+        return;
+    }
     if (opening) closeSidePanels(name);
     if (!opening && name === 'jobs' && wasOpen) {
         window.Jobs?.onSidePanelClose();
@@ -33,7 +49,7 @@ function setSidePanelOpen(name, opening, { remember = false } = {}) {
 
 function closeSidePanels(except) {
     for (const name of Object.keys(SIDE_PANELS)) {
-        if (name !== except) setSidePanelOpen(name, false);
+        if (name !== except) setSidePanelOpen(name, false, { switching: !!except });
     }
 }
 window.closeSidePanels = closeSidePanels;
@@ -80,10 +96,16 @@ function toggleSidePanel(name, onOpen, { restore = false, forceOpen } = {}) {
 function restoreSidePanel() {
     if (sidePanelChosen) return;
     let panel;
-    try { panel = localStorage.getItem(SIDE_PANEL_KEY); } catch { return; }
-    if (!Object.hasOwn(SIDE_PANELS, panel)) return;
-    if (document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) return;
-    const options = { restore: true };
+    try { panel = localStorage.getItem(SIDE_PANEL_KEY); } catch {}
+    if (!Object.hasOwn(SIDE_PANELS, panel) ||
+        document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) {
+        if (!dockedPanel.matches) return;
+        panel = defaultSidePanel();
+    }
+    openStoredPanel(panel);
+}
+
+function openStoredPanel(panel, options = { restore: true }) {
     switch (panel) {
         case 'inbox': window.toggleInboxPanel(options); break;
         case 'jobs': window.toggleJobsPanel(options); break;

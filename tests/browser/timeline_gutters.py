@@ -53,7 +53,7 @@ def verify(page, url, width, screenshots, before):
     expect(page.locator("#message-4.self")).to_be_visible()
     if width == 1440:
         page.get_by_role("button", name="Jobs", exact=True).click()
-        expect(page.locator("#jobs-panel")).to_have_css("width", "340px")
+        expect(page.locator("#jobs-panel")).to_have_css("width", "400px")
         expect(page.locator("#channel-sidebar")).to_be_visible()
         page.wait_for_function("""() => Math.abs(document.querySelector('#timeline').getBoundingClientRect().right
             - document.querySelector('#jobs-panel').getBoundingClientRect().left) < 1""")

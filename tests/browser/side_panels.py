@@ -63,7 +63,7 @@ def check_panels(page, url, screenshots):
         toggle.click()
         expect(toggle).to_have_attribute("aria-expanded", "true")
         expect(panel).to_have_css("margin-right", "0px")
-        expect(panel).to_have_css("width", "340px")
+        expect(panel).to_have_css("width", "400px")
         expect(panel).to_have_css("min-width", "260px")
         expect(panel).to_have_css("max-width", "640px")
         expect(panel).to_have_css("transition-property", "margin-right, opacity")
@@ -309,7 +309,8 @@ def check_panels(page, url, screenshots):
     page.evaluate("openJobFromBreadcrumb(42)")
     expect(page.locator("#jobs-conv-title")).to_have_text("Review")
     expect(page.locator("#settings-toggle")).to_have_attribute("aria-expanded", "false")
-    page.get_by_role("button", name="Close Jobs").click()
+    page.locator("#jobs-toggle").click()
+    expect(page.locator("#jobs-toggle")).to_have_attribute("aria-expanded", "true")
     expect(page.locator("#jobs-toggle")).to_be_focused()
 
     page.locator("#rules-toggle").click()
@@ -325,6 +326,9 @@ def check_panels(page, url, screenshots):
         page.locator(f"#{name}-toggle").click()
         expect(page.locator(f"#{panel_id}")).to_have_css("transition-property", "none")
         expect(page.locator(f"#{panel_id}")).to_have_css("margin-right", "0px")
+        if name == "jobs":
+            expect(page.locator("#jobs-panel .side-panel-close")).to_be_hidden()
+            continue
         page.locator(f"#{panel_id} .side-panel-close:visible").click()
         expect(page.locator(f"#{name}-toggle")).to_be_focused()
 
@@ -333,7 +337,7 @@ def check_panels(page, url, screenshots):
     page.emulate_media(reduced_motion="no-preference")
     page.locator("#settings-toggle").click()
     expect(settings).to_have_css("margin-right", "0px")
-    expect(settings).to_have_css("width", "340px")
+    expect(settings).to_have_css("width", "390px")
     box = settings.bounding_box()
     assert 0 <= box["x"] <= box["x"] + box["width"] <= 390
     assert page.evaluate("scrollX === 0")
