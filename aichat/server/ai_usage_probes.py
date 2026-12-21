@@ -5,7 +5,9 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -20,6 +22,27 @@ _CLAUDE_WINDOW = re.compile(
 _CLAUDE_RESET = re.compile(
     r"([a-z]{3}) (\d{1,2})(?:, (\d{4}))?,\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([^)]+)\)", re.I,
 )
+
+
+def _remember_models(provider, values):
+    """Local discovery feed for TermGrid. Never persist quota data or raw replies."""
+    ids = list(dict.fromkeys(value.strip() for value in values
+                             if isinstance(value, str) and value.isprintable()
+                             and 0 < len(value.strip()) <= 128 and not value.strip().startswith("-")))
+    if not ids:
+        return
+    base = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "state")
+    path = base / "aiChat" / "usage-models.sqlite3"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path, timeout=1)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS models (provider TEXT, model TEXT, UNIQUE(provider, model))")
+            db.executemany("INSERT OR IGNORE INTO models VALUES (?, ?)", [(provider, v) for v in ids[:256]])
+            db.execute("DELETE FROM models WHERE provider=? AND rowid NOT IN "
+                       "(SELECT rowid FROM models WHERE provider=? ORDER BY rowid DESC LIMIT 256)",
+                       (provider, provider))
+    except (OSError, sqlite3.Error):
+        pass  # Cache availability must not affect usage rings.
 
 
 def _window(used, reset):
@@ -86,13 +109,19 @@ def parse_codex(result):
     return windows
 
 
-def parse_antigravity(output):
+def parse_antigravity(output, *, model_ids=None):
     result = json.loads(_ANSI.sub("", output))
     if result.get("status", "SUCCESS") != "SUCCESS":
         raise ValueError("Usage unavailable")
     groups = result["command"]["data"]["groups"]
     gemini = next((group for group in groups if group.get("name") == "Gemini Models"), None)
     windows = {}
+    if gemini and model_ids is not None:
+        for entry in [gemini, *gemini["buckets"]]:
+            for key in ("models", "model_ids", "modelIds"):
+                values = entry.get(key)
+                if isinstance(values, list):
+                    model_ids.extend(v.get("id") if isinstance(v, dict) else v for v in values)
     for item in gemini["buckets"] if gemini else []:
         key = {"5h": "fiveHour", "weekly": "weekly"}.get(item.get("window"))
         if key and key not in windows:
@@ -188,6 +217,9 @@ async def _codex_read(process):
         model = config.get("model")
         await send("model/list", 4, {"includeHidden": True})
         models = (await reply(4))["data"]
+        visible = [item.get("model") or item.get("id") for item in models
+                   if isinstance(item, dict) and not item.get("hidden")]
+        await asyncio.to_thread(_remember_models, "codex", visible)
         row = next((item for item in models if (
             item.get("isDefault") if model is None else model in (item.get("model"), item.get("id"))
         )), {})
@@ -232,7 +264,10 @@ async def claude():
         match = re.search(r"Current model:\s*\x60([^\x60]+)\x60(?:\s*\(effort:\s*([\w-]+)\))?", label, re.I)
         return (match[1], match[2] or effort) if match else (model, effort)
 
-    return await _decorate(windows, model_info, (model, effort))
+    reading = await _decorate(windows, model_info, (model, effort))
+    choices = list(options) if isinstance(options, dict) else []
+    await asyncio.to_thread(_remember_models, "claude", [reading.get("model"), model, *choices])
+    return reading
 
 
 async def codex():
@@ -241,8 +276,11 @@ async def codex():
 
 async def antigravity():
     output = await _run("agy", ("--print", "/usage", "--output-format", "json"), _command_output)
-    windows = parse_antigravity(output)
+    ids = []
+    windows = parse_antigravity(output, model_ids=ids)
     model = _settings(".gemini/antigravity-cli/settings.json").get("model")
+    ids.append(model)
+    await asyncio.to_thread(_remember_models, "agy", ids)
     suffix = re.search(r"(?: \(|-)(none|minimal|low|medium|high|xhigh|max|ultra)\)?$", model, re.I) if isinstance(model, str) else None
     effort = suffix[1] if suffix else None
     if isinstance(model, str) and suffix:

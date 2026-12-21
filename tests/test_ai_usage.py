@@ -1,6 +1,11 @@
 import asyncio
 from datetime import datetime, timezone
 import json
+import os
+import sqlite3
+import tempfile
+from pathlib import Path
+from contextlib import closing
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 from zoneinfo import ZoneInfoNotFoundError
@@ -23,6 +28,14 @@ def _quota(used, reset=None):
 
 
 class ProbeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, LOCALAPPDATA=str(self.base)))
+
+    def cached(self):
+        with closing(sqlite3.connect(self.base / "aiChat" / "usage-models.sqlite3")) as db:
+            return db.execute("SELECT provider, model FROM models ORDER BY rowid").fetchall()
+
     async def test_codex_uses_display_name_and_default_effort_without_returning_config(self):
         process = Mock()
         process.stdin.drain = AsyncMock()
@@ -30,13 +43,17 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
         results = [
             {}, {"rateLimits": {"primary": {"windowDurationMins": 10080, "usedPercent": 8}}},
             {"config": {"other": "private"}},
-            {"data": [{"isDefault": True, "displayName": "Fixture", "defaultReasoningEffort": "medium"}]},
+            {"data": [{"isDefault": True, "model": "first", "displayName": "Fixture", "defaultReasoningEffort": "medium"},
+                      {"id": "second"}, {"model": "private", "hidden": True}]},
         ]
         for index, result in enumerate(results, 1):
             process.stdout.feed_data((json.dumps({"id": index, "result": result}) + "\n").encode())
         process.stdout.feed_eof()
         self.assertEqual(await probes._codex_read(process),
                          {"weekly": _quota(8), "model": "Fixture", "effort": "medium"})
+
+        probes._remember_models("codex", ["second", "third", "-invalid", None])
+        self.assertEqual(self.cached(), [("codex", "first"), ("codex", "second"), ("codex", "third")])
 
     async def test_optional_lookups_and_settings_fallback(self):
         usage = "Current session: 10% used"
@@ -45,12 +62,14 @@ class ProbeTests(unittest.IsolatedAsyncioTestCase):
               patch.object(probes, "_run", side_effect=[usage, model, usage, OSError()])):
             self.assertEqual(await probes.claude(), {"model": "Sonnet", "effort": "high", "fiveHour": _quota(10)})
             self.assertEqual(await probes.claude(), {"model": "alias", "fiveHour": _quota(10)})
-        buckets = [{"window": "5h", "remaining_fraction": 0.75}]
+        buckets = [{"window": "5h", "remaining_fraction": 0.75, "model_ids": ["gemini-new"]}]
         data = {"groups": [{"name": "Gemini Models", "buckets": buckets}]}
         output = json.dumps({"command": {"data": data}})
         with (patch.object(probes, "_settings", return_value={"model": "Gemini (Medium)"}),
               patch.object(probes, "_run", side_effect=[output, "Reasoning effort high"])):
             self.assertEqual(await probes.antigravity(), {"model": "Gemini", "effort": "high", "fiveHour": _quota(25)})
+        self.assertEqual(self.cached(), [("claude", "Sonnet"), ("claude", "alias"),
+                                         ("agy", "gemini-new"), ("agy", "Gemini (Medium)")])
 
 
 class CoordinatorTests(unittest.IsolatedAsyncioTestCase):
