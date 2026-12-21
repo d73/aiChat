@@ -242,71 +242,21 @@ function setupSidePanelGrips() {
 }
 
 function _clearClearChatConfirm() {
-    const btn = document.getElementById('clear-chat-btn');
-    const confirmEl = document.getElementById('clear-chat-confirm');
-    if (confirmEl) confirmEl.remove();
-    if (btn) {
-        btn.textContent = 'Clear Chat';
-        btn.classList.remove('confirming');
-    }
-    document.removeEventListener('click', _clearChatOutsideClick, true);
+    document.getElementById('clear-chat-confirm')?.close('cancel');
 }
 
-function _clearChatOutsideClick(e) {
-    const btn = document.getElementById('clear-chat-btn');
-    const confirmEl = document.getElementById('clear-chat-confirm');
-    if (!btn || !confirmEl) return;
-    if (!btn.contains(e.target) && !confirmEl.contains(e.target)) {
-        _clearClearChatConfirm();
-    }
-}
-
-function clearChat() {
-    if (activeChannel === 'system') return;
-    const btn = document.getElementById('clear-chat-btn');
-    if (!btn) return;
-
-    // Second click -> execute. First click -> inline confirm, matching the
-    // End Session pattern elsewhere.
-    if (btn.classList.contains('confirming')) {
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel: activeChannel }));
+function clearChat(name) {
+    const dialog = document.getElementById('clear-chat-confirm');
+    if (dialog.open || name === 'system' || !sortedChannelList().includes(name)) return;
+    dialog.querySelector('strong').textContent = 'Clear chat in #' + name + '?';
+    dialog.returnValue = 'cancel';
+    dialog.onclose = () => {
+        if (dialog.returnValue === 'clear' && sortedChannelList().includes(name)
+                && ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel: name }));
         }
-        _clearClearChatConfirm();
-        setSidePanelOpen('settings', false);
-        return;
-    }
-
-    btn.textContent = 'Clear Chat?';
-    btn.classList.add('confirming');
-
-    const confirmWrap = document.createElement('span');
-    confirmWrap.id = 'clear-chat-confirm';
-    confirmWrap.className = 'session-inline-confirm';
-    confirmWrap.innerHTML = `
-        <button class="session-inline-confirm-yes ch-confirm-yes" aria-label="Confirm clear chat" data-hint="Confirm clear chat">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        </button>
-        <button class="session-inline-confirm-no ch-confirm-no" aria-label="Cancel" data-hint="Cancel">
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        </button>
-    `;
-    btn.parentElement.insertBefore(confirmWrap, btn);
-
-    confirmWrap.querySelector('.ch-confirm-yes').onclick = (e) => {
-        e.stopPropagation();
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'message', text: '/clear', sender: username, channel: activeChannel }));
-        }
-        _clearClearChatConfirm();
-        setSidePanelOpen('settings', false);
     };
-    confirmWrap.querySelector('.ch-confirm-no').onclick = (e) => {
-        e.stopPropagation();
-        _clearClearChatConfirm();
-    };
-
-    setTimeout(() => document.addEventListener('click', _clearChatOutsideClick, true), 0);
+    dialog.showModal();
 }
 
 function saveSettings() {

@@ -106,6 +106,20 @@ function _getTopVisibleMsgId() {
 // Render
 // ---------------------------------------------------------------------------
 
+function channelClearButton(name) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ch-clear-btn';
+    button.dataset.hint = 'Clear Chat';
+    button.setAttribute('aria-label', 'Clear Chat');
+    button.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 9l7-7 5 5-7 7H5l-3-3zM5 6l5 5M7 14h7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    button.onclick = event => {
+        event.stopPropagation();
+        clearChat(name);
+    };
+    return button;
+}
+
 function renderChannelTabs() {
     const container = document.getElementById('channel-tabs');
     if (!container) return;
@@ -145,7 +159,7 @@ function renderChannelTabs() {
             tab.appendChild(dot);
         }
 
-        // Channel actions for non-built-in tabs (visible in edit mode).
+        // Channel actions (visible in edit mode).
         if (!builtInChannels.includes(name)) {
             const actions = document.createElement('span');
             actions.className = 'channel-tab-actions';
@@ -157,6 +171,7 @@ function renderChannelTabs() {
             editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
             editBtn.onclick = (e) => { e.stopPropagation(); showChannelRenameDialog(name); };
             actions.appendChild(editBtn);
+            actions.appendChild(channelClearButton(name));
 
             const archiveBtn = document.createElement('button');
             archiveBtn.className = 'ch-archive-btn';
@@ -175,6 +190,11 @@ function renderChannelTabs() {
             actions.appendChild(delBtn);
 
             tab.appendChild(actions);
+        } else if (name === 'general') {
+            const actions = document.createElement('span');
+            actions.className = 'channel-tab-actions';
+            actions.appendChild(channelClearButton(name));
+            tab.appendChild(actions);
         }
         if (name !== 'system') addChannelWorkFolderControl(name, tab, 'channel-tabs');
 
@@ -182,7 +202,7 @@ function renderChannelTabs() {
             if (e.target.closest('.channel-tab-actions')) return;
             if (name === window.activeChannel) {
                 // Second click on active tab -- toggle edit controls
-                if (!builtInChannels.includes(name)) tab.classList.toggle('editing');
+                if (name !== 'system') tab.classList.toggle('editing');
             } else {
                 // Clear any editing state, switch channel
                 document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
@@ -452,8 +472,8 @@ function _buildSidebarRow(name, group) {
         editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
         editBtn.onclick = (e) => { e.stopPropagation(); _showSidebarRenameDialog(name); };
         actions.appendChild(editBtn);
+        actions.appendChild(channelClearButton(name));
 
-        // Archive sits between Rename and Delete; archived channels get Restore instead.
         const archiveBtn = document.createElement('button');
         archiveBtn.dataset.hint = group === 'archived' ? 'Restore' : 'Archive';
         archiveBtn.setAttribute('aria-label', archiveBtn.dataset.hint);
@@ -468,6 +488,11 @@ function _buildSidebarRow(name, group) {
         delBtn.onclick = (e) => { e.stopPropagation(); _sidebarConfirmDelete(name, row, label); };
         actions.appendChild(delBtn);
 
+        row.appendChild(actions);
+    } else if (name === 'general') {
+        const actions = document.createElement('span');
+        actions.className = 'channel-sidebar-row-actions';
+        actions.appendChild(channelClearButton(name));
         row.appendChild(actions);
     }
     if (name !== 'system') addChannelWorkFolderControl(name, row, 'channel-sidebar-list');
@@ -1352,17 +1377,6 @@ function _restoreSidebarState() {
 // Init
 // ---------------------------------------------------------------------------
 
-// Keep Clear Chat the same pixel width as the send-group so its left edge
-// aligns with the Send button's left edge. Pure CSS can't match another
-// element's measured width, so we sync via JS on load + resize.
-function _syncClearChatWidth() {
-    const clearBtn = document.getElementById('clear-chat-btn');
-    const sendGroup = document.querySelector('#input-row .send-group');
-    if (!clearBtn || !sendGroup) return;
-    const w = sendGroup.offsetWidth;
-    if (w > 0) clearBtn.style.width = w + 'px';
-}
-
 function _channelsInit() {
     _restoreSidebarState();
 
@@ -1370,9 +1384,6 @@ function _channelsInit() {
     if (setting) {
         setting.addEventListener('change', () => setChannelSidebarMode(setting.value));
     }
-
-    requestAnimationFrame(_syncClearChatWidth);
-    window.addEventListener('resize', _syncClearChatWidth);
 
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') hideChannelName();

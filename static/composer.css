@@ -185,36 +185,6 @@ footer {
     padding-right: 14px;
 }
 
-#clear-chat-btn.ghost-btn {
-    background: var(--bg-subtle);
-    border: 1px solid var(--border);
-    color: var(--text-dim);
-    border-radius: var(--radius-md);
-    padding: 3px 14px;
-    font-size: var(--fs-sm);
-    font-weight: 600;
-    font-family: inherit;
-    cursor: pointer;
-    transition: background 0.12s, color 0.12s, border-color 0.12s;
-    flex-shrink: 0;
-    white-space: nowrap;
-}
-#clear-chat-btn.ghost-btn:hover {
-    background: var(--white-06);
-    color: var(--text);
-    border-color: var(--accent);
-}
-
-#clear-chat-btn.ghost-btn.confirming {
-    background: var(--error-soft);
-    border-color: var(--error-color);
-    color: var(--error-color);
-}
-
-#clear-chat-confirm.session-inline-confirm {
-    margin-right: 6px;
-}
-
 .send-clock {
     background: var(--accent-action);
     color: var(--text-on-accent);

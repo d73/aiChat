@@ -1558,7 +1558,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
     font-size: var(--fs-sm);
 }
 
-.main-job #chat-composer :is(#mention-toggles, #clear-chat-btn, #slash-menu, #mention-menu,
+.main-job #chat-composer :is(#mention-toggles, #slash-menu, #mention-menu,
     #attachments, #attachment-status, #reply-preview, #input, #mic, .send-group,
     #schedule-popover, .channel-command-hint) { display: none; }
 #input-row .jobs-conv-input {

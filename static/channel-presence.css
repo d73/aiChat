@@ -843,7 +843,7 @@ body.channels-in-sidebar #channel-bar {
 
 /* Hide the whole row only when BOTH the mention toggles are empty AND the
    clear button is absent â€” otherwise keep the row so clear chat is reachable. */
-#mention-toggles-row:has(#mention-toggles:empty):not(:has(#clear-chat-btn)) {
+#mention-toggles-row:has(#mention-toggles:empty) {
     display: none;
 }
 
@@ -1045,3 +1045,32 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
     border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
     font: 13px/1.5 ui-monospace, Consolas, monospace;
 }
+
+body.hide-clear-chat .ch-clear-btn { display: none; }
+
+#clear-chat-confirm {
+    margin: auto;
+    padding: 18px;
+    background: var(--bg-elevated);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow-wrap: anywhere;
+}
+#clear-chat-confirm::backdrop { background: rgb(0 0 0 / 45%); }
+#clear-chat-confirm form > div {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 16px;
+}
+#clear-chat-confirm button[value="clear"] { color: var(--error-color); }
+#clear-chat-confirm button {
+    padding: 6px 12px;
+    background: var(--bg-input);
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+}
+#clear-chat-confirm button:hover { border-color: var(--accent); }

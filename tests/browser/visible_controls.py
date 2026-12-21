@@ -55,8 +55,8 @@ def check(browser, directory, screenshots):
     with server(directory, ports) as url:
         first.goto(url)
         second.goto(url)
-        expect(first.locator("#clear-chat-btn")).to_have_attribute("data-hidden-control", "")
-        expect(second.locator("#clear-chat-btn")).to_have_attribute("data-hidden-control", "")
+        expect(first.locator(".ch-clear-btn:visible")).to_have_count(0)
+        expect(second.locator(".ch-clear-btn:visible")).to_have_count(0)
         assert read_hidden(first) == ["clear-chat-btn"]
 
         first.locator("#jobs-toggle").click()

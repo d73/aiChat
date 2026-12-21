@@ -26,6 +26,7 @@
         const changed = newlyHidden.length > 0 || [...hidden].some(id => !next.has(id));
         const movedFocus = newlyHidden.some(id => controls.get(id).includes(focused));
         hidden = next;
+        document.body.classList.toggle('hide-clear-chat', hidden.has('clear-chat-btn'));
         for (const input of options) {
             const hide = hidden.has(input.value);
             input.checked = !hide;

@@ -186,7 +186,6 @@
                 <div id="mention-toggles"></div>
                 <span id="agent-pill-order-status" class="visually-hidden" role="status"></span>
                 <strong id="job-destination" role="status"></strong>
-                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()">Clear Chat</button>
             </div>
             <div id="slash-menu" class="hidden"></div>
             <div id="mention-menu" class="hidden" role="listbox" aria-label="Agent suggestions"></div>
@@ -931,5 +930,14 @@
     <script src="/static/chat/inbox.js?v=5"></script>
     <script src="/static/ai-usage-rings.js?v=2"></script>
     <script src="/static/suite-settings.js?v=2"></script>
+    <dialog id="clear-chat-confirm" aria-labelledby="clear-chat-title">
+        <form method="dialog">
+            <strong id="clear-chat-title"></strong>
+            <div>
+                <button class="ghost-btn" value="cancel" autofocus>Cancel</button>
+                <button class="ghost-btn" value="clear">Clear Chat</button>
+            </div>
+        </form>
+    </dialog>
 </body>
 </html>
