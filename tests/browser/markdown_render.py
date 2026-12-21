@@ -202,6 +202,7 @@ def check_rendering(page):
     markup = "See #.CONFIG. #_release_ #__proto__ #release.. #123 #.config-extra"
     assert output(markup)["tags"] == ["#.CONFIG", "#_release_", "#__proto__", "#release."]
     for path in [
+        r"c:\temp\ai-usage-data\{AI-provider}.json",
         r"\\server\new\tests", r"\\server\my docs\new\tests", r"\\server\R&D\new\tests",
         r"C:\Users\DL\R&D\new\tests", r"C:\Users\DL\my projects (old)\new\tests",
         "C:\\Users\\Zo\u00eb\\new\\tests",
