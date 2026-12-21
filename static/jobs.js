@@ -1131,8 +1131,9 @@ function updateJobsBadge() {
 function renderJobsBadge() {
     const badge = document.getElementById('jobs-badge');
     if (!badge) return;
-    badge.textContent = String(jobsData.filter(jobMatchesFilter).length);
-    badge.classList.remove('hidden');
+    const total = jobsData.filter(jobMatchesFilter).length;
+    badge.textContent = String(total);
+    badge.classList.toggle('hidden', total === 0);
 }
 
 function markJobRead(jobId) {
