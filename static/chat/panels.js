@@ -75,6 +75,7 @@ function restoreSidePanel() {
     let panel;
     try { panel = localStorage.getItem(SIDE_PANEL_KEY); } catch {}
     // Jobs opens only through an explicit action, including a direct Job link.
+    if (panel === 'settings' && document.getElementById('settings-toggle')?.hidden) return;
     if (panel === 'jobs' || !Object.hasOwn(SIDE_PANELS, panel) ||
         document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) return;
     openStoredPanel(panel);

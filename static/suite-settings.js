@@ -42,7 +42,7 @@ function connectSuite(adapter) {
   });
 }
 (() => {
-    let request, closed;
+    let closed;
     const bar = document.getElementById('settings-bar');
     const previous = () => Object.keys(SIDE_PANELS).find(name =>
         !document.getElementById(SIDE_PANELS[name])?.classList.contains('hidden'));
@@ -58,12 +58,6 @@ function connectSuite(adapter) {
     new MutationObserver(() => {
         if (bar.classList.contains('hidden')) finish();
     }).observe(bar,{attributeFilter:['class']});
-    document.addEventListener('click',event=>{
-        if (!request || !event.target.closest('#settings-toggle')) return;
-        event.stopImmediatePropagation();
-        if (bar.classList.contains('suite-panel')) closeSidePanel('settings');
-        else request();
-    },true);
     bar.addEventListener('keydown', event => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
             !bar.classList.contains('suite-panel')) return;
@@ -71,8 +65,17 @@ function connectSuite(adapter) {
         closeSidePanel('settings');
     });
     connectSuite({
-    product: 'aichat',
-        connect(open,close) { request = open; closed = close; },
+        product: 'aichat',
+        connect(_open, close) {
+            closed = close;
+            // TermGrid now owns the Settings entry point for this workspace.
+            const toggle = document.getElementById('settings-toggle');
+            toggle.hidden = true;
+            toggle.style.display = 'none';
+            if (previous() === 'settings' && !bar.classList.contains('suite-panel')) {
+                setSidePanelOpen('settings', false);
+            }
+        },
         preferences(mode,volume) {
             window.suiteTheme = mode === 'system' ? 'auto' : mode;
             window.suiteVolume = volume;
@@ -88,8 +91,7 @@ function connectSuite(adapter) {
         close:finish,
         focusTrigger() {
             if (document.hasFocus()) {
-                const toggle = document.getElementById('settings-toggle');
-                toggle?.focus({preventScroll:true});
+                document.getElementById('input')?.focus({preventScroll:true});
             }
         },
     });
