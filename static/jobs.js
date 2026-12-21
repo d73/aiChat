@@ -289,6 +289,7 @@ function jobMatchesFilter(job) {
 }
 
 function refreshJobFilter() {
+    renderJobsBadge();
     document.getElementById('job-filter-count').textContent = '(' + jobAttention.attentionJobs().length + ')';
     const selected = [];
     for (const box of jobFilterPanel.querySelectorAll('input')) {
@@ -1125,14 +1126,13 @@ function syncJobUnreadCache() {
 
 function updateJobsBadge() {
     refreshSidebarJobs();
+}
+
+function renderJobsBadge() {
     const badge = document.getElementById('jobs-badge');
     if (!badge) return;
-    let total = 0;
-    for (const count of Object.values(jobUnread)) {
-        total += Number(count || 0);
-    }
-    badge.textContent = total > 99 ? '99+' : String(total);
-    badge.classList.toggle('hidden', total === 0);
+    badge.textContent = String(jobsData.filter(jobMatchesFilter).length);
+    badge.classList.remove('hidden');
 }
 
 function markJobRead(jobId) {
