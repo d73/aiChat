@@ -55,8 +55,8 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
         '#channel-bar': '#channel-bar',
         '#channel-sidebar': '#channel-sidebar',
         '.channel-sidebar-row.active': '#channel-sidebar .channel-sidebar-row.active',
-        '.side-panel': '.side-panel:not(#settings-bar)',
-        '.side-panel-header': '.side-panel:not(#settings-bar) .side-panel-header',
+        '.side-panel': '.side-panel',
+        '.side-panel-header': '.side-panel .side-panel-header',
         '#messages': '#messages',
         '#timeline': '#timeline',
         '#main-job-view': '#main-job-view',
@@ -96,9 +96,11 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
             '.suite-settings > .suite-page', '.suite-settings :is(button,input,textarea,select)',
         ],
         aichat: [
-            '#app', '#app > header', '#channel-sidebar, .side-panel:not(#settings-bar)',
+            '#app', '#app > header', '#channel-sidebar, .side-panel',
             '#messages, #timeline, #main-job-view',
-            '#app > header :is(button,input,select), #chat-composer :is(button,input,textarea,select)',
+            // Selected mention pills keep their agent or group highlight over pack control colors.
+            '#app > header :is(button,input,select), #chat-composer :is(button,input,textarea,select)' +
+                ':not(:where(.mention-toggle.active,.mention-all-toggle.active))',
         ],
         mydash: [
             'body', 'main > header', '.summary > div, .panel, #dashboard-settings',
