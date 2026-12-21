@@ -35,7 +35,7 @@ class JobPersistenceTests(unittest.TestCase):
         checkpoint()
         store.set_message_pin(key, job["uid"], job["messages"][0]["id"], "todo")
         checkpoint()
-        store.close_as_leader(key, channel="team", actor=leader, is_leader=True,
+        store.close_as_peer(key, channel="team", actor=leader, is_peer=True,
                               expected_version=store.get(key)["lifecycle"]["version"])
         checkpoint()
         scope = dict(expected_uid=job["uid"], expected_version=store.get(key)["lifecycle"]["version"])

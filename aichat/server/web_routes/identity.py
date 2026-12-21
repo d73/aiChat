@@ -128,6 +128,25 @@ class IdentityHandlers:
             "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target and registry else None,
         })
 
+    async def set_mail_relay(self, agent_name: str, request: Request):
+        """Approve or revoke one registration. The configured mail allowlist still applies."""
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "Local operator session required"}, status_code=403)
+        body = await request.json()
+        if (not isinstance(body, dict) or not isinstance(body.get("registration_identity"), str)
+                or type(body.get("enabled")) is not bool):
+            return JSONResponse({"error": "Registration identity and enabled flag required"}, status_code=400)
+        registry = self.get_registry()
+        if registry is None:
+            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+        try:
+            registry.update_registration_grants(
+                agent_name, body["registration_identity"], mail_relay=body["enabled"],
+            )
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        return {"ok": True}
+
     async def set_agent_role(self, agent_name: str, request: Request):
         """Set or clear an agent's role."""
         from aichat.server import mcp_bridge
@@ -413,6 +432,7 @@ def build_router(handlers: IdentityHandlers) -> APIRouter:
     router.add_api_route("/api/hat/{agent_name}", handlers.delete_hat, methods=["DELETE"])
     router.add_api_route("/api/roles", handlers.get_roles, methods=["GET"])
     router.add_api_route("/api/roles/{agent_name}", handlers.get_configured_title, methods=["GET"])
+    router.add_api_route("/api/roles/{agent_name}/mail-relay", handlers.set_mail_relay, methods=["POST"])
     router.add_api_route("/api/roles/{agent_name}", handlers.set_agent_role, methods=["POST"])
     router.add_api_route("/api/register", handlers.register_agent, methods=["POST"])
     router.add_api_route("/api/deregister/{name}", handlers.deregister_agent, methods=["POST"])

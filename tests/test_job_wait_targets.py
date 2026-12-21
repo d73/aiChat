@@ -105,7 +105,7 @@ class JobWaitTargetTests(unittest.TestCase):
             self.jobs.set_wait_target(self.job["id"], waits_for(self.target), can_read=self.reader, agent=recipient)
         self.jobs.set_wait_target(self.job["id"], waits_for(self.target), can_read=self.reader, agent=worker)
         with self.assertRaises(WaitPermissionError):
-            self.jobs.update_waiting_on(self.job["id"], None, agent=recipient, is_leader=True)
+            self.jobs.update_waiting_on(self.job["id"], None, agent=recipient, is_peer=True)
         self.assertIsNone(self.jobs.update_waiting_on(self.job["id"], None, agent=worker)["waiting_on"])
         self.assertNotIn("wait_target", self.jobs.get(self.job["id"]))
 

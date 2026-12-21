@@ -23,7 +23,7 @@ from pathlib import Path
 
 from aichat.common.atomic_io import atomic_write_text, repair_corrupt_json
 from aichat.server.quota_reports import initialize_quota_registry, sync_quota_registry
-from aichat.common.role_labels import matches_leader_grant, role_audit_log
+from aichat.common.role_labels import role_audit_log
 
 log = logging.getLogger(__name__)
 
@@ -57,8 +57,7 @@ class Instance:
     registered_at: float = field(default_factory=time.time)
     last_seen: float = field(default_factory=time.monotonic)
     startup_color: str | None = None
-    leader_authority: bool = False
-    leader_role: str | None = None
+    mail_relay_authorized: bool = False
     worker_grant: dict | None = None
     worker_grant_version: int = 0
 
@@ -769,17 +768,18 @@ class RuntimeRegistry:
             instance = self._active_instance_for_identity_locked(identity_id)
             return _inst_dict(instance) if instance is not None else None
 
-    def set_leader_authority(
-        self, name: str, identity_id: str, enabled: bool, *, role: str | None = None,
-        source: str = "trusted assignment", worker_grant_operator: str | None = None,
+    def update_registration_grants(
+        self, name: str, identity_id: str, *, role: str | None = None,
+        worker_grant_operator: str | None = None, mail_relay: bool | None = None,
     ) -> None:
-        """Persist authority only for the registration the operator selected."""
+        """Bind explicit operator approvals to one registration, never to a title."""
         with self._persistence_lock, self._lock:
             instance = self._instance_for_name_locked(name, include_reclaimable=True)
             if instance is None or instance.identity_id != identity_id:
                 raise ValueError("Registration changed. Select the agent again.")
-            previous = instance.leader_authority, instance.leader_role
-            updated = enabled, role if enabled else None
+            previous = instance.mail_relay_authorized
+            if mail_relay is not None:
+                instance.mail_relay_authorized = mail_relay
             previous_grant, previous_version = instance.worker_grant, instance.worker_grant_version
             if worker_grant_operator is not None:
                 subtype = role if role in ("builder", "qa", "support") else None
@@ -789,83 +789,35 @@ class RuntimeRegistry:
                         "identity_id": identity_id, "subtype": subtype, "granted_by": worker_grant_operator,
                         "granted_at": time.time(), "version": instance.worker_grant_version,
                     }
-            if previous == updated and instance.worker_grant_version == previous_version:
+            if previous == instance.mail_relay_authorized and instance.worker_grant_version == previous_version:
                 return
-            instance.leader_authority, instance.leader_role = updated
             try:
                 self._write_instances(self._serialize_instances_locked())
             except OSError:
-                instance.leader_authority, instance.leader_role = previous
+                instance.mail_relay_authorized = previous
                 instance.worker_grant, instance.worker_grant_version = previous_grant, previous_version
                 raise
         if instance.worker_grant_version != previous_version:
             role_audit_log.info("Worker subtype changed for registration %s by %s", identity_id, worker_grant_operator)
-        if previous == updated:
-            return
-        role_audit_log.info(
-            "Leader authority %s for registration %s (source: %s)",
-            "granted" if enabled else "revoked", identity_id, source,
-        )
+        if mail_relay is not None:
+            role_audit_log.info("Mail relay authorization for registration %s set to %s", identity_id, mail_relay)
 
-    def reconcile_leader_authority(self, roles: dict[str, str]) -> None:
-        """Remove grants incompatible with the current policy before serving."""
-        with self._persistence_lock, self._lock:
-            revoked = [
-                instance for instance in self._known_instances_locked()
-                if instance.leader_authority
-                and not matches_leader_grant(roles.get(instance.name, ""), instance.leader_role)
-            ]
-            if not revoked:
-                return
-            for instance in revoked:
-                instance.leader_authority = False
-            try:
-                self._write_instances(self._serialize_instances_locked())
-            except OSError:
-                for instance in revoked:
-                    instance.leader_authority = True
-                raise
-            for instance in revoked:
-                instance.leader_role = None
-                role_audit_log.info(
-                    "Leader authority revoked for registration %s (source: server startup)", instance.identity_id,
-                )
-
-    def quota_leader_role(self, identity_id):
+    def has_mail_relay_access(self, name: str, identity_id: str) -> bool:
         with self._lock:
-            for instance in self._known_instances_locked():
-                if instance.identity_id == identity_id and instance.leader_authority:
-                    return instance.leader_role
-        return None
+            instance = self._instances.get(name)
+            return bool(instance and instance.state == "active" and instance.identity_id == identity_id
+                        and instance.mail_relay_authorized)
 
-    def has_active_leader_authority(
-        self, name: str, identity_id: str, *, role: str | None = None,
-    ) -> bool:
-        with self._lock:
-            return self._has_active_leader_authority_locked(self._instances.get(name), identity_id, role)
-
-    @staticmethod
-    def _has_active_leader_authority_locked(
-        instance: Instance | None, identity_id: str, role: str | None = None,
-    ) -> bool:
-        return bool(
-            instance and instance.state == "active" and instance.identity_id == identity_id
-            and instance.leader_authority
-            and (role is None or matches_leader_grant(role, instance.leader_role))
-        )
-
-    def resolve_archive_leader(self, token: str, *, expected_identity: str | None = None) -> str | None:
-        """Check an import credential without extending or recovering its registration."""
+    def active_peer_for_token(self, token: str) -> bool:
+        """Check an active peer without extending or recovering a registration."""
         if not token:
-            return None
+            return False
         supplied = token.encode("utf-8")
         with self._lock:
-            for instance in self._instances.values():
-                identity_id = instance.identity_id if expected_identity is None else expected_identity
-                if (self._has_active_leader_authority_locked(instance, identity_id)
-                        and hmac.compare_digest(supplied, instance.token.encode("utf-8"))):
-                    return identity_id
-        return None
+            return any(
+                instance.state == "active" and hmac.compare_digest(supplied, instance.token.encode("utf-8"))
+                for instance in self._instances.values()
+            )
 
     def is_pending(self, name: str) -> bool:
         with self._lock:
@@ -978,10 +930,8 @@ def _inst_full(inst: Instance) -> dict:
     }
     if inst.startup_color is not None:
         data["startup_color"] = inst.startup_color
-    if inst.leader_authority:
-        data["leader_authority"] = True
-        if inst.leader_role is not None:
-            data["leader_role"] = inst.leader_role
+    if inst.mail_relay_authorized:
+        data["mail_relay_authorized"] = True
     if inst.worker_grant_version:
         data["worker_grant_version"] = inst.worker_grant_version
         data["worker_grant"] = inst.worker_grant
@@ -1001,8 +951,7 @@ def _inst_from_dict(d: dict) -> Instance:
         token=d["token"], epoch=int(d.get("epoch", 1)), state=d.get("state", "active"),
         registered_at=float(d.get("registered_at", time.time())),
         startup_color=d.get("startup_color"),
-        leader_authority=d.get("leader_authority") is True,
-        leader_role=d.get("leader_role"),
+        mail_relay_authorized=d.get("mail_relay_authorized") is True,
     )
 
 

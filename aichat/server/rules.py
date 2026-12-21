@@ -8,6 +8,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from aichat.common.atomic_io import atomic_write_text
+from aichat.common.profile_groups import active_groups
 from aichat.common.role_labels import normalize_role, rule_audience
 from aichat.server.rules_text import (
     StaleRulePreview, active_rule_lines, parse_rules_text, plan_rule_import, set_rule_tag,
@@ -37,11 +38,6 @@ def _normalize_roles(roles: object) -> list[str]:
         if len(normalized) > MAX_RULE_ROLES:
             raise ValueError(f"A rule can have at most {MAX_RULE_ROLES} distinct roles.")
     return list(normalized.values())
-
-
-def _rule_role_key(role: str) -> str:
-    key = normalize_role(role)
-    return key + "s" if key in {"leader", "worker"} else key
 
 
 class RuleStore:
@@ -153,17 +149,17 @@ class RuleStore:
             index = self._find_index(rule_id)
             return None if index is None else deepcopy(self._rules[index])
 
-    def active_list(self, role: str | None = None) -> dict:
+    def active_list(self, role: str | None = None, *, name: str = "") -> dict:
         """Return active rules for the operator or the specified agent audience."""
         with self._lock:
             records = self._active_records()
             if role is None:
                 return {"epoch": self._epoch, "rules": [r["text"] for r in records]}
-            audience = rule_audience(role)
+            audience = rule_audience(role, active_groups().get(name.casefold()) if name else None)
             texts = dict.fromkeys(
                 record["text"] for record in records
                 if not record.get("roles")
-                or any(_rule_role_key(tag) in audience for tag in record["roles"])
+                or any(normalize_role(tag) in audience for tag in record["roles"])
             )
             return {"epoch": self._epoch, "rules": list(texts), "audience": audience}
 

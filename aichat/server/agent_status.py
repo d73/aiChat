@@ -115,7 +115,7 @@ def build_snapshot(targets, presence, visible_jobs, channel, *, quota_pauses=Non
                              if (job.get("assignment") or {}).get("assigned_by") == name
                              and job.get("quota_fallback")), None)
             if fallback:
-                label += f" · fallback leader: {fallback['name'] or 'unavailable'}"
+                label += f" · fallback peer: {fallback['name'] or 'unavailable'}"
             label += " · active Jobs preserved"
         elif not state.online:
             label = "Offline"

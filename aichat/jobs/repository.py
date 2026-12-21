@@ -554,10 +554,10 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             checked.append(dict(link))
         return checked
 
-    def set_decision_cards(self, job_id, job_uid, links, *, is_leader):
+    def set_decision_cards(self, job_id, job_uid, links, *, is_peer):
         """Replace a To Do Job's decision-card links, including clearing them."""
-        if not is_leader:
-            raise AssignmentConflict("An active registration with the Leader role is required")
+        if not is_peer:
+            raise AssignmentConflict("An active peer registration is required")
         if type(job_id) is not int or job_id <= 0 or not isinstance(job_uid, str) or not job_uid:
             raise ValueError("A current Job ID and UID are required")
         with self._lock:
@@ -578,7 +578,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
     @staticmethod
     def _closed_decision_owner(job):
         if job.get("decision_cards") and any(
-            (event.get("after") or {}).get("core_id") == CLOSED
+            event.get("actor_kind") == "human" and (event.get("after") or {}).get("core_id") == CLOSED
             for event in job.get("lifecycle_events", ()) if isinstance(event, dict)
         ):
             return {"job_id": job["id"], "job_uid": job["uid"]}
@@ -762,12 +762,12 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         self._fire_wait_events(wait_events)
         return result
 
-    def close_as_leader(self, job_id: int, *, channel: str | None, actor: dict, is_leader: bool,
+    def close_as_peer(self, job_id: int, *, channel: str | None, actor: dict, is_peer: bool,
                         expected_version: int, note: str | None = None, quota_episode=None) -> dict | None:
-        """Let a Leader complete one activation, with its audit and note in the same write."""
+        """Let a peer complete one activation, with its audit and note in the same write."""
         identity_id = actor["identity_id"]
-        if not is_leader and quota_episode is None:
-            raise AssignmentConflict("An active registration with the Leader role is required; ask Derek.")
+        if not is_peer and quota_episode is None:
+            raise AssignmentConflict("An active peer registration is required; ask Derek.")
         if type(job_id) is not int or job_id <= 0:
             raise ValueError("job_id must be a positive integer.")
         if type(expected_version) is not int or expected_version < 0:
@@ -783,7 +783,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             if quota_episode is not None:
                 self._checked_quota_delegate(job, actor, quota_episode, expected_version)
             elif self._quota_assigner_paused(job, identity_id):
-                raise WaitPermissionError("The assigning leader is quota-paused.")
+                raise WaitPermissionError("The assigner is quota-paused.")
             lifecycle = job["lifecycle"]
             operation_id = f"close:{job['uid']}:{expected_version}"
             if lifecycle["core_id"] == CLOSED:
@@ -805,7 +805,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             waiting_role = "assigning_leader" if is_assigner else "job_leader"
             if quota_episode is not None:
                 waiting_role = "quota_lifecycle_delegate"
-                note = "Assigning leader quota pause" + (f". {note}" if note else "")
+                note = "Assigner quota pause" + (f". {note}" if note else "")
             updated = next_lifecycle(lifecycle, "complete", actor_kind)
             now = time.time()
             name = actor["name"]
@@ -876,7 +876,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 "job", lambda wait: wait["target_uid"] == job["uid"], updated["close_outcome"], now,
             )
         self._save_job_update_locked(job, changes, related)
-        if after == CLOSED and before != CLOSED and job.get("decision_cards"):
+        if after == CLOSED and before != CLOSED and actor_kind == "human" and job.get("decision_cards"):
             self._pending_decision_closures.add(job["id"])
             self._reconcile_decision_cards_locked(job)
         if wait_events is not None:

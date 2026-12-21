@@ -3,7 +3,8 @@
 import re
 from dataclasses import dataclass
 
-from aichat.common.role_labels import role_memberships
+from aichat.common.role_labels import profile_mention, role_memberships
+from aichat.common.profile_groups import active_groups
 
 _TARGET_COMMAND = re.compile(
     r"^\s*/(?:summary|summarise|ping|status)(?![\w-])", re.IGNORECASE
@@ -49,7 +50,7 @@ class _ChannelGuard:
 def _role_targets(
     agent_names: frozenset[str], roles: dict[str, str]
 ) -> dict[str, set[str]]:
-    groups = {"leaders": set(), "workers": set()}
+    groups = {}
     labels = {}
     for name, role in roles.items():
         for alias, label in role_memberships(role):
@@ -58,6 +59,15 @@ def _role_targets(
             groups.setdefault(alias, set()).add(name.lower())
             if label.lower() != alias:
                 labels[label.lower()] = alias
+    # The selected profile wins over any same-named title.
+    by_group = {}
+    for name, group in active_groups().items():
+        mention = profile_mention(group)
+        if mention and name in agent_names:
+            alias, label = mention
+            by_group.setdefault(alias, set()).add(name)
+            labels[label.lower()] = alias
+    groups.update(by_group)
     # An exact agent handle takes precedence over a role alias.
     aliases = groups | {label: groups[alias] for label, alias in labels.items()}
     return {

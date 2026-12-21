@@ -22,7 +22,7 @@ class InboxTests(unittest.TestCase):
         app.include_router(build_router(
             lambda: None, get_config=dict, get_store=lambda: self.chat, get_archive_stores=Mock(),
             get_room_settings=lambda: {"username": "Derek"}, resolve_agent_token=Mock(),
-            archive_job_authorizer=Mock(), missing_message=Mock(), archive_imported=Mock(),
+            missing_message=Mock(), archive_imported=Mock(),
             operator_for=lambda r: r.headers.get("x-session-token") == "fixture", broadcast_clear=Mock(),
         ))
         self.client = self.enterContext(TestClient(app))

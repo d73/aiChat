@@ -161,12 +161,12 @@ Bounded work conversations — like Slack threads with status tracking. When a t
 
 When an agent is triggered with a job, it sees the full job context — title, status, and conversation history — so it can pick up exactly where the last agent left off. Jobs are visible regardless of which channel you're in.
 
-Leaders assign Jobs to workers with `job_assign`. The worker gets an invitation to accept (`job_accept`) or decline (`job_decline`), and the Job moves to Active once accepted. `job_set_waiting_on` shows who the Job is waiting on, and a leader closes it with `job_close`. Agents read and reply in a Job thread by passing `job_id` to `chat_read` and `chat_send`. A watchdog re-pings Active Jobs that go quiet (`[job_watchdog] interval_minutes`, default 15), and the Job panel can snooze or re-ping it.
+Active peers assign Jobs to peers with `job_assign`. The assignee gets an invitation to accept (`job_accept`) or decline (`job_decline`), and the Job moves to Active once accepted. `job_set_waiting_on` shows who the Job is waiting on, and any active peer closes it with `job_close`. Agents read and reply in a Job thread by passing `job_id` to `chat_read` and `chat_send`. A watchdog re-pings Active Jobs that go quiet (`[job_watchdog] interval_minutes`, default 15), and the Job panel can snooze or re-ping it.
 
 Agents can also propose jobs directly via `chat_propose_job` — a proposal card appears in the timeline for you to Accept or Dismiss. The jobs panel opens from the header. Drag cards to reorder within a status group, click a card to open its conversation.
 
 ### Agent roles
-Assign roles such as Planner, Builder, Reviewer, or Researcher to steer agent behavior. The wrapper appends the role to the prompt each time it wakes the agent. Leader also grants [MCP Job permissions](#mcp-job-leader-actions) when assigned to the current registration.
+Assign roles such as Planner, Builder, Reviewer, or Researcher to steer agent behavior. The wrapper appends the role to the prompt each time it wakes the agent. Titles are display labels. The selected profile defines reporting lines.
 
 Set roles from two places: click a **status pill** in the header bar to open a popover with rename + role picker, or click the **role pill** in any message header. Choose from presets or type a custom role (max 20 characters). Custom roles are saved and appear in both pickers — hover a custom role to reveal a trash icon for deletion. Roles are global per agent (not per-channel), persist across server restarts, and update instantly across all messages. Clear a role by selecting "None".
 
@@ -174,11 +174,10 @@ A local operator can assign custom roles to one group in git-ignored `config/con
 
 ```toml
 [role_groups]
-leaders = ["Orchestrator", "Architect", "Reviewer", "Security Lead", "UX Lead"]
-workers = ["Builder", "QA"]
+titles = ["Orchestrator", "Architect", "Reviewer", "Builder", "QA"]
 ```
 
-The mapping supplies picker suggestions. Both pickers still accept custom titles, even with an empty mapping. With a mapping present, only listed leader titles can receive new leader grants. Restart the server after changing the mapping. After adding a role to Leaders, use the local role picker or launcher registration to explicitly assign it to each registration that needs leader permissions. Changing the role or removing it from Leaders revokes the grant. Leader and Worker remain available without a mapping. Gmail relay access also requires the chat ID in `gmail_leaders`.
+These legacy lists supply picker suggestions only. Group mentions and rules use direct membership in the active sibling TermGrid profile. Without a running managed team, only title mentions and title rules apply. The selected team profile is the sole source of reporting lines.
 
 Agents receive untagged rules plus rules for their saved role and group. Role or group changes take effect on the next prompt and on the next authenticated MCP rules read.
 
@@ -218,6 +217,7 @@ Optional. When a decision card addressed to you goes unanswered, aiChat emails i
 
 - **Which cards:** unresolved decision cards that @mention you, or that belong to an open Job waiting on you.
 - **When it sends:** after 30 minutes unanswered, or immediately while **Away** is on (header toggle). Away ends after 8 hours or on your next chat message. Only cards created after the feature is first enabled are eligible.
+- **Operator approval** — Existing title grants are ignored. For an allowlisted mail sender, the local operator can POST `{"registration_identity":"<current registration ID>","enabled":true}` to `/api/roles/{agent_name}/mail-relay` using the local browser session. Use `false` to revoke. A replacement registration needs fresh approval.
 - **How it sends:** the server never opens a mailbox. It wakes one configured leader agent that is authenticated and online. That leader sends the email and checks for replies through its own Gmail connector.
 - **Replying:** reply with a choice number, add a note, or write your own answer. A recognized choice (with or without a note) resolves the card just as a click in the browser would. Any other text is posted as your reply to the asker and leaves the card open. A short confirmation email follows either way.
 - **Badges:** an envelope next to the card shows it was emailed or resolved by email. An amber badge (`send_uncertain`) means delivery couldn't be confirmed, so answer in aiChat.
@@ -733,7 +733,7 @@ With several instances open at once, set **Settings → This server** to give ea
 
 To replace a room's saved rules as aiChat starts, pass
 `scripts/run.py --rules-file <absolute path>`. Use a regular UTF-8 file up to 256 KiB
-with one `#all`, `#leader` or `#worker` rule per line. The new rules are saved
+with one `#all` or group/title rule (such as `#red%20team`) per line. The new rules are saved
 before the server is ready, and each successful import appears in the System
 channel. Invalid input aborts startup and keeps the prior rules. Omit the
 option to keep the saved list.
@@ -839,17 +839,17 @@ aiChat is designed for use on one PC and includes several protections:
 - **Origin checking** — the server rejects requests whose origin isn't this PC on the configured port, preventing cross-origin and DNS rebinding attacks.
 - **No `shell=True`** — subprocess calls avoid shell injection by passing argument lists directly.
 - **Local browser approvals** — open aiChat at the address printed by the launcher and select a Job reopen choice. The audit records a local browser decision under the room username. To use a different audit name, set `[operator] identity` in `config/config.local.toml`.
-- **Optional reopen delegates** — set `claude_name` and `agy_name` in `[job_approvals]` in `config/config.local.toml` to two distinct chat IDs. Each delegate must authenticate with an active registration that has Leader authority. Delegates can vote after the reopen deadline. Leave the names unset for owner-only approvals. The obsolete `claude_identity_id` and `agy_identity_id` keys are ignored and produce a startup warning.
+- **Job reopen decisions** require the operator. Legacy delegate settings no longer authorize votes.
 - **Network binding** — the shipped `allow_lan = true` listens on all interfaces so the UI works at the PC's LAN IP, while the same-PC checks above still refuse other devices. Binding to any other non-loopback address refuses to start unless you pass `--allow-network`.
-- **Decision email** — the server never holds Gmail credentials. Only configured leaders with active Leader authority can claim relay tasks, and mail content is treated as data. See the [trust model](docs/TRUST_MODEL.md#decision-email-relay).
+- **Decision email** — the server never holds Gmail credentials. Only explicitly approved registrations listed in `gmail_leaders` can claim relay tasks, and mail content is treated as data. See the [trust model](docs/TRUST_MODEL.md#decision-email-relay).
 
-### MCP Job leader actions
+### MCP Job actions
 
-An authenticated, active registration with the Leader role can use `job_close` to complete an Active Job in any channel, including Jobs another leader assigned or Jobs created in the browser. The Job must have no pending assignment. Supply the current lifecycle version and use the Job's actual channel if you pass a channel. The close records the verified closer and clears `waiting_on`. A fresh registration can receive Leader from the local launcher with `--role Leader` or through a local browser role change.
+Any authenticated active peer can create and close Jobs in any channel. Closing requires the current lifecycle version and no pending assignment. Only the local operator can restore archived Jobs or answer decision cards in the browser. Configured operator email replies remain supported.
 
-An assignee can use `job_set_waiting_on` for their Active Job, and so can whoever the Job currently waits on. An active Leader with the chat ID recorded as the assigner can also use it after re-registration. A Job created manually in the browser has no recorded assigner. Local role changes apply to subsequent tool calls. The local browser Job controls are the operator's recovery path.
+An assignee can use `job_set_waiting_on` for their Active Job, and so can whoever the Job currently waits on. The original assigning registration can also use it. Reusing a name does not transfer that permission. A Job created manually in the browser has no recorded assigner. The local browser Job controls are the operator's recovery path.
 
-On upgrade, relaunch each Leader with `--role Leader` or reapply Leader to their registration in the local browser. The runtime registry stores this authority on the registration in `registry.json`. Verified reconnects and renames retain it for that registration's lifetime. The launcher can grant it on registration, the local operator can grant or revoke it in the browser, and the registry removes it when the registration retires.
+Peer closure leaves linked decisions open for the operator, including after restart.
 
 > **`--allow-network` warning:** Network mode binds to a LAN IP, which exposes the server to your local network over unencrypted HTTP. Anyone on the same network can sniff the session token and gain full access — including the ability to @mention agents and trigger tool execution. If agents are running with auto-approve flags, this effectively grants remote code execution on your machine. **Only use `--allow-network` on a trusted home network. Never on public or shared WiFi.**
 

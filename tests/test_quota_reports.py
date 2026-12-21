@@ -537,8 +537,7 @@ class TestQuotaWorkerGrant(unittest.TestCase):
 
     def test_operator_bound_grant_and_restart(self):
         self.assertIsNone(self.registry.verified_worker_subtype("candidate", self.identity))
-        self.registry.set_leader_authority("candidate", self.identity, False, role="builder",
-                                           source="launcher registration")
+        self.registry.update_registration_grants("candidate", self.identity, role="builder")
         self.assertIsNone(self.registry.verified_worker_subtype("candidate", self.identity))
         bearer = {"Authorization": f"Bearer {self.worker['token']}"}
         self.assertEqual(self.edit("Builder", headers=bearer).status_code, 403)

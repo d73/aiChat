@@ -1,6 +1,7 @@
 """Exercise role selection and message routing in an isolated browser session."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -31,18 +32,40 @@ def fixture_install(directory):
     return install
 
 
+@contextmanager
+def profile(directory):
+    import msvcrt
+    root = directory / "termgrid"
+    runtime = root / "logs/runtime"
+    runtime.mkdir(parents=True)
+    (root / "config").mkdir()
+    members = {name: {"reportsTo": "Council"} for name in ("fischer", "rev-a", "orch-a", "sec-a", "ux-a")}
+    members["builder-a"] = {"reportsTo": "Assembly"}
+    team = {"groups": {"Council": {}, "Assembly": {"reportsTo": "Council"}}, "members": members}
+    (root / "config/teams.jsonc").write_text(json.dumps({
+        "teams": {"Example": team}, "agents": {name: {} for name in members},
+    }), encoding="utf8")
+    owner = json.dumps({"team": "Example"}).encode()
+    (runtime / ".termgrid-active-team.json").write_bytes(owner)
+    with (runtime / ".termgrid-team.lock").open("w+b") as lock:
+        lock.write(b"0" + owner)
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        yield
+
+
 def check_browser(page, directory, screenshot):
     install = fixture_install(directory)
     saved_roles = {
         "watch-a": "Observer",
-        "custom-lead": "-Leaders-", "custom-work": "-Workers-",
+        "custom-lead": "-Council-", "custom-work": "-Assembly-",
         "legacy-lead": "Leader", "wide-lead": "Ｌｅａｄｅｒ",
         "legacy-work": "Worker", "wide-work": "Ｗｏｒｋｅｒ",
     }
     data = directory / "data"
     data.mkdir()
     (data / "roles.json").write_text(json.dumps(saved_roles), encoding="utf-8")
-    with patch.object(agent_pill_order, "ROOT", install), server(directory, free_ports()) as url:
+    with profile(directory), patch.object(agent_pill_order, "ROOT", install), server(directory, free_ports()) as url:
         agents = {
             name: post(url, "/api/register", {"base": "codex", "name": name, "role": role})
             for name, role in (
@@ -69,29 +92,26 @@ def check_browser(page, directory, screenshot):
         status = read_status()
         assert status["rev-a"]["role"] == "Reviewer"
         assert status["rev-a"]["mention_role"] == ["reviewer", "Reviewer"]
-        assert status["rev-a"]["mention_roles"] == [["reviewer", "Reviewer"], ["leaders", "Leaders"]]
-        assert status["watch-a"]["mention_roles"] == [["observer", "Observer"]]
-        for name in ("custom-lead", "custom-work"):
-            role = saved_roles[name]
-            assert status[name]["role"] == role
-            assert {"leaders", "workers"}.isdisjoint(alias for alias, _ in status[name]["mention_roles"])
+        assert status["rev-a"]["mention_roles"] == [["reviewer", "Reviewer"]]
+        assert status["rev-a"]["profile_group"] == ["council", "Council"]
+        assert status["watch-a"]["profile_group"] is None
 
         row = page.locator("#mention-toggles")
         all_agents = row.get_by_role("button", name="@all", exact=True)
-        leaders = row.get_by_role("button", name="Leaders", exact=True)
-        workers = row.get_by_role("button", name="Workers", exact=True)
+        leaders = row.get_by_role("button", name="Council", exact=True)
+        workers = row.get_by_role("button", name="Assembly", exact=True)
         reviewer = row.locator('[data-agent="rev-a"]')
         architect = row.locator('[data-agent="fischer"]')
         observer = row.locator('[data-agent="watch-a"]')
         buttons = row.locator(":scope > button")
         expect(buttons.nth(0)).to_have_text("@all")
-        expect(buttons.nth(1)).to_have_text("Workers")
-        expect(buttons.nth(2)).to_have_text("Leaders")
+        expect(buttons.nth(1)).to_have_text("Assembly")
+        expect(buttons.nth(2)).to_have_text("Council")
         expect(buttons).to_have_count(3 + len(agents))
         expect(row.locator(".mention-toggle")).to_have_count(len(agents))
-        expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
-        expect(leaders).to_have_attribute("data-hint", "Leaders: @fischer, @orch-a, @rev-a, @sec-a, @ux-a")
-        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a")
+        expect(row.locator(".mention-role-toggle")).to_have_text(["Assembly", "Council"])
+        expect(leaders).to_have_attribute("data-hint", "Council: @fischer, @orch-a, @rev-a, @sec-a, @ux-a")
+        expect(workers).to_have_attribute("data-hint", "Assembly: @builder-a")
         ordered_names = [name for name in reversed(agents) if name not in {"custom-lead", "custom-work"}]
         page.evaluate("order => applySettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in ordered_names])
@@ -142,8 +162,8 @@ def check_browser(page, directory, screenshot):
         leaders_before = {"fischer", "rev-a", "orch-a", "sec-a", "ux-a"}
         send_and_check("@Architect exact title without a pill", {"fischer"})
         send_and_check("@reviewer reviewer only", {"rev-a"})
-        send_and_check("@Reviewer @LeAdErS overlapping test", leaders_before)
-        send_and_check("@workers saved alias collision", {"builder-a"})
+        send_and_check("@Reviewer @CoUnCiL overlapping test", leaders_before)
+        send_and_check("@assembly saved alias collision", {"builder-a"})
         send_and_check("@Orchestrator @SECURITY-LEAD @ux lead multi-word roles", {"orch-a", "sec-a", "ux-a"})
         send_and_check("@observer ungrouped role", {"watch-a"})
 
@@ -154,48 +174,13 @@ def check_browser(page, directory, screenshot):
 
         leaders.focus()
         set_role("rev-a", "QA")
-        expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
+        expect(row.locator(".mention-role-toggle")).to_have_count(2)
         expect(leaders).to_be_focused()
-        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a, @rev-a")
-        send_and_check("@leaders after reassignment", leaders_before - {"rev-a"})
-        send_and_check("@QA @workers after reassignment", {"builder-a", "rev-a"})
-        if screenshot:
-            row.screenshot(path=str(screenshot.with_stem(screenshot.stem + "-reassigned")))
-
+        expect(workers).to_have_attribute("data-hint", "Assembly: @builder-a")
+        send_and_check("@council after title change", leaders_before)
+        send_and_check("@QA @assembly after title change", {"builder-a", "rev-a"})
         set_role("rev-a", "")
-        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a")
-        workers.focus()
-        set_role("builder-a", "")
-        expect(workers).to_have_count(0)
-        expect(all_agents).to_be_focused()
-        set_role("builder-a", "Builder")
-        expect(workers).to_have_attribute("data-hint", "Workers: @builder-a")
-        status = read_status()
-        assert status["rev-a"]["role"] == ""
-        assert status["rev-a"]["mention_role"] == ["", ""]
-        assert status["rev-a"]["mention_roles"] == []
-
-        for group, label, ordinary, fullwidth, wide_label, wide_alias, members in (
-            ("leaders", "Leaders", "legacy-lead", "wide-lead", "Ｌｅａｄｅｒ", "ｌｅａｄｅｒ",
-             leaders_before - {"rev-a"}),
-            ("workers", "Workers", "legacy-work", "wide-work", "Ｗｏｒｋｅｒ", "ｗｏｒｋｅｒ",
-             {"builder-a"}),
-        ):
-            ordinary_label = label[:-1]
-            for name in (ordinary, fullwidth):
-                agents[name] = post(url, "/api/register", {"base": "codex", "name": name})
-            expect(row.locator(f'[data-agent="{fullwidth}"]')).to_be_visible()
-            expect(row.locator(".mention-role-toggle")).to_have_text(["Workers", "Leaders"])
-            status = read_status()
-            assert status[ordinary]["role"] == ordinary_label
-            assert status[fullwidth]["role"] == wide_label
-            assert status[ordinary]["mention_role"] == [group, label]
-            assert status[fullwidth]["mention_role"] == [wide_alias, wide_label]
-            assert status[ordinary]["mention_roles"] == [[group, label]]
-            assert status[fullwidth]["mention_roles"] == [[wide_alias, wide_label], [group, label]]
-            send_and_check(f"@{wide_alias} exact full-width role", {fullwidth})
-            send_and_check(f"@{group} built-in parity", members | {ordinary, fullwidth})
-            send_and_check(f"@{wide_alias} @{group} built-in overlap", members | {ordinary, fullwidth})
+        send_and_check("@council after clearing title", leaders_before)
 
 
 def main():
@@ -209,7 +194,7 @@ def main():
         )
         check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
         browser.close()
-    print("PASS: grouped role pills, focus, reassignment, full-width parity, and reserved-alias isolation")
+    print("PASS: profile group pills and routing survive title changes")
 
 
 if __name__ == "__main__":

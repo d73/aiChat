@@ -76,7 +76,8 @@ class SessionParticipantIdentityTests(unittest.TestCase):
         with patch.multiple(app, store=self.messages, registry=self.registry, agents=self.agent_trigger,
                             router=Router(agent_names=["worker", "renamed"]), session_engine=self.engine,
                             room_settings={"username": "human"}, ws_clients=set()):
-            self.assertTrue(asyncio.run(app.job_write_handlers.resolve_decision(card["id"], request))["ok"])
+            with patch.object(app.job_write_handlers, "operator_for", return_value="Derek"):
+                self.assertTrue(asyncio.run(app.job_write_handlers.resolve_decision(card["id"], request))["ok"])
             answer = self.messages.get_recent(count=1)[0]
             self.assertEqual("@renamed Yes", answer["text"])
             asyncio.run(app._handle_new_message(answer))
@@ -96,7 +97,8 @@ class SessionParticipantIdentityTests(unittest.TestCase):
         with patch.multiple(app, store=self.messages, registry=self.registry, agents=self.agent_trigger,
                             router=Router(agent_names=["worker"]), session_engine=self.engine,
                             room_settings={"username": "human"}, ws_clients=set()):
-            self.assertTrue(asyncio.run(app.job_write_handlers.resolve_decision(card["id"], request))["ok"])
+            with patch.object(app.job_write_handlers, "operator_for", return_value="Derek"):
+                self.assertTrue(asyncio.run(app.job_write_handlers.resolve_decision(card["id"], request))["ok"])
             answer = self.messages.get_recent(count=1)[0]
             self.assertEqual("Yes", answer["text"])
             asyncio.run(app._handle_new_message(answer))

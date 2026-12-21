@@ -122,7 +122,7 @@ def add_routes(
         role = get_role(agent["name"]) if agent else ""
         if not agent and operator_for(request):
             role = None
-        data = request.app.state.rule_store.active_list(role)
+        data = request.app.state.rule_store.active_list(role, name=agent["name"] if agent else "")
         data["refresh_interval"] = refresh_interval()
         return JSONResponse(data)
 

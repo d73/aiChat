@@ -801,7 +801,7 @@ function updateQuotaJobCard(job, reset) {
     if (reset || card.dataset.episode !== (pause?.episode || '')) feedback.textContent = '';
     card.dataset.episode = pause?.episode || '';
     title.textContent = pause?.state === 'transferred' ? `Quota handoff completed on Job #${job.id}`
-        : pause ? `${job.assignee} is quota-paused on Job #${job.id}` : 'Assigning leader is quota-paused';
+        : pause ? `${job.assignee} is quota-paused on Job #${job.id}` : 'Assigner is quota-paused';
     const minutes = Math.max(0, Math.ceil((pause?.deadline - Date.now() / 1000) / 60));
     deadline.textContent = pause?.state === 'waiting' && pause.deadline
         ? (minutes ? `Auto-handoff in ${minutes}m` : 'Auto-handoff due') : '';
@@ -816,13 +816,13 @@ function updateQuotaJobCard(job, reset) {
     actions.hidden = !pause || pause.state === 'transferred' || !window.quotaHandoffEditable;
     fallbackNote.hidden = !fallback;
     fallbackNote.textContent = fallback?.name
-        ? `Temporary assigning-leader fallback active (${fallback.name}) for Waiting on, reassignment and closure.`
-        : fallback ? 'No eligible assigning-leader fallback is available.' : '';
+        ? `Temporary assigner fallback active (${fallback.name}) for Waiting on, reassignment and closure.`
+        : fallback ? 'No eligible assigner fallback is available.' : '';
     if (!pause && held) {
         title.textContent = job.assignee + ' · ' + runtime + ' · Job #' + job.id;
         detail.textContent = 'Automatic work paused. Ownership is preserved. '
             + (runtime === 'Sign-in required' ? 'Sign in locally, then check' : 'Check')
-            + ' the managed pane before resuming or ask the assigning leader to reassign.';
+            + ' the managed pane before resuming or ask the assigner to reassign.';
     }
     for (const button of actions.querySelectorAll('button')) {
         button.onclick = async () => {

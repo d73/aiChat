@@ -164,34 +164,11 @@ class DecisionMailMcpTests(unittest.TestCase):
     def register(self, name, *, leader=False):
         instance = self.registry.register("codex", requested_name=name)
         if leader:
-            self.registry.set_leader_authority(name, instance["identity_id"], True)
+            self.registry.update_registration_grants(name, instance["identity_id"], mail_relay=True)
         return instance
 
-    def test_leader_resolution_uses_authenticated_identity_and_journals_the_change(self):
-        from aichat.server.store import MessageStore
-
-        messages = MessageStore(self.data / "messages.jsonl")
-        self.enterContext(patch.object(bridge, "store", messages))
-        self.enterContext(patch.object(bridge, "jobs", None))
-        card = messages.add("leader", "@Derek Choose", msg_type="decision", metadata={"choices": ["Yes"]})
-        self.assertIn("Sent", bridge.chat_send(sender="Derek", message="spoofed", reply_to=card["id"]))
-        answer = messages.get_since(card["id"])[0]
-        self.assertNotIn("verified_operator", answer)
-        for token in (None, "leader", self.worker["token"]):
-            ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(
-                headers={"authorization": f"Bearer {token}"} if token else {},
-            )))
-            self.assertFalse(json.loads(bridge.decision_resolve(card["id"], "spoofed", ctx=ctx))["ok"])
-        self.assertFalse(messages.get_by_id(card["id"])["metadata"].get("resolved"))
-        ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(
-            headers={"authorization": f"Bearer {self.leader['token']}"},
-        )))
-        self.assertTrue(json.loads(bridge.decision_resolve(card["id"], "Confirmed in chat", ctx=ctx))["ok"])
-        result = messages.get_by_id(card["id"])
-        self.assertEqual(result["decision_chat_resolution"]["leader_identity"], self.leader["identity_id"])
-        self.assertEqual(result["decision_chat_resolution"]["note"], "Confirmed in chat")
-        event, = [item["system_event"] for item in messages.get_since(card["id"]) if "system_event" in item]
-        self.assertEqual((event["actor"], event["decision_id"]), ("agent", card["id"]))
+    def test_decision_resolution_is_not_an_agent_tool(self):
+        self.assertNotIn("decision_resolve", {tool.__name__ for tool in bridge._ALL_TOOLS})
 
     def test_send_format_is_selected_for_the_authenticated_claim_owner(self):
         multipart = self.call("claim", self.leader, "task-1")
@@ -235,9 +212,9 @@ class DecisionMailMcpTests(unittest.TestCase):
                 self.assertFalse(self.call("start_send", agent, "claim-1")["ok"])
                 self.assertFalse(self.call("report", agent, "claim-1", "not_found", {})["ok"])
         self.roles["leader"] = "worker"
-        self.assertFalse(self.call("claim", self.leader, "task-1")["ok"])
+        self.assertTrue(self.relay.allows(self.leader["identity_id"]))
         self.roles["leader"] = "leader"
-        self.registry.set_leader_authority("leader", self.leader["identity_id"], False)
+        self.registry.update_registration_grants("leader", self.leader["identity_id"], mail_relay=False)
         self.assertFalse(self.call("claim", self.leader, "task-1")["ok"])
         self.assertEqual(self.fixture.state, "assigned")
 
@@ -276,7 +253,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertEqual(self.call("check_replies_now", magnus), denied)
         self.assertFalse(bridge.is_online("magnus"))
         bridge._presence["magnus"] = time.monotonic()
-        self.registry.set_leader_authority("magnus", magnus["identity_id"], False)
+        self.registry.update_registration_grants("magnus", magnus["identity_id"], mail_relay=False)
         self.assertEqual(self.call("check_replies_now", magnus), denied)
         queue.assert_called_once_with()
 
@@ -309,7 +286,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertFalse(self.relay.allows(new_id))
         self.assertIsNone(self.relay.select_leader())
         self.assertFalse(self.call("claim", replacement, "task-1")["ok"])
-        self.registry.set_leader_authority("leader", new_id, True)
+        self.registry.update_registration_grants("leader", new_id, mail_relay=True)
         self.assertTrue(self.relay.allows(new_id))
         self.assertFalse(self.relay.wake_leader(old_id, "task-1"))
         self.assertFalse(self.call("report", self.leader, old["claim_id"], "not_found", {})["ok"])
@@ -332,7 +309,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
         bridge._touch_presence("leader")
         self.assertEqual(self.relay.select_leader(), self.leader["identity_id"])
-        self.registry.set_leader_authority("leader", self.leader["identity_id"], False)
+        self.registry.update_registration_grants("leader", self.leader["identity_id"], mail_relay=False)
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
 
     def test_attachment_opt_in_requires_an_online_authorized_gmail_leader(self):
@@ -348,7 +325,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertEqual(relay.select_attachment_leader(), self.successor["identity_id"])
         self.assertFalse(relay.allows_attachments(self.leader["identity_id"]))
         self.assertTrue(relay.allows_attachments(self.successor["identity_id"]))
-        self.registry.set_leader_authority("successor", self.successor["identity_id"], False)
+        self.registry.update_registration_grants("successor", self.successor["identity_id"], mail_relay=False)
         self.assertFalse(relay.allows_attachments(self.successor["identity_id"]))
 
     def test_reports_are_strict_bounded_sent_evidence_and_do_not_leak_exceptions(self):

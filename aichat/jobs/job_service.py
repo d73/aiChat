@@ -251,16 +251,16 @@ class JobAssignmentService:
         repository: AssignmentRepository,
         channel_names: Callable[[], Collection[str]],
         missing_job: Callable[[int, str], str],
-        is_active_leader: Callable[[dict], bool],
+        is_active_peer: Callable[[dict], bool],
     ) -> None:
         self._repository = repository
         self._channel_names = channel_names
         self._missing_job = missing_job
-        self._is_active_leader = is_active_leader
+        self._is_active_peer = is_active_peer
 
     def authorize_creation(self, actor: dict) -> None:
-        if not self._is_active_leader(actor):
-            raise ValueError("an active registration with the Leader role is required to create a Job.")
+        if not self._is_active_peer(actor):
+            raise ValueError("an active peer registration is required to create a Job.")
 
     def assign(
         self, job_id: int | None, channel: str | None, *, actor: dict, recipient: dict,

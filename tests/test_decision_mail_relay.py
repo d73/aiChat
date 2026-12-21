@@ -956,7 +956,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         registry.seed({"codex": {}})
         magnus = registry.register("codex", requested_name="magnus")
         self.leader = magnus["identity_id"]
-        registry.set_leader_authority("magnus", self.leader, True)
+        registry.update_registration_grants("magnus", self.leader, mail_relay=True)
         relay = LeaderRelay(
             registry, None, ["magnus"], get_role=lambda name: "leader", is_online=lambda name: True,
         )

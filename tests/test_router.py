@@ -65,8 +65,8 @@ class RouterMentionTests(unittest.TestCase):
             online_checker=lambda: set(),
             roles_checker=lambda: {"codex": "Worker", "unregistered": "Leader"},
         )
-        self.assertEqual(router.get_targets("@workers", sender_is_agent=False), [])
-        self.assertEqual(router.get_targets("@leaders", sender_is_agent=False), [])
+        self.assertEqual(router.get_targets("@worker", sender_is_agent=False), [])
+        self.assertEqual(router.get_targets("@leader", sender_is_agent=False), [])
         self.assertEqual(router.get_targets("@both", sender_is_agent=False), ["codex"])
         self.assertEqual(
             router.get_targets("@all", sender_is_agent=False, allow_default=False), []
@@ -128,7 +128,7 @@ class RouterMentionTests(unittest.TestCase):
         self.assertFalse(router.is_guard_emitted("other"))
 
     def test_role_aliases_expand_to_active_members_and_deduplicate(self):
-        roles = {"a": "Leader", "b": "LEADERS", "c": "Worker",
+        roles = {"a": "Leaders", "b": "LEADERS", "c": "Workers",
                  "d": "Red Team", "e": "RED TEAM", "offline": "Red Team", "retired": "Worker"}
         online = {"a", "b", "c", "d", "e"}
         router = Router(["a", "b", "c", "d", "e", "offline"], default_mention="all",
@@ -139,7 +139,7 @@ class RouterMentionTests(unittest.TestCase):
         self.assertEqual(router.parse_mentions("`@leaders` @red-team-unknown"), [])
         online.remove("c")
         self.assertEqual(router.get_targets("@workers check", sender_is_agent=False), [])
-        roles["c"] = "leader"
+        roles["c"] = "leaders"
         online.add("c")
         self.assertEqual(set(router.parse_mentions("@leaders")), {"a", "b", "c"})
 
@@ -178,35 +178,15 @@ class RouterMentionTests(unittest.TestCase):
             self.assertEqual(router.parse_mentions("@workers @QA"), ["rev"])
             self.assertEqual(router.parse_mentions("@reviewer"), [])
 
-    def test_fullwidth_built_in_roles_share_groups_and_keep_exact_aliases(self):
-        roles = {
-            "legacy-lead": "Leader",
-            "wide-lead": "Ｌｅａｄｅｒ",
-            "legacy-work": "Worker",
-            "wide-work": "Ｗｏｒｋｅｒ",
-        }
-        router = Router(list(roles), roles_checker=lambda: roles)
-        for group, ordinary, fullwidth, exact in (
-            ("leaders", "legacy-lead", "wide-lead", "ｌｅａｄｅｒ"),
-            ("workers", "legacy-work", "wide-work", "ｗｏｒｋｅｒ"),
-        ):
-            with self.subTest(group=group):
-                self.assertCountEqual(router.parse_mentions(f"@{group}"), [ordinary, fullwidth])
-                self.assertEqual(router.parse_mentions(f"@{exact}"), [fullwidth])
-                self.assertCountEqual(
-                    router.parse_mentions(f"@{exact} @{group}"), [ordinary, fullwidth]
-                )
-
-    def test_saved_custom_aliases_cannot_join_reserved_groups(self):
-        roles = {
-            "lead": "Leader",
-            "work": "Worker",
-            "custom-lead": "-Leaders-",
-            "custom-work": "-Workers-",
-        }
-        router = Router(list(roles), roles_checker=lambda: roles)
-        self.assertEqual(router.parse_mentions("@leaders"), ["lead"])
-        self.assertEqual(router.parse_mentions("@workers"), ["work"])
+    def test_active_group_is_independent_of_title_and_updates_when_profile_changes(self):
+        roster = {"one": "Red Team", "two": "Blue"}
+        router = Router(["one", "two", "three"], roles_checker=lambda: {"one": "Dev", "two": "Dev", "three": "Blue"})
+        with patch("aichat.server.router.active_groups", return_value=roster):
+            self.assertEqual(router.parse_mentions("@red-team"), ["one"])
+            self.assertEqual(router.parse_mentions("@Blue"), ["two"])
+            roster.update(one="Blue", two="Red Team")
+            self.assertEqual(router.parse_mentions("@Red Team"), ["two"])
+            self.assertEqual(router.parse_mentions("@Blue"), ["one"])
 
     def test_exact_agent_handle_wins_over_role_alias(self):
         router = Router(["reviewer", "c1"], roles_checker=lambda: {"c1": "Reviewer"})

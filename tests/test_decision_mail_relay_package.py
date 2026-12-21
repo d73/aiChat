@@ -126,7 +126,7 @@ class PackagedDecisionMailMcpTests(LocalServerTestCase):
         registry.seed({"codex": {}})
         self.leader = registry.register("codex", requested_name="relay-leader")
         self.worker = registry.register("codex", requested_name="relay-worker")
-        registry.set_leader_authority(self.leader["name"], self.leader["identity_id"], True)
+        registry.update_registration_grants(self.leader["name"], self.leader["identity_id"], mail_relay=True)
         (self.data / "roles.json").write_text(json.dumps({self.leader["name"]: "leader"}), encoding="utf-8")
         local = [
             "[decision_email]", "enabled = true", f"recipient = {json.dumps(recipient)}",

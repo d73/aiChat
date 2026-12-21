@@ -124,13 +124,8 @@ class JobWatchdog:
         assigned = self.registry.get_active_instance_by_identity(leader_id) if leader_id else None
         if not leader_id and job.get("created_by"):
             assigned = self.registry.get_instance(job["created_by"])
-        candidates = [assigned, *self.registry.get_all().values()]
-        for instance in candidates:
-            if instance is None:
-                continue
-            name, identity = instance["name"], instance["identity_id"]
-            if self.registry.has_active_leader_authority(name, identity) and self.presence(name) is True:
-                return name, identity
+        if assigned and self.registry.is_active_identity(assigned["identity_id"]) and self.presence(assigned["name"]) is True:
+            return assigned["name"], assigned["identity_id"]
         return None, None
 
     def _plan(self, job, state, operator, now, confirmed_offline):
@@ -150,7 +145,7 @@ class JobWatchdog:
             return self._alert(job, state["cycle"], stage, operator, None,
                                f"watchdog escalation. {title}. {context}.")
         leader, leader_id = self._leader(job)
-        leader_context = "" if leader else "No leader is currently online. "
+        leader_context = "" if leader else "The assigner is unavailable. "
         return self._alert(job, state["cycle"], stage, leader, leader_id,
                            f"{context}. {leader_context}Check for a branch, PR, or unfinished edits before reassigning.")
 

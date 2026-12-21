@@ -84,11 +84,11 @@ class TestQuotaHandoffPolicy(unittest.TestCase):
     def test_missing_policy_and_worker_denial(self):
         self.assertNotIn("handoff_policy", self.job)
         with self.assertRaises(WaitPermissionError):
-            self.update(0, actor=self.worker, is_leader=lambda _actor: True)
+            self.update(0, actor=self.worker, is_peer=lambda _actor: True)
         self.assertNotIn("handoff_policy", self.jobs.get(self.job["id"]))
 
     def test_revision_binding_and_persistence(self):
-        result = self.update(0, actor=self.leader, is_leader=lambda _actor: True)
+        result = self.update(0, actor=self.leader, is_peer=lambda _actor: True)
         policy = {**self.policy, "assignment_id": self.assignment_id, "version": 1}
         self.assertEqual(result["handoff_policy"], policy)
         with self.assertRaises(AssignmentConflict):
@@ -325,7 +325,7 @@ class TestQuotaTransitions(unittest.TestCase):
         changed = self.jobs.update_waiting_on(
             job["id"], "other", agent=self.fallback, quota_episode=episode, expected_version=version,
         )
-        self.assertEqual(changed["waiting_on_events"][-1]["reason"], "Assigning leader quota pause")
+        self.assertEqual(changed["waiting_on_events"][-1]["reason"], "Assigner quota pause")
         self.producers.apply(token, {**body, "seq": 2, "state": "recovered", "reason": None})
         with self.assertRaises(WaitPermissionError):
             self.jobs.update_waiting_on(job["id"], None, agent=self.fallback,

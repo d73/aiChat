@@ -92,7 +92,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.browser = JobWriteHandlers(
             get_store=lambda: self.messages, get_jobs=lambda: self.jobs, get_registry=lambda: None,
             get_agents=lambda: None, get_watchdog=lambda: None, get_username=lambda: "Derek",
-            operator_for=lambda request: None,
+            operator_for=lambda request: "Derek",
             missing_job=lambda *_: JSONResponse({}, status_code=404),
             missing_message=lambda *_: JSONResponse({}, status_code=404),
             broadcast=AsyncMock(),

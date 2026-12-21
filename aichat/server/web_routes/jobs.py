@@ -20,7 +20,6 @@ from aichat.jobs.jobs import (
     normalize_waiting_on,
 )
 from aichat.server.agents import AgentTrigger
-from aichat.server.mcp_bridge import get_role
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.store import MessageStore
 
@@ -113,6 +112,8 @@ class JobWriteHandlers:
     async def resolve_decision(self, msg_id: int, request: Request):
         """Resolve an inline decision card by recording the chosen option."""
         body = await request.json()
+        if self.operator_for(request) is None:
+            return JSONResponse({"error": "Local operator session required"}, status_code=403)
         return await self.resolve_decision_choice(msg_id, body.get("choice", ""), operator_request=request)
 
     async def resolve_decision_choice(
@@ -256,13 +257,7 @@ class JobWriteHandlers:
         authorization = request.headers.get("authorization", "")
         token = (authorization[7:] if authorization.lower().startswith("bearer ")
                  else request.headers.get("x-agent-token", "")).strip()
-        identity = registry.resolve_archive_leader(token) if registry else None
-        if registry is None or identity is None:
-            return False
-        actor = registry.get_active_instance_by_identity(identity)
-        return bool(actor and registry.has_active_leader_authority(
-            actor["name"], identity, role=get_role(actor["name"]),
-        ))
+        return bool(registry and registry.active_peer_for_token(token))
 
     async def update_job(self, job_id: int, request: Request):
         """Update a job's status, title, assignee, or waiting-on recipient."""
@@ -272,7 +267,7 @@ class JobWriteHandlers:
             return JSONResponse({"error": "Expected a Job update object"}, status_code=400)
         if "assignee" in body:
             if not self.can_reassign(request):
-                return JSONResponse({"error": "Only the operator or an active Leader can reassign a Job."},
+                return JSONResponse({"error": "Only the operator or an active peer can reassign a Job."},
                                     status_code=403)
             if not isinstance(body["assignee"], str):
                 return JSONResponse({"error": "Assignee must be a string."}, status_code=400)
@@ -297,6 +292,8 @@ class JobWriteHandlers:
                 return JSONResponse({"error": str(exc)}, status_code=400)
         result = None
         if "status" in body:
+            if self.operator_for(request) is None:
+                return JSONResponse({"error": "Local operator session required"}, status_code=403)
             result = jobs.update_status(job_id, body["status"])
             if result is None:
                 return self.missing_job(job_id, "not found or invalid transition")

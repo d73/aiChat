@@ -300,7 +300,7 @@ export function createJobsBoard({
         } else if (!filtered && channelJobs.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'jobs-empty';
-            empty.textContent = 'Ask a Leader agent to create and assign a Job.';
+            empty.textContent = 'Ask an active peer to create and assign a Job.';
             list.appendChild(empty);
         }
 

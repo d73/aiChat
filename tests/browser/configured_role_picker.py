@@ -152,7 +152,7 @@ def check_equivalent_leader_title(page, directory):
             assert restored.ok and restored.json()["role"] == "Boß"
             expect(bubble).to_have_text("Boß")
             instance = json.loads(registry.read_text(encoding="utf-8"))["instances"]["boss"]
-            assert instance["identity_id"] == leader["identity_id"] and instance["leader_authority"]
+            assert instance["identity_id"] == leader["identity_id"] and not instance.get("leader_authority")
             if trigger is bubble:
                 message.hover()
             trigger.click()

@@ -27,15 +27,12 @@ from aichat.common.atomic_io import atomic_write_text
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
-from aichat.jobs.job_reopen import ReopenConflict, delegate_role
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
-from aichat.common.role_labels import can_grant_leader_role, normalize_role, validate_role_label
+from aichat.common.role_labels import normalize_role, validate_role_label
 from aichat.common.rotation import missing_record
-from aichat.mail.coordinator import record_chat_outcome
 from aichat.mail.leader_relay import (
     LeaderRelay, ReportKind, claim_instructions, valid_identifier, validate_report,
 )
-from aichat.server.system_event_producers import record_system_event
 from aichat.server.agent_status import MANAGED_STATUS_LABELS
 
 from aichat.common.attachment_storage import copy_image_attachment
@@ -51,7 +48,6 @@ summaries: "SummaryStore | None" = None
 jobs: "JobStore | None" = None
 job_service: JobService | None = None
 _decision_mail_relay: "tuple[DecisionMailRelayCoordinator, LeaderRelay] | None" = None
-_notify_decision_change = lambda _message: None
 room_settings = None  # set by run.py — dict with "channels" list etc.
 registry: "RuntimeRegistry | None" = None
 config = None         # set by run.py — full config.toml dict
@@ -175,11 +171,11 @@ _MCP_INSTRUCTIONS = (
     "Job conversations are separate from the main timeline — your response should go to the job, not the channel.\n\n"
     "If a Job header includes a pending assignment for your authenticated identity, call job_accept or job_decline "
     "with its job_id and assignment_id. Acceptance sets the Job to Active and returns the instructions. "
-    "Begin the work in that Job thread. An active Leader can create and assign a Job using job_assign.\n\n"
+    "Begin the work in that Job thread. An active peer can create and assign a Job using job_assign.\n\n"
     "Use job_set_waiting_on to set or clear who an Active Job needs action from as its assignee, "
-    "assigning leader, or current waiting-on recipient.\n"
-    "An active registration with the Leader role can use job_close on an Active Job in any channel, "
-    "including Jobs created manually or assigned by another leader, if no assignment is pending. "
+    "assigner, or current waiting-on recipient.\n"
+    "An active peer registration can use job_close on an Active Job in any channel, "
+    "including Jobs created manually or assigned by another peer, if no assignment is pending. "
     "Use the Job header's lifecycle.version and, if supplied, its actual channel.\n\n"
     "To post a suggestion (Accept/Dismiss card) in a job, prefix your message with [suggestion]: "
     "chat_send(job_id=N, message='[suggestion] I recommend we refactor the auth module'). "
@@ -554,7 +550,7 @@ def _write_cursors(snapshot: str):
 
 
 def _load_roles() -> None:
-    """Load the role snapshot before reconciling any saved grants."""
+    """Load the role snapshot before starting MCP."""
     global _roles
     if _ROLES_FILE is None:
         _roles = {}
@@ -566,7 +562,7 @@ def _load_roles() -> None:
     except FileNotFoundError:
         roles = {}
     except (OSError, ValueError) as exc:
-        raise RuntimeError(f"Could not load roles from {_ROLES_FILE}. Startup stopped before reconciling grants.") from exc
+        raise RuntimeError(f"Could not load roles from {_ROLES_FILE}. Startup stopped.") from exc
     _roles = roles
 
 
@@ -584,7 +580,7 @@ def _commit_roles(roles: dict[str, str]) -> None:
 
 
 def set_role(name: str, role: str, *, registration=None, source: str = "role picker", worker_grant_operator=None):
-    """Set or clear a display role and update authority for the selected registration."""
+    """Set the display title and validate the selected registration."""
     global _roles
     if role != "":
         role = validate_role_label(role)
@@ -599,8 +595,8 @@ def set_role(name: str, role: str, *, registration=None, source: str = "role pic
         if registration is not None:
             role_registry, identity_id = registration
             try:
-                role_registry.set_leader_authority(
-                    name, identity_id, can_grant_leader_role(role), role=normalize_role(role), source=source,
+                role_registry.update_registration_grants(
+                    name, identity_id, role=normalize_role(role),
                     worker_grant_operator=worker_grant_operator,
                 )
             except (OSError, ValueError):
@@ -629,7 +625,6 @@ def initialize_registration_storage(data_dir: Path, registry, agents):
     _ROLES_FILE = data_dir / "roles.json"
     _load_cursors()
     _load_roles()
-    registry.reconcile_leader_authority(_roles)
     if registry.recovered_on_load:
         log.warning("Skipped registration data cleanup because the registry recovered from corruption")
         return
@@ -1150,7 +1145,7 @@ def chat_rules(
     if rules is None:
         return "Error: the rule store is unavailable."
     if action == "list":
-        active = rules.active_list(get_role(sender) if authenticated else "")
+        active = rules.active_list(get_role(sender) if authenticated else "", name=sender if authenticated else "")
         if not active["rules"]:
             return "No active rules."
         lines = [f"Active rules (epoch {active['epoch']}):"]
@@ -1340,26 +1335,6 @@ def chat_summary(
     return f"Unknown action: {action}. Valid actions: read, write."
 
 
-def chat_decide_job_reopen(job_id: int, job_uid: str, expected_version: int, request_id: str,
-                           decision: str, ctx: Context | None = None) -> str:
-    """Approve or decline a specific Job reopen as a configured delegate after its deadline."""
-    actor = _assignment_actor(ctx)
-    if not actor or not _active_job_leader(actor) or jobs is None:
-        return "Error: a verified Job reopen delegate is required."
-    role = delegate_role(config or {}, actor["name"])
-    if not role:
-        return "Error: a verified Job reopen delegate is required."
-    if decision not in ("approve", "decline"):
-        return "Error: decision must be approve or decline."
-    try:
-        result = jobs.decide_reopen(job_id, request_id, expected_uid=job_uid,
-                                    expected_version=expected_version, actor=actor["identity_id"],
-                                    role=role, decision=decision)
-    except ReopenConflict as exc:
-        return f"Error: {exc}"
-    return json.dumps(result)
-
-
 def _assignment_actor(ctx, *, require_active=True):
     instance = _authenticated_instance(ctx)
     if instance is None:
@@ -1371,12 +1346,9 @@ def _assignment_actor(ctx, *, require_active=True):
     return instance
 
 
-def _active_job_leader(actor):
-    with _roles_lock:
-        name = actor["name"]
-        return registry is not None and registry.has_active_leader_authority(
-            name, actor["identity_id"], role=get_role(name),
-        )
+def _active_job_peer(actor):
+    current = registry.get_active_instance_by_identity(actor["identity_id"]) if registry else None
+    return current is not None and current["name"] == actor["name"]
 
 
 def _assignment_service() -> JobAssignmentService:
@@ -1384,7 +1356,7 @@ def _assignment_service() -> JobAssignmentService:
         raise RuntimeError("Job store is unavailable")
     return JobAssignmentService(
         jobs, lambda: (room_settings or {}).get("channels", ["general"]), _missing_job_message,
-        _active_job_leader,
+        _active_job_peer,
     )
 
 
@@ -1416,13 +1388,13 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
                expected_version: int | None = None) -> str:
     """Create and assign a Job by title, or reassign your own To Do Job.
 
-    An active Leader registration is required to create a new Job.
+    An active peer registration is required to create a new Job.
     Use the worker's exact registered chat ID. Supply either job_id or title.
     A new Job defaults to general. An existing Job uses its channel unless specified.
     Supply instructions alone for up to 1,000 characters of work instructions.
     With a nonblank spec, instructions is a summary of up to 200 characters
     after trimming. The worker should read the Job thread for the full spec.
-    Active Leaders may link ordinary decision cards when creating a Job.
+    Active peers may link ordinary decision cards when creating a Job.
     Each card needs its message_id and message_uid and must be in the Job's channel.
     """
     actor = _assignment_actor(ctx, require_active=job_id is not None)
@@ -1436,8 +1408,8 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     try:
         if job_id is None:
             service.authorize_creation(actor)
-        elif decision_cards is not None and not _active_job_leader(actor):
-            return "Error: an active registration with the Leader role is required to link decision cards."
+        elif decision_cards is not None and not _active_job_peer(actor):
+            return "Error: an active peer registration is required to link decision cards."
     except ValueError as exc:
         return f"Error: {exc}"
     recipient = registry.get_instance(assignee.strip(), include_reclaimable=True) if registry else None
@@ -1448,7 +1420,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
         job = service.assign(
             job_id, channel, actor=actor, recipient=recipient,
             instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
-            handoff_policy=handoff_policy, authorize_policy=lambda: _active_job_leader(actor),
+            handoff_policy=handoff_policy, authorize_policy=lambda: _active_job_peer(actor),
             quota_episode=quota_episode, expected_version=expected_version,
         )
     except ValueError as exc:
@@ -1501,7 +1473,7 @@ def job_quota_handoff(job_id: int, episode: str, choice: str, ctx: Context | Non
         return "Error: a verified registration is required."
     try:
         job = jobs.quota_handoff_action(job_id, episode, choice, time.time(),
-                                       actor=actor, is_leader=_active_job_leader)
+                                       actor=actor, is_peer=_active_job_peer)
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1517,14 +1489,14 @@ def job_quota_handoff(job_id: int, episode: str, choice: str, ctx: Context | Non
 def job_set_handoff_policy(job_id: int, job_uid: str, expected_version: int, expected_assignment_id: str | None,
                            handoff_policy: dict,
                            ctx: Context | None = None) -> str:
-    """Set Job handoff eligibility as the assigning leader or current lifecycle delegate."""
+    """Set Job handoff eligibility as the assigner or current lifecycle delegate."""
     actor = _assignment_actor(ctx)
     if not actor or jobs is None:
-        return "Error: an authenticated Job leader is required."
+        return "Error: an authenticated Job peer is required."
     try:
         job = jobs.update_handoff_policy(job_id, job_uid, expected_version, handoff_policy,
                                         expected_assignment_id=expected_assignment_id,
-                                        actor=actor, is_leader=_active_job_leader)
+                                        actor=actor, is_peer=_active_job_peer)
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1537,18 +1509,18 @@ def job_set_handoff_policy(job_id: int, job_uid: str, expected_version: int, exp
 
 def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict],
                            ctx: Context | None = None) -> str:
-    """Replace a To Do Job's ordinary decision-card links as an active Leader.
+    """Replace a To Do Job's ordinary decision-card links as an active peer.
 
     Each card must be in the Job's channel. Pass its message_id and message_uid
     from chat_read. Pass an empty list to clear the links before closing the Job.
     """
     actor = _assignment_actor(ctx)
-    if not actor or not _active_job_leader(actor):
-        return "Error: an active registration with the Leader role is required."
+    if not actor or not _active_job_peer(actor):
+        return "Error: an active peer registration is required."
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
-        job = jobs.set_decision_cards(job_id, job_uid, decision_cards, is_leader=True)
+        job = jobs.set_decision_cards(job_id, job_uid, decision_cards, is_peer=True)
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1561,18 +1533,18 @@ def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict]
 
 def job_close(job_id: int, expected_version: int, note: str | None = None,
               channel: str | None = None, ctx: Context | None = None, *, quota_episode: str | None = None) -> str:
-    """Complete an Active Job in any channel with an active Leader registration.
+    """Complete an Active Job in any channel with an active peer registration.
 
     The Job must have no pending assignment. Use the Job header's lifecycle.version
     as expected_version and pass the Job's actual channel if specifying one.
     """
     actor = _assignment_actor(ctx)
     if not actor:
-        return "Error: an authenticated Job leader is required."
+        return "Error: an authenticated Job peer is required."
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
-        job = jobs.close_as_leader(job_id, channel=channel, actor=actor, is_leader=_active_job_leader(actor),
+        job = jobs.close_as_peer(job_id, channel=channel, actor=actor, is_peer=_active_job_peer(actor),
                                    expected_version=expected_version, note=note, quota_episode=quota_episode)
         if job is None and channel is None:
             return f"Error: {_missing_job_message(job_id, 'Job not found.')}"
@@ -1591,14 +1563,14 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
 
 def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None = None, *,
                        quota_episode: str | None = None, expected_version: int | None = None) -> str:
-    """Set or clear an Active Job's Waiting on field as the assignee, assigning leader, or current waiting-on recipient."""
+    """Set or clear an Active Job's Waiting on field as the assignee, assigner, or current waiting-on recipient."""
     actor = _assignment_actor(ctx)
     if not actor:
-        return "Error: an authenticated Job assignee, assigning leader, or current waiting-on recipient is required."
+        return "Error: an authenticated Job assignee, assigner, or current waiting-on recipient is required."
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
-        job = jobs.update_waiting_on(job_id, waiting_on, agent=actor, is_leader=_active_job_leader(actor),
+        job = jobs.update_waiting_on(job_id, waiting_on, agent=actor, is_peer=_active_job_peer(actor),
                                      quota_episode=quota_episode, expected_version=expected_version)
     except ValueError as exc:
         return f"Error: {exc}"
@@ -1611,19 +1583,19 @@ def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None 
 
 
 def job_set_wait_target(job_id: int, wait_target: dict, ctx: Context | None = None) -> str:
-    """As the assignee or assigning leader, wait on a Job or a server restart.
+    """As the assignee or assigner, wait on a Job or a server restart.
 
     Use {"kind": "job", "job_id": N} or {"kind": "server_restart"}.
     Use job_set_waiting_on to replace a wait with a person or clear it.
     """
     actor = _assignment_actor(ctx)
     if not actor:
-        return "Error: an authenticated Job assignee or assigning leader is required."
+        return "Error: an authenticated Job assignee or assigner is required."
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
         # Authenticated MCP readers can read Jobs across the room's channels.
-        job = jobs.set_wait_target(job_id, wait_target, agent=actor, is_leader=_active_job_leader(actor),
+        job = jobs.set_wait_target(job_id, wait_target, agent=actor, is_peer=_active_job_peer(actor),
                                    can_read=lambda job: True)
     except ValueError as exc:
         return f"Error: {exc}"
@@ -1641,44 +1613,6 @@ def set_decision_mail_relay(service=None, relay: LeaderRelay | None = None):
         raise ValueError("Decision mail requires both a coordinator and a leader relay")
     global _decision_mail_relay
     _decision_mail_relay = (service, relay) if service is not None and relay is not None else None
-
-
-def set_decision_change_notifier(callback):
-    global _notify_decision_change
-    _notify_decision_change = callback
-
-
-def decision_resolve(message_id: int, note: str, answering_message_id: int | None = None,
-                     ctx: Context | None = None) -> str:
-    """Resolve a chat decision as an authenticated active leader and retire pending mail."""
-    actor = _assignment_actor(ctx)
-    if not actor or not _active_job_leader(actor):
-        return _mail_error("An active Leader registration is required.")
-    if type(message_id) is not int or message_id < 0 or not isinstance(note, str) or not 0 < len(note.strip()) <= 2000:
-        return _mail_error("A decision message ID and a note of up to 2000 characters are required.")
-    card = store.get_by_id(message_id) if store is not None else None
-    if store is None or card is None:
-        return _mail_error("Decision message not found.")
-    evidence = {"outcome": "Resolved by leader", "note": note.strip(), "leader_identity": actor["identity_id"]}
-    if answering_message_id is not None:
-        answer = (store.get_by_id(answering_message_id)
-                  if type(answering_message_id) is int and answering_message_id > message_id else None)
-        if not answer or answer.get("type") != "chat" or answer.get("channel") != card.get("channel"):
-            return _mail_error("The answer must be a later chat message in the decision's channel.")
-        evidence["message_id"] = answering_message_id
-    try:
-        updated = record_chat_outcome(store, jobs, card, evidence)
-    except OSError:
-        log.exception("Could not persist decision resolution")
-        return _mail_error("Decision resolution could not be saved.")
-    if not updated:
-        return _mail_error("Decision is no longer open or does not support chat resolution.")
-    record_system_event(store, f"decision:{card['uid']}:leader_resolved",
-                        category="decision_mail", action="resolved", actor="agent",
-                        decision_id=message_id, channel=card.get("channel"))
-    log.info("Decision %s resolved by leader identity %s", message_id, actor["identity_id"])
-    _notify_decision_change(updated)
-    return json.dumps({"ok": True, "message_id": message_id})
 
 
 def _mail_error(reason: str) -> str:
@@ -1757,8 +1691,8 @@ async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, c
 _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary,
-    chat_decide_job_reopen, job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
-    job_set_decision_cards, job_set_handoff_policy, job_quota_handoff, decision_resolve,
+    job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
+    job_set_decision_cards, job_set_handoff_policy, job_quota_handoff,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,
 ]
 

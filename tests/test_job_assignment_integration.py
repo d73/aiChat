@@ -166,7 +166,7 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.rejected("job_set_waiting_on", worker, job_id=job_id, waiting_on="Derek")
         self.job("job_accept", worker, job_id=job_id, assignment_id=invitation["assignment_id"])
         self.job_request("POST", f"/api/roles/{creator['name']}", {"role": ""})
-        self.rejected("job_set_waiting_on", creator, job_id=job_id, waiting_on="Derek")
+        self.assertEqual(self.job("job_set_waiting_on", creator, job_id=job_id, waiting_on="Derek")["waiting_on"], "Derek")
         self.assertEqual(self.job("job_set_waiting_on", worker, job_id=job_id, waiting_on="derek")["waiting_on"],
                          "Derek")
         self.assertEqual(self.job("chat_read", worker, job_id=job_id)[0]["waiting_on"], "Derek")
@@ -240,14 +240,14 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         replacement = self.register(sleeping["name"], role=None)
         self.assertNotEqual(replacement["identity_id"], sleeping["identity_id"])
         self.assertEqual(self.job_request("GET", "/api/roles")[replacement["name"]], "Leader")
-        self.rejected("job_close", replacement, **close_args)
+        self.rejected("job_close", replacement, channel="wrong", **close_args)
         self.rejected("job_close", sleeping, **close_args)
         self.post(f"/api/deregister/{leader['name']}", agent=leader)
         new_assigner = self.register(leader["name"], role="Worker")
         self.rejected("job_set_waiting_on", new_assigner, job_id=job_id, waiting_on=None)
         role_route = f"/api/roles/{new_assigner['name']}"
         self.job_request("POST", role_route, {"role": "Leader"})
-        self.assertIsNone(self.job("job_set_waiting_on", new_assigner, job_id=job_id, waiting_on=None)["waiting_on"])
+        self.rejected("job_set_waiting_on", new_assigner, job_id=job_id, waiting_on=None)
         self.job_request("POST", role_route, {"role": ""})
         self.rejected("job_set_waiting_on", new_assigner, job_id=job_id, waiting_on="Derek")
         self.rejected("job_close", closer, channel="different-channel", **close_args)
@@ -270,9 +270,8 @@ class JobAssignmentIntegrationTests(LocalServerTestCase):
         self.rejected("job_assign", **new)
         assigned = self.job("job_assign", creator, **new)
         self.assertEqual((assigned["status"], assigned["state"]), ("core.todo", "pending"))
-        self.assertEqual(self.tool("job_assign", worker, **new),
-                         "Error: an active registration with the Leader role is required to create a Job.")
-        self.assertEqual(len(self.job_request("GET", "/api/jobs")), 1)
+        self.assertEqual(self.job("job_assign", worker, **new)["state"], "pending")
+        self.assertEqual(len(self.job_request("GET", "/api/jobs")), 2)
 
         target = {"job_id": assigned["job_id"], "assignment_id": assigned["assignment_id"]}
         reassign = {"job_id": assigned["job_id"], "assignee": worker["name"], "instructions": "Updated work."}

@@ -8,10 +8,7 @@ import unicodedata
 
 role_audit_log = logging.getLogger("aichat.role_audit")
 
-_GROUP_LABELS = {"leaders": "Leaders", "workers": "Workers"}
-_BUILTIN_GROUPS = {"leader": "leaders", "leaders": "leaders", "worker": "workers", "workers": "workers"}
-_RESERVED_ALIASES = {"leaders", "workers", "all", "both"}
-_role_groups: dict[str, str] = {}
+_RESERVED_ALIASES = {"all", "both"}
 _configured_titles: tuple[str, ...] | None = None
 
 # Match the role picker's ROLE_PRESETS in static/chat.js.
@@ -33,10 +30,6 @@ def mention_role(role: str) -> tuple[str, str]:
     """Return the typed alias and display label for a role."""
     label = role.strip()
     alias = re.sub(r"[^\w-]+", "-", label.lower()).strip("-") or label.lower()
-    if alias in {"leader", "leaders"}:
-        return "leaders", "Leaders"
-    if alias in {"worker", "workers"}:
-        return "workers", "Workers"
     return alias, label
 
 
@@ -45,8 +38,8 @@ def normalize_role(role: str) -> str:
 
 
 def validate_role_groups(settings: object) -> dict[str, str]:
-    if not isinstance(settings, dict) or settings.keys() - _GROUP_LABELS.keys():
-        raise ValueError("[role_groups] must be a table with leaders and/or workers lists")
+    if not isinstance(settings, dict) or any(not isinstance(key, str) or not key.strip() for key in settings):
+        raise ValueError("[role_groups] must be a table of named title lists")
     groups = {}
     aliases = {}
     for group, labels in settings.items():
@@ -69,15 +62,14 @@ def validate_role_groups(settings: object) -> dict[str, str]:
 
 
 def configure_role_groups(settings: object) -> None:
-    global _role_groups, _configured_titles
+    global _configured_titles
     groups = {} if settings is None else validate_role_groups(settings)
     titles = None if not isinstance(settings, dict) else tuple(sorted(
         (validate_role_label(value) for labels in settings.values() for value in labels),
         key=normalize_role,
     ))
-    _role_groups = groups
     _configured_titles = titles
-    policy = json.dumps(_role_groups | _BUILTIN_GROUPS, sort_keys=True, separators=(",", ":"))
+    policy = json.dumps(groups, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(policy.encode("utf-8")).hexdigest()
     role_audit_log.info("Effective role groups: %s (sha256=%s)", policy, digest)
 
@@ -91,44 +83,22 @@ def configured_title_for_role(role: str) -> str | None:
     return next((title for title in _configured_titles or () if normalize_role(title) == key), None)
 
 
-def can_grant_leader_role(role: str) -> bool:
-    """Custom labels are unrestricted, but configured rooms control new grants."""
-    return is_leader_role(role) and (_configured_titles is None or normalize_role(role) in _role_groups)
-
-
-def _group_for_label(label: str) -> str | None:
-    return _BUILTIN_GROUPS.get(label) or _role_groups.get(label)
-
-
 def role_memberships(role: str | None) -> tuple[tuple[str, str], ...]:
     if not role or not role.strip():
         return ()
-    exact = mention_role(role)
-    group = _group_for_label(normalize_role(role))
-    memberships = () if exact[0] in _GROUP_LABELS and exact[0] != group else (exact,)
-    if group and group != exact[0]:
-        return (*memberships, (group, _GROUP_LABELS[group]))
-    return memberships
+    return (mention_role(role),)
 
 
-def is_leader_role(role: object) -> bool:
-    return isinstance(role, str) and _group_for_label(normalize_role(role)) == "leaders"
+def profile_mention(group):
+    if not group:
+        return None
+    alias = re.sub(r"[^\w-]+", "-", group.lower()).strip("-")
+    return (alias, group) if alias and alias not in {"all", "both"} else None
 
 
-def matches_leader_grant(role: str, granted_role: str | None) -> bool:
-    if not is_leader_role(role):
-        return False
+def rule_audience(role: str, group: str | None = None) -> tuple[str, ...]:
     label = normalize_role(role)
-    if granted_role is None:
-        return _BUILTIN_GROUPS.get(label) == "leaders"
-    return label == granted_role
-
-
-def rule_audience(role: str) -> tuple[str, ...]:
-    label = normalize_role(role)
-    if not label:
-        return ()
-    group = _group_for_label(label)
-    if group and label in _BUILTIN_GROUPS:
-        return (group,)
-    return (label, group) if group else (label,)
+    labels = [label] if label else []
+    if group:
+        labels.append(normalize_role(group))
+    return tuple(dict.fromkeys(labels))

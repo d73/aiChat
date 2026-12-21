@@ -230,7 +230,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
     # and UID deduplication. A successful check admits this serialized import.
     if imported_jobs:
         if can_restore_jobs is None or not can_restore_jobs():
-            raise ArchiveImportDenied("Active registered Leader required to restore Jobs.")
+            raise ArchiveImportDenied("Local operator session required to restore Jobs.")
         if any(not isinstance(job, dict) for job in imported_jobs):
             return {"ok": False, "error": "jobs.json must contain an array of Job records"}
     elif not browser_authorized:

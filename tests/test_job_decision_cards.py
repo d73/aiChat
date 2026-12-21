@@ -55,10 +55,10 @@ class JobDecisionCardTests(unittest.TestCase):
                                 decision_cards=[self.link(card) for card in cards])
 
     def browser_close(self, job):
-        return self.browser.patch(f"/api/jobs/{job['id']}", json={"status": "archived"})
+        return self.browser.patch(f"/api/jobs/{job['id']}", headers=self.operator, json={"status": "archived"})
 
     def choose(self, card):
-        return self.browser.post(f"/api/messages/{card['id']}/resolve_decision", json={"choice": "Yes"})
+        return self.browser.post(f"/api/messages/{card['id']}/resolve_decision", headers=self.operator, json={"choice": "Yes"})
 
     def metadata(self, card):
         return self.messages.get_by_id(card["id"])["metadata"]
@@ -108,12 +108,12 @@ class JobDecisionCardTests(unittest.TestCase):
         job = self.create(original)
         other_job = self.create(replacement)
         with (patch.object(mcp_bridge, "_assignment_actor", return_value=self.actor),
-              patch.object(mcp_bridge, "_active_job_leader", return_value=False) as authorized,
+              patch.object(mcp_bridge, "_active_job_peer", return_value=False) as authorized,
               patch.object(mcp_bridge, "jobs", self.jobs)):
             def set_cards(*links, uid=job["uid"], job_id=job["id"]):
                 return mcp_bridge.job_set_decision_cards(job_id, uid, list(links))
 
-            self.assertIn("Leader role", set_cards())
+            self.assertIn("peer registration", set_cards())
             authorized.return_value = True
             self.assertIn("ID and UID", set_cards(uid="stale-job"))
             self.assertIn("stale", set_cards(dict(self.link(original), message_uid="stale-card")))
@@ -127,7 +127,12 @@ class JobDecisionCardTests(unittest.TestCase):
             result = mcp_bridge.job_close(job["id"], active["lifecycle"]["version"])
             self.assertEqual(json.loads(result)["status"], CLOSED)
             self.assertEqual(mcp_bridge.job_close(job["id"], active["lifecycle"]["version"]), result)
-        self.assert_closed(job, replacement)
+        self.load_stores()
+        self.jobs.reconcile_decision_cards()
+        self.assertEqual(self.metadata(replacement), replacement["metadata"])
+        url = f"/api/messages/{replacement['id']}/resolve_decision"
+        self.assertEqual(self.browser.post(url, json={"choice": "Yes"}).status_code, 403)
+        self.assertEqual(self.choose(replacement).status_code, 200)
         self.assertEqual(self.metadata(original), original["metadata"])
 
     def test_archive_of_a_historical_job_preserves_an_unbound_anchor(self):

@@ -423,11 +423,11 @@ class ImportExportApiTests(unittest.TestCase):
         api.add_middleware(
             SecurityMiddleware, port=80, session_token="fixture-browser",
             resolve_agent=self.registry.resolve_token, ready_path="/ready", plugin_asset_prefix="/plugins/",
-            archive_job_authorizer=app._archive_job_authorizer,
         )
         self.client = self.enterContext(TestClient(
             api, base_url="http://localhost", client=("127.0.0.1", 50000),
         ))
+        self.enterContext(patch.object(app, "session_token", "fixture-browser"))
         self.browser = {"X-Session-Token": "fixture-browser"}
 
     def register_leader(self, name="fixture-leader"):
@@ -436,8 +436,8 @@ class ImportExportApiTests(unittest.TestCase):
         return registration
 
     def set_authority(self, registration, enabled):
-        self.registry.set_leader_authority(
-            registration["name"], registration["identity_id"], enabled, role="Leader",
+        self.registry.update_registration_grants(
+            registration["name"], registration["identity_id"], mail_relay=enabled,
         )
 
     @staticmethod
@@ -496,9 +496,9 @@ class ImportExportApiTests(unittest.TestCase):
         self.assertEqual(manifest["counts"]["messages"], 2)
         self.assertEqual(manifest["counts"]["jobs"], 1)
 
-    def test_leader_import_merges_archive_and_retries_by_uid(self):
+    def test_operator_import_merges_archive_and_retries_by_uid(self):
         files = self.archive_file()
-        headers = self.bearer(self.register_leader())
+        headers = self.browser
         response = self.client.post("/api/import", files=files, headers=headers)
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -515,6 +515,7 @@ class ImportExportApiTests(unittest.TestCase):
     def test_job_archive_denies_insufficient_credentials_without_effects(self):
         files = self.archive_file()
         worker = self.registry.register("codex", requested_name="fixture-worker")
+        active = self.register_leader()
         pending = self.register_leader("fixture-pending")
         with self.registry._lock:
             self.registry._instances[pending["name"]].state = "pending"
@@ -526,7 +527,7 @@ class ImportExportApiTests(unittest.TestCase):
         self.registry.deregister(reclaimable["name"], reclaimable=True)
 
         for label, headers in [
-            ("browser", self.browser),
+            ("agent", self.bearer(active)),
             ("worker with browser", {**self.browser, **self.bearer(worker)}),
             ("pending", self.bearer(pending)),
             ("revoked", self.bearer(revoked)),
@@ -551,10 +552,10 @@ class ImportExportApiTests(unittest.TestCase):
             )
         parse_form.assert_not_called()
 
-    def test_known_job_uid_still_requires_leader(self):
+    def test_known_job_uid_still_requires_operator(self):
         self.jobs.create("Already here", "job", "general", "user", uid="job-1")
         self.store_events.reset_mock()
-        self.assert_denied_without_effects(self.archive_file(), self.browser)
+        self.assert_denied_without_effects(self.archive_file(), {**self.browser, "X-Agent-Token": "agent"})
 
     def test_job_free_archive_keeps_browser_authentication(self):
         files = self.archive_file(include_jobs=False)
@@ -565,56 +566,9 @@ class ImportExportApiTests(unittest.TestCase):
         self.assertEqual(response.json()["sections"]["messages"]["created"], 2)
         self.assertEqual(self.jobs.list_all(), [])
 
-    def test_import_admission_is_ordered_against_revocation(self):
-        files = self.archive_file()
-        for revoke_first, expected_status in ((True, 403), (False, 200)):
-            with self.subTest(revoke_first=revoke_first):
-                leader = self.register_leader(f"fixture-race-{expected_status}")
-                headers = self.bearer(leader)
-                boundary = Barrier(2, timeout=5)
-                resume = Barrier(2, timeout=5)
-                lookup = self.registry.resolve_archive_leader
-
-                def pause_at_admission(token, *, expected_identity=None):
-                    if expected_identity is None:
-                        return lookup(token)
-                    if revoke_first:
-                        boundary.wait()
-                        resume.wait()
-                        return lookup(token, expected_identity=expected_identity)
-                    admitted = lookup(token, expected_identity=expected_identity)
-                    boundary.wait()
-                    resume.wait()
-                    return admitted
-
-                with (
-                    patch.object(self.registry, "resolve_archive_leader", side_effect=pause_at_admission),
-                    ThreadPoolExecutor(max_workers=1) as pool,
-                ):
-                    before = self.snapshot()
-                    request = pool.submit(self.client.post, "/api/import", files=files, headers=headers)
-                    boundary.wait()
-                    self.set_authority(leader, False)
-                    resume.wait()
-                    response = request.result(timeout=5)
-
-                self.assertEqual(response.status_code, expected_status, response.text)
-                if revoke_first:
-                    # The deliberate revocation is the only expected disk change.
-                    self.assertEqual(
-                        {path: content for path, content in self.snapshot().items() if path.parts[0] == "appdata"},
-                        {path: content for path, content in before.items() if path.parts[0] == "appdata"},
-                    )
-                    self.assertEqual(app.room_settings["channels"], ["general"])
-                    self.assertEqual(self.store.get_recent(), [])
-                    self.assertEqual(self.jobs.list_all(), [])
-                    self.assertEqual(self.rules.list_all(), [])
-                    self.assertEqual(self.summaries.get_all(), {})
-                    self.store_events.assert_not_called()
-                    self.settings_save.assert_not_called()
-                    self.reload.assert_not_awaited()
-                else:
-                    self.assertEqual(response.json()["sections"]["jobs"]["created"], 1)
+    def test_revoked_operator_session_is_rechecked_at_admission(self):
+        with patch.object(app, "session_token", "changed"):
+            self.assert_denied_without_effects(self.archive_file(), self.browser)
 
     def test_archive_service_denies_job_restore_by_default(self):
         files = self.archive_file()

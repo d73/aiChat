@@ -8,7 +8,7 @@ from .assignment import (
     MAX_ASSIGNMENT_SUMMARY_LENGTH,
     MAX_JOB_BODY_LENGTH,
     AssignmentConflict,
-    authorize_assigning_leader,
+    authorize_assigner,
 )
 from .guard import JobGuardContext
 from .pins import JobPinConflict
@@ -29,7 +29,7 @@ __all__ = [
     "InvalidJobReply", "UnavailableJobReply",
     "AssignmentConflict", "DecisionReconciliationPending", "JobGuardContext", "JobPinConflict",
     "JobStore", "MAX_ASSIGNMENT_SUMMARY_LENGTH", "MAX_JOB_BODY_LENGTH", "MAX_WAIT_CHAIN",
-    "WaitPermissionError", "authorize_assigning_leader", "normalize_waiting_on", "parse_wait_target",
+    "WaitPermissionError", "authorize_assigner", "normalize_waiting_on", "parse_wait_target",
 ]
 
 

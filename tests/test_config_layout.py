@@ -103,8 +103,8 @@ class ConfigLayoutTests(unittest.TestCase):
                 self.assertEqual(config["operator"]["user"], "operator")
                 self.assertEqual(config["job_approvals"]["leader_delegates"], ["architect"])
                 role_labels.configure_role_groups(config["role_groups"])
-                self.assertTrue(role_labels.is_leader_role("Architect"))
-                self.assertFalse(role_labels.is_leader_role("Builder"))
+                self.assertIn("Architect", role_labels.configured_role_titles())
+                self.assertNotIn("Builder", role_labels.configured_role_titles())
                 with patch.dict(os.environ, {"AICHAT_PORT": "9339"}):
                     self.assertEqual(config_loader.load_config(self.root)["server"]["port"], 9339)
                     config_loader.apply_cli_overrides(["--port=9340"])

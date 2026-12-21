@@ -52,7 +52,7 @@ function _helpCardDefs() {
             row: 'top',
             html:
             '<div class="hg-module-title">Jobs <span class="hg-loc">Jobs button</span></div>' +
-            '<p class="hg-module-desc">Track a piece of work in its own thread. Ask a Leader agent to create and assign a Job.</p>' +
+            '<p class="hg-module-desc">Track a piece of work in its own thread. Ask an active peer to create and assign a Job.</p>' +
             '<div class="hg-mock-panel">' +
                 '<div class="hg-mock-panel-header">' +
                     '<span>Jobs sidebar</span>' +

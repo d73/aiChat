@@ -22,16 +22,16 @@ class AssignmentConflict(ValueError):
     """The Job no longer allows the requested assignment decision."""
 
 
-def authorize_assigning_leader(job, actor, is_leader):
-    """Require the active Leader registration that assigned this Job."""
+def authorize_assigner(job, actor, is_peer):
+    """Require the active peer registration that assigned this Job."""
     assignment = job.get("assignment")
     if not assignment:
         raise AssignmentConflict("Job was not assigned through job_assign; ask Derek to use the web UI.")
     assigner = assignment["assigned_by"]
-    if actor["name"] != assigner:
-        raise AssignmentConflict(f"Only the leader who assigned this Job can do that; ask {assigner} or Derek.")
-    if not is_leader:
-        raise AssignmentConflict("An active registration with the Leader role is required; ask Derek.")
+    if actor["identity_id"] != assignment["assigned_by_identity_id"]:
+        raise AssignmentConflict(f"Only the peer who assigned this Job can do that; ask {assigner} or Derek.")
+    if not is_peer:
+        raise AssignmentConflict("An active peer registration is required; ask Derek.")
 
 
 class Assignments(JobStorage):
@@ -59,7 +59,7 @@ class Assignments(JobStorage):
         return {**policy, "excluded": sorted(set(excluded)), "assignment_id": assignment_id, "version": version}
 
     def update_handoff_policy(self, job_id, job_uid, expected_version, policy, *, expected_assignment_id, actor=None,
-                              is_operator=False, is_leader=lambda _actor: False):
+                              is_operator=False, is_peer=lambda _actor: False):
         with self._lock, self._quota_lock():
             job = next((item for item in self._jobs if item["id"] == job_id and item["uid"] == job_uid), None)
             if job is None:
@@ -68,10 +68,10 @@ class Assignments(JobStorage):
             assigner = assignment.get("assigned_by_identity_id")
             delegated = actor is not None and self.quota_lifecycle_delegate(job, actor)
             if not is_operator and not (actor and (
-                delegated or (actor["identity_id"] == assigner and is_leader(actor)
+                delegated or (actor["identity_id"] == assigner and is_peer(actor)
                               and not self._quota_assigner_paused(job, actor["identity_id"]))
             )):
-                raise WaitPermissionError("Only the verified operator, assigning leader or lifecycle delegate can edit handoff policy.")
+                raise WaitPermissionError("Only the verified operator, assigner or lifecycle delegate can edit handoff policy.")
             if job["lifecycle"]["core_id"] == CLOSED:
                 raise AssignmentConflict("A closed Job cannot change its handoff policy.")
             current_version = (job.get("handoff_policy") or {}).get("version", 0)
@@ -122,7 +122,7 @@ class Assignments(JobStorage):
             if quota_episode is not None and job_id is None:
                 raise WaitPermissionError("Quota delegation applies only to an existing Job.")
             if handoff_policy is not None and not authorize_policy() and quota_episode is None:
-                raise WaitPermissionError("Only a verified assigning leader can set handoff policy on an assignment.")
+                raise WaitPermissionError("Only a verified assigner can set handoff policy on an assignment.")
             if job_id is None:
                 job = self._new_job_locked(title, "job", channel, assigned_by, new_lifecycle())
                 if decision_cards is not None:
@@ -140,12 +140,12 @@ class Assignments(JobStorage):
                         raise AssignmentConflict("The Job has no native assignment.")
                     assignment.update(
                         assigned_by=current["assigned_by"], assigned_by_identity_id=current["assigned_by_identity_id"],
-                        quota_reassigned_by=assigned_by_identity_id, quota_reassignment_reason="Assigning leader quota pause",
+                        quota_reassigned_by=assigned_by_identity_id, quota_reassignment_reason="Assigner quota pause",
                     )
                 elif not current or current["assigned_by_identity_id"] != assigned_by_identity_id:
                     raise AssignmentConflict("Only the verified Job creator can reassign it")
                 elif self._quota_assigner_paused(job, assigned_by_identity_id):
-                    raise WaitPermissionError("The assigning leader is quota-paused.")
+                    raise WaitPermissionError("The assigner is quota-paused.")
                 if job["lifecycle"]["core_id"] != TODO or current["state"] not in ("pending", "declined"):
                     raise AssignmentConflict("Only pending or declined To Do assignments can be reassigned")
                 spec_id = current.get("spec_message_id")
@@ -380,7 +380,7 @@ class Assignments(JobStorage):
                 self._fire("message", {"job_id": job["id"], "message": dict(message, job_id=job["id"])})
 
     def quota_handoff_action(self, job_id, episode, choice, now, *, actor=None, is_operator=False,
-                             is_leader=lambda _actor: False):
+                             is_peer=lambda _actor: False):
         if choice not in ("wait", "handoff") or not isinstance(episode, str):
             raise ValueError("Invalid quota handoff action.")
         if self._quota_state is None:
@@ -394,12 +394,12 @@ class Assignments(JobStorage):
                 raise AssignmentConflict("The quota pause has changed.")
             assignment = job["assignment"]
             if not is_operator and not (actor and (
-                (actor["identity_id"] == assignment["assigned_by_identity_id"] and is_leader(actor)
+                (actor["identity_id"] == assignment["assigned_by_identity_id"] and is_peer(actor)
                  and not self._quota_assigner_paused(job, actor["identity_id"]))
                 or self.quota_lifecycle_delegate(job, actor)
                 or (choice == "wait" and actor["identity_id"] == assignment["assignee_identity_id"])
             )):
-                raise WaitPermissionError("Only the verified operator, assigning leader or lifecycle delegate can hand off.")
+                raise WaitPermissionError("Only the verified operator, assigner or lifecycle delegate can hand off.")
             if choice == "wait":
                 return self._snapshot(job)
             result, message = self._update_quota_pause_locked(job, now, action=choice, actor=actor)

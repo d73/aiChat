@@ -160,7 +160,7 @@ class JobReopenIntegrationTests(unittest.TestCase):
             self.assertEqual(msg["metadata"]["job_reopen"]["request_id"], created["request"]["id"])
             self.assertEqual(json.loads(mcp_bridge._serialize_messages([msg]))[0]["job_reopen"],
                              msg["metadata"]["job_reopen"])
-            generic_click = Mock(json=AsyncMock(return_value={"choice": "Approve"}))
+            generic_click = Mock(headers=headers, client=request.client, json=AsyncMock(return_value={"choice": "Approve"}))
             self.assertEqual(asyncio.run(app.job_write_handlers.resolve_decision(msg["id"], generic_click)).status_code, 409)
             request.json.return_value = {**body, "decision": "approve"}
             rid = created["request"]["id"]
@@ -200,47 +200,8 @@ class JobReopenIntegrationTests(unittest.TestCase):
         vote = result["request"]["decisions"][-1]
         self.assertEqual((vote["actor"], vote["source"]), ("room-owner", "local-browser"))
 
-    def test_mcp_votes_require_configured_name_and_active_leader_authority(self):
-        request = self.request()
-        config = {"job_approvals": {"claude_name": "technical", "agy_name": "creative"}}
-        args = (self.closed["id"], self.closed["uid"], self.scope["expected_version"], request["id"], "approve")
-        registry = RuntimeRegistry(data_dir=str(self.root))
-        registry.seed({"codex": {}})
-        technical = registry.register("codex", requested_name="technical")
-        creative = registry.register("codex", requested_name="creative")
-        other = registry.register("codex", requested_name="other")
-
-        def vote(registration=None):
-            ctx = None
-            if registration:
-                ctx = Mock()
-                ctx.request_context.request.headers = {"authorization": f"Bearer {registration['token']}"}
-            return mcp_bridge.chat_decide_job_reopen(*args, ctx=ctx)
-
-        with (
-            patch.multiple(mcp_bridge, jobs=self.jobs, config=config, registry=registry,
-                           _roles={"technical": "Leader"}, _ROLES_FILE=None),
-            patch.object(mcp_bridge, "_touch_presence"),
-            patch("aichat.jobs.jobs.time.time", return_value=request["delegate_after"]),
-        ):
-            for registration in (creative, other):
-                mcp_bridge.set_role(registration["name"], "Leader",
-                                    registration=(registry, registration["identity_id"]))
-            for registration in (None, technical, other):
-                with self.subTest(registration=registration and registration["name"]):
-                    self.assertIn("verified", vote(registration))
-            registry.deregister("technical")
-            self.assertIn("verified", vote(technical))
-            replacement = registry.register("codex", requested_name="technical")
-            self.assertIn("verified", vote(replacement))
-            mcp_bridge.set_role("technical", "Leader", registration=(registry, replacement["identity_id"]))
-            pending = json.loads(vote(replacement))["request"]
-            self.assertEqual(pending["status"], "pending")
-            self.assertEqual(pending["decisions"][0]["actor"], replacement["identity_id"])
-            registry.deregister("technical", reclaimable=True)
-            self.assertIn("verified", vote(replacement))
-            approved = json.loads(vote(creative))["request"]
-            self.assertEqual(approved["approval_basis"], "delegates")
+    def test_reopen_votes_are_not_an_agent_tool(self):
+        self.assertNotIn("chat_decide_job_reopen", {tool.__name__ for tool in mcp_bridge._ALL_TOOLS})
 
     def test_approval_configuration_is_local_only(self):
         (self.root / "config.toml").write_text(

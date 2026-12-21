@@ -30,9 +30,7 @@ class JobWatchdogTests(unittest.TestCase):
         self.registry.get_active_instance_by_identity.side_effect = lambda identity: next(
             (person for person in self.people.values() if person["identity_id"] == identity), None,
         )
-        self.registry.has_active_leader_authority.side_effect = lambda name, identity: (
-            name in ("prime", "claude") and identity == name + "-id"
-        )
+        self.registry.is_active_identity.side_effect = lambda identity: identity in {p["identity_id"] for p in self.people.values()}
         self.agents = Mock()
         self.open_stores()
         with patch("aichat.jobs.jobs.time.time", return_value=self.now):
@@ -86,12 +84,12 @@ class JobWatchdogTests(unittest.TestCase):
         self.assertEqual("leader", leader["metadata"]["job_watchdog"]["stage"])
         self.assertEqual(2, self.agents.trigger_sync.call_count)
 
-    def test_confirmed_offline_fast_tracks_to_verified_fallback_leader(self):
+    def test_confirmed_offline_does_not_pick_arbitrary_peer(self):
         self.presence.update(worker=False, prime=False)
         self.tick(15)
         self.assertEqual([], self.job_alerts())
         leader, = self.messages.get_recent(channel="ops")
-        self.assertTrue(leader["text"].startswith("@claude "))
+        self.assertIn("assigner is unavailable", leader["text"])
         self.assertIn("worker (Offline)", leader["text"])
         self.tick(29.99)
         self.assertEqual(1, self.messages.count_channel("ops"))

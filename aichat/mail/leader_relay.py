@@ -149,9 +149,7 @@ class LeaderRelay:
         name = instance["name"]
         return (
             name in self.leader_names
-            and self.registry.has_active_leader_authority(
-                name, instance["identity_id"], role=self.get_role(name),
-            )
+            and self.registry.has_mail_relay_access(name, instance["identity_id"])
         )
 
     def allows(self, identity_id: str) -> bool:

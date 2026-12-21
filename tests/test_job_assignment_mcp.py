@@ -17,7 +17,6 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.registry = RuntimeRegistry(data_dir=str(self.data))
         self.registry.seed({"codex": {}})
         self.leader = self.registry.register("codex", requested_name="leader")
-        self.registry.set_leader_authority("leader", self.leader["identity_id"], True)
         self.worker = self.registry.register("codex", requested_name="worker")
         self.other = self.registry.register("codex", requested_name="other")
         self.path = self.data / "jobs.json"
@@ -45,14 +44,11 @@ class JobAssignmentMcpTests(unittest.TestCase):
     def take_wake(self, agent):
         return take_trigger(self.data / f"{agent['name']}_queue.jsonl", agent["identity_id"])
 
-    def test_only_active_leader_can_create_and_reused_name_grants_no_access(self):
+    def test_only_active_peer_can_create_and_reused_name_grants_no_access(self):
         on_change = Mock()
         self.jobs.on_change(on_change)
-        error = "Error: an active registration with the Leader role is required to create a Job."
+        error = "Error: an active peer registration is required to create a Job."
         self.assertIn("authenticated", bridge.job_assign("worker", "Work", title="Unverified"))
-        self.assertEqual(error, bridge.job_assign(
-            "worker", "Work", title="Worker created", ctx=self.context(self.other),
-        ))
         with patch.object(self.registry._instances["leader"], "state", "pending"):
             self.assertEqual(error, bridge.job_assign(
                 "worker", "Work", title="Pending registration", ctx=self.context(self.leader),
@@ -72,10 +68,6 @@ class JobAssignmentMcpTests(unittest.TestCase):
         snapshot = self.path.read_bytes()
         deliveries = self.jobs.pending_assignment_deliveries()
         on_change.reset_mock()
-        self.registry.set_leader_authority("leader", self.leader["identity_id"], False)
-        self.assertEqual(error, bridge.job_assign(
-            "worker", "Work", title="Revoked", ctx=self.context(self.leader),
-        ))
         self.registry.deregister("leader")
         self.assertIn("authenticated", bridge.job_assign(
             "worker", "Work", title="Inactive", ctx=self.context(self.leader),
@@ -99,6 +91,11 @@ class JobAssignmentMcpTests(unittest.TestCase):
                                           ctx=self.context(replacement)).startswith("Error"))
         self.assertEqual(first["assignment_id"], self.jobs.get(first["job_id"])["assignment"]["assignment_id"])
 
+    def test_peer_can_open_job_with_no_title_or_grant(self):
+        with patch.object(bridge, "_roles", {}):
+            result = self.assign(actor=self.other, title="Created by peer")
+        self.assertEqual(result["state"], "pending")
+
     def test_create_with_decision_links_commits_before_invitation_dispatch(self):
         messages = MessageStore(self.data / "messages.jsonl")
         jobs = JobStore(self.path, message_store=messages)
@@ -116,10 +113,6 @@ class JobAssignmentMcpTests(unittest.TestCase):
         with (patch.object(bridge, "jobs", jobs),
               patch.object(bridge, "_roles", {"leader": "leader", "worker": "worker"}),
               patch.object(self.agents, "dispatch_job_invitations", side_effect=accept_on_dispatch) as dispatch):
-            self.registry.set_leader_authority("leader", self.leader["identity_id"], True)
-            self.assertIn("Leader role", bridge.job_assign(
-                "worker", "Work", title="Denied", channel="dev", decision_cards=[link], ctx=worker_ctx,
-            ))
             self.assertIn("stale", bridge.job_assign(
                 "worker", "Work", title="Stale", channel="dev",
                 decision_cards=[dict(link, message_uid="stale")], ctx=leader_ctx,
@@ -135,7 +128,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
             current = jobs.get(result["job_id"])
             closed = json.loads(bridge.job_close(current["id"], current["lifecycle"]["version"], ctx=leader_ctx))
             self.assertEqual(closed["status"], "core.closed")
-            self.assertEqual(messages.get_by_id(card["id"])["metadata"]["closed_by_job"]["job_id"], current["id"])
+            self.assertNotIn("closed_by_job", messages.get_by_id(card["id"])["metadata"])
 
     def test_bound_invitation_and_retry_after_committed_acceptance(self):
         worker_ctx = self.context(self.worker)

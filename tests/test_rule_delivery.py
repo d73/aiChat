@@ -30,10 +30,11 @@ class RuleDeliveryTests(unittest.TestCase):
             "workers": ["Builder", "QA"],
         })
         self.addCleanup(configure_role_groups, None)
+        self.enterContext(patch("aichat.server.rules.active_groups", return_value={"fixture": "Delivery"}))
         rules = RuleStore(str(Path(directory) / "rules.json"))
         for text, roles in (
             ("global rule", []), ("title rule", ["Reviewer"]), ("group rule", ["Leader", "Reviewer"]),
-            ("group rule", ["Leaders"]), ("new audience rule", ["Workers"]), ("orchestrator rule", ["Orchestrator"]),
+            ("group rule", ["Leaders"]), ("new audience rule", ["QA"]), ("profile rule", ["Delivery"]), ("orchestrator rule", ["Orchestrator"]),
         ):
             rules.propose(text, "operator", initial_status="active", roles=roles)
         registry = RuntimeRegistry(directory)
@@ -65,7 +66,7 @@ class RuleDeliveryTests(unittest.TestCase):
             return response.json()
 
         initial = active()
-        self.assertEqual(initial["rules"], ["global rule", "title rule", "group rule"])
+        self.assertEqual(initial["rules"], ["global rule", "title rule", "group rule", "profile rule"])
         self.assertEqual(mcp_bridge.chat_rules("list", "another-name", ctx=context).count("group rule"), 1)
         self.assertNotIn("title rule", mcp_bridge.chat_rules("list", "fixture"))
         self.assertIn("orchestrator rule", client.get("/api/rules").text)
@@ -98,7 +99,7 @@ class RuleDeliveryTests(unittest.TestCase):
         self.assertNotIn("title rule", second)
         updated = active()
         self.assertEqual(updated["epoch"], initial["epoch"])
-        self.assertEqual(updated["rules"], ["global rule", "new audience rule"])
+        self.assertEqual(updated["rules"], ["global rule", "new audience rule", "profile rule"])
         self.assertIn("new audience rule", mcp_bridge.chat_rules("list", "fixture", ctx=context))
         self.assertNotIn("title rule", mcp_bridge.chat_rules("list", "fixture", ctx=context))
 

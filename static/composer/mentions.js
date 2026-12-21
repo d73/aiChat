@@ -83,7 +83,6 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
 
     let mentionRoles = {};
     const roleMentionGroups = new Map();
-    const groupPillAliases = ['workers', 'leaders'];
 
     // Called by switchChannel (channels.js) so the sticky @-tag toggles are
     // remembered per channel. Prevents carrying a tag (e.g. @codex from #bugfixing)
@@ -148,7 +147,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
 
     function updateMentionRoles(status) {
         const next = Object.fromEntries(Object.entries(status)
-            .map(([name, info]) => [name, info?.mention_roles ?? [info?.mention_role]])
+            .map(([name, info]) => [name, [info?.profile_group]])
             .map(([name, roles]) => [name, roles.filter(role => role?.[0])])
             .filter(([, roles]) => roles.length));
         if (JSON.stringify(next) === JSON.stringify(mentionRoles)) return;
@@ -164,7 +163,6 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
         for (const [name, cfg] of orderedAgentEntries()) {
             if (cfg.state === 'pending') continue;
             for (const [alias, label] of mentionRoles[name] || []) {
-                if (!groupPillAliases.includes(alias)) continue;
                 if (!roleMentionGroups.has(alias)) roleMentionGroups.set(alias, { label, members: new Set() });
                 roleMentionGroups.get(alias).members.add(name);
             }
@@ -172,7 +170,7 @@ export function createMentions({ state, orderedAgentEntries, updateSchedulePopov
 
         const firstIndividual = container.querySelectorAll('.mention-toggle')[0] || null;
         let focusTarget;
-        for (const alias of groupPillAliases) {
+        for (const alias of roleMentionGroups.keys()) {
             const group = roleMentionGroups.get(alias);
             if (!group) continue;
             const members = [...group.members];

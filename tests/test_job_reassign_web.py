@@ -32,8 +32,8 @@ class JobReassignWebTests(unittest.TestCase):
             "reclaimable": "Leader", "role-changed": "Builder",
         }))
         for inst in [self.leader, self.revoked, self.stale, self.reclaimable, self.role_changed]:
-            self.registry.set_leader_authority(inst["name"], inst["identity_id"], True, role="leader")
-        self.registry.set_leader_authority("revoked", self.revoked["identity_id"], False)
+            self.registry.update_registration_grants(inst["name"], inst["identity_id"], mail_relay=True)
+        self.registry.update_registration_grants("revoked", self.revoked["identity_id"], mail_relay=False)
         self.registry.deregister("stale")
         self.registry.deregister("reclaimable", reclaimable=True)
         self.registry_events = Mock()
@@ -62,7 +62,7 @@ class JobReassignWebTests(unittest.TestCase):
     def registry_snapshot(self):
         with self.registry._lock:
             registrations = tuple(
-                {name: (item.identity_id, item.state, item.last_seen, item.leader_authority, item.leader_role)
+                {name: (item.identity_id, item.state, item.last_seen, item.mail_relay_authorized)
                  for name, item in collection.items()}
                 for collection in (self.registry._instances, self.registry._reclaimable)
             )
@@ -81,7 +81,7 @@ class JobReassignWebTests(unittest.TestCase):
 
     def test_operator_and_active_leader_reassign_pending_and_accepted_jobs(self):
         for accepted in (False, True):
-            for actor in (None, self.leader):
+            for actor in (None, self.leader, self.worker, self.revoked, self.role_changed):
                 with self.subTest(accepted=accepted, actor=actor and actor["name"]):
                     job = self.assigned_job(accepted=accepted)
                     headers = {"X-Session-Token": self.session}
@@ -111,11 +111,8 @@ class JobReassignWebTests(unittest.TestCase):
             "query session only": ({}, {"token": self.session}),
             "invalid session": ({"X-Session-Token": "invalid"}, {}),
             "unverified agent": (session | {"X-Agent-Token": "invalid"}, {}),
-            "non-Leader": (session | {"X-Agent-Token": self.worker["token"]}, {}),
-            "revoked grant": (session | {"Authorization": f"Bearer {self.revoked['token']}"}, {}),
             "retired registration": (session | {"Authorization": f"Bearer {self.stale['token']}"}, {}),
             "reclaimable Leader": (session | {"Authorization": f"Bearer {self.reclaimable['token']}"}, {}),
-            "role changed after grant": (session | {"X-Agent-Token": self.role_changed["token"]}, {}),
             "disallowed origin": (session | {"Origin": "http://example.test"}, {}),
         }
         for accepted in (False, True):

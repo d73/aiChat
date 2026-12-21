@@ -139,7 +139,7 @@ class CleanupTests(unittest.TestCase):
         registry.seed({"codex": {}})
         leader = registry.register("codex", requested_name="leader")
         worker = registry.register("codex", requested_name="worker")
-        registry.set_leader_authority("leader", leader["identity_id"], True)
+        registry.update_registration_grants("leader", leader["identity_id"], mail_relay=True)
         relay = LeaderRelay(
             registry, Mock(), ["leader", "worker"], cleanup_leaders=["leader", "worker"],
             get_role=lambda name: name, is_online=lambda _: True,
@@ -501,7 +501,7 @@ class CleanupTests(unittest.TestCase):
         ordinary = registry.register("codex", requested_name="ordinary")
         capable = registry.register("codex", requested_name="capable")
         for instance in (ordinary, capable):
-            registry.set_leader_authority(instance["name"], instance["identity_id"], True)
+            registry.update_registration_grants(instance["name"], instance["identity_id"], mail_relay=True)
         relay = LeaderRelay(
             registry, Mock(), ["ordinary", "capable"], cleanup_leaders=["capable"],
             get_role=lambda _: "leader", is_online=lambda _: True,

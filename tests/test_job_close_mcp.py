@@ -8,7 +8,6 @@ from unittest.mock import Mock, patch
 
 import aichat.server.mcp_bridge as bridge
 from aichat.common.role_labels import configure_role_groups
-from aichat.mail.leader_relay import LeaderRelay
 from aichat.jobs.job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
 from aichat.jobs.jobs import JobStore
 from aichat.server.registry import RuntimeRegistry
@@ -85,53 +84,23 @@ class JobCloseMcpTests(unittest.TestCase):
                          (self.leader["identity_id"], "assigning_leader", "Derek", None))
         self.assertEqual([call.args[0] for call in self.events.call_args_list], ["update", "message"])
 
-    def test_close_and_assigning_leader_waiting_on_follow_live_role(self):
-        job = self.start()
-        self.assertIn("Leader role", self.close(job, self.worker, channel="general"))
-        for role in ("Worker", "Reviewer", ""):
-            with self.subTest(role=role):
-                self.set_role(self.leader, role)
-                self.assertIn("Leader role", self.close(job))
-                self.assertIn("Leader role", self.waiting(job, self.leader, "Derek"))
-                self.assertIsNone(json.loads(self.waiting(job, self.worker, None))["waiting_on"])
-        self.assertEqual(self.jobs.get(job["id"]), job)
-        self.set_role(self.leader, "LEADERS")
-        self.assertEqual(json.loads(self.waiting(job, self.leader, "Derek"))["waiting_on"], "Derek")
-        self.assertEqual(json.loads(self.close(job))["status"], CLOSED)
-
-    def test_mapped_reviewer_revocation_and_gmail_allowlist_on_same_registration(self):
-        self.set_role(self.leader, "Reviewer")
-        configure_role_groups({"leaders": ["Reviewer", "Security Lead"], "workers": ["QA"]})
+    def test_active_peers_close_and_assigner_waits_regardless_of_title(self):
+        configure_role_groups({"leaders": ["Reviewer"], "workers": ["Dev"]})
         self.addCleanup(configure_role_groups, None)
-        first, second = self.start(), self.start()
-        context = self.context(self.leader)
-
-        def close(job):
-            return bridge.job_close(job["id"], job["lifecycle"]["version"], ctx=context)
-
-        def relay(names):
-            return LeaderRelay(self.registry, None, names, get_role=bridge.get_role, is_online=lambda _: True)
-
-        identity = self.leader["identity_id"]
-        self.assertIn("Leader role", close(first))
-        with self.assertRaisesRegex(ValueError, "not in"):
-            self.set_role(self.leader, "security-lead")
-        self.assertIn("Leader role", close(first))
-        self.set_role(self.leader, " Ｒｅｖｉｅｗｅｒ ")
-        self.assertEqual(json.loads(close(first))["status"], CLOSED)
-        self.assertFalse(relay(["other"]).allows(identity))
-        self.assertTrue(relay(["leader"]).allows(identity))
-
-        self.set_role(self.leader, "QA")
-        self.assertIn("Leader role", close(second))
-        self.assertFalse(relay(["leader"]).allows(identity))
+        for title in ("Dev", "Warden", "Reviewer", ""):
+            with self.subTest(title=title):
+                job = self.start()
+                self.set_role(self.leader, title)
+                self.set_role(self.other, title)
+                self.assertEqual(json.loads(self.waiting(job, self.leader, "Derek"))["waiting_on"], "Derek")
+                self.assertEqual(json.loads(self.close(job, self.other))["status"], CLOSED)
 
     def test_typed_wait_requires_assignment_identity_and_projects_for_mcp_reader(self):
         job = self.start()
         target = self.start()
         selection = {"kind": "job", "job_id": target["id"]}
         self.waiting(job, self.worker, self.other["name"])
-        self.assertIn("assigning leader", bridge.job_set_wait_target(job["id"], selection,
+        self.assertIn("assigner", bridge.job_set_wait_target(job["id"], selection,
                                                                     ctx=self.context(self.other)))
         worker_ctx = self.context(self.worker)
         lead_ctx = self.context(self.leader)
@@ -144,15 +113,14 @@ class JobCloseMcpTests(unittest.TestCase):
         self.assertEqual(header["wait_target"], expected)
         anonymous_header = json.loads(bridge.chat_read(job_id=job["id"]))[0]
         self.assertEqual(anonymous_header["wait_target"], {"kind": "job", "status": "waiting"})
-        self.assertIn("assigning leader", self.waiting(job, self.other, None))
+        self.assertIn("assigner", self.waiting(job, self.other, None))
         self.assertEqual(json.loads(self.waiting(job, self.worker, "Derek"))["waiting_on"], "Derek")
         self.assertNotIn("wait_target", self.jobs.get(job["id"]))
 
-    def test_removing_display_role_revokes_registration_authority(self):
+    def test_assignee_can_close_without_title(self):
         job = self.start()
-        bridge.set_role(self.leader["name"], "")
-        self.assertIn("Leader role", self.waiting(job, self.leader, "Derek"))
-        self.assertIn("Leader role", self.close(job))
+        self.set_role(self.worker, "")
+        self.assertEqual(json.loads(self.close(job, self.worker))["status"], CLOSED)
 
     def test_close_denies_manual_todo_pending_and_wrong_channel(self):
         pending = self.assign()
@@ -232,8 +200,8 @@ class JobCloseMcpTests(unittest.TestCase):
         job = self.start()
         with patch.object(bridge, "_touch_presence",
                           side_effect=lambda name: self.registry.deregister(name, reclaimable=True)):
-            self.assertIn("active registration", self.close(job))
-            self.assertIn("active registration", self.waiting(job, self.leader, "Derek"))
+            self.assertIn("active peer registration", self.close(job))
+            self.assertIn("active peer registration", self.waiting(job, self.leader, "Derek"))
         self.assertEqual(self.jobs.get(job["id"]), job)
         self.assertEqual(json.loads(self.waiting(job, self.worker, "Derek"))["waiting_on"], "Derek")
 
@@ -394,7 +362,7 @@ class JobCloseMcpTests(unittest.TestCase):
         self.assertIn("Active Job", self.waiting(active, self.other, None))
         self.assertEqual(self.jobs.get(active["id"])["waiting_on"], "other")
 
-    def test_waiting_on_accepts_fresh_authorized_assigner_but_denies_other_registrations(self):
+    def test_waiting_on_denies_reused_names(self):
         job = self.start()
         self.assertIn("ask leader", self.waiting(job, self.other, "Derek"))
         self.registry.deregister(self.worker["name"])
@@ -404,14 +372,8 @@ class JobCloseMcpTests(unittest.TestCase):
         self.registry.deregister(self.leader["name"])
         replacement = self.registry.register("codex", requested_name=self.leader["name"])
         self.assertNotEqual(replacement["identity_id"], self.leader["identity_id"])
-        self.assertIn("Leader role", self.waiting(job, replacement, "Derek"))
-        self.assertIn("Leader role", self.close(job, replacement))
+        self.assertIn("ask leader", self.waiting(job, replacement, "Derek"))
         self.assertEqual(self.jobs.get(job["id"]), job)
-        self.set_role(replacement, "Leader")
-        self.assertEqual(json.loads(self.waiting(job, replacement, "Derek"))["waiting_on"], "Derek")
-        stored = self.jobs.get(job["id"])
-        self.assertEqual(stored["assignment"]["assigned_by_identity_id"], self.leader["identity_id"])
-        self.assertEqual(stored["waiting_on_events"][-1]["actor_identity_id"], replacement["identity_id"])
 
     def test_leader_only_performs_complete_through_dedicated_store_path(self):
         job = self.start()

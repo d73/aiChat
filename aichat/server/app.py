@@ -208,7 +208,6 @@ class Application(AppContext):
             get_archive_stores=lambda: (self.store, self.jobs, self.rules, self.summaries),
             get_room_settings=lambda: self.room_settings,
             resolve_agent_token=lambda token: self.registry.resolve_token(token) if self.registry else None,
-            archive_job_authorizer=self._archive_job_authorizer,
             missing_message=self._missing_message,
             archive_imported=self._on_archive_imported,
             operator_for=self._away_operator,
@@ -656,7 +655,6 @@ class Application(AppContext):
             port=configured_port(cfg),
             session_token=token,
             resolve_agent=lambda bearer: self.registry and self.registry.resolve_token(bearer),
-            archive_job_authorizer=self._archive_job_authorizer,
             ready_path=WEB_READY_PATH,
             plugin_asset_prefix=ASSET_PREFIX,
         )
@@ -774,24 +772,7 @@ class Application(AppContext):
             pause = producers.pause(assigner)
             if pause is None:
                 return None
-            role = room_registry.quota_leader_role(assigner)
-            claude_name = approvals.get("claude_name", "claude")
-            agy_name = approvals.get("agy_name", "agy")
-            chain = {
-                "orchestrator": (("codex", "architect"), (agy_name, "ux lead")),
-                "architect": ((claude_name, "orchestrator"),),
-            }.get(role or "")
-            if chain is None:
-                return None
-            for name, fallback_role in chain:
-                candidate = room_registry.get_instance(name)
-                if not candidate:
-                    continue
-                identity = candidate["identity_id"]
-                if (identity != assigner and is_online(name) and not is_needs_input(name)
-                        and producers.pause(identity) is None
-                        and room_registry.has_active_leader_authority(name, identity, role=fallback_role)):
-                    return {"episode": pause["episode"], "identity_id": identity, "name": name}
+            # Never select a replacement by title or hard-coded chat handle.
             return {"episode": pause["episode"], "identity_id": None, "name": None}
 
         def quota_policy_exclusions(job, blocked):
@@ -953,7 +934,6 @@ class Application(AppContext):
         from aichat.server import mcp_bridge
 
         mcp_bridge.set_app_context(self)
-        mcp_bridge.set_decision_change_notifier(self._notify_decision_message)
         self.app.state.decision_mail_store = None
         self.app.state.decision_mail_runner = None
         set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
@@ -1850,20 +1830,6 @@ class Application(AppContext):
                 log.exception("Failed to restore custom roles after startup assignment failed")
             raise
         return True
-
-    def _archive_job_authorizer(self, token: str):
-        room_registry = self.registry
-        if room_registry is None:
-            return None
-        identity = room_registry.resolve_archive_leader(token)
-        if identity is None:
-            return None
-
-        def still_authorized() -> bool:
-            return (self.registry is room_registry
-                    and room_registry.resolve_archive_leader(token, expected_identity=identity) == identity)
-
-        return still_authorized
 
     async def _on_archive_imported(self, channels_changed: bool) -> None:
         if channels_changed:

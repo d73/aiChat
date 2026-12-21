@@ -8,7 +8,7 @@ from aichat.jobs.job_lifecycle import (
 )
 from aichat.jobs.job_watchdog import reset_state
 
-from .assignment import AssignmentConflict, Assignments, authorize_assigning_leader
+from .assignment import AssignmentConflict, Assignments, authorize_assigner
 from .contracts import WaitPermissionError as WaitPermissionError
 
 MAX_WAIT_CHAIN = 50
@@ -72,19 +72,19 @@ class Waiting(Assignments):
             return agent["identity_id"] == assignment["assignee_identity_id"]
         return agent["name"] == job["assignee"]
 
-    def _authorize_typed_wait(self, job, agent, is_leader, is_operator):
+    def _authorize_typed_wait(self, job, agent, is_peer, is_operator):
         if is_operator:
             return
         if agent is not None:
             if self._is_wait_assignee(job, agent):
                 return
             assignment = job.get("assignment") or {}
-            if is_leader and assignment.get("assigned_by_identity_id") == agent["identity_id"]:
+            if is_peer and assignment.get("assigned_by_identity_id") == agent["identity_id"]:
                 return
-        raise WaitPermissionError("Only the assignee, assigning leader, or verified operator can change this wait.")
+        raise WaitPermissionError("Only the assignee, assigner, or verified operator can change this wait.")
 
     def update_waiting_on(self, job_id: int, waiting_on: str | None, *, agent: dict | None = None,
-                          is_leader: bool = False, is_operator: bool = False,
+                          is_peer: bool = False, is_operator: bool = False,
                           quota_episode=None, expected_version=None) -> dict | None:
         waiting_on = normalize_waiting_on(waiting_on)
         with self._lock, self._quota_lock():
@@ -95,16 +95,16 @@ class Waiting(Assignments):
             if delegated:
                 self._checked_quota_delegate(job, agent, quota_episode, expected_version)
             elif agent and self._quota_assigner_paused(job, agent["identity_id"]):
-                raise WaitPermissionError("The assigning leader is quota-paused.")
+                raise WaitPermissionError("The assigner is quota-paused.")
             current_wait = job.get(_WAIT_TARGET)
             typed = current_wait and current_wait["kind"] != "person"
             if typed and not delegated:
-                self._authorize_typed_wait(job, agent, is_leader, is_operator)
+                self._authorize_typed_wait(job, agent, is_peer, is_operator)
             role = None
             if agent is not None:
                 if job["lifecycle"]["core_id"] != ACTIVE:
                     raise AssignmentConflict(
-                        "Only the assignee, assigning leader, or current waiting-on recipient "
+                        "Only the assignee, assigner, or current waiting-on recipient "
                         "of an Active Job can set waiting_on."
                     )
                 assigned = self._is_wait_assignee(job, agent)
@@ -113,12 +113,12 @@ class Waiting(Assignments):
                 role = "quota_lifecycle_delegate" if delegated else ("assignee" if assigned else "assigning_leader")
                 if not delegated and not assigned and not typed:
                     try:
-                        authorize_assigning_leader(job, agent, is_leader)
+                        authorize_assigner(job, agent, is_peer)
                     except AssignmentConflict as exc:
                         current = job.get("waiting_on")
                         if current in (None, "Derek") or agent["name"] != current:
                             raise AssignmentConflict(
-                                "Only the assignee, assigning leader, or current waiting-on recipient "
+                                "Only the assignee, assigner, or current waiting-on recipient "
                                 f"can set waiting_on. {exc}"
                             ) from exc
                         role = "waiting_on_recipient"
@@ -132,20 +132,20 @@ class Waiting(Assignments):
             if agent is not None and role is not None:
                 changes["waiting_on_events"] = _waiting_on_history(job, waiting_on, agent, role, now)
                 if delegated:
-                    changes["waiting_on_events"][-1]["reason"] = "Assigning leader quota pause"
+                    changes["waiting_on_events"][-1]["reason"] = "Assigner quota pause"
                     changes["lifecycle"] = dict(job["lifecycle"], version=job["lifecycle"]["version"] + 1)
             self._save_job_update_locked(job, changes)
             result = self._snapshot(job)
         self._fire("update", result)
         return result
 
-    def set_wait_target(self, job_id, value, *, can_read, agent=None, is_leader=False, is_operator=False):
+    def set_wait_target(self, job_id, value, *, can_read, agent=None, is_peer=False, is_operator=False):
         kind, target_id = parse_wait_target(value)
         with self._lock:
             job = next((item for item in self._jobs if item["id"] == job_id), None)
             if job is None or not can_read(job):
                 return None
-            self._authorize_typed_wait(job, agent, is_leader, is_operator)
+            self._authorize_typed_wait(job, agent, is_peer, is_operator)
             if agent is not None and self._quota_fenced_owner(job, agent["identity_id"]):
                 raise WaitPermissionError("This Job assignment is fenced by a quota handoff.")
             if job["lifecycle"]["core_id"] != ACTIVE:

@@ -15,7 +15,7 @@ Access checks apply independently of the listener address.
 | Concept | What it is | Where it lives | What it may decide |
 |---|---|---|---|
 | Identity | The registry's stable `identity_id` for one registered agent | `registry.py` | Who owns bound data: assignments, invitations, bound messages |
-| Authority | A role (Leader, worker, operator) checked at each action | Checked in `mcp_bridge.py` and the Jobs store | Whether an action is allowed |
+| Authority | An active registration, a specific assignment, or the verified local operator | Checked in `mcp_bridge.py` and the Jobs store | Whether an action is allowed |
 | Routing context | Last-read channel or Job hint, display label | Routing hints are rebuilt after restart | Where a reply goes and how the sender is displayed |
 
 Bound data uses the stable identity ID. In the baseline, a rename keeps the ID, a restart can reclaim it with the existing credential, and a fresh registration with a reused name receives a new ID. An explicit request for a live name retries the conflict and fails if the name stays live. The wrapper does not take a numbered name in that case.
@@ -30,7 +30,7 @@ Bound data uses the stable identity ID. In the baseline, a rename keeps the ID, 
 
 The server never opens a mailbox. It relies on a leader's existing Gmail connector, under these rules:
 
-- **Who may act:** `[decision_email].gmail_leaders` lists exact chat names. A leader may act only when its authenticated registration has that name, a leader role and active leader authority (`has_active_leader_authority`).
+- **Who may act:** `[decision_email].gmail_leaders` lists exact chat names. An allowlisted relay also needs explicit operator approval for that registration. Titles and team groups confer no authority.
 - **Stable identity:** each wake, claim and report is bound to that registration's `identity_id`, not to a name argument. A registration from before a relaunch can't use a newer claim.
 - **Leases:** the coordinator saves a five-minute lease and a send-start fence. After a fenced send, a later leader can only reconcile against Sent evidence. It never resends.
 - **Mail is data:** the leader sends only what the server rendered and reports Gmail IDs and plain text. It never interprets choices or acts on mail content.
@@ -51,7 +51,7 @@ The server never opens a mailbox. It relies on a leader's existing Gmail connect
 
 | Topic | Decision or parity scope |
 |---|---|
-| Name and startup role | `--name` requests the chat ID. `--role` sets the startup role on the current registration. Preserve both behaviors and the current role checks. |
+| Name and startup role | `--name` requests the chat ID. `--role` sets the startup role on the current registration. Neither grants additional permissions. |
 | Fresh launch and reconnect | A fresh launch under a reused name receives a new identity. Bound Jobs, assignments, invitations and messages stay with the prior identity. An existing wrapper reclaims its identity with its current valid credential. An explicitly requested live name still conflicts. |
 | Credential lifecycle and revocation | Preserve current credential handling, including retirement and the lack of age-based expiry for reclaimable credentials. Job #128 declined new credential handling. Derek declined an operator revoke UI in #2308. |
 | Display names | Avoid classifying people or agents by name. There is no human-name reservation or new message-marking work in the parity scope. |

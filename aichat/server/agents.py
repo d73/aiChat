@@ -17,7 +17,8 @@ from aichat.jobs.job_lifecycle import TODO
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.server.mention_recovery import WAKE_CLAIM_SECONDS, MentionRecovery
 from aichat.server.quota_reports import read_quota_retirements
-from aichat.common.role_labels import mention_role, role_memberships
+from aichat.common.role_labels import mention_role, role_memberships, profile_mention
+from aichat.common.profile_groups import active_groups
 
 log = logging.getLogger(__name__)
 WATCHDOG_WAKE_PREFIX = "watchdog-"
@@ -487,6 +488,7 @@ class AgentTrigger:
         from aichat.server.mcp_bridge import get_all_roles, is_online, is_active, is_needs_input, is_activity_known, managed_status
         instances = self._registry.get_all()
         roles = get_all_roles()
+        groups = active_groups()
         return {
             name: {
                 "available": is_online(name),
@@ -502,6 +504,7 @@ class AgentTrigger:
                 "color": info["color"],
                 "role": roles.get(name, ""),
                 "mention_role": mention_role(roles.get(name, "")),
+                "profile_group": profile_mention(groups.get(name.casefold())),
                 "mention_roles": role_memberships(roles.get(name, "")),
             }
             for name, info in instances.items()

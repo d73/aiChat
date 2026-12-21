@@ -77,6 +77,10 @@ class RulesTextImportTests(unittest.TestCase):
         self.assertEqual(before, self.path.read_bytes())
         self.event.assert_not_called()
 
+    def test_profile_group_text_round_trip(self):
+        self.seed("Check", roles=["Release Team"])
+        self.assertEqual(self.client.get(EXPORT, headers=BROWSER).text, "#release%20team Check\n")
+
     def test_reorder_role_change_retirement_and_add_persist_in_one_write(self):
         first = self.seed("First", roles=["WoRkEr"])
         draft = self.seed("Draft", status="draft")
@@ -150,7 +154,7 @@ class RulesTextImportTests(unittest.TestCase):
         self.assertEqual(200, self.apply(exactly, epoch).status_code)
         before = self.path.read_bytes()
         self.event.reset_mock()
-        text = f"\ufeff{exactly}\r\n\r\n{exactly}\n{exactly}🧪\n#wrong Bad\n#leader \n#worker a\rb"
+        text = f"\ufeff{exactly}\r\n\r\n{exactly}\n{exactly}🧪\nwrong Bad\n#leader \n#worker a\rb"
         preview = self.preview(text)
         self.assertEqual(422, preview.status_code)
         self.assertEqual([3, 4, 5, 6, 7], [err["line"] for err in preview.json()["errors"]])
@@ -184,7 +188,7 @@ class RulesTextImportTests(unittest.TestCase):
         for response in attempts:
             self.assertEqual(422, response.status_code)
             errors = response.json()["errors"]
-            self.assertEqual([1, 2, 3, 5], [entry["line"] for entry in errors])
+            self.assertEqual([1, 3, 5], [entry["line"] for entry in errors])
             for entry in errors:
                 self.assertIn(f"Active rule #{serials[entry['line'] - 1]['id']}:", entry["message"])
         self.assertEqual(before, self.path.read_bytes())

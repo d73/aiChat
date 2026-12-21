@@ -1,10 +1,11 @@
 """Text interchange and matching for the active rule list."""
 
 from collections import defaultdict
+from urllib.parse import quote, unquote
 
 
 MAX_IMPORT_TEXT_CHARS = 159
-TAGS = {"#all", "#leader", "#worker"}
+
 RuleLine = tuple[str, str]  # text, tag
 
 
@@ -42,8 +43,11 @@ def parse_rules_text(text: str) -> list[RuleLine]:
             tag, space, rule_text = line.partition(" ")
             rule_text = rule_text.strip()
             row = (rule_text, tag)
-            if not space or tag not in TAGS:
-                message = "Start with #worker, #leader or #all followed by a space."
+            label = unquote(tag[1:])
+            if (not space or not tag.startswith("#") or not _valid_text(label)
+                    or len(label) > 20 or quote(label, safe="") != tag[1:]
+                    or (label.casefold() == "all" and tag != "#all")):
+                message = "Start with #all or a single encoded group or title, followed by a space."
             elif len(rule_text) > MAX_IMPORT_TEXT_CHARS:
                 message = f"Rule text is too long ({len(rule_text)}/{MAX_IMPORT_TEXT_CHARS} characters)."
             elif not _valid_text(rule_text):
@@ -75,11 +79,11 @@ def active_rule_lines(active: list[dict]) -> list[RuleLine]:
                 tag = "#all"
             elif len(roles) == 1 and isinstance(roles[0], str):
                 candidate = roles[0].casefold()
-                if candidate in ("leader", "worker"):
-                    tag = f"#{candidate}"
+                if _valid_text(candidate) and len(candidate) <= 20 and candidate != "all":
+                    tag = "#" + quote(candidate, safe="")
         message = None
         if tag is None:
-            message = "The text format supports only untagged rules or a single Worker or Leader role."
+            message = "The text format supports only untagged rules or a single group or title."
         elif not _valid_text(text):
             message = f"Rule text must be trimmed, single-line and 1 to {MAX_IMPORT_TEXT_CHARS} characters."
         elif (text, tag) in seen:
@@ -95,7 +99,7 @@ def active_rule_lines(active: list[dict]) -> list[RuleLine]:
 
 
 def set_rule_tag(rule: dict, tag: str) -> dict:
-    return dict(rule, roles=[] if tag == "#all" else [tag[1:]])
+    return dict(rule, roles=[] if tag == "#all" else [unquote(tag[1:])])
 
 
 def _remaining_positions(rows: list[RuleLine], matched: set[int]) -> dict[str, list[int]]:

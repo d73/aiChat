@@ -64,39 +64,17 @@ class ConfigOverrideTests(unittest.TestCase):
             '[role_groups]\nleaders = "Reviewer"',
             '[role_groups]\nleaders = ["Reviewer"]\nworkers = [" Ｒｅｖｉｅｗｅｒ "]',
             '[role_groups]\nleaders = ["All"]',
-            '[role_groups]\nworkers = ["leader"]',
-            '[role_groups]\nguests = ["Observer"]',
         ):
             with self.subTest(contents=contents):
                 local.write_text(contents, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "role_groups"):
                     config_loader.load_config(root)
 
-    def test_builtin_group_parity_preserves_exact_mention_alias(self):
-        role_labels.configure_role_groups({})
+    def test_legacy_title_lists_are_suggestions_only(self):
+        role_labels.configure_role_groups({"arbitrary": ["Reviewer"], "workers": ["QA"]})
         self.addCleanup(role_labels.configure_role_groups, None)
-        for role, expected_group in (
-            ("Leader", ("leaders", "Leaders")),
-            ("Ｌｅａｄｅｒ", ("leaders", "Leaders")),
-            ("Worker", ("workers", "Workers")),
-            ("Ｗｏｒｋｅｒ", ("workers", "Workers")),
-        ):
-            with self.subTest(role=role):
-                exact = role_labels.mention_role(role)
-                memberships = role_labels.role_memberships(role)
-                self.assertEqual(memberships, tuple(dict.fromkeys((exact, expected_group))))
-                self.assertEqual(role_labels.rule_audience(role), (expected_group[0],))
-                self.assertEqual(role_labels.matches_leader_grant(role, None), expected_group[0] == "leaders")
-
-    def test_saved_custom_labels_cannot_claim_reserved_group_mentions(self):
-        role_labels.configure_role_groups({"leaders": ["Reviewer"], "workers": ["QA"]})
-        self.addCleanup(role_labels.configure_role_groups, None)
-        for role, reserved_alias in (("-Leaders-", "leaders"), ("-Workers-", "workers")):
-            with self.subTest(role=role):
-                self.assertEqual(role_labels.mention_role(role)[0], reserved_alias)
-                self.assertEqual(role_labels.role_memberships(role), ())
-                self.assertEqual(role_labels.rule_audience(role), (role.casefold(),))
-                self.assertFalse(role_labels.is_leader_role(role))
+        self.assertEqual(role_labels.role_memberships("QA"), (("qa", "QA"),))
+        self.assertEqual(role_labels.rule_audience("QA", "Release Team"), ("qa", "release team"))
 
     def test_role_group_startup_log_identifies_the_effective_mapping(self):
         self.addCleanup(role_labels.configure_role_groups, None)
@@ -113,7 +91,6 @@ class ConfigOverrideTests(unittest.TestCase):
         equivalent, equivalent_digest = recorded_policy({"workers": ["QA"], "leaders": ["architect", " Ｒｅｖｉｅｗｅｒ "]})
         moved, moved_digest = recorded_policy({"leaders": ["Architect", "QA"], "workers": ["Reviewer"]})
         self.assertEqual(original, {
-            "leader": "leaders", "leaders": "leaders", "worker": "workers", "workers": "workers",
             "reviewer": "leaders", "architect": "leaders", "qa": "workers",
         })
         self.assertEqual(equivalent, original)
