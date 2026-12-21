@@ -22,7 +22,8 @@ function currentChatFontSize(input) {
 
 function renderTheme() {
     const root = document.documentElement;
-    const resolvedTheme = themeMode === 'auto' ? (systemTheme.matches ? 'dark' : 'light') : themeMode;
+    const mode = window.suiteTheme ?? themeMode;
+    const resolvedTheme = mode === 'auto' ? (systemTheme.matches ? 'dark' : 'light') : mode;
     if (root.dataset.theme !== resolvedTheme) {
         root.dataset.theme = resolvedTheme;
         applyUserColor();
@@ -36,7 +37,7 @@ function renderTheme() {
 function setupThemeSettings() {
     systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
     systemTheme.addEventListener('change', () => {
-        if (themeMode === 'auto') renderTheme();
+        if ((window.suiteTheme ?? themeMode) === 'auto') renderTheme();
     });
     for (const radio of document.querySelectorAll('input[name="theme_mode"], input[name="theme_palette"]')) {
         radio.addEventListener('change', () => {

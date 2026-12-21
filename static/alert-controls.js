@@ -17,6 +17,8 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
     let soundPrefs = {};
     try { soundPrefs = JSON.parse(localStorage.getItem(storageKeys.sounds) || '{}') || {}; } catch (e) {}
     const soundCache = {};
+    const clipSources = new Map();
+    window.localSounds?.register(SOUND_OPTIONS);
     const muteInput = document.getElementById('mute-sounds-while-away');
     const muteStatus = document.getElementById('away-mute-status');
     const muteBanner = document.getElementById('away-banner-muted');
@@ -152,10 +154,16 @@ window.createAlertControls = function createAlertControls(storageKeys, saveUiPre
     }
     function playSoundFile(soundName) {
         if (muted) return;
+        const clip = window.localSounds?.url(soundName);
+        const source = clip || `/static/sounds/${soundName}.mp3`;
         if (!soundCache[soundName]) {
-            soundCache[soundName] = new Audio(`/static/sounds/${soundName}.mp3`);
+            soundCache[soundName] = new Audio(source);
+        } else if (clipSources.get(soundName) !== source) {
+            soundCache[soundName].src = source;
         }
+        clipSources.set(soundName, source);
         const audio = soundCache[soundName];
+        if (window.suiteVolume !== undefined) audio.volume = window.suiteVolume;
         audio.currentTime = 0;
         audio.play().catch(() => {});  // ignore autoplay policy errors
     }

@@ -1,6 +1,7 @@
 // Theme packs use ordinary, flat CSS rules. Only compiled declarations reach the page.
 (() => {
     const chat = document.currentScript.dataset.app === 'chat';
+    const dash = document.currentScript.dataset.app === 'dash';
     const targets = new Map(Object.entries({
         'header': '#app > header',
         '#channel-bar': '#channel-bar',
@@ -33,17 +34,46 @@
         '.sheet': '.team-wizard .sheet',
         '.foot': '.team-wizard .foot',
     }));
-    // Pack roles are public names. Only these fixed, app-local selectors reach CSSOM.
-    const roles = new Map([
-        ['.ui-theme', ':root:root'],
-        ['.ui-header', chat ? '#app > header' : '.topbar, .team-wizard .mast'],
-        ['.ui-panel', chat ? '#channel-sidebar, .side-panel:not(#settings-bar)'
-            : '.grid .tile, .team-wizard .rail, .builder-home'],
-        ['.ui-content', chat ? '#messages, #timeline, #main-job-view'
-            : '.grid, .team-wizard .sheet, .managed-view'],
-        ['.ui-control', chat ? '#app > header :is(button,input,select), #chat-composer :is(button,input,textarea,select)'
-            : ':is(.topbar,.team-wizard,.builder-home,.managed-view) :is(button,input,textarea,select)'],
-    ]);
+    // Public role names resolve to trusted selectors. A document may contain
+    // multiple products, including the embedded builder and settings workspace.
+    const products = {
+        termgrid: [
+            '.topbar, .grid, .managed-view',
+            '.topbar', '.grid .tile', '.grid, .managed-view',
+            ':is(.topbar,.managed-view,.grid) :is(button,input,textarea,select)',
+        ],
+        teambuilder: [
+            '.team-wizard, .builder-home',
+            '.team-wizard .mast, .team-wizard .wrap > .row',
+            '.team-wizard .rail, .builder-home', '.team-wizard .sheet, .team-wizard .wrap > main',
+            ':is(.team-wizard,.builder-home) :is(button,input,textarea,select)',
+        ],
+        settings: [
+            '.suite-settings', '.suite-settings > aside > header', '.suite-settings > aside',
+            '.suite-settings > .suite-page', '.suite-settings :is(button,input,textarea,select)',
+        ],
+        aichat: [
+            '#app', '#app > header', '#channel-sidebar, .side-panel:not(#settings-bar)',
+            '#messages, #timeline, #main-job-view',
+            '#app > header :is(button,input,select), #chat-composer :is(button,input,textarea,select)',
+        ],
+        mydash: [
+            'body', 'main > header', '.summary > div, .panel, #dashboard-settings',
+            'main, .table-wrap', ':is(main,#dashboard-settings) :is(button,input,textarea,select)',
+        ],
+    };
+    const dashboard = typeof dash !== 'undefined' && dash;
+    const mounted = chat ? ['aichat'] : dashboard ? ['mydash'] : ['termgrid','teambuilder','settings'];
+    const roles = new Map();
+    const shared = ['.ui-theme', '.ui-header', '.ui-panel', '.ui-content', '.ui-control'];
+    shared.forEach((role, index) => {
+        roles.set(role, index ? mounted.map(app => products[app][index]).join(', ') : ':root:root');
+        for (const app of Object.keys(products)) {
+            // Add specificity so an override survives a later shared rule.
+            const target = mounted.includes(app) ? ':is(' + products[app][index] + '):not(:root)' : ':not(*)';
+            roles.set('.app-' + app + ' ' + role, target);
+        }
+    });
     // Rebind aliases at the declaration site. Root-level var() aliases have
     // already resolved by the time a descendant overrides the palette.
     const aliases = new Map([
@@ -170,7 +200,7 @@
         const sheet = new CSSStyleSheet();
         const rules = /\s*([^{}]+)\{([^{}]*)\}/gy;
         let end = 0;
-        const local = chat ? targets : gridTargets;
+        const local = chat ? targets : dashboard ? new Map() : gridTargets;
         for (const match of flat.matchAll(rules)) {
             end = match.index + match[0].length;
             const names = match[1].split(',').map(part => part.trim());
@@ -183,7 +213,7 @@
             const style = sheet.cssRules[index].style;
             const paints = new Map();
             for (const name of new Set(names)) {
-                if (!fills.has(name)) continue;
+                if (!fills.has(name.split(' ').at(-1))) continue;
                 const paint = sheet.insertRule(roles.get(name) + '{}', sheet.cssRules.length);
                 paints.set(name, sheet.cssRules[paint].style);
             }
@@ -217,7 +247,7 @@
                 // A role can paint a surface even when it originally inherited
                 // its text or had a transparent background. Preserve rule order.
                 for (const [name, paint] of paints) {
-                    if (key === fills.get(name)) paint.setProperty('background-color', value, 'important');
+                    if (key === fills.get(name.split(' ').at(-1))) paint.setProperty('background-color', value, 'important');
                     if (key === '--ui-ink') paint.setProperty('color', value, 'important');
                     if (key === '--ui-line') paint.setProperty('border-color', value, 'important');
                     if (properties.has(key)) paint.removeProperty(property);
@@ -234,10 +264,11 @@
         }
         if (!end || flat.slice(end).trim()) throw Error('Expected CSS rules. Download the example to get started.');
         sheet.themeMode = themeMode(source);
+        sheet.packSource = css; // Keep comments and filenames out of cross-frame messages.
         return sheet;
     }
 
-    const key = (chat ? 'aichat' : 'termgrid') + '-theme-packs-v1';
+    const key = (chat ? 'aichat' : dash ? 'mydash' : 'termgrid') + '-theme-packs-v1';
     const field = document.createElement('dialog');
     field.id = 'theme-packs';
     field.setAttribute('aria-labelledby', 'pack-title');
@@ -266,7 +297,7 @@
         <a href="/static/design/Midnight-Lake.css" download>Download Midnight Lake · Night</a>`;
     document.body.append(field);
     document.addEventListener('click', event => {
-        if (event.target.closest('[data-theme-packs]')) field.showModal();
+        if (!following && event.target.closest('[data-theme-packs]')) field.showModal();
     });
     field.addEventListener('keydown', event => event.stopPropagation());
     field.addEventListener('close', () => { if (pending) restore(); });
@@ -282,16 +313,35 @@
     let pending;
     let applied;
     let selected;
+    let following = false;
+    let currentSource = '';
+    function mount(sheet) {
+        const sheets = document.adoptedStyleSheets.filter(item => item !== applied);
+        document.adoptedStyleSheets = sheet ? [...sheets, sheet] : sheets;
+        applied = sheet;
+        currentSource = sheet?.packSource || '';
+        if (!chat && !dash) document.dispatchEvent(new Event('termgrid:theme-pack'));
+    }
+    // Embedded apps recompile the host selection locally. Never replace their
+    // standalone library or remember a temporary host preview.
+    window.suitePacks = {
+        current: () => currentSource,
+        follow(source) {
+            if (typeof source !== 'string' || source.length > maxBytes) return;
+            if (following && source === currentSource) return;
+            following = true;
+            policy.update(null, '', document.documentElement.dataset.theme);
+            try { mount(source ? compile(source) : null); }
+            catch { mount(null); }
+        },
+    };
     const policy = modePolicy(key, (sheet, mode, paused, remembered) => {
         const label = find('mode');
         label.hidden = !mode;
         label.textContent = ({ both: 'Day and night', day: 'Day only', night: 'Night only' }[mode] || '')
             + (paused ? ' · Disabled until ' + mode + ' mode returns' : '');
         find('reset').hidden = !remembered;
-        const sheets = document.adoptedStyleSheets.filter(item => item !== applied);
-        document.adoptedStyleSheets = sheet ? [...sheets, sheet] : sheets;
-        applied = sheet;
-        if (!chat) document.dispatchEvent(new Event('termgrid:theme-pack'));
+        if (!following) mount(sheet);
     });
     find('reset').onclick = () => policy.reset();
     function paint(sheet, name = active) {
@@ -299,7 +349,7 @@
         policy.update(sheet, name, document.documentElement.dataset.theme);
     }
     new MutationObserver(() => {
-        if (selected) paint(selected.sheet, selected.name);
+        if (!following && selected) paint(selected.sheet, selected.name);
     }).observe(document.documentElement, { attributeFilter: ['data-theme'] });
 
     function refresh(message = '') {
@@ -391,7 +441,7 @@
         }
     };
     window.addEventListener('storage', event => {
-        if (event.key === key || event.key === null) load();
+        if (!following && (event.key === key || event.key === null)) load();
     });
     load();
 })();

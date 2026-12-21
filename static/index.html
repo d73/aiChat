@@ -24,7 +24,7 @@
     <link rel="stylesheet" href="/static/channel-presence.css?v=19">
     <link rel="stylesheet" href="/static/timeline.css?v=14">
     <link rel="stylesheet" href="/static/composer.css?v=2">
-    <link rel="stylesheet" href="/static/settings-panels.css?v=12">
+    <link rel="stylesheet" href="/static/settings-panels.css?v=13">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=3">
     <link rel="stylesheet" href="/static/style.css?v=297">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
@@ -36,6 +36,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
   <link rel="stylesheet" href="/static/design/shared.css">
   <link rel="stylesheet" href="/static/design/chat.css">
+  <link rel="stylesheet" href="/static/conversation-column.css">
   <link rel="stylesheet" href="/static/restart-banner.css">
   <script defer src="/static/restart-banner.js"></script>
 </head>
@@ -180,6 +181,7 @@
                 <div id="channel-sidebar-list"></div>
                 <div class="channel-sidebar-grip" id="channel-sidebar-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="channel-sidebar" aria-label="Resize Channels"></div>
             </aside>
+            <div id="conversation-column">
             <main id="timeline" tabindex="-1">
                 <div id="system-activity-filters" role="group" aria-label="Activity categories" hidden></div>
                 <div id="day-float" aria-hidden="true"><span></span></div>
@@ -194,6 +196,125 @@
                 </div>
             </main>
             <main id="main-job-view" aria-label="Job conversation" hidden inert></main>
+        <footer id="chat-composer">
+            <div id="mention-toggles-row">
+                <div id="mention-toggles"></div>
+                <span id="agent-pill-order-status" class="visually-hidden" role="status"></span>
+                <strong id="job-destination" role="status"></strong>
+                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()">Clear Chat</button>
+            </div>
+            <div id="slash-menu" class="hidden"></div>
+            <div id="mention-menu" class="hidden" role="listbox" aria-label="Agent suggestions"></div>
+            <div id="attachments"></div>
+            <div id="attachment-status" class="attachment-status" role="status"></div>
+            <div id="input-row">
+                <span id="sender-label" class="sender-label">user</span>
+                <button id="session-launch-btn" onclick="showSessionLauncher()" aria-label="Start a session" data-hint="Start a session">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <polygon points="5 3 19 12 5 21 5 3"/>
+                    </svg>
+                </button>
+                <textarea id="input" aria-label="Message" aria-autocomplete="list" aria-controls="mention-menu"
+                    placeholder="Type a message... (use @name to mention agents)"
+                    rows="1"
+                    autofocus></textarea>
+                <button id="mic" class="voice-mic-btn" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" data-hint="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
+                    <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                        <line x1="12" y1="19" x2="12" y2="23"/>
+                        <line x1="8" y1="23" x2="16" y2="23"/>
+                    </svg>
+                </button>
+                <div class="send-group">
+                    <button id="send" onclick="sendMessage()">Send</button>
+                    <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" aria-label="Schedule message" data-hint="Schedule message">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="10"/>
+                            <path d="M12 6v6.5l4 2"/>
+                        </svg>
+                    </button>
+                </div>
+                <div id="schedule-popover" class="schedule-popover hidden">
+                    <div class="sched-pop-header">
+                        <span>Schedule message</span>
+                        <button class="sched-pop-close" onclick="closeSchedulePopover()">&times;</button>
+                    </div>
+                    <div class="sched-pop-body">
+                        <div class="sched-pop-row">
+                            <label class="sched-pop-label">When</label>
+                            <select id="sched-date" class="sched-pop-select" onchange="updateSchedulePopoverState()"></select>
+                        </div>
+                        <div class="sched-pop-row sched-time-row">
+                            <label class="sched-pop-label">At</label>
+                            <select id="sched-hour" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
+                            <span class="sched-time-colon">:</span>
+                            <select id="sched-minute" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
+                            <select id="sched-ampm" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
+                        </div>
+                        <div class="sched-pop-row">
+                            <label class="sched-pop-check">
+                                <input type="checkbox" id="sched-relative" onchange="toggleRelativeFields()">
+                                <span>In a while from now</span>
+                            </label>
+                        </div>
+                        <div class="sched-pop-row sched-relative-fields hidden" id="sched-relative-fields">
+                            <label class="sched-pop-label">In</label>
+                            <div class="sched-num-wrap">
+                                <input type="number" id="sched-rel-h" class="sched-pop-num" value="0" min="0" max="72" onchange="updateSchedulePopoverState()">
+                                <div class="sched-num-btns">
+                                    <button type="button" onclick="stepNumInput('sched-rel-h',1)" tabindex="-1">&#9650;</button>
+                                    <button type="button" onclick="stepNumInput('sched-rel-h',-1)" tabindex="-1">&#9660;</button>
+                                </div>
+                            </div>
+                            <span class="sched-time-colon">h</span>
+                            <div class="sched-num-wrap">
+                                <input type="number" id="sched-rel-m" class="sched-pop-num" value="30" min="0" max="59" onchange="updateSchedulePopoverState()">
+                                <div class="sched-num-btns">
+                                    <button type="button" onclick="stepNumInput('sched-rel-m',1)" tabindex="-1">&#9650;</button>
+                                    <button type="button" onclick="stepNumInput('sched-rel-m',-1)" tabindex="-1">&#9660;</button>
+                                </div>
+                            </div>
+                            <span class="sched-time-colon">m</span>
+                        </div>
+                        <div class="sched-pop-row">
+                            <label class="sched-pop-check">
+                                <input type="checkbox" id="sched-recurring" onchange="toggleRecurringFields()">
+                                <span>Recurring</span>
+                            </label>
+                        </div>
+                        <div class="sched-pop-row sched-recurring-fields hidden" id="sched-recurring-fields">
+                            <label class="sched-pop-label">Every</label>
+                            <div class="sched-num-wrap">
+                                <input type="number" id="sched-interval-val" class="sched-pop-num" value="1" min="1" max="99">
+                                <div class="sched-num-btns">
+                                    <button type="button" onclick="stepSchedNum(1)" tabindex="-1">&#9650;</button>
+                                    <button type="button" onclick="stepSchedNum(-1)" tabindex="-1">&#9660;</button>
+                                </div>
+                            </div>
+                            <select id="sched-interval-unit" class="sched-pop-select">
+                                <option value="minutes">minutes</option>
+                                <option value="hours" selected>hours</option>
+                                <option value="days">days</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="sched-pop-error hidden" id="sched-pop-error"></div>
+                    <div class="sched-pop-footer">
+                        <button class="sched-pop-cancel" onclick="closeSchedulePopover()">Cancel</button>
+                        <button class="sched-pop-submit" onclick="submitSchedulePopover()">Schedule</button>
+                    </div>
+                </div>
+            </div>
+            <div id="composer-hints" class="input-hint">
+                <span id="shortcut-hints">Enter to send &middot; Shift+Enter for newline</span> &middot; Paste or drop files &middot; Mic for voice &middot; Type <span class="channel-command-hint">/ or </span>@ for autocomplete
+            </div>
+        </footer>
+        <div id="system-readonly-note" hidden>
+            <span class="system-lock"></span>
+            <span>#system is read-only. aiChat writes these entries automatically.</span>
+        </div>
+            </div>
             <aside id="inbox-panel" class="side-panel hidden" aria-label="Inbox" inert>
                 <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="inbox-panel" aria-label="Resize Inbox"></div>
                 <div class="side-panel-header"><span class="side-panel-title">Inbox</span><small>Oldest first</small>
@@ -591,6 +712,7 @@
                                 <select id="setting-attention-sound"></select>
                             </div>
                             <div class="settings-field">
+                                <button type="button" data-sound-packs>Sound packs</button>
                                 <div id="sound-settings" role="group" aria-label="Per-agent sounds"></div>
                             </div>
                         </div>
@@ -761,124 +883,6 @@
         <span id="job-attention-status" class="visually-hidden" role="status" aria-atomic="true"></span>
         <span id="connection-status" class="visually-hidden" role="status"></span>
 
-        <footer id="chat-composer">
-            <div id="mention-toggles-row">
-                <div id="mention-toggles"></div>
-                <span id="agent-pill-order-status" class="visually-hidden" role="status"></span>
-                <strong id="job-destination" role="status"></strong>
-                <button id="clear-chat-btn" class="ghost-btn" onclick="clearChat()">Clear Chat</button>
-            </div>
-            <div id="slash-menu" class="hidden"></div>
-            <div id="mention-menu" class="hidden" role="listbox" aria-label="Agent suggestions"></div>
-            <div id="attachments"></div>
-            <div id="attachment-status" class="attachment-status" role="status"></div>
-            <div id="input-row">
-                <span id="sender-label" class="sender-label">user</span>
-                <button id="session-launch-btn" onclick="showSessionLauncher()" aria-label="Start a session" data-hint="Start a session">
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <polygon points="5 3 19 12 5 21 5 3"/>
-                    </svg>
-                </button>
-                <textarea id="input" aria-label="Message" aria-autocomplete="list" aria-controls="mention-menu"
-                    placeholder="Type a message... (use @name to mention agents)"
-                    rows="1"
-                    autofocus></textarea>
-                <button id="mic" class="voice-mic-btn" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" data-hint="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
-                    <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                        <line x1="12" y1="19" x2="12" y2="23"/>
-                        <line x1="8" y1="23" x2="16" y2="23"/>
-                    </svg>
-                </button>
-                <div class="send-group">
-                    <button id="send" onclick="sendMessage()">Send</button>
-                    <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" aria-label="Schedule message" data-hint="Schedule message">
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                            <circle cx="12" cy="12" r="10"/>
-                            <path d="M12 6v6.5l4 2"/>
-                        </svg>
-                    </button>
-                </div>
-                <div id="schedule-popover" class="schedule-popover hidden">
-                    <div class="sched-pop-header">
-                        <span>Schedule message</span>
-                        <button class="sched-pop-close" onclick="closeSchedulePopover()">&times;</button>
-                    </div>
-                    <div class="sched-pop-body">
-                        <div class="sched-pop-row">
-                            <label class="sched-pop-label">When</label>
-                            <select id="sched-date" class="sched-pop-select" onchange="updateSchedulePopoverState()"></select>
-                        </div>
-                        <div class="sched-pop-row sched-time-row">
-                            <label class="sched-pop-label">At</label>
-                            <select id="sched-hour" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
-                            <span class="sched-time-colon">:</span>
-                            <select id="sched-minute" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
-                            <select id="sched-ampm" class="sched-pop-select sched-pop-select-sm" onchange="updateSchedulePopoverState()"></select>
-                        </div>
-                        <div class="sched-pop-row">
-                            <label class="sched-pop-check">
-                                <input type="checkbox" id="sched-relative" onchange="toggleRelativeFields()">
-                                <span>In a while from now</span>
-                            </label>
-                        </div>
-                        <div class="sched-pop-row sched-relative-fields hidden" id="sched-relative-fields">
-                            <label class="sched-pop-label">In</label>
-                            <div class="sched-num-wrap">
-                                <input type="number" id="sched-rel-h" class="sched-pop-num" value="0" min="0" max="72" onchange="updateSchedulePopoverState()">
-                                <div class="sched-num-btns">
-                                    <button type="button" onclick="stepNumInput('sched-rel-h',1)" tabindex="-1">&#9650;</button>
-                                    <button type="button" onclick="stepNumInput('sched-rel-h',-1)" tabindex="-1">&#9660;</button>
-                                </div>
-                            </div>
-                            <span class="sched-time-colon">h</span>
-                            <div class="sched-num-wrap">
-                                <input type="number" id="sched-rel-m" class="sched-pop-num" value="30" min="0" max="59" onchange="updateSchedulePopoverState()">
-                                <div class="sched-num-btns">
-                                    <button type="button" onclick="stepNumInput('sched-rel-m',1)" tabindex="-1">&#9650;</button>
-                                    <button type="button" onclick="stepNumInput('sched-rel-m',-1)" tabindex="-1">&#9660;</button>
-                                </div>
-                            </div>
-                            <span class="sched-time-colon">m</span>
-                        </div>
-                        <div class="sched-pop-row">
-                            <label class="sched-pop-check">
-                                <input type="checkbox" id="sched-recurring" onchange="toggleRecurringFields()">
-                                <span>Recurring</span>
-                            </label>
-                        </div>
-                        <div class="sched-pop-row sched-recurring-fields hidden" id="sched-recurring-fields">
-                            <label class="sched-pop-label">Every</label>
-                            <div class="sched-num-wrap">
-                                <input type="number" id="sched-interval-val" class="sched-pop-num" value="1" min="1" max="99">
-                                <div class="sched-num-btns">
-                                    <button type="button" onclick="stepSchedNum(1)" tabindex="-1">&#9650;</button>
-                                    <button type="button" onclick="stepSchedNum(-1)" tabindex="-1">&#9660;</button>
-                                </div>
-                            </div>
-                            <select id="sched-interval-unit" class="sched-pop-select">
-                                <option value="minutes">minutes</option>
-                                <option value="hours" selected>hours</option>
-                                <option value="days">days</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="sched-pop-error hidden" id="sched-pop-error"></div>
-                    <div class="sched-pop-footer">
-                        <button class="sched-pop-cancel" onclick="closeSchedulePopover()">Cancel</button>
-                        <button class="sched-pop-submit" onclick="submitSchedulePopover()">Schedule</button>
-                    </div>
-                </div>
-            </div>
-            <div id="composer-hints" class="input-hint">
-                <span id="shortcut-hints">Enter to send &middot; Shift+Enter for newline</span> &middot; Paste or drop files &middot; Mic for voice &middot; Type <span class="channel-command-hint">/ or </span>@ for autocomplete
-            </div>
-        </footer>
-        <div id="system-readonly-note" hidden>
-            <span class="system-lock"></span>
-            <span>#system is read-only. aiChat writes these entries automatically.</span>
-        </div>
     </div>
 
     <div id="dropzone" class="hidden">
@@ -895,7 +899,9 @@
     <script type="module" src="/static/sessions.js?v=227"></script>
     <script src="/static/attachments.js?v=8"></script>
     <script src="/static/action-errors.js?v=1"></script>
-    <script src="/static/alert-controls.js?v=4"></script>
+    <script src="/static/design/theme-packs.js" data-app="chat"></script>
+    <script src="/static/design/sound-packs.js" data-app="chat"></script>
+    <script src="/static/alert-controls.js?v=6"></script>
     <script src="/static/decision-template-check.js?v=1"></script>
     <script src="/static/jobs/attention.js?v=2"></script>
     <div id="jobs-view-filter" popover="auto" role="group" aria-label="Filter Jobs">
@@ -927,7 +933,7 @@
     <script src="/static/chat/render.js?v=2"></script>
     <script src="/static/chat/history.js?v=1"></script>
     <script src="/static/chat/socket.js?v=4"></script>
-    <script src="/static/chat/settings.js?v=2"></script>
+    <script src="/static/chat/settings.js?v=3"></script>
     <script src="/static/chat/panels.js?v=8"></script>
     <script src="/static/chat/roles.js?v=2"></script>
     <script src="/static/chat/agents.js?v=1"></script>
@@ -941,6 +947,6 @@
     <script src="/static/chat.js?v=337"></script>
     <script src="/static/chat/inbox.js?v=4"></script>
     <script src="/static/ai-usage-rings.js?v=1"></script>
-    <script src="/static/design/theme-packs.js" data-app="chat"></script>
+    <script src="/static/suite-settings.js"></script>
 </body>
 </html>
