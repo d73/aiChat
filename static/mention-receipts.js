@@ -1,7 +1,7 @@
 (() => {
     const labels = {
         sent: '• Sent', delivered: '✓ Delivered', seen: '✓ Seen', replied: '✓✓ Replied',
-        working: '● Working', queued: '◷ Queued behind current turn',
+        working: '● Working', queued: '◷ Pending delivery',
         quota_paused: '⏸ Quota paused', on_leave: '⏸ On leave',
         not_delivered: '⚠ Not delivered', not_read: '⚠ Not read yet'
     };
@@ -83,6 +83,10 @@
                     if (state.startsWith('not_')) total.setAttribute('role', 'status');
                     host.append(total);
                 }
+            }
+            if (!info.open) {
+                const pending = rows.filter((_, i) => ['queued', 'sent', 'not_delivered'].includes(states[i]));
+                if (pending.length) host.append(node('span', 'Pending · ' + pending.map(row => row.name).join(', ')));
             }
             const details = button(info.open ? 'Details ▴' : 'Details ▾', () => {
                 info.open = !info.open;

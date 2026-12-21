@@ -379,7 +379,10 @@ class MentionRecoveryTests(unittest.TestCase):
         self.assertIsNone(self.exchange(ready=True))
         self.assertEqual({"ok": True, "pending": False}, client.post(path).json())
         self.assertEqual({"ok": True, "pending": True}, client.post(path).json())
-        self.assertEqual([key], self.take()["receipts"])
+        retry = self.take()
+        self.assertEqual([key], retry["receipts"])
+        self.assertIn("@worker work", retry["text"])
+        self.assertEqual(0, retry["human_message_id"])
         self.assertIsNone(self.take())
 
     def test_channel_receipt_write_failure_preserves_saved_message_and_wake(self):
@@ -413,6 +416,25 @@ class MentionRecoveryTests(unittest.TestCase):
         self.assertEqual(job["id"], wake["job_id"])
         self.assertNotIn("receipts", wake)
         self.assertEqual([], history.snapshot())
+
+    def test_busy_managed_watcher_delivers_text_with_stable_receipt(self):
+        number = self.send("@worker fix this")
+        row, = self.trigger.mentions.history.snapshot()
+        inject = Mock(return_value=True)
+        with (
+            patch.object(wrapper, "time", SimpleNamespace(sleep=Mock(side_effect=StopWatcher), monotonic=lambda: 1)),
+            patch.object(wrapper, "_fetch_role", return_value=""),
+            patch.object(wrapper, "_fetch_active_rules", return_value=None),
+            self.assertRaises(StopWatcher),
+        ):
+            wrapper._queue_watcher(lambda: ("worker", self.queue), inject, managed=True,
+                                   get_identity_id_fn=lambda: self.identity,
+                                   input_ready=lambda: False, chat_ready=lambda: True)
+        inject.assert_called_once()
+        self.assertIn(f"#general, message #{number}", inject.call_args.args[0])
+        self.assertIn("@worker fix this", inject.call_args.args[0])
+        self.assertEqual(inject.call_args.kwargs["delivery_id"], "chat-" + row["key"])
+        self.assertIsNone(self.take())
 
     def test_merged_wake_keeps_all_receipts_and_only_returned_ids_are_seen(self):
         self.send()

@@ -74,9 +74,9 @@ class Managed:
             return dict(state["request"], generation=state["generation"])
         return None
 
-    def _command(self, kind, state, **fields):
+    def _command(self, kind, state, *, delivery_id=None, **fields):
         return self.exchange(kind, generation=state["generation"], revision=state["revision"],
-                             id=secrets.token_hex(16), **fields)["result"]
+                             id=delivery_id or secrets.token_hex(16), **fields)["result"]
 
     def resolve(self, answer):
         state = self.state
@@ -86,12 +86,19 @@ class Managed:
                                  answer=answer["answer"]) == "queued"
         return False
 
-    def submit(self, prompt):
+    def chat_ready(self):
+        return self.input_ready() or (self() is True and self.state.get("chatReady") is True)
+
+    def submit(self, prompt, *, delivery_id=None):
+        direct = bool(delivery_id)
         state = self.state
-        if not self.input_ready():
+        if not self.input_ready() and not (direct and self.chat_ready()):
             return False
-        result = self._command("managed_send", state, action="send", text=prompt)
-        if result in ("stale", "busy"):
+        action = "chat" if direct and "chatReady" in state else "send"
+        result = self._command("managed_send", state, action=action, text=prompt, delivery_id=delivery_id)
+        if action == "chat" and result == "duplicate":
+            return True
+        if result in ("stale", "busy", "full"):
             return False
         if result != "queued":
             raise RuntimeError("managed dispatch was not accepted")

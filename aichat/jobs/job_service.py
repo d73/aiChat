@@ -195,6 +195,8 @@ class JobService:
                     identity, channel, message["id"], job=job["uid"], job_id=job_id,
                     human=verified_operator, pending=available, source=message.get("uid", ""),
                 ))
+            if verified_operator and text:
+                extra["human_message_id"] = message.get("id")
             if available:
                 wake.trigger_sync(target, message=chat_message, channel=channel, job_id=job_id, **extra)
 

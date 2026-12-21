@@ -73,11 +73,13 @@ def _claim_wake(path, payload):
         path.unlink()
 
 
-def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True) -> str | None:
+def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True, managed=False, direct_only=False) -> str | None:
     paths = iter(sorted(queue.glob("*.json")))
     for path in paths:
         try:
             payload = path.read_text(encoding="utf-8")
+            if direct_only and "human_message_id" not in json.loads(payload):
+                continue
             if not allowed(payload):
                 if path.name.startswith(_RETAINED_WAKE_PREFIXES):
                     path.rename(path.with_suffix(".delivered"))
@@ -96,6 +98,8 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
                 list(_recent_wake_claims(queue))
             except OSError:
                 log.warning("Could not prune expired mention wake claims")
+        if managed and "human_message_id" in json.loads(payload):
+            return payload
         key = _wake_key(payload, default_kind) if default_kind is not None else None
         if key is not None and default_kind is not None:
             entry = json.loads(payload)
@@ -104,6 +108,8 @@ def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allow
                     continue
                 try:
                     other_payload = other.read_text(encoding="utf-8")
+                    if managed and "human_message_id" in json.loads(other_payload):
+                        continue
                     if _wake_key(other_payload, default_kind) == key:
                         _claim_wake(other, other_payload)
                         other_entry = json.loads(other_payload)
@@ -202,27 +208,30 @@ def dispatch_managed(queue_file, identity_id, entry, send):
         return True
 
 
-def take_trigger(queue_file: Path, identity_id: str = "") -> dict | None:
+def take_trigger(queue_file: Path, identity_id: str = "", *, managed=False, direct_only=False) -> dict | None:
     """Consume a wake only once its registration can receive it."""
     try:
         with quota_wake_lock(queue_file.parent, blocking=False):
             held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
-            return None if held else _take_trigger(queue_file, identity_id, allowed)
+            return None if held else _take_trigger(queue_file, identity_id, allowed, managed, direct_only)
     except (OSError, TypeError, KeyError, ValueError):
         # Do not consume a wake when a persisted pause or assignment cannot be checked.
         return None
 
 
-def _take_trigger(queue_file, identity_id, allowed):
+def _take_trigger(queue_file, identity_id, allowed, managed=False, direct_only=False):
     """Take one wake, preserving any other queued work for later polls."""
     payload = (_take_spooled_trigger(queue_file.parent / "identity_triggers" / identity_id,
-                                     "suggestion_accepted", allowed=allowed) if identity_id else None)
+                                     "suggestion_accepted", allowed=allowed,
+                                     managed=managed, direct_only=direct_only) if identity_id else None)
     if payload is not None:
         entry = json.loads(payload)
         # Older identity spool records are suggestion acceptances.
         entry.setdefault("kind", "suggestion_accepted")
         return entry
 
+    if direct_only:
+        return None
     payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention", allowed=allowed)
     if payload is not None:
         return json.loads(payload)
@@ -449,7 +458,7 @@ class AgentTrigger:
                  "channel": channel, "job_id": job_id, "kind": "mention"}
         return self._queue_identity_wake(identity_id, entry, alert_uid=wake_uid)
 
-    def queue_reminder(self, identity_id, key):
+    def queue_reminder(self, identity_id, key, message=None):
         queue = self._data_dir / "identity_triggers" / identity_id
 
         def is_pending(row):
@@ -465,6 +474,8 @@ class AgentTrigger:
 
         def publish(row):
             entry = dict(kind="mention", channel=row["channel"], receipts=[key])
+            if message and message.get("text"):
+                entry.update(human_message_id=row["message"], text=f"{message['sender']}: {message['text']}")
             if row["job"]:
                 entry["job_id"] = row["job_id"]
             return self._queue_identity_wake(identity_id, entry, alert_uid=None)
@@ -531,6 +542,8 @@ class AgentTrigger:
             "channel": channel,
             "kind": "mention",
         }
+        if type(kwargs.get("human_message_id")) is int:
+            entry["human_message_id"] = kwargs["human_message_id"]
         custom_prompt = kwargs.get("prompt", "")
         if isinstance(custom_prompt, str) and custom_prompt.strip():
             entry["prompt"] = custom_prompt.strip()

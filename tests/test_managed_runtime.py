@@ -56,6 +56,35 @@ class ManagedTests(unittest.TestCase):
             (queue.parent / "quota-wake-state.json").write_text('{"one":false}', encoding="utf-8")
             self.assertEqual(take_trigger(queue,"one"), entry)
 
+    def test_busy_delivery_preserves_each_human_message_and_leaves_agent_wake(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from aichat.server.agents import _spool_trigger, take_trigger
+
+        with TemporaryDirectory() as folder:
+            queue = Path(folder) / "test.jsonl"
+            spool = queue.parent / "identity_triggers" / "one"
+            agent = dict(kind="mention", channel="test", text="agent: hello")
+            _spool_trigger(spool, agent)
+            for number in (10, 11):
+                _spool_trigger(spool, dict(agent, human_message_id=number, text=f"user: {number}"))
+            for number in (10, 11):
+                entry = take_trigger(queue, "one", managed=True, direct_only=True)
+                self.assertEqual(entry["text"], f"user: {number}")
+            self.assertIsNone(take_trigger(queue, "one", managed=True, direct_only=True))
+            self.assertEqual(take_trigger(queue, "one", managed=True), agent)
+
+    def test_busy_chat_requires_runtime_support(self):
+        session = managed.Managed(None)
+        session.state = dict(state="working", busy=True, ready=False)
+        session.observed = time.monotonic()
+        session._command = Mock(return_value="queued")
+        self.assertFalse(session.submit("hello", delivery_id="chat-1"))
+        session.state["chatReady"] = True
+        self.assertFalse(session.submit("agent"))
+        self.assertTrue(session.submit("hello", delivery_id="chat-1"))
+        session._command.assert_called_once_with("managed_send", session.state, action="chat", text="hello", delivery_id="chat-1")
+
     def test_no_screen_or_inject(self):
         client = SimpleNamespace(lock=threading.Lock(), socket=Mock())
         session = managed.Managed(client)

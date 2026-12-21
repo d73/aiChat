@@ -345,7 +345,7 @@ def _exchange_mention_recovery(port, name, token, identity, attempts, ready, res
 
 def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = False, trigger_flag=None,
                    server_port: int | None = None, get_token_fn=None, refresh_interval: int = 10,
-                   get_identity_id_fn=None, input_ready=None, managed=False):
+                   get_identity_id_fn=None, input_ready=None, managed=False, chat_ready=None):
     """Poll queue file and inject an MCP read task when triggered."""
     if server_port is None:
         server_port = configured_port({})
@@ -374,10 +374,12 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 else:
                     attempts.clear()
                     next_recovery_poll = 0
-            if managed and (not identity_id or input_ready is None or not input_ready()):
+            direct_only = managed and (input_ready is None or not input_ready())
+            if managed and (not identity_id or (direct_only and not (chat_ready and chat_ready()))):
                 time.sleep(.25)
                 continue
-            entry = take_trigger(queue_file, identity_id)
+            entry = (take_trigger(queue_file, identity_id, managed=True, direct_only=direct_only)
+                     if managed else take_trigger(queue_file, identity_id))
             if identity_id and get_token_fn and get_identity_id_fn:
                 if recovery_identity != identity_id:
                     recovery_identity = identity_id
@@ -407,13 +409,20 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                 # Signal activity before injecting, including while the CLI is thinking.
                 if trigger_flag is not None:
                     trigger_flag[0] = True
-                if not is_followup:
+                if not is_followup and not (managed and "human_message_id" in entry):
                     time.sleep(0.5)
 
                 channel = entry.get("channel", "general")
                 job_id = entry.get("job_id")
                 custom_prompt = entry.get("prompt")
-                if isinstance(custom_prompt, str) and custom_prompt.strip():
+                direct = managed and "human_message_id" in entry and entry.get("text") and not custom_prompt
+                if direct:
+                    target = f"job_id={job_id}" if job_id else f"#{channel}"
+                    receipt = next(iter(entry.get("receipts", [])), None)
+                    delivery_id = f"chat-{receipt}" if receipt else f"chat-{job_id or 0}-{entry['human_message_id']}"
+                    prompt = (f"aiChat {target}, message #{entry['human_message_id']}. "
+                              f"Use MCP to read context and respond in {target}.\n{entry['text']}")
+                elif isinstance(custom_prompt, str) and custom_prompt.strip():
                     prompt = custom_prompt.strip()
                 elif entry.get("kind") == "suggestion_accepted" and job_id:
                     prompt = f"use mcp to read job_id={job_id} - your suggestion was accepted, take appropriate action and respond"
@@ -465,7 +474,9 @@ def _queue_watcher(get_identity_fn, inject_fn, *, is_multi_instance: bool = Fals
                     if managed and (get_identity_id_fn is None or get_identity_id_fn() != identity_id):
                         continue
                     if managed:
-                        delivered = dispatch_managed(queue_file, identity_id, entry, lambda: inject_fn(prompt))
+                        delivered = dispatch_managed(queue_file, identity_id, entry, lambda: (
+                            inject_fn(prompt, delivery_id=delivery_id) if direct else inject_fn(prompt)
+                        ))
                     else:
                         delivered = inject_fn(prompt.replace("\n", " "))
                 except Exception as exc:
@@ -886,6 +897,8 @@ def main():
 
         watcher_kwargs["input_ready"] = input_ready
         watcher_kwargs["managed"] = args.managed_runtime
+        if args.managed_runtime:
+            watcher_kwargs["chat_ready"] = lambda: bool(_activity_checker and _activity_checker.chat_ready())
 
         def _activity_monitor():
             nonlocal _ready_sample

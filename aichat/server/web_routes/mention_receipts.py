@@ -32,8 +32,8 @@ def live_source(room, row):
         message = room.store.get_by_id(row["message"])
         if not message or message.get("channel", "general") != row["channel"]:
             return False
-    return bool(message and not message.get("deleted") and message.get("uid", "") == row["source"]
-                and message.get("recipient_identity") in (None, "", row["identity"]))
+    return message if (message and not message.get("deleted") and message.get("uid", "") == row["source"]
+                and message.get("recipient_identity") in (None, "", row["identity"])) else None
 
 
 def build_router(room):
@@ -64,7 +64,8 @@ def build_router(room):
             return JSONResponse({}, status_code=403)
         history = room.agents.mentions.history
         row = next((r for r in history.snapshot() if r["key"] == key), None)
-        if not row or not row["human"] or not live_source(room, row):
+        message = live_source(room, row) if row and row["human"] else None
+        if not message:
             return JSONResponse({}, status_code=404)
         identity = row["identity"]
         instance = room.registry.get_active_instance_by_identity(identity)
@@ -72,7 +73,7 @@ def build_router(room):
             return JSONResponse({}, status_code=409)
 
         try:
-            result = room.agents.queue_reminder(identity, key)
+            result = room.agents.queue_reminder(identity, key, message)
         except OSError:
             return JSONResponse({}, status_code=503)
         if result is None:

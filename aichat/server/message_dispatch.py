@@ -319,6 +319,8 @@ class MessageDispatcher:
                     identity, channel, msg["id"], human=not sender_is_agent,
                     source=msg.get("uid", ""), pending=available,
                 ))
+            if sender_kind == "human" and msg_type == "chat" and not custom_prompt and not cmd_word.startswith("/"):
+                wake["human_message_id"] = msg.get("id")
             if not available:
                 continue
             try:
