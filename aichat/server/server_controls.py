@@ -17,7 +17,7 @@ class ServerControls:
         self.controller = None
         self.broadcast = broadcast
         self.notice = root / "logs" / f"restart-notice-{os.getpid()}"
-        self.watcher = None
+        self.watcher: asyncio.Task[None] | None = None
 
     async def countdown(self):
         loop = asyncio.get_running_loop()
