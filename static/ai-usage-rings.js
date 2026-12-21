@@ -7,10 +7,6 @@
     const names = { claude: 'Claude', codex: 'Codex', antigravity: 'Gemini' };
     const orderKey = 'aichat.usageRingOrder.v1';
     const svgNS = 'http://www.w3.org/2000/svg';
-    const logos = {
-        codex: 'M22.28 9.82a5.98 5.98 0 0 0-.52-4.91 6.05 6.05 0 0 0-6.51-2.9A6.07 6.07 0 0 0 4.98 4.18a5.98 5.98 0 0 0-4 2.9 6.05 6.05 0 0 0 .74 7.1 5.98 5.98 0 0 0 .51 4.91 6.05 6.05 0 0 0 6.51 2.9 5.98 5.98 0 0 0 4.5 2.01 6.06 6.06 0 0 0 5.77-4.2 5.99 5.99 0 0 0 4-2.9 6.06 6.06 0 0 0-.73-7.08Zm-9.02 12.61a4.48 4.48 0 0 1-2.88-1.04l.14-.08 4.78-2.76a.8.8 0 0 0 .39-.68v-6.74l2.02 1.17a.07.07 0 0 1 .04.05v5.58a4.5 4.5 0 0 1-4.49 4.5Zm-9.66-4.13a4.47 4.47 0 0 1-.54-3.01l.14.08 4.78 2.76a.77.77 0 0 0 .78 0l5.84-3.37v2.33a.08.08 0 0 1-.03.06l-4.84 2.79a4.5 4.5 0 0 1-6.13-1.64ZM2.34 7.9a4.49 4.49 0 0 1 2.37-1.97V11.6a.77.77 0 0 0 .39.68l5.81 3.35-2.02 1.17a.08.08 0 0 1-.07 0l-4.83-2.79A4.5 4.5 0 0 1 2.34 7.9Zm16.6 3.85-5.84-3.37 2.02-1.16a.08.08 0 0 1 .07 0l4.83 2.79a4.5 4.5 0 0 1-.68 8.11v-5.68a.79.79 0 0 0-.4-.69Zm2.01-3.02-.14-.09-4.77-2.78a.78.78 0 0 0-.79 0L9.41 9.23V6.9a.07.07 0 0 1 .03-.06l4.83-2.79a4.5 4.5 0 0 1 6.68 4.68ZM8.31 12.86l-2.02-1.16a.08.08 0 0 1-.04-.06V6.07a4.5 4.5 0 0 1 7.38-3.45l-.14.08-4.78 2.76a.8.8 0 0 0-.4.68v6.72Zm1.1-2.37 2.6-1.5 2.6 1.5v3l-2.6 1.5-2.6-1.5v-3Z',
-        antigravity: 'M12 2C12.9 7.4 16.6 11.1 22 12C16.6 12.9 12.9 16.6 12 22C11.1 16.6 7.4 12.9 2 12C7.4 11.1 11.1 7.4 12 2Z',
-    };
     const feedbackText = {
         refreshed: 'Usage updated.',
         partial: 'Some usage readings could not be refreshed.',
@@ -42,26 +38,21 @@
     }
 
     function logo(id) {
-        const badge = element('span', 'ai-usage-logo');
-        const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
-        if (id === 'claude') {
-            icon.append(svg('path', {
-                d: 'M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4',
-                stroke: 'currentColor', 'stroke-width': 2.4, 'stroke-linecap': 'round',
-            }));
-        } else {
-            icon.append(svg('path', { d: logos[id], fill: 'currentColor' }));
-        }
-        badge.append(icon);
-        return badge;
+        const image = element('img', 'ai-usage-logo');
+        image.src = '/static/usage-logos/' + names[id] + '.png';
+        image.alt = '';
+        image.draggable = false;
+        return image;
     }
 
     function ring(gauge, radius, width, style) {
-        const attrs = { cx: 19, cy: 19, r: radius, 'stroke-width': width, pathLength: 100, transform: 'rotate(-90 19 19)' };
+        const attrs = { cx: 32, cy: 32, r: radius, 'stroke-width': width, pathLength: 100, transform: 'rotate(-90 32 32)' };
         const track = svg('circle', { ...attrs, class: 'ai-usage-track' });
         const arc = svg('circle', { ...attrs, class: 'ai-usage-arc ' + style });
         gauge.append(track, arc);
-        return { track, arc };
+        // Tray dash lengths are multiples of stroke width. Normalize to pathLength 100.
+        const unit = width * 100 / (2 * Math.PI * radius);
+        return { arc, unknownDash: [0.65 * unit, 1.1 * unit].join(' ') };
     }
 
     function makeRing(id) {
@@ -74,8 +65,8 @@
         trigger.setAttribute('aria-controls', 'ai-usage-popover-' + id);
         trigger.setAttribute('aria-describedby', 'ai-usage-details-' + id);
         trigger.setAttribute('aria-keyshortcuts', 'Alt+Shift+ArrowLeft Alt+Shift+ArrowRight');
-        const gauge = svg('svg', { class: 'ai-usage-gauge', viewBox: '0 0 38 38', fill: 'none', 'aria-hidden': 'true' });
-        const rings = [ring(gauge, 17, 2.4, 'ai-usage-outer'), ring(gauge, 12.6, 4.2, 'ai-usage-inner')];
+        const gauge = svg('svg', { class: 'ai-usage-gauge', viewBox: '0 0 64 64', fill: 'none', 'aria-hidden': 'true' });
+        const rings = [ring(gauge, 29, 4, 'ai-usage-outer'), ring(gauge, 21.8, 6, 'ai-usage-inner')];
         const marker = element('span', 'ai-usage-marker');
         marker.setAttribute('aria-hidden', 'true');
         trigger.append(gauge, logo(id), marker);
@@ -243,12 +234,11 @@
             const retained = data?.retainedAt != null ? ' (retained ' + elapsedSince(data.retainedAt, now) + ')' : '';
             return labels[i] + ': ' + left + retained;
         });
-        for (const [i, { track, arc }] of rings.entries()) {
+        for (const [i, { arc, unknownDash }] of rings.entries()) {
             const data = readings[i];
-            track.dataset.unknown = String(!data && state !== 'error');
-            track.setAttribute('stroke-dasharray', !data && state !== 'error' ? '3 3' : 'none');
-            arc.setAttribute('stroke-dasharray', data ? data.left + ' 100' : '0 100');
-            arc.style.display = data?.left ? '' : 'none';
+            arc.dataset.unknown = String(!data);
+            arc.setAttribute('stroke-dasharray', data ? data.left + ' 100' : unknownDash);
+            arc.style.display = data?.left === 0 ? 'none' : '';
         }
         refresh.setAttribute('aria-disabled', String(Boolean(pending)));
         const message = feedback?.control === control ? feedback.text : '';

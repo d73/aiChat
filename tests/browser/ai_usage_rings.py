@@ -113,6 +113,11 @@ def check(browser, url, width, theme, captures):
     expect(codex.locator(".ai-usage-inner")).to_have_attribute("stroke-dasharray", "50 100")
     expect(gemini.locator(".ai-usage-inner")).to_have_attribute("stroke-dasharray", "6.5 100")
     expect(gemini.locator(".ai-usage-marker")).to_have_text("!")
+    logos = row.locator("img.ai-usage-logo")
+    expect(logos).to_have_count(3)
+    logos.evaluate_all("images => Promise.all(images.map(image => image.decode()))")
+    expect(claude.locator(".ai-usage-outer")).to_have_attribute("r", "29")
+    expect(claude.locator(".ai-usage-inner")).to_have_attribute("r", "21.8")
     capture("header")
 
     trigger = codex.locator(".usage-ring-trigger")
@@ -241,7 +246,7 @@ def check(browser, url, width, theme, captures):
     expect(page.locator("html")).to_have_attribute("data-theme", theme)
     expect(row.locator(":scope > :first-child")).to_have_attribute("data-provider", "claude")
     expect(claude.locator(".ai-usage-marker")).to_have_text("?")
-    expect(codex.locator(".ai-usage-track").first).to_have_attribute("stroke-dasharray", "3 3")
+    expect(codex.locator(".ai-usage-outer")).to_have_attribute("data-unknown", "true")
     expect(gemini.locator(".ai-usage-marker")).to_have_text("!")
     capture("unknown-error")
 
