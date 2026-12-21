@@ -23,6 +23,12 @@
    .ui-content { --ui-canvas: #111517; }
    .ui-control { --ui-control: #262d32; } */
 
+/* OPTIONAL OVERRIDES
+   Prefix any shared role with .app-termgrid, .app-settings,
+   .app-aichat or .app-mydash. For example:
+   .app-termgrid .ui-header { --ui-paper: #254b43; }
+   .app-aichat .ui-control { --ui-control: #282444; } */
+
 /* TERMGRID */
 .topbar {
   --control: #262d32;
@@ -88,43 +94,6 @@
   --control: #262d32;
   --text: #f4f4f5;
   --border: #424b53;
-}
-
-/* TEAM BUILDER */
-.team-wizard {
-  background-color: #111517;
-  color: #f4f4f5;
-  --paper: #191e22;
-  --ink: #f4f4f5;
-  --mark: #ff6427;
-  --bg: #111517;
-  --surface: #191e22;
-  --control: #262d32;
-  --border: #424b53;
-  --text: #f4f4f5;
-  --muted: #a5afb9;
-  --accent: #ff9863;
-}
-
-.team-wizard main {
-  background-color: #111517;
-  border-color: #353c43;
-}
-
-
-.rail {
-  background-color: #191e22;
-  border-color: #353c43;
-}
-
-.sheet {
-  background-color: #111517;
-  color: #f4f4f5;
-}
-
-.foot {
-  background-color: #111517;
-  border-color: #353c43;
 }
 
 /* AICHAT */

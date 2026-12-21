@@ -1,5 +1,5 @@
 /* Aurora — save under a different filename to keep several looks.
-   Install the same file in aiChat, TermGrid or standalone Team Builder.
+   Install the same file in aiChat or TermGrid.
    Delete any rule to keep that part of the built-in appearance.
    Flat rules only. Use colors, gradients or embedded images, for example
    background-image: url("data:image/png;base64,...");
@@ -68,23 +68,3 @@ header, #channel-bar {
     --terminal-bright-blue: #8dcaff;
     background-image: linear-gradient(150deg, #102737, #0b1c2c);
 }
-
-/* Team Builder directory, top bar, step rail, form and footer */
-.team-wizard {
-    background-color: #0b1c2c;
-    background-image: none;
-    color: #edfaff;
-    --bg: #0b1c2c;
-    --surface: #132938;
-    --control: #193449;
-    --border: #36556a;
-    --text: #edfaff;
-    --muted: #abc6d7;
-    --accent: #74e5cc;
-    --paper: #132938;
-    --ink: #edfaff;
-    --mark: #74e5cc;
-}
-.team-wizard main, .rail { background-color: #132938; }
-.mast { background-image: linear-gradient(105deg, #102a43, #234b50); }
-.sheet, .foot { background-color: #0b1c2c; }
