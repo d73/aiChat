@@ -20,7 +20,7 @@ from aichat.wrappers.wrapper import _register_instance
 
 
 TITLES = ["Architect", "Builder", "Designer", "Orchestrator", "QA", "Reviewer", "Support", "Warden"]
-EMPTY_NOTE = "No roles configured in [role_groups]. Add titles in config.local.toml to assign roles."
+
 
 
 def check_picker(page, directory, setting, screenshot_dir):
@@ -64,22 +64,17 @@ def check_picker(page, directory, setting, screenshot_dir):
             expect(bubble_picker.get_by_role("button", name="Observer", exact=True)).to_be_visible()
             return
 
-        try:
-            _register_instance(urlsplit(url).port, "codex", name="refused", role="Wry")
-        except RuntimeError as exc:
-            assert str(exc) == "Role 'Wry' is not in [role_groups]."
-        else:
-            raise AssertionError("The wrapper started with an unlisted role.")
-
+        _register_instance(urlsplit(url).port, "codex", name="pilot", role="Release Pilot")
+        for trigger, picker in ((pill, status_picker), (bubble, bubble_picker)):
+            open_picker(trigger)
+            custom = picker.get_by_label("Custom role")
+            custom.fill("Flight Director")
+            custom.press("Enter")
+            expect(bubble).to_have_text("Flight Director")
+            open_picker(trigger)
+            picker.get_by_role("button", name="None", exact=True).click()
+            expect(bubble).to_have_text("choose a role")
         if setting == "[role_groups]\n":
-            for trigger, picker in ((pill, status_picker), (bubble, bubble_picker)):
-                open_picker(trigger)
-                expect(picker.get_by_text(EMPTY_NOTE, exact=True)).to_be_visible()
-                expect(picker.locator(".role-preset-chip")).to_have_count(0)
-                expect(picker.locator("input[placeholder^=Custom]")).to_have_count(0)
-                page.keyboard.press("Escape")
-                expect(picker).to_have_count(0)
-                expect(trigger).to_be_focused()
             return
 
         pickers = ((pill, status_picker, "status"), (bubble, bubble_picker, "bubble"))
@@ -88,7 +83,7 @@ def check_picker(page, directory, setting, screenshot_dir):
             chips = picker.locator(".role-preset-chip")
             expect(chips).to_have_text(TITLES)
             expect(chips.first).to_be_enabled()
-            expect(picker.locator("input[placeholder^=Custom]")).to_have_count(0)
+            expect(picker.locator("input[placeholder^=Custom]")).to_have_count(1)
             expect(picker.locator('[aria-pressed="true"]')).to_have_count(0)
             if screenshot_dir:
                 picker.screenshot(path=screenshot_dir / f"job181-{prefix}-unselected.png")
@@ -99,10 +94,10 @@ def check_picker(page, directory, setting, screenshot_dir):
             reviewer = picker.get_by_role("button", name="Reviewer", exact=True)
 
             def reject(route):
-                route.continue_(post_data=json.dumps({"role": "Wry"}))
+                route.continue_(post_data=json.dumps({"role": "bad\nrole"}))
             page.route("**/api/roles/legacy", reject)
             reviewer.click()
-            expect(picker.get_by_role("alert")).to_have_text("Role 'Wry' is not in [role_groups].")
+            expect(picker.get_by_role("alert")).to_have_text("role must be a single line of 1 to 20 characters")
             page.unroute("**/api/roles/legacy", reject)
             reviewer.click()
             expect(picker).to_have_count(0)
@@ -192,7 +187,7 @@ def main():
         with TemporaryDirectory(prefix="role-equivalence-", dir=args.work_dir) as work_dir:
             check_equivalent_leader_title(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir))
         browser.close()
-    print("PASS: configured pickers, Unicode-equivalent Leader clear, rejected wrapper roles, empty and absent tables")
+    print("PASS: configured pickers, Unicode-equivalent Leader clear, custom wrapper roles, empty and absent tables")
 
 
 if __name__ == "__main__":

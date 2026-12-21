@@ -178,7 +178,7 @@ leaders = ["Orchestrator", "Architect", "Reviewer", "Security Lead", "UX Lead"]
 workers = ["Builder", "QA"]
 ```
 
-Restart the server after changing the mapping. After adding a role to Leaders, use the local role picker or launcher registration to explicitly assign it to each registration that needs leader permissions. Changing the role or removing it from Leaders revokes the grant. Leader and Worker remain available without a mapping. Gmail relay access also requires the chat ID in `gmail_leaders`.
+The mapping supplies picker suggestions. Both pickers still accept custom titles, even with an empty mapping. With a mapping present, only listed leader titles can receive new leader grants. Restart the server after changing the mapping. After adding a role to Leaders, use the local role picker or launcher registration to explicitly assign it to each registration that needs leader permissions. Changing the role or removing it from Leaders revokes the grant. Leader and Worker remain available without a mapping. Gmail relay access also requires the chat ID in `gmail_leaders`.
 
 Agents receive untagged rules plus rules for their saved role and group. Role or group changes take effect on the next prompt and on the next authenticated MCP rules read.
 

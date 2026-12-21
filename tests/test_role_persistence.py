@@ -114,7 +114,7 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(empty.resolve_token(registration["token"])["identity_id"], identity)
         self.assertFalse(empty.has_active_leader_authority("reviewer", identity, role="Reviewer"))
 
-    async def test_configured_assignment_rejects_legacy_titles_without_changing_existing_grant(self):
+    async def test_configured_assignment_accepts_custom_titles_and_limits_new_grants(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         registry = RuntimeRegistry(root)
         registry.seed({"codex": {}})
@@ -127,7 +127,6 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(configure_role_groups, None)
         mcp_bridge.set_role("legacy", "Leader", registration=(registry, leader["identity_id"]))
         mcp_bridge.set_role("worker", "Worker", registration=(registry, worker["identity_id"]))
-        before = (root / "registry.json").read_bytes(), (root / "roles.json").read_bytes()
         for table in ({"leaders": ["Reviewer"], "workers": ["QA"]}, {}):
             configure_role_groups(table)
             registry = RuntimeRegistry(root)
@@ -137,20 +136,13 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(registry.resolve_token(worker["token"])["identity_id"], worker["identity_id"])
             self.assertTrue(registry.has_active_leader_authority("legacy", leader["identity_id"], role="Leader"))
             self.assertFalse(registry.has_active_leader_authority("worker", worker["identity_id"], role="Worker"))
-            with self.assertRaisesRegex(ValueError, "not in"):
-                mcp_bridge.set_role("legacy", "Leader", registration=(registry, leader["identity_id"]))
-            with patch.object(app, "registry", registry):
-                request = Mock(json=AsyncMock(return_value={"role": "Wry"}))
+            with patch.object(app, "registry", registry), patch.object(app, "broadcast_status", AsyncMock()):
+                request = Mock(json=AsyncMock(return_value={"role": "Release Pilot"}))
                 response = await app.set_agent_role("worker", request)
-                self.assertEqual(response.status_code, 400)
-                self.assertIn("not in [role_groups]", json.loads(response.body)["error"])
-                request = Mock(json=AsyncMock(return_value={"base": "codex", "name": "refused", "role": "Worker"}))
-                response = await app.register_agent(request)
-                self.assertEqual(response.status_code, 400)
-                self.assertIsNone(registry.get_instance("refused"))
-            self.assertEqual(
-                ((root / "registry.json").read_bytes(), (root / "roles.json").read_bytes()), before,
-            )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(mcp_bridge.get_role("worker"), "Release Pilot")
+            mcp_bridge.set_role("worker", "Leader", registration=(registry, worker["identity_id"]))
+            self.assertFalse(registry.has_active_leader_authority("worker", worker["identity_id"], role="Leader"))
         mcp_bridge.set_role("legacy", "", registration=(registry, leader["identity_id"]))
         self.assertFalse(registry.has_active_leader_authority("legacy", leader["identity_id"]))
 

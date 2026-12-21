@@ -91,13 +91,9 @@ def configured_title_for_role(role: str) -> str | None:
     return next((title for title in _configured_titles or () if normalize_role(title) == key), None)
 
 
-def check_role_assignment(role: str) -> None:
-    """Allow clearing any role and reject new unlisted assignments when configured."""
-    if _configured_titles is None or role == "":
-        return
-    label = validate_role_label(role)
-    if normalize_role(label) not in _role_groups:
-        raise ValueError(f"Role {label!r} is not in [role_groups].")
+def can_grant_leader_role(role: str) -> bool:
+    """Custom labels are unrestricted, but configured rooms control new grants."""
+    return is_leader_role(role) and (_configured_titles is None or normalize_role(role) in _role_groups)
 
 
 def _group_for_label(label: str) -> str | None:

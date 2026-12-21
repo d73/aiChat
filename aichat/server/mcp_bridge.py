@@ -29,7 +29,7 @@ from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
 from aichat.jobs.job_reopen import ReopenConflict, delegate_role
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
-from aichat.common.role_labels import check_role_assignment, is_leader_role, normalize_role
+from aichat.common.role_labels import can_grant_leader_role, normalize_role, validate_role_label
 from aichat.common.rotation import missing_record
 from aichat.mail.coordinator import record_chat_outcome
 from aichat.mail.leader_relay import (
@@ -586,7 +586,8 @@ def _commit_roles(roles: dict[str, str]) -> None:
 def set_role(name: str, role: str, *, registration=None, source: str = "role picker", worker_grant_operator=None):
     """Set or clear a display role and update authority for the selected registration."""
     global _roles
-    check_role_assignment(role)
+    if role != "":
+        role = validate_role_label(role)
     with _roles_lock:
         previous = _roles
         roles = dict(previous)
@@ -599,7 +600,7 @@ def set_role(name: str, role: str, *, registration=None, source: str = "role pic
             role_registry, identity_id = registration
             try:
                 role_registry.set_leader_authority(
-                    name, identity_id, is_leader_role(role), role=normalize_role(role), source=source,
+                    name, identity_id, can_grant_leader_role(role), role=normalize_role(role), source=source,
                     worker_grant_operator=worker_grant_operator,
                 )
             except (OSError, ValueError):

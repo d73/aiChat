@@ -11,7 +11,7 @@ from re import Pattern
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from aichat.common.role_labels import check_role_assignment, configured_title_for_role, validate_role_label
+from aichat.common.role_labels import configured_title_for_role, validate_role_label
 from aichat.server.agents import AgentTrigger
 from aichat.server.readiness import is_loopback_request
 from aichat.server.registry import RuntimeRegistry, sanitize_chat_id
@@ -150,7 +150,6 @@ class IdentityHandlers:
         raw_role = body.get("role", "")
         try:
             role = "" if isinstance(raw_role, str) and not raw_role.strip() else validate_role_label(raw_role)
-            check_role_assignment(role)
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=400)
         try:
@@ -181,7 +180,6 @@ class IdentityHandlers:
         if "role" in body:
             try:
                 role = validate_role_label(body["role"])
-                check_role_assignment(role)
             except ValueError as exc:
                 return JSONResponse({"error": str(exc)}, status_code=400)
         color = body.get("color")

@@ -128,14 +128,17 @@ function _closeAgentNameModal() {
 // --- Pill popover (rename + role) ---
 
 async function appendConfiguredRoleChips(container, agentName, close) {
-    if (!configuredRoleTitles.length) {
-        const note = document.createElement('div');
-        note.className = 'configured-role-note';
-        note.textContent = 'No roles configured in [role_groups]. Add titles in config.local.toml to assign roles.';
-        container.appendChild(note);
-        return;
-    }
-
+    const input = document.createElement('input');
+    input.className = 'bubble-role-input';
+    input.placeholder = 'Custom role...';
+    input.setAttribute('aria-label', 'Custom role');
+    input.maxLength = 20;
+    input.disabled = true;
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'pill-role-chip';
+    clear.textContent = 'None';
+    clear.disabled = true;
     const error = document.createElement('div');
     error.className = 'configured-role-error';
     error.setAttribute('role', 'alert');
@@ -151,25 +154,33 @@ async function appendConfiguredRoleChips(container, agentName, close) {
         chip.disabled = true;
         chip.setAttribute('aria-pressed', 'false');
         chips.set(role, chip);
-        chip.addEventListener('click', async () => {
-            if (container.getAttribute('aria-busy') === 'true') return;
-            container.setAttribute('aria-busy', 'true');
-            error.textContent = '';
-            try {
-                const active = chip.getAttribute('aria-pressed') === 'true';
-                const workerSubtype = ['builder', 'qa', 'support'].includes(role.toLowerCase());
-                const verifyWorkerSubtype = workerSubtype || Boolean(verifiedWorkerSubtype);
-                await _setRole(agentName, active ? '' : role, { verifyWorkerSubtype, registrationIdentity });
-                if (container.isConnected) close();
-            } catch (err) {
-                error.textContent = err.message || 'Could not save agent role';
-            } finally {
-                container.removeAttribute('aria-busy');
-            }
-        });
+        chip.addEventListener('click', () => save(chip.getAttribute('aria-pressed') === 'true' ? '' : role));
         container.appendChild(chip);
     }
-    container.appendChild(error);
+    container.append(clear, input, error);
+    clear.addEventListener('click', () => save(''));
+    input.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' || event.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (input.value.trim()) save(input.value.trim());
+    });
+
+    async function save(role) {
+        if (container.getAttribute('aria-busy') === 'true') return;
+        container.setAttribute('aria-busy', 'true');
+        error.textContent = '';
+        try {
+            const workerSubtype = ['builder', 'qa', 'support'].includes(role.toLowerCase());
+            const verifyWorkerSubtype = workerSubtype || Boolean(verifiedWorkerSubtype);
+            await _setRole(agentName, role, { verifyWorkerSubtype, registrationIdentity });
+            if (container.isConnected) close();
+        } catch (err) {
+            error.textContent = err.message || 'Could not save agent role';
+        } finally {
+            container.removeAttribute('aria-busy');
+        }
+    }
 
     try {
         const response = await fetch(`/api/roles/${encodeURIComponent(agentName)}`, {
@@ -190,9 +201,10 @@ async function appendConfiguredRoleChips(container, agentName, close) {
             activeChip.setAttribute('aria-pressed', 'true');
             activeChip.dataset.hint = 'Click to clear role';
         }
+        input.disabled = clear.disabled = false;
         for (const chip of chips.values()) chip.disabled = false;
         if (document.activeElement === container) {
-            chips.values().next().value.focus({ preventScroll: true });
+            (chips.values().next().value || input).focus({ preventScroll: true });
         }
     } catch {
         error.textContent = 'Could not load agent role';
@@ -221,11 +233,11 @@ function showPillPopover(pillEl, opts) {
     popover.style.setProperty('--agent-color', colorOverrides[opts.name] || opts.color);
 
     const currentRole = (_agentRoles[opts.name] || '').toLowerCase();
-    const restricted = configuredRoleTitles !== null;
-    const roleChipsHtml = restricted ? '' : ROLE_PRESETS.map(p =>
+    const configured = configuredRoleTitles !== null;
+    const roleChipsHtml = configured ? '' : ROLE_PRESETS.map(p =>
         `<button class="role-preset-chip pill-role-chip ${currentRole === p.label.toLowerCase() ? 'active' : ''}" data-role="${escapeHtml(p.label)}">${p.emoji} ${escapeHtml(p.label)}</button>`
     ).join('');
-    const customChipsHtml = restricted ? '' : (window.customRoles || [])
+    const customChipsHtml = configured ? '' : (window.customRoles || [])
         .filter(r => r && !ROLE_PRESETS.some(p => p.label.toLowerCase() === r.toLowerCase()))
         .map(r =>
             `<button class="role-preset-chip pill-role-chip pill-custom-chip ${currentRole === r.toLowerCase() ? 'active' : ''}" data-role="${escapeHtml(r)}"><span class="pill-custom-label">${escapeHtml(r)}</span><span class="pill-custom-trash"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pill-custom-confirm"><span class="pill-confirm-yes">&#10003;</span><span class="pill-confirm-no">&#10005;</span></span></button>`
@@ -241,7 +253,7 @@ function showPillPopover(pillEl, opts) {
         </div>
         <div class="pill-popover-section">
             <label class="pill-popover-label">Role</label>
-            ${restricted ? '<div class="pill-popover-roles"></div>' : `
+            ${configured ? '<div class="pill-popover-roles"></div>' : `
             <div class="pill-popover-roles">
                 <button class="role-preset-chip pill-role-chip ${!currentRole ? 'active' : ''}" data-role="">None</button>
                 ${roleChipsHtml}
@@ -345,7 +357,7 @@ function showPillPopover(pillEl, opts) {
         });
     });
 
-    if (restricted) {
+    if (configured) {
         const closeAndFocus = () => {
             closePopover();
             pillEl?.focus({ preventScroll: true });
