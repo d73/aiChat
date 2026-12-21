@@ -13,7 +13,7 @@ function init() {
     setupSettingsKeys();
     window.WebPortSettings?.setup();
     setupThemeSettings();
-    window.VisibleControls.setup(saveAppearanceSettings, openSettingsFromRoomMenu, closeHiddenPanels);
+    window.VisibleControls.setup(saveAppearanceSettings, closeHiddenPanels);
     presenceUi.setup();
     const sendRoomSettings = (data, requestId) => {
         if (ws?.readyState !== WebSocket.OPEN) throw new Error('The room is reconnecting. Try again shortly.');

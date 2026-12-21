@@ -47,6 +47,7 @@ class SettingsLoadTests(unittest.TestCase):
         self.assertEqual(app.room_settings["hidden_controls"], [])
         self.path.write_text(json.dumps({"hidden_controls": ["settings-toggle"]}), "utf-8")
         app._load_settings()
+        self.assertEqual(app.room_settings["hidden_controls"], [])
         self.path.unlink()
         app._load_settings()
         self.assertEqual(app.room_settings["hidden_controls"], [])
@@ -71,13 +72,13 @@ class SettingsLoadTests(unittest.TestCase):
 
         with mock.patch.object(app, "_away_operator", return_value=True):
             frames = self.exchange_settings_frames([
-                edit(["settings-toggle", "room-menu-button", "settings-toggle", 2], "hide"),
+                edit(["settings-toggle", "room-menu-button", "jobs-toggle", "jobs-toggle", 2], "hide"),
                 edit("mic", "bad"),
                 edit([], "show-all"),
             ])
         updates = [frame for frame in frames if frame.get("typography_request_id")]
         self.assertEqual([frame["data"]["hidden_controls"] for frame in updates],
-                         [["settings-toggle"], ["settings-toggle"], []])
+                         [["jobs-toggle"], ["jobs-toggle"], []])
         saved = json.loads(self.path.read_text("utf-8"))
         self.assertEqual((saved["hidden_controls"], saved["font_size"]), ([], 19))
         self.assertEqual(saved["ui_prefs"], {"sidebar_mode": "sidebar"})

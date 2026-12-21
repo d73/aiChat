@@ -59,7 +59,7 @@ function connectSuite(adapter) {
         if (bar.classList.contains('hidden')) finish();
     }).observe(bar,{attributeFilter:['class']});
     document.addEventListener('click',event=>{
-        if (!request || !event.target.closest('#settings-toggle,#room-menu-settings')) return;
+        if (!request || !event.target.closest('#settings-toggle')) return;
         event.stopImmediatePropagation();
         if (bar.classList.contains('suite-panel')) closeSidePanel('settings');
         else request();
@@ -89,8 +89,7 @@ function connectSuite(adapter) {
         focusTrigger() {
             if (document.hasFocus()) {
                 const toggle = document.getElementById('settings-toggle');
-                const target = toggle.hasAttribute('data-hidden-control') ? document.getElementById('room-menu-button') : toggle;
-                target?.focus({preventScroll:true});
+                toggle?.focus({preventScroll:true});
             }
         },
     });

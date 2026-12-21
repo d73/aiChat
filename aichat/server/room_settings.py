@@ -31,7 +31,7 @@ DEFAULT_TOOLBAR_ORDER = (
 _HIDEABLE_CONTROLS = frozenset((
     *DEFAULT_TOOLBAR_ORDER, "session-launch-btn", "mic", "schedule-btn",
     "composer-hints", "add-channel", "clear-chat-btn",
-))
+)) - {"settings-toggle"}
 
 # "ui_prefs" follows the same rule as "agent_colors" below.
 # "agent_colors" ({name: "#rrggbb"}) is deliberately absent until a client first

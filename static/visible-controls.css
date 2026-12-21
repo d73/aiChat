@@ -13,45 +13,6 @@
     min-inline-size: 0;
 }
 
-.room-header-actions #header-toolbar:not(:has(> [data-reorderable]:not([data-hidden-control]))) { display: none; }
-
-.room-menu {
-    position: relative;
-    flex: none;
-    margin-inline-start: auto;
-}
-
-#room-menu-actions:not([hidden]) {
-    position: absolute;
-    display: grid;
-    z-index: var(--z-tooltip, 1000);
-    inset-inline-end: 0;
-    inset-block-start: calc(100% + 4px);
-    min-inline-size: 10rem;
-    max-inline-size: calc(100vw - 24px);
-    padding: 4px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--bg-msg);
-    box-shadow: 0 4px 14px #0005;
-}
-
-#room-menu-actions button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px;
-    background: transparent;
-    border: 0;
-    border-radius: var(--radius-sm);
-    color: var(--text);
-    font: inherit;
-    text-align: start;
-    cursor: pointer;
-}
-
-#room-menu-actions button:hover { background: var(--bg-msg-hover); }
-.room-menu button:focus-visible,
 #visible-controls :is(button, input):focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 1px;
@@ -112,14 +73,6 @@
     flex: none;
     margin: 0;
     accent-color: var(--accent);
-}
-
-#visible-controls-recovery {
-    margin: 0;
-    padding: 6px;
-    border: 1px solid var(--info);
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--info) 12%, var(--bg-msg));
 }
 
 #visible-controls-error { margin: 0; color: var(--warning); }

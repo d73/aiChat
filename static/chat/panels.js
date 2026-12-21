@@ -58,7 +58,7 @@ function closeSidePanel(name) {
     window._preserveScroll(() => {
         setSidePanelOpen(name, false, { remember: true });
         const button = document.getElementById(name + '-toggle');
-        const target = button?.hasAttribute('data-hidden-control') ? document.getElementById('room-menu-button') : button;
+        const target = button?.hasAttribute('data-hidden-control') ? document.getElementById('settings-toggle') : button;
         target?.focus();
     });
 }
@@ -68,15 +68,9 @@ function closeHiddenPanels(ids) {
         if (name === 'settings' || !ids.includes(name + '-toggle')) continue;
         const panel = document.getElementById(panelId);
         if (panel.classList.contains('hidden')) continue;
-        if (panel.contains(document.activeElement)) document.getElementById('room-menu-button').focus();
+        if (panel.contains(document.activeElement)) document.getElementById('settings-toggle').focus();
         setSidePanelOpen(name, false, { remember: true });
     }
-}
-
-function openSettingsFromRoomMenu() {
-    const bar = document.getElementById('settings-bar');
-    if (bar.classList.contains('hidden')) toggleSettings();
-    else bar.querySelector('.settings-section summary').focus({ preventScroll: true });
 }
 
 function toggleSidePanel(name, onOpen, { restore = false, forceOpen } = {}) {

@@ -14,7 +14,7 @@ from toolbar_reorder import DEFAULT_ORDER, drag_before, wait_for_order
 
 
 EXTRA = ["session-launch-btn", "mic", "schedule-btn", "composer-hints", "add-channel", "clear-chat-btn"]
-ALL = [*DEFAULT_ORDER, *EXTRA]
+ALL = [*DEFAULT_ORDER[1:], *EXTRA]
 
 
 def settings(page):
@@ -23,9 +23,7 @@ def settings(page):
 
 def open_visibility(page):
     if settings(page).evaluate("panel => panel.inert"):
-        page.get_by_role("button", name="Room menu", exact=True).press("Enter")
-        expect(page.locator("#room-menu-settings")).to_be_focused()
-        page.locator("#room-menu-settings").press("Enter")
+        page.locator("#settings-toggle").press("Enter")
     expect(settings(page)).to_have_js_property("inert", False)
     layout = settings(page).locator('[data-section="layout"]')
     if layout.get_attribute("open") is None:
@@ -40,22 +38,11 @@ def read_hidden(page):
     }""")
 
 
-def show_all_from_menu(page):
-    room_menu = page.get_by_role("button", name="Room menu", exact=True)
-    room_menu.press("Space")
-    expect(page.locator("#room-menu-settings")).to_be_focused()
-    page.keyboard.press("Tab")
-    expect(page.locator("#room-menu-show-controls")).to_be_focused()
-    page.keyboard.press("Enter")
-    expect(room_menu).to_be_focused()
-    expect(room_menu).to_have_attribute("aria-expanded", "false")
-
-
 def check(browser, directory, screenshots):
     job_id = seed(directory)
     settings_path = directory / "config" / "settings.json"
     settings_path.parent.mkdir(exist_ok=True)
-    settings_path.write_text(json.dumps({"hidden_controls": ["clear-chat-btn", "room-menu-button"]}), encoding="utf-8")
+    settings_path.write_text(json.dumps({"hidden_controls": ["clear-chat-btn", "settings-toggle"]}), encoding="utf-8")
     ports = free_ports()
     first = browser.new_page(viewport={"width": 1400, "height": 960})
     second = browser.new_page(viewport={"width": 360, "height": 850})
@@ -90,16 +77,12 @@ def check(browser, directory, screenshots):
         expect(first.locator("#jobs-toggle")).to_be_hidden()
 
         # Hide a second toolbar item while the explicit Job link is open.
-        options.get_by_role("checkbox", name="Settings", exact=True).uncheck()
-        expect(second.locator("#settings-toggle")).to_be_hidden()
-        expect(options.get_by_text("Settings button hidden.", exact=True)).to_be_visible()
+        options.get_by_role("checkbox", name="Away", exact=True).uncheck()
+        expect(options.locator('input[value="settings-toggle"]')).to_have_count(0)
+        expect(first.locator("#away-toggle")).to_be_hidden()
         expect(first.locator("#jobs-conversation-view")).to_be_visible()
         settings(second).get_by_role("button", name="Close settings", exact=True).press("Enter")
-        expect(second.get_by_role("button", name="Room menu", exact=True)).to_be_focused()
-        second.evaluate("key => localStorage.setItem(key, 'settings')", KEY)
-        second.reload()
-        second.wait_for_function("historyReceived")
-        expect(settings(second)).to_have_js_property("inert", True)
+        expect(second.locator("#settings-toggle")).to_be_focused()
         options = open_visibility(second)
 
         # Hidden IDs retain their slots even when a visible button moves over them.
@@ -107,7 +90,7 @@ def check(browser, directory, screenshots):
         first.locator("#schedules-toggle").press("Alt+Shift+ArrowLeft")
         keyboard_order = [*DEFAULT_ORDER[:3], "schedules-toggle", "rules-toggle", *DEFAULT_ORDER[5:]]
         wait_for_order(second, keyboard_order)
-        expect(first.locator("#header-toolbar-order-status")).to_contain_text("moved to position 2 of 6.")
+        expect(first.locator("#header-toolbar-order-status")).to_contain_text("moved to position 3 of 6.")
         drag_before(first, "pins-toggle", "schedules-toggle")
         saved_order = [*DEFAULT_ORDER[:3], "pins-toggle", "schedules-toggle", "rules-toggle", *DEFAULT_ORDER[6:]]
         wait_for_order(second, saved_order)
@@ -134,48 +117,27 @@ def check(browser, directory, screenshots):
 
         for control in ALL:
             options.locator(f'input[value="{control}"]').uncheck()
-        expect(first.locator("#header-toolbar")).to_be_hidden()
-        expect(second.locator("#header-toolbar")).to_be_hidden()
+        expect(first.locator("#settings-toggle")).to_be_visible()
+        expect(second.locator("#settings-toggle")).to_be_visible()
         assert set(read_hidden(first)) == set(ALL)
         expect(second.get_by_role("textbox", name="Message", exact=True)).to_be_visible()
         expect(second.get_by_role("button", name="Send", exact=True)).to_be_visible()
         expect(second.locator("#scroll-anchor")).not_to_have_attribute("data-hidden-control", "")
-        expect(second.locator("#room-menu-button")).to_be_visible()
+        expect(second.locator("#room-menu-button")).to_have_count(0)
         first.evaluate("""ws.send(JSON.stringify({type: 'update_settings', data: {away: {on: true}}}));""")
         expect(second.locator("#away-banner")).to_contain_text("You are Away")
         expect(second.locator("#away-toggle")).to_be_hidden()
-        if screenshots:
-            first.set_viewport_size({"width": 1050, "height": 760})
-            # Preserve Away for this capture. Keyboard recovery is exercised below.
-            first.locator("#room-menu-button").evaluate("button => button.click()")
-            expect(first.locator("#room-menu-settings")).to_be_focused()
-            expect(first.locator("#away-banner")).to_be_visible()
-            first.evaluate("document.documentElement.dataset.theme = 'light'")
-            menu = first.locator("#room-menu-actions").bounding_box()
-            first.screenshot(path=screenshots / "room-menu-desktop-light.png",
-                             clip={"x": 0, "y": 0, "width": 1050, "height": menu["y"] + menu["height"] + 8})
-            first.keyboard.press("Escape")
         first.goto("about:blank")
         second.goto("about:blank")
 
     with server(directory, ports) as url:
         second.goto(url)
         second.wait_for_function("historyReceived")
-        expect(second.locator("#header-toolbar")).to_be_hidden()
-        expect(settings(second)).to_have_js_property("inert", True)
+        expect(second.locator("#settings-toggle")).to_be_visible()
         assert set(read_hidden(second)) == set(ALL)
-        menu = second.locator("#room-menu-button")
-        menu.press("Enter")
-        expect(second.locator("#room-menu-settings")).to_be_focused()
-        box = second.locator("#room-menu-actions").bounding_box()
-        assert box["x"] >= 0 and box["x"] + box["width"] <= 360
-        if screenshots:
-            second.locator("#room-menu-actions").screenshot(path=screenshots / "room-menu-narrow-dark.png")
-        second.keyboard.press("Escape")
-        expect(menu).to_be_focused()
         open_visibility(second)
         expect(settings(second)).to_have_js_property("inert", False)
-        show_all_from_menu(second)
+        second.locator("#visible-controls-show-all").click()
         expect(second.locator("#header-toolbar > [data-hidden-control]")).to_have_count(0)
         wait_for_order(second, saved_order)
         assert read_hidden(second) == []
