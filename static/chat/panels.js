@@ -105,6 +105,12 @@ function restoreSidePanel() {
     openStoredPanel(panel);
 }
 
+function selectSidePanel(name) {
+    if (document.getElementById(SIDE_PANELS[name])?.classList.contains('hidden')) {
+        openStoredPanel(name, { forceOpen: true });
+    }
+}
+
 function openStoredPanel(panel, options = { restore: true }) {
     switch (panel) {
         case 'inbox': window.toggleInboxPanel(options); break;

@@ -61,7 +61,7 @@
             if (!options?.restore) close.focus();
             refresh();
         }, options);
-        toggle.onclick = () => window.toggleInboxPanel();
+        toggle.onclick = () => selectSidePanel('inbox');
         panel.addEventListener('keydown', event => {
             if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
                 event.stopPropagation();
