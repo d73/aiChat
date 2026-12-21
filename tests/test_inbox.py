@@ -33,6 +33,21 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()
 
+    def test_dismiss_survives_store_reload(self):
+        self.chat.add("dev", "@Derek approve?", msg_type="decision", metadata={"choices": ["YES"]})
+        job = self.jobs.create("Review", "body", "general", "dev")
+        self.jobs.add_message(job["id"], "dev", "@Derek review", msg_type="suggestion")
+        keys = [[i["job"], i["id"], i["timestamp"]] for i in self.items()]
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(self.client.post("/api/inbox", json=keys).status_code, 403)
+        self.assertEqual(len(self.items()), 2)
+        headers = {"x-session-token": "fixture"}
+        self.assertEqual(self.client.post("/api/inbox", json=keys, headers=headers).json(), [])
+        self.chat = MessageStore(self.chat._path)
+        self.assertEqual(self.items(), [])
+        self.chat.add("newteam", "@Derek approve?", msg_type="decision", metadata={"choices": ["YES"]})
+        self.assertEqual([i["sender"] for i in self.items()], ["newteam"])
+
     def test_mentions_and_replies(self):
         self.assertEqual(self.client.get("/api/inbox").status_code, 403)
         for text in ("@Derek-2", "`@Derek`", "name@Derek", "@Derek2"):

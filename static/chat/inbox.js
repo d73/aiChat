@@ -9,6 +9,7 @@
         let timer, revision = 0, selected;
         const storageKey = 'aichat-inbox-dismissed';
         const keyOf = item => [item.job ?? 'message', item.id, item.timestamp].join(':');
+        const identity = item => [item.job ?? null, item.id, item.timestamp];
         const dismissed = new Set();
         try {
             const saved = JSON.parse(localStorage.getItem(storageKey));
@@ -29,7 +30,7 @@
             navigation++;
         }
 
-        document.addEventListener('keydown', event => {
+        document.addEventListener('keydown', async event => {
             if (event.key !== 'Backspace' || event.defaultPrevented || event.isComposing || event.repeat
                 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             // On narrow screens opening a message returns focus to the Inbox toggle.
@@ -41,9 +42,17 @@
             const row = selected;
             const next = row.nextElementSibling || row.previousElementSibling;
             const focused = row.contains(document.activeElement);
-            dismissed.add(row.dataset.key);
-            try { localStorage.setItem(storageKey, JSON.stringify([...dismissed])); } catch {}
-            clearSelection();
+            busy.add(row.dataset.key);
+            try {
+                await request('/api/inbox', [row.inboxIdentity]);
+                revision++;
+            } catch {
+                feedback.textContent = 'Could not dismiss this item. Try again.';
+                return;
+            } finally {
+                busy.delete(row.dataset.key);
+            }
+            if (selected === row) clearSelection();
             row.remove();
             updateCount();
             if (focused) (next?.querySelector('.inbox-body') || close).focus();
@@ -106,6 +115,7 @@
         function card(item) {
             const row = document.createElement('article');
             row.dataset.key = keyOf(item);
+            row.inboxIdentity = identity(item);
             row.style.setProperty('--bubble-color', getColor(item.sender));
             const body = document.createElement('button');
             body.type = 'button';
@@ -151,7 +161,11 @@
         async function refresh() {
             const version = ++revision;
             try {
-                const items = await request('/api/inbox');
+                let items = await request('/api/inbox');
+                if (version !== revision) return;
+                // Import matching dismissals saved by older clients.
+                const legacy = items.filter(item => dismissed.has(keyOf(item)));
+                if (legacy.length) items = await request('/api/inbox', legacy.map(identity));
                 if (version !== revision) return;
                 const previous = new Map([...list.children].map(row => [row.dataset.key, row]));
                 const visible = items.filter(item => item.choices?.length && !dismissed.has(keyOf(item)));
