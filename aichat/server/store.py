@@ -603,6 +603,18 @@ class MessageStore:
             )
             return self._decode_history_rows(rows)
 
+    def filter_inbox(self, items, dismiss=()):
+        # Scope dismissals to history, independent of team and browser.
+        path = self._path.with_name(self._path.name + ".inbox.json")
+        with self._lock:
+            hidden = {tuple(key) for key in json.loads(path.read_text("utf-8"))} if path.exists() else set()
+            current = {(item["job"], item["id"], item["timestamp"]): item for item in items}
+            additions = (current.keys() & set(dismiss)) - hidden
+            if additions:
+                hidden.update(additions)
+                atomic_write_text(path, json.dumps(list(hidden)))
+            return [item for key, item in current.items() if key not in hidden]
+
     def inbox_candidates(self, username: str) -> list[dict]:
         """Include direct replies even when their text has no mentions."""
         with self._lock:

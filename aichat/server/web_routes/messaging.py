@@ -133,13 +133,21 @@ def build_router(
         return JSONResponse(report)
 
 
-    def inbox(request: Request):
+    def inbox_items(request: Request, dismiss=()):
         headers = {"Cache-Control": "no-store"}
         if not operator_for(request):
             return JSONResponse({"error": "Local operator session required"}, status_code=403, headers=headers)
         username = get_room_settings().get("username") or "user"
         jobs = request.app.state.job_service.list_jobs("", "")
-        return JSONResponse(unanswered(get_store().inbox_candidates(username), jobs, username), headers=headers)
+        store = get_store()
+        items = unanswered(store.inbox_candidates(username), jobs, username)
+        return JSONResponse(store.filter_inbox(items, dismiss), headers=headers)
+
+    def inbox(request: Request):
+        return inbox_items(request)
+
+    def dismiss_inbox(request: Request, keys: list[tuple[int | None, int, float]]):
+        return inbox_items(request, keys)
 
     async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
         ch = SYSTEM_CHANNEL if is_system_channel(channel) else channel or None
@@ -227,6 +235,7 @@ def build_router(
     router.add_api_route("/api/export", export_history, methods=["GET"])
     router.add_api_route("/api/import", import_history, methods=["POST"])
     router.add_api_route("/api/history/clear", clear_history, methods=["POST"])
+    router.add_api_route("/api/inbox", dismiss_inbox, methods=["POST"])
     router.add_api_route("/api/inbox", inbox, methods=["GET"])
     router.add_api_route("/api/messages", get_messages, methods=["GET"])
     router.add_api_route("/api/messages/{msg_id}", get_message, methods=["GET"])

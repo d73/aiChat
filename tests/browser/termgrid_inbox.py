@@ -110,7 +110,7 @@ def check(page, termgrid, screenshots):
     expect(panel).to_have_js_property("inert", True)
     page.keyboard.press("Backspace")
     expect(frame.locator("#inbox-badge")).to_have_text("1")
-    assert len(posts) == 2
+    assert posts[2:] == [('/api/inbox', [[None, 10, 1797562600]])]
     page.set_viewport_size({"width": 1280, "height": 800})
     page.reload()
     toggle = page.frame_locator("iframe").locator("#inbox-toggle")
@@ -135,7 +135,7 @@ def check(page, termgrid, screenshots):
     expect(panel.get_by_text("No pending choices.")).to_be_visible()
     page.keyboard.press("Backspace")
     expect(panel).to_have_js_property("inert", False)
-    assert len(posts) == 2
+    assert posts[3:] == [('/api/inbox', [[None, 11, 1797562700]])]
     page.keyboard.press("Escape")
     expect(panel).to_have_js_property("inert", True)
     # A choice submitted from the timeline clears the badge even without
