@@ -29,6 +29,22 @@ class ServerControlTests(unittest.TestCase):
         self.client = TestClient(self.app, client=("127.0.0.1", 1234))
         self.path = "/api/settings/server"
 
+    def test_notice_watcher_shutdown_with_and_without_windows_task(self):
+        async def exercise():
+            with patch("sys.platform", "linux"):
+                await self.controls.start_notices()
+                self.assertIsNone(self.controls.watcher)
+                await self.controls.stop_notices()
+            with patch("sys.platform", "win32"):
+                await self.controls.start_notices()
+                watcher = self.controls.watcher
+                self.assertIsNotNone(watcher)
+                await self.controls.stop_notices()
+                self.assertTrue(watcher.cancelled())
+            self.assertFalse(self.server.should_exit)
+
+        asyncio.run(exercise())
+
     def test_reject_unauthorized_and_remote_requests(self):
         remote = TestClient(self.app, client=("192.0.2.1", 1234))
         for client, headers in [(self.client, {}), (remote, self.headers)]:
