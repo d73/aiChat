@@ -172,6 +172,8 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
         const sheet = new CSSStyleSheet();
         const rules = /\s*([^{}]+)\{([^{}]*)\}/gy;
         let end = 0;
+        let contentImage = '';
+        let appOverride = false;
         const local = chat ? targets : dashboard ? new Map() : gridTargets;
         for (const match of flat.matchAll(rules)) {
             end = match.index + match[0].length;
@@ -232,9 +234,39 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
                     style.setProperty('background-image', 'none', 'important');
                 }
             }
+            // The app-specific content role outranks shared and legacy selectors.
+            if (chat && style.backgroundImage) {
+                const override = names.includes('.app-aichat .ui-content');
+                if (override || (!appOverride && names.some(name =>
+                    ['.ui-content', '#timeline', '#main-job-view'].includes(name)))) {
+                    contentImage = style.backgroundImage;
+                    appOverride = override;
+                }
+            }
             if (!style.length) throw Error('Each rule needs at least one decoration.');
         }
         if (!end || flat.slice(end).trim()) throw Error('Expected CSS rules. Download the example to get started.');
+        // Paint embedded artwork once, including its gradient layers. Child
+        // surfaces reveal the same crop as panels open, close or resize.
+        if (contentImage.includes('url(')) {
+            const workspace = sheet.insertRule('#app #content-area {}', sheet.cssRules.length);
+            const style = sheet.cssRules[workspace].style;
+            style.setProperty('background-image', contentImage, 'important');
+            style.setProperty('background-size', 'cover', 'important');
+            style.setProperty('background-position', 'center', 'important');
+            sheet.insertRule(`#app #content-area :is(#timeline,#main-job-view,#messages) {
+                background: transparent !important;
+            }`, sheet.cssRules.length);
+            sheet.insertRule(`#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer) {
+                background: color-mix(in srgb, var(--bg) 53%, transparent) !important;
+            }`, sheet.cssRules.length);
+            // Narrow layouts overlay the conversation. Keep underlying text legible only once.
+            sheet.insertRule(`@media (max-width:950px) {
+                #app #content-area :is(#channel-sidebar,.side-panel) {
+                    background-color: color-mix(in srgb, var(--bg) 94%, transparent) !important;
+                }
+            }`, sheet.cssRules.length);
+        }
         sheet.themeMode = themeMode(source);
         sheet.packSource = css; // Keep comments and filenames out of cross-frame messages.
         return sheet;
