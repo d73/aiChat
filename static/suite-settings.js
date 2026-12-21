@@ -33,6 +33,8 @@ function connectSuite(adapter) {
       if (!showing) adapter.open();
       showing = true;
       send('shown');
+    } else if (msg.action === 'focus-trigger') {
+      adapter.focusTrigger();
     } else if (msg.action === 'close' && showing) {
       showing = false;
       adapter.close();
@@ -50,7 +52,7 @@ function connectSuite(adapter) {
         bar.classList.remove('suite-panel');
         bar.querySelector('.side-panel-title').textContent = 'Settings';
         setSidePanelOpen('settings', false);
-        if (restore && restore !== 'settings') setSidePanelOpen(restore,true);
+        if (!previous() && restore && restore !== 'settings') setSidePanelOpen(restore,true);
         closed();
     }
     new MutationObserver(() => {
@@ -59,8 +61,15 @@ function connectSuite(adapter) {
     document.addEventListener('click',event=>{
         if (!request || !event.target.closest('#settings-toggle,#room-menu-settings')) return;
         event.stopImmediatePropagation();
-        request();
+        if (bar.classList.contains('suite-panel')) closeSidePanel('settings');
+        else request();
     },true);
+    bar.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
+            !bar.classList.contains('suite-panel')) return;
+        event.preventDefault();
+        closeSidePanel('settings');
+    });
     connectSuite({
     product: 'aichat',
         connect(open,close) { request = open; closed = close; },
@@ -77,5 +86,12 @@ function connectSuite(adapter) {
             bar.querySelector('summary')?.focus();
         },
         close:finish,
+        focusTrigger() {
+            if (document.hasFocus()) {
+                const toggle = document.getElementById('settings-toggle');
+                const target = toggle.hasAttribute('data-hidden-control') ? document.getElementById('room-menu-button') : toggle;
+                target?.focus({preventScroll:true});
+            }
+        },
     });
 })();

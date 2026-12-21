@@ -1,22 +1,7 @@
 /* Settings controls and shared side-panel styles. Responsive layout overrides load in style.css. */
 
-/* Integrated mode keeps the current room, WebSocket and original form controls. */
-#settings-bar.suite-panel {
-    position: fixed;
-    inset: 0;
-    z-index: 500;
-    width: 100%;
-    max-width: none;
-    min-width: 0;
-    margin: 0;
-    transition: none;
-}
-#settings-bar.suite-panel .settings-sections {
-    width: min(100%, 780px);
-    margin-inline: auto;
-    box-sizing: border-box;
-}
-#settings-bar.suite-panel :is(.side-panel-grip, .theme-mode-field) { display: none; }
+/* Embedded settings use the normal resizable panel. Theme belongs to the host. */
+#settings-bar.suite-panel .theme-mode-field { display: none; }
 
 /* --- Right-hand panels --- */
 
@@ -623,4 +608,16 @@
     background: var(--bg);
     color: var(--text);
     font: inherit;
+}
+/* Keep chat beside Settings when both columns fit. Leave an edge of chat
+   visible on phones even when another panel saved a wider preference. */
+#settings-bar.suite-panel {
+    --panel-min: min(260px, 85vw);
+    --panel-max: max(50vw, min(260px, 85vw));
+}
+@media (min-width: 640px) {
+    #content-area #settings-bar.suite-panel { position: relative; inset: auto; }
+}
+@media (min-width: 640px) and (max-width: 950px) {
+    #content-area:has(#settings-bar.suite-panel) #channel-sidebar { display: none; }
 }
