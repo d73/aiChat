@@ -70,6 +70,11 @@ class LinkifyPathsTests(unittest.TestCase):
         self.assertEqual(run([["win32", r"open C:\Program Files and C:\x\y", "protect"]])[0],
                          [r"C:\Program Files and C:\x\y"])  # protection may span two close paths; linking does not
 
+    def test_lowercase_windows_drive(self):
+        path = r"c:\temp\ai-usage-data\{AI-provider}.json"
+        self.assertEqual(run([["win32", path, "protect"]])[0], [path])
+        self.check("win32", r"c:\temp d:\new\tests", [r"c:\temp", r"d:\new\tests"])
+
     def test_unc_text_is_protected_from_escape_handling(self):
         self.assertEqual(run([["win32", r"\\server\new\tests", "protect"]])[0], [r"\\server\new\tests"])
         self.assertEqual(run([["win32", r"open \\files\team share\x", "protect"]])[0], [r"\\files\team share\x"])

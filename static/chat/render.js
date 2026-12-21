@@ -118,7 +118,7 @@ function pathSpaceSource(sep, word = String.raw`[\w\-.]`) {
     return String.raw`[ ](?=(?:` + word + String.raw`+ ){0,2}` + word + '+' + sep + String.raw`|[A-Z][\w\-]*|[\w\-]+\.\w{1,5}\b)`;
 }
 function windowsPathSource() {
-    return String.raw`[A-Z]:[\\\/](?:[\w\-.\\\/]|` + pathSpaceSource(String.raw`[\\\/]`) + String.raw`)+(?<![.\-])`;
+    return String.raw`[A-Za-z]:[\\\/](?:[\w\-.\\\/]|` + pathSpaceSource(String.raw`[\\\/]`) + String.raw`)+(?<![.\-])`;
 }
 function unixPathSource() {
     return String.raw`\/(?:Users|home|tmp|opt|var|etc|usr)\/(?:[\w\-.\/]|` + pathSpaceSource(String.raw`\/`) + String.raw`)+(?<![.\-])`;
@@ -130,7 +130,7 @@ function unixPathSource() {
 // way but are shown as plain text, not linked.
 const PATH_WORD = String.raw`[^\s\\\/<>`+ '`' + String.raw`]`;
 function drivePathProtectSource() {
-    return String.raw`[A-Z]:[\\\/](?:[^\s<>` + '`' + String.raw`]|` + pathSpaceSource(String.raw`[\\\/]`, PATH_WORD) + String.raw`)+(?<![.\-])`;
+    return String.raw`[A-Za-z]:[\\\/](?:[^\s<>` + '`' + String.raw`]|` + pathSpaceSource(String.raw`[\\\/]`, PATH_WORD) + String.raw`)+(?<![.\-])`;
 }
 function uncPathSource() {
     return String.raw`\\\\[^\s\\\/<>` + '`' + String.raw`]+\\(?:[^\s<>` + '`' + String.raw`]|` + pathSpaceSource(String.raw`\\`, PATH_WORD) + String.raw`)+(?<![.\-])`;
@@ -145,7 +145,7 @@ function protectedPathSource() {
 const PATH_END = String.raw`(?=$|\s|[.,;:!?)\]}]+(?:\s|$)|["'])`;
 // ...and not when the text after a space looks like more of the same path ("my projects (old)\x"):
 // up to two words and then a word ending in a separator. A new drive path ("C:\x") starts a new path.
-const PATH_MORE = String.raw`(?!\s(?:(?![A-Z]:[\\\/])[^\s\\\/<>]+ ){0,2}(?![A-Z]:[\\\/])[^\s\\\/<>]+[\\\/])`;
+const PATH_MORE = String.raw`(?!\s(?:(?![A-Za-z]:[\\\/])[^\s\\\/<>]+ ){0,2}(?![A-Za-z]:[\\\/])[^\s\\\/<>]+[\\\/])`;
 
 function pathNode([path]) {
     const link = document.createElement('a');
