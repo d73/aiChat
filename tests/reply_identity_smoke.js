@@ -8,30 +8,22 @@ function section(start, end) {
     return chat.slice(chat.indexOf(start), chat.indexOf(end, chat.indexOf(start)));
 }
 
-const mentionsSource = fs.readFileSync(path.join(__dirname, '..', 'static', 'composer', 'mentions.js'), 'utf8').replace('export ', '');
-const repliesSource = fs.readFileSync(path.join(__dirname, '..', 'static', 'composer', 'replies.js'), 'utf8').replace('export ', '');
-const storage = new Map([['aichat-channel-mentions', JSON.stringify({ work: { agents: ['build-agent'], ts: Date.now() } })]]);
+const mentionsSource = fs.readFileSync(path.join(__dirname, '..', 'static', 'composer', 'mentions.js'), 'utf8').replaceAll('export ', '');
+const repliesSource = fs.readFileSync(path.join(__dirname, '..', 'static', 'composer', 'replies.js'), 'utf8').replaceAll('export ', '');
 const message = { dataset: { sender: 'c7', rawText: 'Earlier message' } };
 const preview = {};
-const chips = ['build-agent', 'c7'].map(name => ({
-    dataset: { agent: name },
-    classList: new Set(),
-}));
-for (const chip of chips) chip.classList.remove = chip.classList.delete;
 const elements = {
     'reply-preview': preview,
-    input: { focus() {} },
+    input: { value: '', focus() {} },
     'agent-status': { scrollLeft: 0 },
     'mention-toggles': { scrollLeft: 0 },
 };
 const document = {
     querySelector: selector => selector.startsWith('.message') ? message : null,
-    querySelectorAll: selector => selector === '.mention-toggle' ? chips : [],
     getElementById: id => elements[id],
 };
 const context = vm.createContext({
     document, activeChannel: 'general',
-    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
     agentConfig: {}, agentNamesByIdentity: new Map(), colorOverrides: {},
     baseColors: { codex: { color: 'offline-codex' } },
     BRAND_AVATARS: { codex: 'codex-avatar', claude: 'claude-avatar' },
@@ -47,7 +39,12 @@ vm.runInContext([
     mentionsSource,
     repliesSource,
 ].join('\n'), context);
-const mentions = context.createMentions({ state: context });
+const mentions = {
+    reconcileNames(fn) { elements.input.value = context.renameRecipients(elements.input.value, fn); },
+    selectReplyTarget(name) {
+        elements.input.value = context.editRecipients(elements.input.value, context.replyRecipients(context.agentConfig, name));
+    },
+};
 const replies = context.createReplies({ ...context, selectReplyTarget: mentions.selectReplyTarget });
 context.composer = { mentions: { reconcileNames: mentions.reconcileNames, buildMentionToggles() {} }, replies };
 
@@ -58,24 +55,24 @@ const roster = {
 context.applyAgentConfig(roster);
 Object.assign(message.dataset, { senderKind: 'agent', senderIdentity: 'original-agent', senderBase: 'codex' });
 replies.startReply(1);
-assert.deepEqual([...mentions.activeMentions], ['build-agent']);
+assert.deepEqual([...context.draftRecipients(elements.input.value).targets], ['build-agent']);
 assert.match(preview.innerHTML, /build-agent/);
 assert.equal(context.senderAppearance(context.renderedSender(message)).avatar, 'codex-avatar');
 
-// The new roster can arrive before the rename event. The open reply and sticky
+// The new roster can arrive before the rename event. The open reply and draft
 // selections should already follow the verified identity, even when its old ID is reused.
 context.applyAgentConfig({
     ...roster,
     'build-agent': { ...roster.c7, identity_id: 'replacement-agent' },
     'new-builder': roster['build-agent'],
 });
-assert.deepEqual([...mentions.activeMentions], ['new-builder']);
-assert.deepEqual(JSON.parse(storage.get('aichat-channel-mentions')).work.agents, ['new-builder']);
+assert.deepEqual([...context.draftRecipients(elements.input.value).targets], ['new-builder']);
 assert.match(preview.innerHTML, /new-builder/);
 
+elements.input.value = '';
 context.applyAgentConfig({ c7: roster.c7 });
 replies.startReply(1);
-assert.deepEqual([...mentions.activeMentions], []);
+assert.deepEqual([...context.draftRecipients(elements.input.value).targets], []);
 const offline = context.senderAppearance(context.renderedSender(message));
 assert.equal(offline.agent, null);
 assert.equal(offline.color, 'offline-codex');
@@ -84,24 +81,23 @@ assert.equal(offline.avatar, 'codex-avatar');
 const prefixRoster = { c7: roster.c7, 'c7-build': roster['build-agent'] };
 for (const entries of [Object.entries(prefixRoster), Object.entries(prefixRoster).reverse()]) {
     context.applyAgentConfig(Object.fromEntries(entries));
-    mentions.activeMentions.add('c7');
+    elements.input.value = '@c7 ';
     Object.assign(message.dataset, { sender: 'c7-build-notes', senderKind: '', senderIdentity: '', senderBase: '' });
     replies.startReply(1);
-    assert.deepEqual([...mentions.activeMentions], ['c7']);
+    assert.deepEqual([...context.draftRecipients(elements.input.value).targets], []);
     assert.equal(context.senderAppearance(context.renderedSender(message)).avatar, 'user-avatar');
 }
 
 context.applyAgentConfig(roster);
-mentions.activeMentions.clear();
-mentions.activeMentions.add('build-agent');
+elements.input.value = '@build-agent ';
 Object.assign(message.dataset, { sender: 'c7', senderKind: 'human' });
 replies.startReply(1);
-assert.deepEqual([...mentions.activeMentions], ['build-agent']);
+assert.deepEqual([...context.draftRecipients(elements.input.value).targets], []);
 assert.equal(context.senderAppearance(context.renderedSender(message)).avatar, 'user-avatar');
 
 message.dataset.senderKind = '';
 replies.startReply(1);
-assert.deepEqual([...mentions.activeMentions], ['c7']);
+assert.deepEqual([...context.draftRecipients(elements.input.value).targets], ['c7']);
 assert.equal(context.senderAppearance(context.renderedSender(message)).avatar, 'claude-avatar');
 assert.equal(context.resolveAgent('constructor'), null);
 console.log('Reply identity checks passed');

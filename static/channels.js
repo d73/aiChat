@@ -574,7 +574,7 @@ function switchChannel(name) {
     const topId = _getTopVisibleMsgId();
     if (topId) _channelScrollMsg[window.activeChannel] = topId;
     window._setActiveChannel(name);
-    // Swap the sticky @-mention toggles to this channel's remembered set
+    // Dismiss the recipient grid. The draft owns the selection.
     if (window._onChannelSwitchMentions) window._onChannelSwitchMentions(prevChannel, name);
     window.channelUnread[name] = 0;
     if (window.ChannelAttention) window.ChannelAttention.clear(name);

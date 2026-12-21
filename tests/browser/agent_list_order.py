@@ -106,7 +106,8 @@ def check_lists(browser, directory, screenshot, fallback_screenshot):
         custom = ["lower", "num-ten", "upper", "num-two"]
         save_order(first, [agents[name]["identity_id"] for name in custom])
         expect_order(second, "#agent-status .status-pill", custom)
-        expect_order(second, "#mention-toggles .mention-toggle", custom)
+        expect(second.locator("#mention-all-toggle")).to_have_attribute(
+            "data-hint", "All: " + ", ".join("@" + name for name in custom))
         expect_order(second, "#job-mention-menu .mention-item", fallback, "name")
         chosen = second.locator('#job-mention-menu [data-name="num-two"]')
         expect(chosen).to_have_attribute("aria-selected", "true")
@@ -129,7 +130,8 @@ def check_lists(browser, directory, screenshot, fallback_screenshot):
         reversed_order = list(reversed(custom))
         save_order(first, [agents[name]["identity_id"] for name in reversed_order])
         expect_order(second, "#agent-status .status-pill", reversed_order)
-        expect_order(second, "#mention-toggles .mention-toggle", reversed_order)
+        expect(second.locator("#mention-all-toggle")).to_have_attribute(
+            "data-hint", "All: " + ", ".join("@" + name for name in reversed_order))
         expect_order(second, "#job-mention-menu .mention-item", typed_matches, "name")
         expect(active).to_have_attribute("data-name", "num-ten")
         expect(job_input).to_have_attribute("aria-activedescendant", active_id)

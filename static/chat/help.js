@@ -145,12 +145,12 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-mentions',
-            anchor: '.mention-toggle',
+            anchor: '#mention-all-toggle',
             row: 'bottom',
             light: true,
             html:
             '<div class="hg-module-title">Mentions <span class="hg-loc">pills above the message box</span></div>' +
-            '<p class="hg-module-desc">Type <strong>@</strong> to mention an agent, or select pills above the message box to address them every time you send.</p>' +
+            '<p class="hg-module-desc">Type <strong>@</strong> to mention an agent, or open All or a group to pick recipients for this message. Double-click a group to select everyone in it or clear a full selection.</p>' +
             '<p class="hg-module-tip">Mentioned agents are woken up and reply in the channel.</p>'
         },
         {

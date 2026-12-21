@@ -86,11 +86,14 @@ def heartbeat(url, agent, name=None):
 def check_order(page, lower, upper=None):
     page.wait_for_function("""([lower, upper]) => {
         const ids = selector => [...document.querySelectorAll(selector)].map(pill => pill.dataset.agent);
-        return JSON.stringify(ids('#mention-toggles .mention-toggle')) === JSON.stringify(lower)
+        const all = document.getElementById('mention-all-toggle');
+        const names = all?.textContent.startsWith('All ') ?
+            all.dataset.hint.slice(5).split(', ').map(handle => handle.slice(1)) : ids('#mention-toggles .mention-toggle');
+        return JSON.stringify(names) === JSON.stringify(lower)
             && JSON.stringify(ids('#agent-status .status-pill')) === JSON.stringify(upper);
     }""", arg=[lower, lower if upper is None else upper])
     if lower:
-        expect(page.locator("#mention-toggles > :first-child")).to_have_text("@all")
+        expect(page.locator("#mention-toggles > :first-child")).to_have_text(re.compile(r"^(?:@all|All [0-9]+/[0-9]+)$"))
 
 
 def wait_for_preview_grip(page, source_box, down, pointer):
@@ -104,7 +107,7 @@ def wait_for_preview_grip(page, source_box, down, pointer):
     }""", arg=[source_box, down, pointer])
 
 
-def drag_before(page, source, target, screenshot=None, cancel=False, row="#mention-toggles"):
+def drag_before(page, source, target, screenshot=None, cancel=False, row="#agent-status"):
     pill = lambda agent: page.locator(f"{row} [data-agent='{agent}']")
     start = pill(source).bounding_box()
     end = pill(target).bounding_box()
@@ -188,7 +191,7 @@ def check_browser(page, directory, screenshot):
     page.route_web_socket(re.compile(r"/ws[?]"), connect)
     ports = free_ports()
     names = ["alpha", "bravo", "charlie", "delta", "echo"]
-    pill = lambda name: page.locator(f"#mention-toggles [data-agent='{name}']")
+    pill = lambda name: page.locator(f"#agent-status [data-agent='{name}']")
     settings_path = directory / "config" / "settings.json"
 
     with server(directory, ports) as url:
@@ -197,10 +200,11 @@ def check_browser(page, directory, screenshot):
         check_order(page, names)
         poll = lambda condition: page.wait_for_function(condition)
 
-        pill("alpha").click()
-        pill("bravo").dblclick()
-        expect(page.locator("#mention-toggles .mention-toggle.active")).to_have_count(1)
-        expect(pill("bravo")).to_have_class(re.compile("active"))
+        page.locator("#mention-all-toggle").click()
+        page.locator('#recipient-picker [data-agent="bravo"]').click()
+        page.keyboard.press("Escape")
+        expect(page.locator("#input")).to_have_value("@bravo ")
+        expect(page.locator("#mention-all-toggle")).to_have_text("All 1/5")
         top_bravo = page.locator("#status-bravo")
         top_bravo.press("Enter")
         expect(page.locator('.pill-popover[data-agent="bravo"]')).to_be_visible()
@@ -220,14 +224,13 @@ def check_browser(page, directory, screenshot):
 
         drag_before(page, "echo", "bravo", cancel=True)
         check_order(page, names)
-        expect(pill("bravo")).to_have_class(re.compile("active"))
-        expect(pill("echo")).not_to_have_class(re.compile("active"))
+        expect(page.locator("#mention-all-toggle")).to_have_text("All 1/5")
 
         delay_ack = True
         drag_before(page, "echo", "bravo")
         check_order(page, ["alpha", "echo", "bravo", "charlie", "delta"])
-        expect(page.locator("#mention-toggles .mention-toggle.active")).to_have_count(1)
-        expect(pill("bravo")).to_have_class(re.compile("active"))
+        expect(page.locator("#input")).to_have_value("@bravo ")
+        expect(page.locator("#mention-all-toggle")).to_have_text("All 1/5")
         pill("echo").press("Alt+Shift+ArrowRight")
         check_order(page, ["alpha", "bravo", "echo", "charlie", "delta"])
         expect(pill("echo")).to_be_focused()
@@ -286,11 +289,11 @@ def check_browser(page, directory, screenshot):
         check_order(page, order)
 
         page.set_viewport_size({"width": 380, "height": 800})
-        row = page.locator("#mention-toggles")
+        row = page.locator("#agent-status")
         assert row.evaluate("el => el.scrollWidth > el.clientWidth")
         row.hover()
         page.mouse.wheel(200, 0)
-        poll("document.getElementById('mention-toggles').scrollLeft > 0")
+        poll("document.getElementById('agent-status').scrollLeft > 0")
         row.evaluate("el => { el.scrollLeft = 0; }")
         start = pill("alpha").bounding_box()
         bounds = row.bounding_box()
@@ -298,7 +301,7 @@ def check_browser(page, directory, screenshot):
         page.mouse.down()
         page.mouse.move(bounds["x"] + bounds["width"] - 3, start["y"] + start["height"] / 2, steps=8)
         poll("""() => {
-            const row = document.getElementById('mention-toggles');
+            const row = document.getElementById('agent-status');
             return row.scrollLeft + row.clientWidth >= row.scrollWidth - 1;
         }""")
         page.mouse.up()
@@ -332,8 +335,8 @@ def check_fresh_registrations(page, directory, screenshot):
     saved_order = ["charlie", "alpha", "delta", "bravo"]
     late = "alpha"
     settings_path = directory / "config" / "settings.json"
-    registry_path = settings_path.with_name("registry.json")
-    journal_path = settings_path.with_name("messages.jsonl")
+    registry_path = directory / "data" / "registry.json"
+    journal_path = directory / "data" / "messages.jsonl"
 
     with server(directory, ports) as url:
         old = {name: register(url, name, name.capitalize())["identity_id"] for name in saved_order}
@@ -348,7 +351,7 @@ def check_fresh_registrations(page, directory, screenshot):
         assert set(old.values()).isdisjoint(fresh.values())
         page.goto(url)
         check_order(page, [name for name in saved_order if name != late])
-        focused = page.locator("#mention-toggles [data-agent='charlie']")
+        focused = page.locator("#agent-status [data-agent='charlie']")
         focused.focus()
         fresh[late] = register(url, late, late.capitalize())["identity_id"]
         assert set(old.values()).isdisjoint(fresh.values())
@@ -394,7 +397,7 @@ def check_mixed_generations(page, directory, screenshot):
     saved_order = ["charlie", "alpha", "bravo"]
     late = "alpha"
     settings_path = directory / "config" / "settings.json"
-    registry_path = settings_path.with_name("registry.json")
+    registry_path = directory / "data" / "registry.json"
 
     with server(directory, ports) as url:
         old = {name: register(url, name, name.capitalize()) for name in old_order}

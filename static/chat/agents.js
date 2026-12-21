@@ -17,7 +17,7 @@ function applyAgentConfig(data) {
     };
     composer.mentions.reconcileNames(currentName);
     refreshRuleRoster(agentConfig);
-    const focusedPill = document.activeElement?.closest('#agent-status [data-agent], #mention-toggles .mention-toggle');
+    const focusedPill = document.activeElement?.closest('#agent-status [data-agent]');
     const pillRow = focusedPill?.parentElement;
     const statusRow = document.getElementById('agent-status');
     const mentionRow = document.getElementById('mention-toggles');
@@ -245,7 +245,10 @@ const presenceUi = window.createPresenceUi({
     escapeHtml,
     showPillPopover,
     saveAppearanceSettings,
-    onOrderChange: refreshAgentOrderLists,
+    onOrderChange() {
+        composer?.mentions.buildMentionToggles();
+        refreshAgentOrderLists();
+    },
     playAttentionSound(name) {
         if (soundEnabled) alertControls.playAttentionSound(name);
     },
