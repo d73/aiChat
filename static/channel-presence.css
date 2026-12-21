@@ -762,17 +762,15 @@
 .channel-sidebar-row-actions button {
     background: transparent;
     border: none;
-    color: var(--text-dim);
+    color: inherit;
     cursor: pointer;
     padding: 2px;
     border-radius: var(--radius-sm);
-    opacity: 0.7;
-    transition: opacity 0.12s, background 0.12s;
+    transition: background 0.12s;
 }
 
 .channel-sidebar-row-actions button:hover {
-    opacity: 1;
-    background: var(--white-10);
+    background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 /* Collapsible "Inactive" / "Archived" groups under the active channels. */
