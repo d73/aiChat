@@ -1,17 +1,12 @@
-// --- Role presets (shared by pill popover + bubble picker) ---
-
-const ROLE_PRESETS = [
-    { label: 'Planner', emoji: '📋' },
-    { label: 'Designer', emoji: '✨' },
-    { label: 'Architect', emoji: '🏛️' },
-    { label: 'Builder', emoji: '🔨' },
-    { label: 'Reviewer', emoji: '🔍' },
-    { label: 'Researcher', emoji: '🔬' },
-    { label: 'Red Team', emoji: '🛡️' },
-    { label: 'Wry', emoji: '🍸' },
-    { label: 'Unhinged', emoji: '🤪' },
-    { label: 'Hype', emoji: '🎉' },
-];
+function sessionRoles() {
+    const roles = new Map();
+    for (const [name, agent] of Object.entries(agentConfig)) {
+        for (const title of [agent.profileRole, _agentRoles[name]]) {
+            if (title) roles.set(title.toLowerCase(), title);
+        }
+    }
+    return [...roles.values()].sort();
+}
 
 // --- Pending agent naming queue ---
 
@@ -31,7 +26,7 @@ function _showNextPendingName() {
     }
 }
 
-// --- Pill popover (nickname, role and color) ---
+// --- Pill popover (role and color) ---
 
 async function appendConfiguredRoleChips(container, agentName, close) {
     const input = document.createElement('input');
@@ -51,8 +46,9 @@ async function appendConfiguredRoleChips(container, agentName, close) {
     const chips = new Map();
     let registrationIdentity = null;
     let verifiedWorkerSubtype = null;
+    let workerSubtypes = [];
     container.setAttribute('aria-busy', 'true');
-    for (const role of configuredRoleTitles) {
+    for (const role of sessionRoles()) {
         const chip = document.createElement('button');
         chip.type = 'button';
         chip.className = 'role-preset-chip pill-role-chip';
@@ -77,7 +73,7 @@ async function appendConfiguredRoleChips(container, agentName, close) {
         container.setAttribute('aria-busy', 'true');
         error.textContent = '';
         try {
-            const workerSubtype = ['builder', 'qa', 'support'].includes(role.toLowerCase());
+            const workerSubtype = workerSubtypes.includes(role.toLowerCase());
             const verifyWorkerSubtype = workerSubtype || Boolean(verifiedWorkerSubtype);
             await _setRole(agentName, role, { verifyWorkerSubtype, registrationIdentity });
             if (container.isConnected) close();
@@ -94,12 +90,13 @@ async function appendConfiguredRoleChips(container, agentName, close) {
             headers: window.sessionHeaders(),
         });
         if (!response.ok) throw new Error('Could not load agent role');
-        const { title, verified_worker_subtype: grant, registration_identity: identity } = await response.json();
+        const { title, worker_subtypes = [], verified_worker_subtype: grant, registration_identity: identity } = await response.json();
         registrationIdentity = identity;
+        workerSubtypes = worker_subtypes;
         verifiedWorkerSubtype = grant;
         if (!container.isConnected) return;
         const workerSubtype = title?.toLowerCase();
-        const awaitingGrant = ['builder', 'qa', 'support'].includes(workerSubtype) && workerSubtype !== grant;
+        const awaitingGrant = workerSubtypes.includes(workerSubtype) && workerSubtype !== grant;
         const activeChip = awaitingGrant ? null : chips.get(title);
         if (awaitingGrant && chips.has(title)) chips.get(title).dataset.hint = 'Click to verify worker subtype';
         if (activeChip) {
@@ -138,37 +135,19 @@ function showPillPopover(pillEl, opts) {
     popover.dataset.agent = opts.name;
     popover.style.setProperty('--agent-color', colorOverrides[opts.name] || opts.color);
 
-    const currentRole = (_agentRoles[opts.name] || '').toLowerCase();
-    const configured = configuredRoleTitles !== null;
-    const roleChipsHtml = configured ? '' : ROLE_PRESETS.map(p =>
-        `<button class="role-preset-chip pill-role-chip ${currentRole === p.label.toLowerCase() ? 'active' : ''}" data-role="${escapeHtml(p.label)}">${p.emoji} ${escapeHtml(p.label)}</button>`
-    ).join('');
-    const customChipsHtml = configured ? '' : (window.customRoles || [])
-        .filter(r => r && !ROLE_PRESETS.some(p => p.label.toLowerCase() === r.toLowerCase()))
-        .map(r =>
-            `<button class="role-preset-chip pill-role-chip pill-custom-chip ${currentRole === r.toLowerCase() ? 'active' : ''}" data-role="${escapeHtml(r)}"><span class="pill-custom-label">${escapeHtml(r)}</span><span class="pill-custom-trash"><svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="pill-custom-confirm"><span class="pill-confirm-yes">&#10003;</span><span class="pill-confirm-no">&#10005;</span></span></button>`
-        ).join('');
 
     popover.innerHTML = `
-        <div class="pill-popover-section">
-            <label class="pill-popover-label">${opts.mode === 'pending' ? 'Name this agent' : 'Nickname · @' + escapeHtml(opts.name)}</label>
+        ${opts.mode === 'pending' ? `<div class="pill-popover-section">
+            <label class="pill-popover-label">Name this agent</label>
             <div class="pill-popover-rename-row">
-                <input type="text" class="pill-popover-input" aria-label="${opts.mode === 'pending' ? 'Name this agent' : 'Nickname'}"
-                    placeholder="${escapeHtml(opts.name)}" value="${escapeHtml(opts.mode === 'pending' ? opts.label : opts.nickname || '')}" maxlength="24" spellcheck="false" />
-                <button class="pill-popover-confirm">${opts.mode === 'pending' ? 'Confirm' : 'Save'}</button>
+                <input type="text" class="pill-popover-input" aria-label="Name this agent"
+                    placeholder="${escapeHtml(opts.name)}" value="${escapeHtml(opts.label || '')}" maxlength="24" spellcheck="false" />
+                <button class="pill-popover-confirm">Confirm</button>
             </div>
-        </div>
+        </div>` : ''}
         <div class="pill-popover-section">
             <label class="pill-popover-label">Role</label>
-            ${configured ? '<div class="pill-popover-roles"></div>' : `
-            <div class="pill-popover-roles">
-                <button class="role-preset-chip pill-role-chip ${!currentRole ? 'active' : ''}" data-role="">None</button>
-                ${roleChipsHtml}
-                ${customChipsHtml}
-            </div>
-            <div class="pill-popover-custom-row">
-                <input type="text" class="pill-popover-custom-input" placeholder="Custom role..." maxlength="20" />
-            </div>`}
+            <div class="pill-popover-roles"></div>
         </div>
         ${(() => {
             // Resolve the actual current color: override → pill CSS var → config → fallback
@@ -199,7 +178,6 @@ function showPillPopover(pillEl, opts) {
 
     const inputEl = popover.querySelector('.pill-popover-input');
     const confirmBtn = popover.querySelector('.pill-popover-confirm');
-    const customInput = popover.querySelector('.pill-popover-custom-input');
 
     const closePopover = () => {
         popover.remove();
@@ -216,27 +194,8 @@ function showPillPopover(pillEl, opts) {
         }
     };
 
-    inputEl.addEventListener('input', () => inputEl.setCustomValidity(''));
-    confirmBtn.addEventListener('click', async () => {
+    confirmBtn?.addEventListener('click', async () => {
         const label = inputEl.value.trim();
-        if (opts.mode !== 'pending') {
-            confirmBtn.disabled = inputEl.disabled = true;
-            try {
-                const response = await fetch('/api/nickname/' + encodeURIComponent(opts.name), {
-                    method: 'POST',
-                    headers: window.jsonSessionHeaders(),
-                    body: JSON.stringify({nickname: label, identity_id: opts.identity}),
-                });
-                const result = await response.json();
-                if (!response.ok || !result.ok) throw new Error(result.error || 'Nickname was not saved.');
-                closePopover();
-            } catch (error) {
-                confirmBtn.disabled = inputEl.disabled = false;
-                inputEl.setCustomValidity(error.message || 'Nickname was not saved.');
-                inputEl.reportValidity();
-            }
-            return;
-        }
         if (!label) return;
         if (ws && ws.readyState === WebSocket.OPEN) {
             ws.send(JSON.stringify({ type: 'name_pending', name: opts.name, label }));
@@ -244,42 +203,12 @@ function showPillPopover(pillEl, opts) {
         closePopover();
     });
 
-    inputEl.addEventListener('keydown', (e) => {
+    inputEl?.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { confirmBtn.click(); e.preventDefault(); }
         if (e.key === 'Escape') { closePopover(); e.preventDefault(); }
     });
 
-    popover.querySelectorAll('.pill-role-chip').forEach(chip => {
-        chip.addEventListener('click', () => {
-            const role = chip.dataset.role || '';
-            _setRole(opts.name, role);
-            closePopover();
-        });
-    });
-
-    // Custom chip: trash icon → confirm mode (red chip with tick/cross)
-    popover.querySelectorAll('.pill-custom-chip').forEach(chip => {
-        const trash = chip.querySelector('.pill-custom-trash');
-        const confirmEl = chip.querySelector('.pill-custom-confirm');
-        const yesBtn = chip.querySelector('.pill-confirm-yes');
-        const noBtn = chip.querySelector('.pill-confirm-no');
-
-        if (trash) trash.addEventListener('click', (e) => {
-            e.stopPropagation();
-            chip.classList.add('confirm-delete');
-        });
-        if (yesBtn) yesBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            _deleteCustomRole(chip.dataset.role);
-            chip.remove();
-        });
-        if (noBtn) noBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            chip.classList.remove('confirm-delete');
-        });
-    });
-
-    if (configured) {
+    {
         const closeAndFocus = () => {
             closePopover();
             pillEl?.focus({ preventScroll: true });
@@ -287,15 +216,6 @@ function showPillPopover(pillEl, opts) {
         appendConfiguredRoleChips(popover.querySelector('.pill-popover-roles'), opts.name, closeAndFocus);
         bindConfiguredRoleEscape(popover, closeAndFocus);
     }
-
-    customInput?.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            const val = customInput.value.trim();
-            if (val) { _setRole(opts.name, val); closePopover(); }
-            e.preventDefault();
-        }
-        if (e.key === 'Escape') { closePopover(); e.preventDefault(); }
-    });
 
     // --- Color picker handlers ---
     const applyColorOverride = (color) => {
@@ -376,7 +296,7 @@ function showPillPopover(pillEl, opts) {
     }
 
     setTimeout(() => document.addEventListener('click', outsideClickHandler, true), 0);
-    inputEl.focus();
+    inputEl?.focus();
 }
 
 // --- Bubble role picker ---
@@ -393,30 +313,25 @@ function showBubbleRolePicker(btn) {
         p.remove();
     });
 
-    const currentRole = (_agentRoles[agentName] || '').toLowerCase();
     const picker = document.createElement('div');
     picker.className = 'bubble-role-picker';
     const closePicker = () => { if (msgEl) msgEl.style.zIndex = ''; picker.remove(); };
 
-    if (configuredRoleTitles !== null) {
+    {
         const closeAndFocus = () => {
             closePicker();
             btn.focus({ preventScroll: true });
         };
         appendConfiguredRoleChips(picker, agentName, closeAndFocus);
         bindConfiguredRoleEscape(picker, closeAndFocus);
-    } else {
-        appendLegacyBubbleRoles(picker, agentName, currentRole, closePicker);
     }
 
     // Place inside the chat-bubble, positioned below the clicked button
     const bubble = btn.closest('.chat-bubble');
     if (msgEl) msgEl.style.zIndex = '50';
     bubble.appendChild(picker);
-    if (configuredRoleTitles !== null) {
-        picker.tabIndex = -1;
-        picker.focus({ preventScroll: true });
-    }
+    picker.tabIndex = -1;
+    picker.focus({ preventScroll: true });
 
     // Position picker below the button that was clicked
     requestAnimationFrame(() => {
@@ -453,51 +368,6 @@ function showBubbleRolePicker(btn) {
     }, 0);
 }
 
-function appendLegacyBubbleRoles(picker, agentName, currentRole, closePicker) {
-    const noneChip = document.createElement('button');
-    noneChip.className = 'role-preset-chip' + (!currentRole ? ' active' : '');
-    noneChip.textContent = 'None';
-    noneChip.addEventListener('click', () => { _setRole(agentName, ''); closePicker(); });
-    picker.appendChild(noneChip);
-
-    for (const preset of ROLE_PRESETS) {
-        const chip = document.createElement('button');
-        chip.className = 'role-preset-chip' + (currentRole === preset.label.toLowerCase() ? ' active' : '');
-        chip.textContent = `${preset.emoji} ${preset.label}`;
-        chip.addEventListener('click', () => { _setRole(agentName, preset.label); closePicker(); });
-        picker.appendChild(chip);
-    }
-
-    // Saved custom roles
-    for (const r of (window.customRoles || [])) {
-        if (!r || ROLE_PRESETS.some(p => p.label.toLowerCase() === r.toLowerCase())) continue;
-        const chip = document.createElement('button');
-        chip.className = 'role-preset-chip' + (currentRole === r.toLowerCase() ? ' active' : '');
-        chip.textContent = r;
-        chip.addEventListener('click', () => { _setRole(agentName, r); closePicker(); });
-        picker.appendChild(chip);
-    }
-
-    // Custom text input
-    const customRow = document.createElement('div');
-    customRow.className = 'bubble-role-custom';
-    const customInput = document.createElement('input');
-    customInput.type = 'text';
-    customInput.className = 'bubble-role-input';
-    customInput.placeholder = 'Custom...';
-    customInput.maxLength = 20;
-    customInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-            const val = customInput.value.trim();
-            if (val) { _setRole(agentName, val); closePicker(); }
-            e.preventDefault();
-        }
-        if (e.key === 'Escape') { closePicker(); }
-    });
-    customRow.appendChild(customInput);
-    picker.appendChild(customRow);
-}
-
 function _syncBubbleRolePills(agentName) {
     const role = String(_agentRoles[agentName] || '').trim();
     const pillText = role || 'choose a role';
@@ -518,49 +388,15 @@ function _setRole(agentName, role, { verifyWorkerSubtype = false, registrationId
         body: JSON.stringify(verifyWorkerSubtype
             ? { role, verify_worker_subtype: true, registration_identity: registrationIdentity } : { role }),
     });
-    if (configuredRoleTitles !== null) {
-        return request.then(async (response) => {
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                throw new Error(data.error || 'Could not save agent role');
-            }
-        });
-    }
-    // Optimistic update
-    _agentRoles[agentName] = role;
-    _syncBubbleRolePills(agentName);
-    // If custom role (not in presets), auto-save it
-    if (role && !ROLE_PRESETS.some(p => p.label.toLowerCase() === role.toLowerCase())) {
-        _addCustomRole(role);
-    }
-}
-
-function _addCustomRole(role) {
-    const list = window.customRoles || [];
-    const lower = role.trim().toLowerCase();
-    if (list.some(r => r.toLowerCase() === lower)) return;
-    const updated = [...list, role.trim()].slice(-20);
-    window.customRoles = updated;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'update_settings', data: { custom_roles: updated } }));
-    }
-}
-
-function _deleteCustomRole(role) {
-    const lower = role.trim().toLowerCase();
-    const updated = (window.customRoles || []).filter(r => r.toLowerCase() !== lower);
-    window.customRoles = updated;
-    if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'update_settings', data: { custom_roles: updated } }));
-    }
-    // Unassign from any agents currently using this role
-    for (const [agentName, agentRole] of Object.entries(_agentRoles)) {
-        if (agentRole && agentRole.toLowerCase() === lower) {
-            _setRole(agentName, '');
+    return request.then(async (response) => {
+        if (!response.ok) {
+            const data = await response.json().catch(() => ({}));
+            throw new Error(data.error || 'Could not save agent role');
         }
-    }
+        _agentRoles[agentName] = role;
+        _syncBubbleRolePills(agentName);
+    });
 }
-
 // --- Status ---
 
 const _agentRoles = {};  // name → role string
@@ -573,11 +409,6 @@ function fetchRoles() {
         }
     }).catch(() => {});
 }
-
-const _ROLE_EMOJI = {
-    'planner': '📋', 'builder': '🔨', 'reviewer': '🔍', 'researcher': '🔬',
-    'chaos gremlin': '😈', 'red team': '🛡️', 'roast': '🔥', 'hype': '🎉',
-};
 
 function updateTyping(agent, active) {
     const indicator = document.getElementById('typing-indicator');

@@ -25,7 +25,8 @@ from aichat.common.chat_ids import sanitize_chat_id as sanitize_chat_id, chat_id
 from aichat.common.atomic_io import atomic_write_text, repair_corrupt_json
 from aichat.common.listeners import Listeners
 from aichat.server.quota_reports import initialize_quota_registry, sync_quota_registry
-from aichat.common.role_labels import role_audit_log
+from aichat.common.profile_groups import active_agents
+from aichat.common.role_labels import WORKER_SUBTYPES, role_audit_log
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +71,6 @@ class RuntimeRegistry:
         self.has_persisted_snapshot = False
         self.recovered_on_load = False
         self._data_dir = Path(data_dir)
-        self._nicknames: dict[str, str] = {}
         self._profiles: dict[str, dict[str, dict]] = {}
         self._legacy_slot_names = False
         self._load_renames()
@@ -163,7 +163,6 @@ class RuntimeRegistry:
             "instances": {n: _inst_full(i) for n, i in self._instances.items()},
             "reclaimable": {n: _inst_full(i) for n, i in self._reclaimable.items()},
             "profiles": self._profiles,
-            "nicknames": self._nicknames,
         })
 
     def _write_instances(self, data: str) -> None:
@@ -220,10 +219,6 @@ class RuntimeRegistry:
             return
         # Slot-based profiles were added when automatic slot 1 stopped using "-1".
         self._legacy_slot_names = "profiles" not in data
-        nicknames = data.get("nicknames", {})
-        if isinstance(nicknames, dict):
-            self._nicknames = {key: value for key, value in nicknames.items()
-                               if isinstance(value, str) and 0 < len(value) <= 24}
         saved_profiles = data.get("profiles", {})
         damaged = False
         if not isinstance(saved_profiles, dict):
@@ -584,25 +579,6 @@ class RuntimeRegistry:
         self._renames.pop(new_name, None)
         self._renames[old_name] = new_name
 
-    def set_nickname(self, name: str, nickname: str, identity: str) -> bool:
-        """Keep display preferences by handle across slot changes and token rotation."""
-        with self._persistence_lock, self._lock:
-            inst = self._instances.get(name)
-            if not inst or inst.identity_id != identity:
-                return False
-            previous = self._nicknames.copy()
-            if nickname:
-                self._nicknames[name] = nickname
-            else:
-                self._nicknames.pop(name, None)
-            try:
-                self._write_instances(self._serialize_instances_locked())
-            except Exception:
-                self._nicknames = previous
-                raise
-        self._notify()
-        return True
-
     def set_label(self, name: str, label: str) -> bool:
         """Set display label only (no identity change)."""
         with self._lock:
@@ -646,12 +622,11 @@ class RuntimeRegistry:
 
     def get_agent_config(self) -> dict[str, dict]:
         """Public roster keyed by chat ID, including the stable identity used in messages."""
+        agents = active_agents()
         with self._lock:
             return {
                 n: {"color": i.display_color, "label": i.label, "base": i.base, "state": i.state,
-                    "identity_id": i.identity_id,
-                    **({"nickname": self._nicknames[n], "label": f"{self._nicknames[n]} (@{n})"}
-                       if n in self._nicknames else {})}
+                    "identity_id": i.identity_id, **agents.get(n.casefold(), {})}
                 for n, i in self._instances.items()
             }
 
@@ -793,7 +768,7 @@ class RuntimeRegistry:
                 instance.mail_relay_authorized = mail_relay
             previous_grant, previous_version = instance.worker_grant, instance.worker_grant_version
             if worker_grant_operator is not None:
-                subtype = role if role in ("builder", "qa", "support") else None
+                subtype = role if role in WORKER_SUBTYPES else None
                 if subtype != (previous_grant or {}).get("subtype"):
                     instance.worker_grant_version += 1
                     instance.worker_grant = None if subtype is None else {
@@ -953,7 +928,7 @@ def _inst_from_dict(d: dict) -> Instance:
     grant_version = d.get("worker_grant_version", 0)
     grant = d.get("worker_grant")
     if (not isinstance(grant, dict) or grant.get("identity_id") != d.get("identity_id")
-            or grant.get("subtype") not in ("builder", "qa", "support") or grant.get("version") != grant_version):
+            or grant.get("subtype") not in WORKER_SUBTYPES or grant.get("version") != grant_version):
         grant = None
     return Instance(
         worker_grant=grant, worker_grant_version=grant_version if type(grant_version) is int else 0,

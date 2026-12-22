@@ -4,6 +4,7 @@ import uuid
 from contextlib import nullcontext
 
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+from aichat.common.role_labels import WORKER_SUBTYPES
 from aichat.jobs.job_lifecycle import (
     ACTIVE,
     CLOSED,
@@ -42,7 +43,7 @@ class Assignments(JobStorage):
             "worker_subtype", "review_revision", "lead", "security", "qa", "excluded",
         }:
             raise ValueError("Handoff policy must specify subtype, revision, all reviewer slots and exclusions.")
-        if policy["worker_subtype"] not in ("builder", "qa", "support"):
+        if policy["worker_subtype"] not in WORKER_SUBTYPES:
             raise ValueError("Handoff policy requires a recognized worker subtype.")
         revision = policy["review_revision"]
         if revision is not None and (not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision)):

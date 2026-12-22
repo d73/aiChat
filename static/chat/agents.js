@@ -57,11 +57,13 @@ function refreshAgentColors() {
 function recolorMessages() {
     const msgs = document.querySelectorAll('.message[data-sender]');
     for (const el of msgs) {
-        const { agent, name, color, avatar } = senderAppearance(renderedSender(el));
+        const { agent, name, color, avatar, modelInfo } = senderAppearance(renderedSender(el));
         if (agent && el.dataset.senderIdentity) el.dataset.sender = name;
         const sender = el.querySelector('.msg-sender, .join-text strong, .summary-author, .proposal-author');
         if (!sender) continue;
         sender.textContent = name;
+        const details = el.querySelector('.agent-model-info');
+        if (details) details.textContent = modelInfo;
         if (!sender.classList.contains('message-header-name')) sender.style.color = color;
         const dot = el.querySelector('.join-dot');
         if (dot) dot.style.background = color;

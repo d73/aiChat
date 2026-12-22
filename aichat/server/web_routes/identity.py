@@ -11,7 +11,7 @@ from re import Pattern
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from aichat.common.role_labels import configured_title_for_role, validate_role_label
+from aichat.common.role_labels import WORKER_SUBTYPES, configured_title_for_role, validate_role_label
 from aichat.server.agents import AgentTrigger
 from aichat.server.readiness import is_loopback_request
 from aichat.server.registry import RuntimeRegistry
@@ -122,8 +122,9 @@ class IdentityHandlers:
         registry = self.get_registry()
         target = registry.get_instance(agent_name) if registry else None
         return JSONResponse({
-            "title": configured_title_for_role(mcp_bridge.roles.get(agent_name)),
+            "title": configured_title_for_role(mcp_bridge.roles.get(agent_name)) or mcp_bridge.roles.get(agent_name),
             "registration_identity": target["identity_id"] if target else None,
+            "worker_subtypes": WORKER_SUBTYPES,
             "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target and registry else None,
         })
 
@@ -285,24 +286,6 @@ class IdentityHandlers:
         mcp_bridge.purge_identity(retired_name, require_unregistered=True)
         return JSONResponse({"ok": True})
 
-    async def save_nickname(self, name: str, request: Request):
-        body = await json_object(request)
-        if body is None or not isinstance(body.get("nickname"), str):
-            return error_response("Invalid nickname", 400)
-        nickname = body["nickname"].strip()
-        if len(nickname) > 24 or (nickname and not nickname.isprintable()):
-            return error_response("Use up to 24 printable characters.", 400)
-        registry = self.get_registry()
-        if registry is None:
-            return error_response("Registry unavailable", 503)
-        try:
-            saved = registry.set_nickname(name, nickname, body.get("identity_id"))
-        except OSError:
-            return error_response("Could not save nickname.", 500)
-        if not saved:
-            return error_response("Agent changed. Reopen the pill.", 409)
-        return JSONResponse({"ok": True})
-
     async def rename_agent_label(self, name: str, request: Request):
         """Rename an agent (human-initiated from UI). Changes identity + label."""
         body = await json_object(request)
@@ -447,7 +430,6 @@ def build_router(handlers: IdentityHandlers) -> APIRouter:
     router.add_api_route("/api/roles/{agent_name}", handlers.set_agent_role, methods=["POST"])
     router.add_api_route("/api/register", handlers.register_agent, methods=["POST"])
     router.add_api_route("/api/deregister/{name}", handlers.deregister_agent, methods=["POST"])
-    router.add_api_route("/api/nickname/{name}", handlers.save_nickname, methods=["POST"])
     router.add_api_route("/api/label/{name}", handlers.rename_agent_label, methods=["POST"])
     router.add_api_route("/api/managed/{agent_name}/request", handlers.runtime_action, methods=["POST"])
     router.add_api_route("/api/heartbeat/{agent_name}", handlers.heartbeat, methods=["POST"])

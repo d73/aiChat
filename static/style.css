@@ -1106,6 +1106,9 @@ a.file-attachment:hover { border-color: var(--accent); }
     min-width: 0;
     white-space: nowrap;
 }
+.agent-model-info:empty { display: none; }
+.agent-model-info { color: var(--text-dim); font-size: var(--fs-xs); }
+.agent-model-info,
 .message-header-speaker,
 .message-header-recipients {
     min-width: 0;

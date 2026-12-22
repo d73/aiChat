@@ -22,23 +22,6 @@ class StableIdentityTests(unittest.TestCase):
         reg.seed(self.config)
         return reg
 
-    def test_nicknames_follow_handles_across_reordered_registrations(self):
-        for name in ("a1", "a2"):
-            inst = self.reg.register("codex", requested_name=name)
-            self.assertTrue(self.reg.set_nickname(name, "Joe", inst["identity_id"]))
-            self.assertEqual(self.reg.resolve_token(inst["token"])["name"], name)
-        self.assertFalse(self.reg.set_nickname("a1", "Wrong", inst["identity_id"]))
-        self.reg = self.restart()
-        for name in ("a2", "a1"):
-            inst = self.reg.register("codex", label=name, requested_name=name)
-            self.assertEqual(self.reg.get_agent_config()[name]["label"], f"Joe (@{name})")
-        with patch.object(self.reg, "_write_instances", side_effect=OSError):
-            with self.assertRaises(OSError):
-                self.reg.set_nickname("a1", "Lost", inst["identity_id"])
-        self.assertEqual(self.reg.get_agent_config()["a1"]["nickname"], "Joe")
-        self.assertTrue(self.reg.set_nickname("a1", "", inst["identity_id"]))
-        self.assertEqual(self.reg.get_agent_config()["a1"]["label"], "a1")
-
     def test_browser_roster_follows_rename_without_exposing_token(self):
         first = self.reg.register("codex")
         self.reg.rename(first["name"], "builder")

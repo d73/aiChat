@@ -8,14 +8,10 @@ import unicodedata
 
 role_audit_log = logging.getLogger("aichat.role_audit")
 
+# Authorization values for the Job handoff protocol, independent of picker suggestions.
+WORKER_SUBTYPES = ("builder", "qa", "support")
 _RESERVED_ALIASES = {"all", "both"}
 _configured_titles: tuple[str, ...] | None = None
-
-# Match the role picker's ROLE_PRESETS in static/chat.js.
-PRESET_ROLES = frozenset({
-    "planner", "designer", "architect", "builder", "reviewer",
-    "researcher", "red team", "wry", "unhinged", "hype",
-})
 
 
 def validate_role_label(value: object) -> str:

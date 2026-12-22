@@ -29,7 +29,7 @@ def _active_name(root):
 
 
 @lru_cache(maxsize=4)
-def _members(path, team, revision):
+def _profile(path, team, revision):
     def strip(match):
         return match[0] if match[0].startswith('"') else " "
 
@@ -37,8 +37,15 @@ def _members(path, team, revision):
     # The second pass also handles a trailing comma followed by a comment.
     directory = json.loads(_JSONC.sub(strip, _JSONC.sub(strip, source)))
     profile = directory["teams"][team]
+    details = {
+        name.casefold(): {"model": agent.get("model") or "Default model",
+                          "effort": agent.get("effort") or "Default effort",
+                          "profileRole": entry.get("jobTitle", "")}
+        for name, entry in profile["members"].items()
+        if (agent := directory["agents"][name]).get("status", "active") == "active"
+    }
     groups = profile.get("groups", {})
-    return {
+    return details, {
         name.casefold(): group
         for name, entry in profile["members"].items()
         if (group := entry.get("reportsTo")) in groups and isinstance(group, str)
@@ -46,14 +53,22 @@ def _members(path, team, revision):
     }
 
 
-def active_groups():
+def _active_profile():
     """Return the immediate group only. TermGrid resolves all reporting relationships."""
     try:
         team = os.environ.get("DTU_CHAT_TEAM") or _active_name(ROOT)
         if team:
             path = ROOT / "config" / "teams.jsonc"
             stat = path.stat()
-            return _members(path, team, (stat.st_mtime_ns, stat.st_size))
+            return _profile(path, team, (stat.st_mtime_ns, stat.st_size))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
-    return {}
+    return {}, {}
+
+
+def active_groups():
+    return _active_profile()[1]
+
+
+def active_agents():
+    return _active_profile()[0]

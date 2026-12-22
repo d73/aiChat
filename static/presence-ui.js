@@ -140,7 +140,7 @@ window.createPresenceUi = function createPresenceUi({
         const pill = document.createElement('div');
         pill.className = 'status-pill';
         pill.style.setProperty('--agent-color', colorOverride(name) || cfg.color || '#4ade80');
-        pill.innerHTML = `<span class="status-dot"></span><span class="status-label">${escapeHtml(cfg.label || name)}</span>`;
+        pill.innerHTML = `<span class="status-dot"></span><span class="status-label">${escapeHtml([cfg.label || name, cfg.model, cfg.effort].filter(Boolean).join(' · '))}</span>`;
         return pill;
     }
 
@@ -231,7 +231,7 @@ window.createPresenceUi = function createPresenceUi({
             unknownIcon.setAttribute('aria-label', unknownIcon.dataset.hint);
             unknownIcon.hidden = true;
             pill.appendChild(unknownIcon);
-            // Left-click to toggle pill popover (rename + role + color)
+            // Left-click to toggle pill popover (role + color)
             pill.addEventListener('click', (e) => {
                 e.stopPropagation();
                 if (pill.dataset.managedRequest === 'true') {
@@ -243,7 +243,7 @@ window.createPresenceUi = function createPresenceUi({
                 if (existing) { existing.remove(); return; }
                 const mode = cfg.state === 'pending' ? 'pending' : 'rename';
                 showPillPopover(pill, {
-                    name, nickname: cfg.nickname || '', identity: cfg.identity_id,
+                    name, identity: cfg.identity_id,
                     label: cfg.label || name, color: cfg.color || '#888',
                     base: cfg.base || '', mode,
                 });

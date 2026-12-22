@@ -12,16 +12,19 @@ class ProfileTests(unittest.IsolatedAsyncioTestCase):
     def test_group_membership_uses_active_profile_and_excludes_people_on_leave(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (root / "config").mkdir()
-        data = {"agents": {"A": {}, "B": {"status": "leave"}, "C": {}}, "teams": {}}
+        data = {"agents": {"A": {"model": "example", "effort": "high"}, "B": {"status": "leave"}, "C": {}}, "teams": {}}
         for name, group in (("First", "Assembly"), ("Next", "Red Team")):
             data["teams"][name] = {
                 "groups": {group: {"reportsTo": "C"}},
-                "members": {"A": {"reportsTo": group}, "B": {"reportsTo": group}, "C": {"reportsTo": None}},
+                "members": {"A": {"reportsTo": group, "jobTitle": "Example"}, "B": {"reportsTo": group}, "C": {"reportsTo": None}},
             }
         (root / "config/teams.jsonc").write_text("// fixture\n" + json.dumps(data), encoding="utf8")
         with patch.object(profile_groups, "ROOT", root), patch.object(
-            profile_groups, "_active_name", side_effect=["First", "Next", None],
+            profile_groups, "_active_name", side_effect=["First", "First", "Next", None],
         ):
+            agents = profile_groups.active_agents()
+            self.assertNotIn("b", agents)
+            self.assertEqual(agents["a"], {"model": "example", "effort": "high", "profileRole": "Example"})
             self.assertEqual(profile_groups.active_groups(), {"a": "Assembly"})
             self.assertEqual(profile_groups.active_groups(), {"a": "Red Team"})
             self.assertEqual(profile_groups.active_groups(), {})

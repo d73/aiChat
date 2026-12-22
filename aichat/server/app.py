@@ -40,7 +40,7 @@ from aichat.server.room_settings import (
 )
 from aichat.server.registry import RuntimeRegistry
 from aichat.common.chat_ids import chat_id_format_error, sanitize_chat_id
-from aichat.common.role_labels import PRESET_ROLES, configure_role_groups, configured_role_titles
+from aichat.common.role_labels import configure_role_groups, configured_role_titles
 from aichat.sessions.session_drafts import store_session_draft
 from aichat.sessions.session_store import SessionStore
 from aichat.sessions.session_engine import SessionEngine
@@ -1362,7 +1362,6 @@ class Application(AppContext):
         lower = role.lower()
         registration = (self.registry, identity_id)
         if (configured_role_titles() is not None
-                or lower in PRESET_ROLES
                 or any(saved.lower() == lower for saved in previous)):
             mcp_bridge.roles.set(name, role, registration=registration)
             return False

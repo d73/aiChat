@@ -92,8 +92,7 @@ class RoleWriteAccessTests(unittest.TestCase):
                 nickname = {"nickname": "Joe", "identity_id": "stable"}
                 url = "/api/nickname/fixture"
                 self.assertEqual(local.post(url, json=nickname).status_code, 403)
-                self.assertEqual(local.post(url, json=nickname, headers=headers).status_code, 200)
-                registry.set_nickname.assert_called_once_with("fixture", "Joe", "stable")
+                self.assertEqual(local.post(url, json=nickname, headers=headers).status_code, 404)
                 registry.rename.assert_not_called()
                 label = local.post("/api/label/fixture", json={"label": "Fixture"}, headers=headers)
                 hat = local.delete("/api/hat/fixture", headers=headers)

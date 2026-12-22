@@ -19,6 +19,7 @@ function senderAppearance({ sender, sender_kind, sender_identity, sender_base })
     return {
         agent,
         name: agent || sender,
+        modelInfo: [cfg?.model, cfg?.effort].filter(Boolean).join(' · '),
         color,
         avatar: base && Object.hasOwn(BRAND_AVATARS, base) ? BRAND_AVATARS[base] : USER_AVATAR,
     };

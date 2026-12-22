@@ -604,7 +604,7 @@ window.createChatTimeline = function createChatTimeline({
             <div class="chat-bubble" style="--bubble-color: ${senderColor}" tabindex="-1">
                 ${replyHtml}
                 <div class="bubble-header message-header">
-                    <span class="msg-sender message-header-name message-header-speaker">${escapeHtml(appearance.name)}</span>
+                    <span class="msg-sender message-header-name message-header-speaker">${escapeHtml(appearance.name)}</span><span class="agent-model-info">${escapeHtml(appearance.modelInfo || "")}</span>
                     ${window.MessageHeaders.recipientsMarkup(recipients, escapeHtml)}
                     ${rolePillHtml}${window.MessageHeaders.metadataMarkup(msg, escapeHtml)}
                 </div>
