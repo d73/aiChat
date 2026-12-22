@@ -29,6 +29,10 @@ let soundEnabled = false;  // suppress sounds during initial history load
 let activeChannel = 'general';
 try { activeChannel = localStorage.getItem('aichat-channel') || activeChannel; } catch {}
 
+// A workspace can open a room without changing other windows' saved selection.
+const workspaceRoom = new URLSearchParams(window.location?.search).get('room');
+if (workspaceRoom && /^[A-Za-z0-9._-]{1,100}$/.test(workspaceRoom)) activeChannel = workspaceRoom;
+
 let channelList = ['general'];
 let _savedInactiveHours = null;   // last idle threshold (hours) received from the server
 let channelUnread = Object.create(null);  // { channelName: count }
