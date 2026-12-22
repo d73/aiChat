@@ -44,10 +44,11 @@ class RuleDeliveryTests(unittest.TestCase):
         headers = {"authorization": f"Bearer {agent['token']}"}
         context = Mock()
         context.request_context.request.headers = headers
-        for key, value in dict(registry=registry, rules=rules, _roles={}, _ROLES_FILE=None).items():
+        for key, value in dict(registry=registry, rules=rules).items():
             self.enterContext(patch.object(mcp_bridge, key, value))
-        self.enterContext(patch.object(mcp_bridge, "touch_presence"))
-        mcp_bridge.set_role("fixture", "Reviewer", registration=registration)
+        self.enterContext(patch.multiple(mcp_bridge.roles, _roles={}, _path=None))
+        self.enterContext(patch.object(mcp_bridge.presence, "touch_presence"))
+        mcp_bridge.roles.set("fixture", "Reviewer", registration=registration)
 
         web = FastAPI()
         web.state.rule_store = rules
@@ -80,13 +81,13 @@ class RuleDeliveryTests(unittest.TestCase):
             if seconds != 1:
                 return
             if inject.call_count == 1:
-                mcp_bridge.set_role("fixture", "QA", registration=registration)
+                mcp_bridge.roles.set("fixture", "QA", registration=registration)
                 enqueue.trigger_sync("fixture", channel="ops")
             else:
                 raise StopWatcher()
 
         with (
-            patch.object(wrapper, "_fetch_role", side_effect=lambda _, name: mcp_bridge.get_role(name)),
+            patch.object(wrapper, "_fetch_role", side_effect=lambda _, name: mcp_bridge.roles.get(name)),
             patch.object(wrapper, "_fetch_active_rules", side_effect=lambda *_: active()),
             patch.object(wrapper, "_report_rule_sync"),
             patch.object(wrapper.time, "sleep", side_effect=next_wake),

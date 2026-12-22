@@ -13,9 +13,9 @@ def reason_for(agents, instance):
         return "on_leave"
     if agents.quota_pause(instance["identity_id"]):
         return "quota_paused"
-    if not mcp_bridge.is_online(name):
+    if not mcp_bridge.presence.is_online(name):
         return "offline"
-    if mcp_bridge.managed_status(name) in ("Working", *WORKING_ACTIVITY_LABELS.values()):
+    if mcp_bridge.presence.managed_status(name) in ("Working", *WORKING_ACTIVITY_LABELS.values()):
         return "busy"
     if not agents.is_available(name):
         return "unavailable"

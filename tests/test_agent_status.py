@@ -22,35 +22,35 @@ class PresenceTests(unittest.TestCase):
         self.addCleanup(mcp_bridge.purge_identity, name)
         now = 100
         with patch("aichat.server.presence.time", SimpleNamespace(monotonic=lambda: now)):
-            snapshot = lambda: mcp_bridge.capture_status_presence([name])[name]
-            mcp_bridge.start_registration_presence(name, activity_known=True)
+            snapshot = lambda: mcp_bridge.presence.capture_status_presence([name])[name]
+            mcp_bridge.presence.start_registration_presence(name, activity_known=True)
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
 
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertIs(snapshot().active, False)
             self.assertEqual(snapshot().idle_seconds, 0)
             for _ in range(60):
                 now += 5
-                mcp_bridge.touch_presence(name)
-                mcp_bridge.set_active(name, False)
+                mcp_bridge.presence.touch_presence(name)
+                mcp_bridge.presence.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 300)
             self.assertEqual(build_snapshot([name], {name: snapshot()}, [], "ops")[0],
                              f"{name} · Idle for 5 min")
 
-            mcp_bridge.set_active(name, True)
+            mcp_bridge.presence.set_active(name, True)
             self.assertIs(snapshot().active, True)
             self.assertIsNone(snapshot().idle_seconds)
             now += 1
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 0)
 
             now += 2
-            mcp_bridge.start_registration_presence(name, activity_known=True)
+            mcp_bridge.presence.start_registration_presence(name, activity_known=True)
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
             now += 1
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 0)
 
     def test_unknown_and_expired_presence_clear_idle_time(self):
@@ -58,42 +58,42 @@ class PresenceTests(unittest.TestCase):
         self.addCleanup(mcp_bridge.purge_identity, name)
         now = 100
         with patch("aichat.server.presence.time", SimpleNamespace(monotonic=lambda: now)):
-            snapshot = lambda: mcp_bridge.capture_status_presence([name])[name]
-            mcp_bridge.start_registration_presence(name, activity_known=False)
-            mcp_bridge.set_active(name, False)
+            snapshot = lambda: mcp_bridge.presence.capture_status_presence([name])[name]
+            mcp_bridge.presence.start_registration_presence(name, activity_known=False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
-            mcp_bridge.set_activity_known(name, True)
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_activity_known(name, True)
+            mcp_bridge.presence.set_active(name, False)
             self.assertIs(snapshot().active, False)
             self.assertEqual(snapshot().idle_seconds, 0)
 
             now += 1
-            mcp_bridge.set_activity_known(name, False)
+            mcp_bridge.presence.set_activity_known(name, False)
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertIsNone(snapshot().idle_seconds)
-            mcp_bridge.set_activity_known(name, True)
+            mcp_bridge.presence.set_activity_known(name, True)
 
-            mcp_bridge.set_active(name, True)
+            mcp_bridge.presence.set_active(name, True)
             self.assertIs(snapshot().active, True)
             now += mcp_bridge.ACTIVITY_TIMEOUT + 1
-            self.assertFalse(mcp_bridge.is_active(name))
+            self.assertFalse(mcp_bridge.presence.is_active(name))
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
 
-            mcp_bridge.touch_presence(name)
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.touch_presence(name)
+            mcp_bridge.presence.set_active(name, False)
             now += 1
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 1)
             now += mcp_bridge.PRESENCE_TIMEOUT
             self.assertFalse(snapshot().online)
-            mcp_bridge.touch_presence(name)
+            mcp_bridge.presence.touch_presence(name)
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
-            mcp_bridge.set_active(name, False)
+            mcp_bridge.presence.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 0)
 
 
@@ -205,8 +205,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
             "_reported_activity": {}, "_idle_since": {}, "_needs_input_ts": {},
         }))
         for name in ("idle", "busy", "pending"):
-            mcp_bridge.start_registration_presence(name, activity_known=True)
-            mcp_bridge.set_active(name, name != "idle")
+            mcp_bridge.presence.start_registration_presence(name, activity_known=True)
+            mcp_bridge.presence.set_active(name, name != "idle")
 
     def test_bare_and_explicit_all_use_the_same_roster(self):
         configured = {"codex": {}, "claude": {}}
@@ -245,7 +245,7 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
 
         async def after_snapshot(*args, **kwargs):
             self.assertEqual(self.changes[-1]["reply_to"], request["id"])
-            mcp_bridge.set_active("busy", False)
+            mcp_bridge.presence.set_active("busy", False)
 
         self.wake.side_effect = after_snapshot
         await app._handle_new_message(request)

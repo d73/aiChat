@@ -150,7 +150,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             chat_app, _event_loop=loop, store=self.messages, registry=registry,
             agents=agents, router=Router(["asker"]), session_engine=None,
             _unarchive_for_activity=Mock(return_value=False),
-        ), patch.object(mcp_bridge, "is_online", return_value=True):
+        ), patch.object(mcp_bridge.presence, "is_online", return_value=True):
             await asyncio.to_thread(self.coordinator.tick)
             await asyncio.wait_for(wake.wait(), timeout=3)
         expected_reply = "@asker Change\n\nUse port 9000"

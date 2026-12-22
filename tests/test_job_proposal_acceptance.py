@@ -46,8 +46,8 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         stack.enter_context(patch.multiple(app, jobs=self.jobs, store=self.messages,
                                            registry=self.registry, room_settings=self.settings,
                                            _broadcast=AsyncMock()))
-        stack.enter_context(patch.multiple(mcp_bridge, store=self.messages, registry=self.registry,
-                                           touch_presence=Mock()))
+        stack.enter_context(patch.multiple(mcp_bridge, store=self.messages, registry=self.registry))
+        stack.enter_context(patch.object(mcp_bridge.presence, "touch_presence"))
 
     def message(self, text="Keep the selected row visible.", channel="tools", **fields):
         return self.messages.add("Derek", text, channel=channel, sender_kind="human", **fields)

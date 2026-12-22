@@ -24,8 +24,8 @@ class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
             (app, "room_settings", self.settings),
             (app, "_event_loop", None),
             (app, "_settings_path", lambda: self.settings_file),
-            (mcp_bridge, "_ROLES_FILE", self.roles_file),
-            (mcp_bridge, "_roles", {}),
+            (mcp_bridge.roles, "_path", self.roles_file),
+            (mcp_bridge.roles, "_roles", {}),
             (mcp_bridge.presence, "_last_seen", {}),
             (mcp_bridge.presence, "_activity_known", {}),
         ):
@@ -38,7 +38,7 @@ class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
         return response.status_code, json.loads(response.body)
 
     async def test_explicit_and_allocated_names_store_expected_role(self):
-        mcp_bridge.set_role("c1", "Old role")
+        mcp_bridge.roles.set("c1", "Old role")
 
         status, named = await self.register(name="c1", role="  Team Lead  ")
         self.assertEqual((status, named["name"], named["role"]), (200, "c1", "Team Lead"))
@@ -50,14 +50,14 @@ class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
         self.broadcast_settings.assert_awaited_once()
 
     async def test_preset_and_unflagged_registration_do_not_add_custom_roles(self):
-        mcp_bridge.set_role("c1", "Existing")
+        mcp_bridge.roles.set("c1", "Existing")
         status, named = await self.register(name="c1")
         self.assertEqual(status, 200)
         self.assertNotIn("role", named)
-        self.assertEqual(mcp_bridge.get_role("c1"), "Existing")
+        self.assertEqual(mcp_bridge.roles.get("c1"), "Existing")
 
         status, allocated = await self.register(role="rEVIEWER")
-        self.assertEqual((status, mcp_bridge.get_role(allocated["name"])), (200, "rEVIEWER"))
+        self.assertEqual((status, mcp_bridge.roles.get(allocated["name"])), (200, "rEVIEWER"))
         self.assertFalse(self.settings_file.exists())
         self.broadcast_settings.assert_not_awaited()
 
@@ -70,19 +70,19 @@ class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.roles_file.exists())
 
     async def test_role_write_failure_releases_name_and_restores_custom_roles(self):
-        mcp_bridge.set_role("c1", "Existing")
-        with patch.object(mcp_bridge, "_write_roles", side_effect=OSError("locked")), self.assertLogs("aichat.server.app"):
+        mcp_bridge.roles.set("c1", "Existing")
+        with patch.object(mcp_bridge.roles, "_write", side_effect=OSError("locked")), self.assertLogs("aichat.server.app"):
             status, _ = await self.register(name="c1", role="Team Lead")
         self.assertEqual(status, 503)
         self.assertEqual(self.registry.get_all_names(), [])
-        self.assertEqual(mcp_bridge.get_role("c1"), "Existing")
+        self.assertEqual(mcp_bridge.roles.get("c1"), "Existing")
         self.assertEqual(json.loads(self.settings_file.read_text())["custom_roles"], [])
         self.broadcast_settings.assert_not_awaited()
         self.assertEqual(RuntimeRegistry(self.root).get_all_names(), [])
 
         status, _ = await self.register(name="c1", role="Team Lead")
         self.assertEqual(status, 200)
-        self.assertEqual(mcp_bridge.get_role("c1"), "Team Lead")
+        self.assertEqual(mcp_bridge.roles.get("c1"), "Team Lead")
 
     async def test_custom_roles_use_picker_limit(self):
         self.settings["custom_roles"] = [f"Custom {n}" for n in range(20)]

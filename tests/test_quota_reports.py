@@ -9,7 +9,7 @@ from unittest import mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from aichat.server import app
+from aichat.server import app, mcp_bridge
 from aichat.server.agents import _spool_trigger, take_trigger
 from aichat.server.quota_reports import QUOTA_REPORT_PATH, QuotaProducers, QuotaReport, sync_quota_registry
 from aichat.server.registry import RuntimeRegistry
@@ -521,8 +521,8 @@ class TestQuotaWorkerGrant(unittest.TestCase):
         self.enterContext(mock.patch.object(app, "registry", self.registry))
         self.enterContext(mock.patch.object(app, "session_token", "fixture"))
         self.enterContext(mock.patch.object(app, "broadcast_status", new=mock.AsyncMock()))
-        self.enterContext(mock.patch("aichat.server.mcp_bridge._roles", {}))
-        self.enterContext(mock.patch("aichat.server.mcp_bridge._ROLES_FILE", None))
+        self.enterContext(mock.patch.object(mcp_bridge.roles, "_roles", {}))
+        self.enterContext(mock.patch.object(mcp_bridge.roles, "_path", None))
         app._install_security_middleware("fixture", {})
         self.client = self.enterContext(TestClient(
             api, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50100),

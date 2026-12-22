@@ -1213,7 +1213,7 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             chat_app, _event_loop=self.loop, store=self.messages, registry=registry,
             agents=agents, router=Router(["asker", "someone"]), session_engine=None,
             _unarchive_for_activity=Mock(return_value=False),
-        ), patch.object(mcp_bridge, "is_online", return_value=True):
+        ), patch.object(mcp_bridge.presence, "is_online", return_value=True):
             result = await asyncio.to_thread(self.report, check, "replies", replies=records)
             await asyncio.wait_for(woke.wait(), timeout=3)
         self.assertTrue(result["ok"])

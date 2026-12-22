@@ -51,5 +51,5 @@ class PresenceMonitorTests(unittest.TestCase):
         activity = dict(fresh=True, offline=True, idle=True)
         with patch.multiple(bridge.presence, _last_seen=dict(fresh=100, idle=100), _activity=activity,
                             _activity_ts=dict(fresh=100, offline=100, idle=-1000)):
-            self.assertEqual(bridge.poll_presence(100), ({"fresh", "idle"}, {"fresh"}))
+            self.assertEqual(bridge.presence.poll_presence(100), ({"fresh", "idle"}, {"fresh"}))
             self.assertEqual(activity, dict(fresh=True, offline=False, idle=False))

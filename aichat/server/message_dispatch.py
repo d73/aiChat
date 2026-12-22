@@ -133,7 +133,7 @@ class MessageDispatcher:
 
         roster = registry.get_all() if registry else None
         targets = agent_status.resolve_targets(msg["text"], roster, self._get_agent_config())
-        presence = mcp_bridge.capture_status_presence(targets)
+        presence = mcp_bridge.presence.capture_status_presence(targets)
         if roster is not None:
             for name in targets:
                 if roster.get(name, {}).get("state") == "pending":
@@ -148,7 +148,7 @@ class MessageDispatcher:
         }
         text, followups = agent_status.build_snapshot(
             targets, presence, visible_jobs, channel, quota_pauses=quota_pauses,
-            managed={name: mcp_bridge.managed_status(name) for name in targets},
+            managed={name: mcp_bridge.presence.managed_status(name) for name in targets},
         )
         store.add("system", text or agent_status.USAGE, msg_type="system", channel=channel,
                   reply_to=reply_to, uid=uid, metadata={"agent_status": True})
@@ -330,5 +330,5 @@ class MessageDispatcher:
                 store.add("system", f"Could not queue a wake for @{target}.",
                           msg_type="system", channel=channel, reply_to=msg.get("id"))
                 continue
-            if not mcp_bridge.is_online(target):
+            if not mcp_bridge.presence.is_online(target):
                 store.add("system", f"{target} appears offline — message queued.", msg_type="system", channel=channel)

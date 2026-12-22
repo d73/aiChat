@@ -14,9 +14,9 @@ class UnreadCursorTests(unittest.TestCase):
         self.store = MessageStore(str(Path(directory) / "messages.jsonl"))
         self.enterContext(patch.object(bridge.presence, "_last_seen", {}))
         self.enterContext(patch.multiple(
-            bridge, store=self.store, registry=None, _cursors={},
-            _empty_read_count={}, _CURSORS_FILE=None, _last_read_channel={}, _last_read_job_id={},
+            bridge, store=self.store, registry=None,
         ))
+        self.enterContext(patch.multiple(bridge.reads, _cursors={}, _empty_reads={}, _path=None, _last_channel={}, _last_job={}))
 
     def test_unavailable_job_never_falls_back_to_general(self):
         self.add(1)
@@ -24,7 +24,7 @@ class UnreadCursorTests(unittest.TestCase):
             self.assertIn("unavailable", bridge.chat_send("reader", "private", job_id=42))
             self.assertIn("unavailable", bridge.chat_read("reader", job_id=42))
         self.assertEqual(len(self.store.get_recent(10)), 1)
-        self.assertNotIn("reader", bridge._cursors)
+        self.assertNotIn("reader", bridge.reads._cursors)
 
     def add(self, count):
         return [self.store.add("human", str(index))["id"] for index in range(count)]

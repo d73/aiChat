@@ -16,17 +16,17 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         registry = RuntimeRegistry(root)
         registry.seed({"codex": {}})
         identity = registry.register("codex", requested_name="reviewer")["identity_id"]
-        self.enterContext(patch.multiple(mcp_bridge, _roles={}, _ROLES_FILE=root / "roles.json"))
+        self.enterContext(patch.multiple(mcp_bridge.roles, _roles={}, _path=root / "roles.json"))
         configure_role_groups({"leaders": ["Reviewer"]})
         self.addCleanup(configure_role_groups, None)
-        mcp_bridge.set_role("reviewer", "Reviewer", registration=(registry, identity))
+        mcp_bridge.roles.set("reviewer", "Reviewer", registration=(registry, identity))
         self.assertFalse(registry.has_mail_relay_access("reviewer", identity))
         with patch.object(registry, "_write_instances", side_effect=OSError):
             with self.assertRaises(OSError):
                 registry.update_registration_grants("reviewer", identity, mail_relay=True)
         self.assertFalse(registry.has_mail_relay_access("reviewer", identity))
         registry.update_registration_grants("reviewer", identity, mail_relay=True)
-        mcp_bridge.set_role("reviewer", "Dev", registration=(registry, identity))
+        mcp_bridge.roles.set("reviewer", "Dev", registration=(registry, identity))
         self.assertTrue(registry.has_mail_relay_access("reviewer", identity))
         registry.deregister("reviewer")
         replacement = registry.register("codex", requested_name="reviewer")
@@ -43,9 +43,10 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         configure_role_groups({"leaders": ["Reviewer"]})
         self.addCleanup(configure_role_groups, None)
         self.enterContext(patch.multiple(
-            mcp_bridge, _roles={}, _ROLES_FILE=roles_file, _cursors={}, _CURSORS_FILE=None,
+            mcp_bridge.roles, _roles={}, _path=roles_file,
         ))
-        mcp_bridge.set_role("reviewer", "Reviewer", registration=(registry, identity))
+        self.enterContext(patch.multiple(mcp_bridge.reads, _cursors={}, _path=None))
+        mcp_bridge.roles.set("reviewer", "Reviewer", registration=(registry, identity))
         registry.update_registration_grants("reviewer", identity, mail_relay=True)
         original_registry = registry_file.read_bytes()
         original_roles = roles_file.read_bytes()
@@ -85,7 +86,7 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
 
         roles_file.write_text("{}", encoding="utf-8")
         empty = restart()
-        self.assertEqual(mcp_bridge.get_all_roles(), {})
+        self.assertEqual(mcp_bridge.roles.snapshot(), {})
         roles_file.write_bytes(original_roles)
         empty = restart()
         self.assertEqual(empty.resolve_token(registration["token"])["identity_id"], identity)
@@ -98,12 +99,13 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         leader = registry.register("codex", requested_name="legacy")
         worker = registry.register("codex", requested_name="worker")
         self.enterContext(patch.multiple(
-            mcp_bridge, _roles={}, _ROLES_FILE=root / "roles.json", _cursors={}, _CURSORS_FILE=None,
+            mcp_bridge.roles, _roles={}, _path=root / "roles.json",
         ))
+        self.enterContext(patch.multiple(mcp_bridge.reads, _cursors={}, _path=None))
         configure_role_groups(None)
         self.addCleanup(configure_role_groups, None)
-        mcp_bridge.set_role("legacy", "Leader", registration=(registry, leader["identity_id"]))
-        mcp_bridge.set_role("worker", "Worker", registration=(registry, worker["identity_id"]))
+        mcp_bridge.roles.set("legacy", "Leader", registration=(registry, leader["identity_id"]))
+        mcp_bridge.roles.set("worker", "Worker", registration=(registry, worker["identity_id"]))
         for table in ({"leaders": ["Reviewer"], "workers": ["QA"]}, {}):
             configure_role_groups(table)
             registry = RuntimeRegistry(root)
@@ -117,10 +119,10 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
                 request = Mock(json=AsyncMock(return_value={"role": "Release Pilot"}))
                 response = await app.set_agent_role("worker", request)
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(mcp_bridge.get_role("worker"), "Release Pilot")
-            mcp_bridge.set_role("worker", "Leader", registration=(registry, worker["identity_id"]))
+                self.assertEqual(mcp_bridge.roles.get("worker"), "Release Pilot")
+            mcp_bridge.roles.set("worker", "Leader", registration=(registry, worker["identity_id"]))
             self.assertFalse(registry.has_mail_relay_access("worker", worker["identity_id"]))
-        mcp_bridge.set_role("legacy", "", registration=(registry, leader["identity_id"]))
+        mcp_bridge.roles.set("legacy", "", registration=(registry, leader["identity_id"]))
         self.assertFalse(registry.has_mail_relay_access("legacy", leader["identity_id"]))
 
     async def test_in_flight_operator_role_write_cannot_grant_a_replacement_authority(self):
@@ -138,12 +140,12 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
             with (
                 patch.object(app, "registry", registry),
                 patch.object(app, "broadcast_status", AsyncMock()),
-                patch.object(mcp_bridge, "_roles", {"worker": "Worker"}),
-                patch.object(mcp_bridge, "_ROLES_FILE", None),
+                patch.object(mcp_bridge.roles, "_roles", {"worker": "Worker"}),
+                patch.object(mcp_bridge.roles, "_path", None),
             ):
                 response = await app.set_agent_role("worker", request)
                 self.assertEqual(response.status_code, 409)
-                self.assertEqual(mcp_bridge.get_role("worker"), "Worker")
+                self.assertEqual(mcp_bridge.roles.get("worker"), "Worker")
                 replacement = registry.get_instance("worker")
                 self.assertNotEqual(replacement["identity_id"], original["identity_id"])
                 self.assertFalse(registry.has_mail_relay_access("worker", replacement["identity_id"]))
@@ -154,14 +156,14 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
         published_roles = []
 
         async def broadcast_status():
-            published_roles.append(mcp_bridge.get_role("worker"))
+            published_roles.append(mcp_bridge.roles.get("worker"))
 
         with tempfile.TemporaryDirectory() as directory:
             roles_file = Path(directory) / "roles.json"
             roles_file.write_text('{"worker": "Old role"}', encoding="utf-8")
             with (
-                patch.object(mcp_bridge, "_ROLES_FILE", roles_file),
-                patch.object(mcp_bridge, "_roles", {"worker": "Old role"}),
+                patch.object(mcp_bridge.roles, "_path", roles_file),
+                patch.object(mcp_bridge.roles, "_roles", {"worker": "Old role"}),
                 patch.object(app, "broadcast_status", broadcast_status),
             ):
                 with (
@@ -170,12 +172,12 @@ class RolePersistenceTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     response = await app.set_agent_role("worker", request)
                 self.assertEqual(response.status_code, 500)
-                self.assertEqual(mcp_bridge.get_role("worker"), "Old role")
+                self.assertEqual(mcp_bridge.roles.get("worker"), "Old role")
                 self.assertEqual(json.loads(roles_file.read_text(encoding="utf-8")), {"worker": "Old role"})
                 self.assertEqual(published_roles, ["Old role"])
 
                 response = await app.set_agent_role("worker", request)
                 self.assertEqual(response.status_code, 200)
-                self.assertEqual(mcp_bridge.get_role("worker"), "New role")
+                self.assertEqual(mcp_bridge.roles.get("worker"), "New role")
                 self.assertEqual(json.loads(roles_file.read_text(encoding="utf-8")), {"worker": "New role"})
                 self.assertEqual(published_roles, ["Old role", "New role"])

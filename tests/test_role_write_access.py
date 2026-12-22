@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from aichat.server import app
+from aichat.server import app, mcp_bridge
 
 
 class RoleWriteAccessTests(unittest.TestCase):
@@ -46,8 +46,8 @@ class RoleWriteAccessTests(unittest.TestCase):
             patch.object(app, "app", api),
             patch.object(app, "session_token", None),
             patch.object(app, "broadcast_status") as broadcast,
-            patch("aichat.server.mcp_bridge.get_all_roles", return_value={}),
-            patch("aichat.server.mcp_bridge.set_role") as set_role,
+            patch("aichat.server.mcp_bridge.roles.snapshot", return_value={}),
+            patch.object(mcp_bridge.roles, "set") as set_role,
         ):
             app._install_security_middleware("role-fixture", {})
             headers = {"X-Session-Token": "role-fixture"}

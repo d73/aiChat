@@ -150,10 +150,10 @@ class ManagedTests(unittest.TestCase):
         )
         label = session.label()
         self.assertEqual(label, "Working · running tests")
-        self.assertTrue(mcp_bridge.report_managed_status(name, label))
-        self.assertFalse(mcp_bridge.report_managed_status(name, label))
-        self.assertFalse(mcp_bridge.report_managed_status(name, "Working · private\nargument"))
-        self.assertEqual(mcp_bridge.managed_status(name), label)
+        self.assertTrue(mcp_bridge.presence.report_managed_status(name, label))
+        self.assertFalse(mcp_bridge.presence.report_managed_status(name, label))
+        self.assertFalse(mcp_bridge.presence.report_managed_status(name, "Working · private\nargument"))
+        self.assertEqual(mcp_bridge.presence.managed_status(name), label)
         self.assertTrue(AgentTrigger.is_available(trigger, name))
         trigger.on_leave.return_value = True
         self.assertFalse(AgentTrigger.is_available(trigger, name))
@@ -161,7 +161,7 @@ class ManagedTests(unittest.TestCase):
 
         session.state.update(activity="waiting_for_approval", needsInput=True)
         self.assertEqual(session.label(), "Waiting for approval")
-        self.assertTrue(mcp_bridge.report_managed_status(name, session.label()))
+        self.assertTrue(mcp_bridge.presence.report_managed_status(name, session.label()))
         self.assertFalse(AgentTrigger.is_available(trigger, name))
         session.state.update(state="idle", busy=False, needsInput=False)
         self.assertEqual(session.label(), "Idle")

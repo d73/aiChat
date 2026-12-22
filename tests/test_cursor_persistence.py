@@ -17,7 +17,7 @@ class CursorPersistenceTests(unittest.TestCase):
         new_at_save = threading.Event()
         new_at_replace = threading.Event()
         replace = os.replace
-        save_cursors = mcp_bridge._save_cursors
+        save_cursors = mcp_bridge.reads.save
 
         def save_with_signal():
             if old_at_replace.is_set():
@@ -35,9 +35,9 @@ class CursorPersistenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "mcp_cursors.json"
             with (
-                patch.object(mcp_bridge, "_CURSORS_FILE", path),
-                patch.object(mcp_bridge, "_cursors", {}),
-                patch.object(mcp_bridge, "_save_cursors", side_effect=save_with_signal),
+                patch.object(mcp_bridge.reads, "_path", path),
+                patch.object(mcp_bridge.reads, "_cursors", {}),
+                patch.object(mcp_bridge.reads, "save", side_effect=save_with_signal),
                 patch.object(os, "replace", side_effect=replace_with_delay),
                 ThreadPoolExecutor(max_workers=2) as workers,
             ):

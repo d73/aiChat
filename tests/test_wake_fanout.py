@@ -19,7 +19,7 @@ class WakeFanoutTests(unittest.IsolatedAsyncioTestCase):
             patch.object(app, "broadcast", AsyncMock()),
             patch.object(app, "_unarchive_for_activity", return_value=False),
             patch.object(app, "store") as store,
-            patch("aichat.server.mcp_bridge.is_online", return_value=True),
+            patch("aichat.server.mcp_bridge.presence.is_online", return_value=True),
             self.assertLogs("aichat.server.app", level="ERROR"),
         ):
             await app._handle_new_message({

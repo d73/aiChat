@@ -114,7 +114,7 @@ class IdentityHandlers:
     async def get_roles(self):
         """Get all agent roles."""
         from aichat.server import mcp_bridge
-        return mcp_bridge.get_all_roles()
+        return mcp_bridge.roles.snapshot()
 
     async def get_configured_title(self, agent_name: str):
         """Resolve the saved label with the same normalization as role assignment."""
@@ -122,7 +122,7 @@ class IdentityHandlers:
         registry = self.get_registry()
         target = registry.get_instance(agent_name) if registry else None
         return JSONResponse({
-            "title": configured_title_for_role(mcp_bridge.get_role(agent_name)),
+            "title": configured_title_for_role(mcp_bridge.roles.get(agent_name)),
             "registration_identity": target["identity_id"] if target else None,
             "verified_worker_subtype": registry.verified_worker_subtype(agent_name, target["identity_id"]) if target and registry else None,
         })
@@ -169,7 +169,7 @@ class IdentityHandlers:
             return error_response(str(exc), 400)
         try:
             grant = {} if grant_operator is None else {"worker_grant_operator": grant_operator}
-            mcp_bridge.set_role(agent_name, role, registration=registration, **grant)
+            mcp_bridge.roles.set(agent_name, role, registration=registration, **grant)
         except ValueError as exc:
             await self.broadcast_status()
             return error_response(str(exc), 409)
@@ -234,7 +234,7 @@ class IdentityHandlers:
                 return JSONResponse({"error": "Could not save startup role. Retry when storage is available."},
                                     status_code=503)
             result["role"] = role
-        mcp_bridge.start_registration_presence(result["name"], activity_known=body.get("activity_known") is not False)
+        mcp_bridge.presence.start_registration_presence(result["name"], activity_known=body.get("activity_known") is not False)
         # If slot 1 was renamed (e.g. "claude" → "claude-1"), migrate state
         renamed = result.pop("_renamed_slot1", None)
         if renamed:
@@ -353,7 +353,7 @@ class IdentityHandlers:
             return error_response("authenticated agent session required", 403)
 
         current_name = auth_inst["name"] if auth_inst else agent_name
-        mcp_bridge.touch_presence(current_name)
+        mcp_bridge.presence.touch_presence(current_name)
         # Optional activity report from wrapper's terminal monitor
         _activity_changed = False
         recovery = None
@@ -363,23 +363,23 @@ class IdentityHandlers:
             body = await request.json()
             recovery = body.get("mention_recovery")
             if auth_inst and "managed_status" in body:
-                _activity_changed = mcp_bridge.report_managed_status(current_name, body["managed_status"])
+                _activity_changed = mcp_bridge.presence.report_managed_status(current_name, body["managed_status"])
                 runtime_answer = self.update_runtime_request(auth_inst, body.get("runtime_request"))
                 quota_binding = body.get("quota_binding")
             if isinstance(body.get("activity_known"), bool):
                 known = body["activity_known"]
-                if mcp_bridge.is_activity_known(current_name) != known:
+                if mcp_bridge.presence.is_activity_known(current_name) != known:
                     _activity_changed = True
-                mcp_bridge.set_activity_known(current_name, known)
+                mcp_bridge.presence.set_activity_known(current_name, known)
             if isinstance(body.get("active"), bool):
                 active_val = bool(body["active"])
-                if mcp_bridge.set_active(current_name, active_val):
+                if mcp_bridge.presence.set_active(current_name, active_val):
                     _activity_changed = True
             if "needs_input" in body:
                 needs_val = bool(body["needs_input"])
-                if mcp_bridge.is_needs_input(current_name) != needs_val:
+                if mcp_bridge.presence.is_needs_input(current_name) != needs_val:
                     _activity_changed = True
-                mcp_bridge.set_needs_input(current_name, needs_val)
+                mcp_bridge.presence.set_needs_input(current_name, needs_val)
         except Exception:
             pass  # No body = plain heartbeat
         if (quota_binding and auth_inst and agent_name == current_name

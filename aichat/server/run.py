@@ -300,7 +300,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
             update_job_status=lambda *args, **kwargs: deepcopy(jobs.update_status(*args, **kwargs)),
             registered_agents=lambda: deepcopy(registry.get_all()),
             agent_status=lambda: deepcopy(app_agents.get_status()),
-            online_agents=mcp_bridge.get_online,
+            online_agents=mcp_bridge.presence.get_online,
             get_message=lambda message_id: deepcopy(store.get_by_id(message_id)),
         )
         plugins.load(config["plugins"], services, core_routes=app.router.routes,

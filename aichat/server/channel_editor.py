@@ -74,7 +74,7 @@ class ChannelEditor:
                 self._agents.mentions.rename_channel(old, new)
             except OSError:
                 log.exception("Could not migrate mention recovery state for #%s", old)
-        self._cursors.migrate_cursors_rename(old, new)
+        self._cursors.rename_channel(old, new)
         self._save()
         return ChannelChange(rename=(old, new))
 
@@ -91,7 +91,7 @@ class ChannelEditor:
                 self._agents.mentions.delete_channel(name)
             except OSError:
                 log.exception("Could not remove mention recovery state for #%s", name)
-        self._cursors.migrate_cursors_delete(name)
+        self._cursors.delete_channel(name)
         self._save()
         if removed_file:
             self._folders.discard_file(removed_file)

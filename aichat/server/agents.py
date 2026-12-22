@@ -135,7 +135,7 @@ class AgentTrigger:
 
     def dispatch_job_invitations(self, jobs):
         """Wake idle recipients once per connection while their invitation is pending."""
-        from aichat.server.mcp_bridge import is_active, is_needs_input, is_online
+        from aichat.server.mcp_bridge import presence
 
         with self._job_invitation_lock:
             deliveries = jobs.pending_assignment_deliveries()
@@ -144,11 +144,11 @@ class AgentTrigger:
                 uid = (entry["uid"], entry["job_version"])
                 identity = entry["recipient_identity"]
                 instance = self._registry.get_active_instance_by_identity(identity)
-                if instance is None or self.quota_pause(identity) or not is_online(instance["name"]):
+                if instance is None or self.quota_pause(identity) or not presence.is_online(instance["name"]):
                     self._job_invitation_wakes.discard(uid)
                     continue
                 name = instance["name"]
-                if uid in self._job_invitation_wakes or is_active(name) or is_needs_input(name):
+                if uid in self._job_invitation_wakes or presence.is_active(name) or presence.is_needs_input(name):
                     continue
                 try:
                     binding = ({"quota_assignment_id": entry["quota_assignment_id"], "alert_uid": entry["uid"]}
@@ -171,11 +171,11 @@ class AgentTrigger:
 
     def is_available(self, name: str) -> bool:
         from aichat.server.agent_status import AVAILABLE_MANAGED_STATUSES
-        from aichat.server.mcp_bridge import managed_status
+        from aichat.server.mcp_bridge import presence
 
         instance = self._registry.get_instance(name)
         return (instance is not None and not self.on_leave(name)
-                and managed_status(name) in AVAILABLE_MANAGED_STATUSES
+                and presence.managed_status(name) in AVAILABLE_MANAGED_STATUSES
                 and self.quota_pause(instance["identity_id"]) is None)
 
     def notify_suggestion_accepted(self, identity_id: str, channel: str, job_id: int):
@@ -233,21 +233,21 @@ class AgentTrigger:
         return True
 
     def get_status(self) -> dict:
-        from aichat.server.mcp_bridge import get_all_roles, is_online, is_active, is_needs_input, is_activity_known, managed_status
+        from aichat.server.mcp_bridge import presence, roles as agent_roles
         instances = self._registry.get_all()
-        roles = get_all_roles()
+        roles = agent_roles.snapshot()
         groups = active_groups()
         return {
             name: {
-                "available": is_online(name),
-                **({"managed_status": label} if (label := managed_status(name)) and is_online(name) else {}),
+                "available": presence.is_online(name),
+                **({"managed_status": label} if (label := presence.managed_status(name)) and presence.is_online(name) else {}),
                 "quota_pause": (
                     {"reason": pause["reason"], "retry_at": pause["retry_at"]}
                     if (pause := self.quota_pause(info["identity_id"])) else None
                 ),
-                "busy": is_active(name) if is_activity_known(name) else None,
-                "activity_known": is_activity_known(name),
-                "needs_input": is_online(name) and is_needs_input(name),
+                "busy": presence.is_active(name) if presence.is_activity_known(name) else None,
+                "activity_known": presence.is_activity_known(name),
+                "needs_input": presence.is_online(name) and presence.is_needs_input(name),
                 "label": info["label"],
                 "color": info["color"],
                 "role": roles.get(name, ""),

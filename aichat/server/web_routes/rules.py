@@ -108,11 +108,11 @@ def add_routes(
 
     async def get_active_rules(request: Request):
         """Get compact active rules for agent injection."""
-        from aichat.server.mcp_bridge import get_role
+        from aichat.server.mcp_bridge import roles
 
         resolve_agent = getattr(request.app.state, "resolve_rule_agent", None)
         agent = resolve_agent(request) if resolve_agent else None
-        role = get_role(agent["name"]) if agent else ""
+        role = roles.get(agent["name"]) if agent else ""
         if not agent and operator_for(request):
             role = None
         data = request.app.state.rule_store.active_list(role, name=agent["name"] if agent else "")

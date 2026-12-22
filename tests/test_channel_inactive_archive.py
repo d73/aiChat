@@ -55,7 +55,7 @@ class ChannelRenameTests(unittest.TestCase):
                             ("_on_job_change", MagicMock()), ("_on_schedule_change", MagicMock()),
                             ("room_settings", {"channels": ["general", "ops"], "archived_channels": ["ops"]})):
             self.enterContext(patch.object(app, name, value))
-        self.enterContext(patch("aichat.server.mcp_bridge.migrate_cursors_rename"))
+        self.enterContext(patch("aichat.server.mcp_bridge.reads.rename_channel"))
         self.job = self.jobs.create("Review", "job", "ops", "derek", status="archived")
         self.schedule = self.schedules.create("Review", ["reviewer"], channel="ops", interval_seconds=60)
         self.messages.add("derek", "Review", channel="ops")

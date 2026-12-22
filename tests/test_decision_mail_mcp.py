@@ -151,13 +151,14 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.fixture = LeaseFixture(self.leader["identity_id"])
         self.enterContext(patch.multiple(bridge.presence, _last_seen={}))
         for name, value in {
-            "registry": self.registry, "_roles": self.roles, "_decision_mail_relay": None,
+            "registry": self.registry, "_decision_mail_relay": None,
         }.items():
             self.enterContext(patch.object(bridge, name, value))
+        self.enterContext(patch.object(bridge.roles, "_roles", self.roles))
         self.relay = LeaderRelay(
             self.registry, self.agents,
             [agent["name"] for agent in (self.worker, self.leader, self.successor)],
-            get_role=bridge.get_role, is_online=bridge.is_online,
+            get_role=bridge.roles.get, is_online=bridge.presence.is_online,
             html_only_leaders=["successor"],
         )
         bridge.set_decision_mail_relay(self.fixture, self.relay)
@@ -194,7 +195,7 @@ class DecisionMailMcpTests(unittest.TestCase):
     def test_empty_html_only_list_keeps_multipart(self):
         relay = LeaderRelay(
             self.registry, self.agents, [self.leader["name"]],
-            get_role=bridge.get_role, is_online=bridge.is_online, html_only_leaders=[],
+            get_role=bridge.roles.get, is_online=bridge.presence.is_online, html_only_leaders=[],
         )
         bridge.set_decision_mail_relay(self.fixture, relay)
         instruction = self.call("claim", self.leader, "task-1")["instructions"]
@@ -238,7 +239,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         bridge.presence._last_seen.update(magnus=now, fischer=now, worker=now)
         relay = LeaderRelay(
             self.registry, self.agents, ["magnus", "worker"],
-            get_role=bridge.get_role, is_online=bridge.is_online,
+            get_role=bridge.roles.get, is_online=bridge.presence.is_online,
         )
         queued = {"ok": True, "task_id": "task-1", "eligible_count": 1}
         queue = Mock(return_value=queued)
@@ -252,7 +253,7 @@ class DecisionMailMcpTests(unittest.TestCase):
                 self.assertEqual(self.call("check_replies_now", agent), denied)
         bridge.presence._last_seen["magnus"] = time.monotonic() - bridge.PRESENCE_TIMEOUT - 1
         self.assertEqual(self.call("check_replies_now", magnus), denied)
-        self.assertFalse(bridge.is_online("magnus"))
+        self.assertFalse(bridge.presence.is_online("magnus"))
         bridge.presence._last_seen["magnus"] = time.monotonic()
         self.registry.update_registration_grants("magnus", magnus["identity_id"], mail_relay=False)
         self.assertEqual(self.call("check_replies_now", magnus), denied)
@@ -260,7 +261,7 @@ class DecisionMailMcpTests(unittest.TestCase):
 
     def test_identity_bound_wake_survives_relaunch_and_skips_other_leaders(self):
         for agent in (self.worker, self.leader, self.successor):
-            bridge.touch_presence(agent["name"])
+            bridge.presence.touch_presence(agent["name"])
         winner = self.relay.select_leader()
         self.assertEqual(winner, self.leader["identity_id"])
         self.assertFalse(self.relay.wake_leader(self.worker["identity_id"], "task-1"))
@@ -283,7 +284,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         old_id = self.leader["identity_id"]
         new_id = replacement["identity_id"]
         self.assertNotEqual(new_id, old_id)
-        bridge.touch_presence("leader")
+        bridge.presence.touch_presence("leader")
         self.assertFalse(self.relay.allows(new_id))
         self.assertIsNone(self.relay.select_leader())
         self.assertFalse(self.call("claim", replacement, "task-1")["ok"])
@@ -303,26 +304,26 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertNotEqual(fresh["claim_id"], old["claim_id"])
 
     def test_select_leader_fails_over_to_an_online_configured_authorized_registration(self):
-        bridge.touch_presence("other-leader")
-        bridge.touch_presence("worker")
+        bridge.presence.touch_presence("other-leader")
+        bridge.presence.touch_presence("worker")
         self.assertIsNone(self.relay.select_leader())
-        bridge.touch_presence("successor")
+        bridge.presence.touch_presence("successor")
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
-        bridge.touch_presence("leader")
+        bridge.presence.touch_presence("leader")
         self.assertEqual(self.relay.select_leader(), self.leader["identity_id"])
         self.registry.update_registration_grants("leader", self.leader["identity_id"], mail_relay=False)
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
 
     def test_attachment_opt_in_requires_an_online_authorized_gmail_leader(self):
-        options = {"get_role": bridge.get_role, "is_online": bridge.is_online}
+        options = {"get_role": bridge.roles.get, "is_online": bridge.presence.is_online}
         names = [self.leader["name"], self.successor["name"]]
         with self.assertRaises(ValueError):
             LeaderRelay(self.registry, self.agents, names, attachment_leaders=["other-leader"], **options)
         relay = LeaderRelay(self.registry, self.agents, names, attachment_leaders=["successor"], **options)
-        bridge.touch_presence("leader")
+        bridge.presence.touch_presence("leader")
         self.assertEqual(relay.select_leader(), self.leader["identity_id"])
         self.assertIsNone(relay.select_attachment_leader())
-        bridge.touch_presence("successor")
+        bridge.presence.touch_presence("successor")
         self.assertEqual(relay.select_attachment_leader(), self.successor["identity_id"])
         self.assertFalse(relay.allows_attachments(self.leader["identity_id"]))
         self.assertTrue(relay.allows_attachments(self.successor["identity_id"]))

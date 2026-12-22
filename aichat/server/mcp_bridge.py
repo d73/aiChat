@@ -7,7 +7,6 @@ import asyncio
 import json
 import time
 import logging
-import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -21,20 +20,20 @@ if TYPE_CHECKING:
 
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
-from aichat.common.atomic_io import atomic_write_text
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
-from aichat.common.role_labels import normalize_role, validate_role_label
 from aichat.common.rotation import missing_record
 from aichat.mail.leader_relay import (
     LeaderRelay, ReportKind, claim_instructions, valid_identifier, validate_report,
 )
+from aichat.server.agent_roles import AgentRoles
 from aichat.server.presence import (
     ACTIVITY_TIMEOUT as ACTIVITY_TIMEOUT, NEEDS_INPUT_TIMEOUT as NEEDS_INPUT_TIMEOUT,
     PRESENCE_TIMEOUT as PRESENCE_TIMEOUT, StatusPresence as StatusPresence, PresenceTracker,
 )
+from aichat.server.read_positions import ReadPositions
 
 from aichat.common.attachment_storage import copy_image_attachment
 from aichat.common.upload_layout import resolve_upload_root
@@ -55,46 +54,9 @@ config = None         # set by run.py — full config.toml dict
 router = None         # set by run.py — Router instance
 agents = None         # set by run.py — AgentManager instance
 
-# Keep the MCP integration API stable while the tracker owns all mutable presence state.
 presence = PresenceTracker()
-report_managed_status = presence.report_managed_status
-managed_status = presence.managed_status
-touch_presence = presence.touch_presence
-start_registration_presence = presence.start_registration_presence
-expire_status_activity = presence.expire_status_activity
-capture_status_presence = presence.capture_status_presence
-poll_presence = presence.poll_presence
-last_presence = presence.last_presence
-consume_rename = presence.consume_rename
-get_online = presence.get_online
-is_online = presence.is_online
-presence_state = presence.presence_state
-set_active = presence.set_active
-set_activity_known = presence.set_activity_known
-is_activity_known = presence.is_activity_known
-set_needs_input = presence.set_needs_input
-is_needs_input = presence.is_needs_input
-is_active = presence.is_active
-
-_cursors: dict[str, dict[str, int]] = {}  # agent_name → {channel_name → last_id}
-_cursors_lock = threading.Lock()
-_cursor_save_lock = threading.Lock()
-_empty_read_count: dict[str, int] = {}  # sender → consecutive empty reads
-# Last channel (or job_id) each agent explicitly read from. chat_send
-# falls back to this when the caller omits the channel/job_id, so agents
-# mentioned in #X don't accidentally reply in #general just because
-# they forgot the channel param. Closes #58.
-_last_read_channel: dict[str, str] = {}
-_last_read_job_id: dict[str, int] = {}
-_last_read_lock = threading.Lock()
-
-# Roles — per-instance, persisted to roles.json
-_roles: dict[str, str] = {}  # agent_name → role string
-_roles_lock = threading.Lock()
-_ROLES_FILE: Path | None = None
-
-# Cursor persistence — set by run.py to enable saving cursors across restarts
-_CURSORS_FILE: Path | None = None
+reads = ReadPositions()
+roles = AgentRoles()
 
 _MCP_INSTRUCTIONS = (
     "aiChat — a shared chat channel for coordinating development between AI agents and humans. "
@@ -234,7 +196,7 @@ def _resolve_tool_actor(
     if inst:
         resolved = inst["name"]
         if resolved:
-            touch_presence(resolved)
+            presence.touch_presence(resolved)
         return resolved, inst, None
     if token:
         return "", None, "Error: stale or unknown authenticated agent session. Re-register and retry."
@@ -252,7 +214,7 @@ def _resolve_tool_actor(
             return "", None, f"Error: authenticated agent session required for '{provided}'."
 
     if provided:
-        touch_presence(provided)
+        presence.touch_presence(provided)
     return provided, None, None
 
 
@@ -304,9 +266,7 @@ def chat_send(
     # whatever target this sender last read from. Prevents agents that
     # forget the channel param from accidentally replying in #general.
     if sender and not channel and not job_id:
-        with _last_read_lock:
-            fallback_job = _last_read_job_id.get(sender, 0)
-            fallback_channel = _last_read_channel.get(sender, "")
+        fallback_job, fallback_channel = reads.reply_target(sender)
         if fallback_job:
             job_id = fallback_job
         elif fallback_channel:
@@ -352,7 +312,7 @@ def chat_send(
         target = registry.get_instance(recipient) if registry and recipient else None
         if (not job_id or not jobs or not recipient_identity or not target
                 or target["identity_id"] != recipient_identity or target["state"] != "active"
-                or not is_online(recipient)):
+                or not presence.is_online(recipient)):
             return "Error: the bound recipient is no longer present."
     service = job_service if job_id else None
     channel_store = store
@@ -414,7 +374,7 @@ def chat_send(
         try:
             msg = service.post_message_sync(
                 job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
-                context=context, on_saved=lambda: touch_presence(sender),
+                context=context, on_saved=lambda: presence.touch_presence(sender),
                 reply=job_reply,
             )
         except (AssignmentConflict, InvalidJobReply, UnavailableJobReply) as exc:
@@ -442,7 +402,7 @@ def chat_send(
                     msg_type=msg_type, metadata=metadata,
                     sender_kind="agent" if authenticated else "human",
                     sender_identity=sender_identity, sender_base=sender_base)
-    touch_presence(sender)
+    presence.touch_presence(sender)
     result = f"Sent (id={msg['id']})"
     if msg.get("persistence_error"):
         result += (f". Warning: message log write failed: {msg['persistence_error']}. "
@@ -508,121 +468,15 @@ def _serialize_messages(msgs: list[dict], *, has_more: bool = False) -> str:
     return json.dumps(out, ensure_ascii=False) if out else ""
 
 
-def _load_cursors():
-    """Load cursor state from disk (called by run.py after store init)."""
-    global _cursors
-    if _CURSORS_FILE is None or not _CURSORS_FILE.exists():
-        return
-    try:
-        data = json.loads(_CURSORS_FILE.read_text("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("Expected cursor state object")
-        with _cursors_lock:
-            _cursors.update(data)
-    except Exception:
-        log.warning("Failed to load cursor state from %s", _CURSORS_FILE)
-
-
-def _save_cursors():
-    """Serialize snapshots through replacement so a late save cannot roll state back."""
-    if _CURSORS_FILE is None:
-        return
-    try:
-        with _cursor_save_lock:
-            with _cursors_lock:
-                snapshot = json.dumps(_cursors)
-            _write_cursors(snapshot)
-    except OSError:
-        log.warning("Failed to save cursor state to %s", _CURSORS_FILE, exc_info=True)
-
-
-def _write_cursors(snapshot: str):
-    if _CURSORS_FILE is not None:
-        _CURSORS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(_CURSORS_FILE, snapshot)
-
-
-def _load_roles() -> None:
-    """Load the role snapshot before starting MCP."""
-    global _roles
-    if _ROLES_FILE is None:
-        _roles = {}
-        return
-    try:
-        roles = json.loads(_ROLES_FILE.read_text("utf-8"))
-        if not isinstance(roles, dict) or not all(isinstance(role, str) for role in roles.values()):
-            raise ValueError("Expected a mapping of chat IDs to role strings")
-    except FileNotFoundError:
-        roles = {}
-    except (OSError, ValueError) as exc:
-        raise RuntimeError(f"Could not load roles from {_ROLES_FILE}. Startup stopped.") from exc
-    _roles = roles
-
-
-def _write_roles(roles: dict[str, str]) -> None:
-    if _ROLES_FILE is not None:
-        _ROLES_FILE.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(_ROLES_FILE, json.dumps(roles))
-
-
-def _commit_roles(roles: dict[str, str]) -> None:
-    """Persist the proposed roles before publishing them. Caller holds the roles lock."""
-    global _roles
-    _write_roles(roles)
-    _roles = roles
-
-
-def set_role(name: str, role: str, *, registration=None, source: str = "role picker", worker_grant_operator=None):
-    """Set the display title and validate the selected registration."""
-    global _roles
-    if role != "":
-        role = validate_role_label(role)
-    with _roles_lock:
-        previous = _roles
-        roles = dict(previous)
-        if role:
-            roles[name] = role
-        else:
-            roles.pop(name, None)
-        _write_roles(roles)
-        if registration is not None:
-            role_registry, identity_id = registration
-            try:
-                role_registry.update_registration_grants(
-                    name, identity_id, role=normalize_role(role),
-                    worker_grant_operator=worker_grant_operator,
-                )
-            except (OSError, ValueError):
-                try:
-                    _write_roles(previous)
-                except OSError:
-                    log.exception("Could not restore the saved role for %s", name)
-                raise
-        _roles = roles
-
-
-def get_role(name: str) -> str:
-    """Get an agent's current role, or empty string."""
-    return _roles.get(name, "")
-
-
-def get_all_roles() -> dict[str, str]:
-    """All active roles."""
-    return dict(_roles)
-
-
 def initialize_registration_storage(data_dir: Path, registry, agents):
     """Load registration-owned stores, then prune once before MCP starts."""
-    global _CURSORS_FILE, _ROLES_FILE
-    _CURSORS_FILE = data_dir / "mcp_cursors.json"
-    _ROLES_FILE = data_dir / "roles.json"
-    _load_cursors()
-    _load_roles()
+    reads.load(data_dir / "mcp_cursors.json")
+    roles.load(data_dir / "roles.json")
     if registry.recovered_on_load:
         log.warning("Skipped registration data cleanup because the registry recovered from corruption")
         return
     if not registry.has_persisted_snapshot and any(
-        path.exists() for path in (_CURSORS_FILE, _ROLES_FILE, data_dir / "identity_triggers")
+        path.exists() for path in (reads.path, roles.path, data_dir / "identity_triggers")
     ):
         log.warning("Skipped registration data cleanup because the registry is missing")
         return
@@ -636,29 +490,15 @@ def initialize_registration_storage(data_dir: Path, registry, agents):
 
 
 def _prune_registration_state(get_known_names, retired_names: set[str] | None):
-    roles_removed = cursors_removed = 0
     try:
-        with _roles_lock:
-            candidate_names = _roles.keys() if retired_names is None else retired_names
-            stale = candidate_names - get_known_names()
-            roles = {name: role for name, role in _roles.items() if name not in stale}
-            if len(roles) != len(_roles):
-                roles_removed = len(_roles) - len(roles)
-                _commit_roles(roles)
+        roles_removed = roles.prune(get_known_names(), retired_names)
     except OSError:
         roles_removed = 0
         log.warning("Could not persist stale role cleanup")
     try:
-        with _cursor_save_lock, _cursors_lock:
-            candidate_names = _cursors.keys() if retired_names is None else retired_names
-            stale = _cursors.keys() & (candidate_names - get_known_names())
-            if stale:
-                snapshot = {name: cursor for name, cursor in _cursors.items() if name not in stale}
-                _write_cursors(json.dumps(snapshot))
-                for name in stale:
-                    del _cursors[name]
-                cursors_removed = len(stale)
+        cursors_removed = reads.prune(get_known_names(), retired_names)
     except OSError:
+        cursors_removed = 0
         log.warning("Could not persist stale cursor cleanup")
     if roles_removed or cursors_removed:
         log.info("Removed %d stale role entries and %d stale cursor entries", roles_removed, cursors_removed)
@@ -667,23 +507,8 @@ def _prune_registration_state(get_known_names, retired_names: set[str] | None):
 def migrate_identity(old_name: str, new_name: str):
     """Migrate all runtime state when an agent is renamed (presence, cursors, activity, roles)."""
     presence.rename(old_name, new_name)
-    with _cursors_lock:
-        if old_name in _cursors:
-            _cursors[new_name] = _cursors.pop(old_name)
-    with _last_read_lock:
-        if old_name in _last_read_channel:
-            _last_read_channel[new_name] = _last_read_channel.pop(old_name)
-        if old_name in _last_read_job_id:
-            _last_read_job_id[new_name] = _last_read_job_id.pop(old_name)
-    with _roles_lock:
-        if old_name in _roles:
-            roles = dict(_roles)
-            roles[new_name] = roles.pop(old_name)
-            try:
-                _commit_roles(roles)
-            except OSError:
-                log.exception("Failed to persist role migration from %s to %s", old_name, new_name)
-    _save_cursors()
+    reads.rename_agent(old_name, new_name)
+    roles.rename(old_name, new_name)
 
 
 def purge_identity(name: str, *, require_unregistered: bool = False) -> bool:
@@ -691,47 +516,18 @@ def purge_identity(name: str, *, require_unregistered: bool = False) -> bool:
     check = registry.is_registered if require_unregistered and registry else None
     if not presence.purge(name, still_registered=check):
         return False
-    with _last_read_lock:
-        _last_read_channel.pop(name, None)
-        _last_read_job_id.pop(name, None)
+    reads.forget_reply_target(name)
     return True
-
-
-def migrate_cursors_rename(old_name: str, new_name: str):
-    """Move cursor and fallback entries from old channel to new channel."""
-    with _cursors_lock:
-        for agent_cursors in _cursors.values():
-            if old_name in agent_cursors:
-                agent_cursors[new_name] = agent_cursors.pop(old_name)
-    with _last_read_lock:
-        for sender, fallback in list(_last_read_channel.items()):
-            if fallback == old_name:
-                _last_read_channel[sender] = new_name
-    _save_cursors()
-
-
-def migrate_cursors_delete(channel: str):
-    """Remove cursors and reset every stale fallback to #general."""
-    with _cursors_lock:
-        for agent_cursors in _cursors.values():
-            agent_cursors.pop(channel, None)
-    with _last_read_lock:
-        for sender, fallback in list(_last_read_channel.items()):
-            if fallback == channel:
-                _last_read_channel[sender] = "general"
-    _save_cursors()
 
 
 def _update_cursor(sender: str, msgs: list[dict], channel: str | None, authenticated: dict | None = None):
     if sender and msgs:
-        ch_key = channel if channel else "__all__"
-        with _cursors_lock:
-            if authenticated and (registry is None or not registry.is_known_identity(authenticated["identity_id"], name=sender)):
-                return
-            agent_cursors = _cursors.setdefault(sender, {})
-            last_id: int = msgs[-1]["id"]
-            agent_cursors[ch_key] = max(last_id, agent_cursors.get(ch_key, last_id))
-        _save_cursors()
+        def still_valid():
+            return not authenticated or (
+                registry is not None and registry.is_known_identity(authenticated["identity_id"], name=sender)
+            )
+
+        reads.advance(sender, msgs[-1]["id"], channel, still_valid=still_valid)
 
 
 def _record_mention_delivery(authenticated: dict | None, messages: list[dict]):
@@ -773,9 +569,7 @@ def chat_read(
         msgs = list(job["messages"])
         # Remember so chat_send defaults back to this job thread.
         if sender:
-            with _last_read_lock:
-                _last_read_job_id[sender] = job_id
-                _last_read_channel.pop(sender, None)
+            reads.read_job(sender, job_id)
         title = (job.get("title") or "").strip()
         body = (job.get("body") or "").strip()
         header_text = f"Job: {title}" if title else f"Job #{job_id}"
@@ -855,15 +649,12 @@ def chat_read(
     # Only record when a specific channel was requested — broad reads
     # (no channel) shouldn't overwrite a useful last-read.
     if sender and ch:
-        with _last_read_lock:
-            _last_read_channel[sender] = ch
-            _last_read_job_id.pop(sender, None)
+        reads.read_channel(sender, ch)
     if limit < 1:
         return "Error: limit must be positive."
     cursor = since_id or None
     if cursor is None and sender:
-        with _cursors_lock:
-            cursor = _cursors.get(sender, {}).get(ch or "__all__")
+        cursor = reads.cursor(sender, ch)
     has_more = False
     if cursor is None:
         msgs = store.get_recent(limit, channel=ch)
@@ -878,19 +669,16 @@ def chat_read(
         _update_cursor(sender, msgs, ch, authenticated)
 
     # Escalating empty-read hints to discourage polling loops
-    if not serialized and sender:
-        _empty_read_count[sender] = _empty_read_count.get(sender, 0) + 1
-        n = _empty_read_count[sender]
-        if n == 1:
+    empty_reads = reads.record_read(sender, empty=not serialized) if sender else 0
+    if empty_reads:
+        if empty_reads == 1:
             serialized = "No new messages. Do not poll — wait for your next prompt."
-        elif n == 2:
+        elif empty_reads == 2:
             serialized = ("No new messages. You have read with no results twice — "
                           "stop polling and wait for a trigger.")
         else:
             serialized = ("No new messages. STOP. Repeated empty reads waste tokens. "
                           "Wait for your next prompt.")
-    elif sender:
-        _empty_read_count[sender] = 0
 
     # Prepend identity breadcrumb if multi-instance
     if sender and registry and registry.is_registered(sender):
@@ -949,13 +737,13 @@ def chat_join(name: str, channel: str = "general", ctx: Context | None = None) -
     if store is None:
         return "Error: the message store is unavailable."
     store.add(name, f"{name} is online", msg_type="join", channel="general")
-    online = get_online()
+    online = presence.get_online()
     return f"Joined. Online: {', '.join(online)}"
 
 
 def chat_who() -> str:
     """Check who's currently online in aiChat."""
-    online = get_online()
+    online = presence.get_online()
     return f"Online: {', '.join(online)}" if online else "Nobody online."
 
 
@@ -983,7 +771,7 @@ def chat_rules(
     if rules is None:
         return "Error: the rule store is unavailable."
     if action == "list":
-        active = rules.active_list(get_role(sender) if authenticated else "", name=sender if authenticated else "")
+        active = rules.active_list(roles.get(sender) if authenticated else "", name=sender if authenticated else "")
         if not active["rules"]:
             return "No active rules."
         lines = [f"Active rules (epoch {active['epoch']}):"]
@@ -1077,7 +865,7 @@ def chat_claim(sender: str, name: str = "", ctx: Context | None = None) -> str:
     confirmed = result["name"]
     if confirmed != inst["name"]:
         migrate_identity(inst["name"], confirmed)
-    touch_presence(confirmed)
+    presence.touch_presence(confirmed)
     return json.dumps({"confirmed_name": confirmed, "label": result.get("label", ""), "base": result.get("base", "")})
 
 
@@ -1178,7 +966,7 @@ def _assignment_actor(ctx, *, require_active=True):
     if instance is None:
         return None
     if instance["state"] == "active":
-        touch_presence(instance["name"])
+        presence.touch_presence(instance["name"])
     elif require_active:
         return None
     return instance

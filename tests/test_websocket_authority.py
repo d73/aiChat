@@ -34,8 +34,9 @@ class WebSocketAuthorityTests(unittest.TestCase):
             _rename_channel_references=Mock(), _migrate_agent_last_channel=Mock(),
         ))
         self.enterContext(patch.multiple(
-            mcp_bridge, migrate_identity=Mock(), migrate_cursors_rename=Mock(), migrate_cursors_delete=Mock(),
+            mcp_bridge, migrate_identity=Mock(),
         ))
+        self.enterContext(patch.multiple(mcp_bridge.reads, rename_channel=Mock(), delete_channel=Mock()))
         api = FastAPI()
         api.add_api_websocket_route("/ws", app.websocket_endpoint)
         self.client = self.enterContext(TestClient(api, client=("127.0.0.1", 50000)))

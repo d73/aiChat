@@ -17,8 +17,8 @@ class RegistrationCleanupTests(unittest.TestCase):
         self.agents = AgentTrigger(self.registry, self.root)
         self.roles = self.root / "roles.json"
         self.cursors = self.root / "mcp_cursors.json"
-        for name, value in (("_roles", {}), ("_cursors", {}), ("_ROLES_FILE", None), ("_CURSORS_FILE", None)):
-            self.enterContext(patch.object(mcp_bridge, name, value))
+        self.enterContext(patch.multiple(mcp_bridge.roles, _roles={}, _path=None))
+        self.enterContext(patch.multiple(mcp_bridge.reads, _cursors={}, _path=None))
 
     def queue(self, identity, *, pending=True):
         folder = self.root / "identity_triggers" / identity
@@ -34,8 +34,8 @@ class RegistrationCleanupTests(unittest.TestCase):
     def assert_names(self, *names):
         self.assertEqual(set(json.loads(self.roles.read_text("utf-8"))), set(names))
         self.assertEqual(set(json.loads(self.cursors.read_text("utf-8"))), set(names))
-        self.assertEqual(set(mcp_bridge.get_all_roles()), set(names))
-        self.assertEqual(set(mcp_bridge._cursors), set(names))
+        self.assertEqual(set(mcp_bridge.roles.snapshot()), set(names))
+        self.assertEqual(set(mcp_bridge.reads._cursors), set(names))
 
     def initialize(self):
         mcp_bridge.initialize_registration_storage(self.root, self.registry, self.agents)
@@ -65,15 +65,17 @@ class RegistrationCleanupTests(unittest.TestCase):
         self.assertTrue((live_queue / "wake.json").is_file())
         self.assertTrue((sleeping_queue / "wake.json").is_file())
         self.assert_names("live", "sleeping")
-        self.assertEqual(mcp_bridge._cursors["sleeping"], {"general": 8})
-        self.assertEqual(mcp_bridge.get_role("sleeping"), "Worker")
+        self.assertEqual(mcp_bridge.reads._cursors["sleeping"], {"general": 8})
+        self.assertEqual(mcp_bridge.roles.get("sleeping"), "Worker")
         self.assertEqual(config.read_bytes(), b"# operator owned\n")
         self.assertEqual(registry_file.read_bytes(), original_registry)
 
         restarted = RuntimeRegistry(self.root)
-        with patch("aichat.server.mcp_bridge.atomic_write_text") as write:
+        with patch("aichat.server.agent_roles.atomic_write_text") as write, \
+                patch("aichat.server.read_positions.atomic_write_text") as write_cursors:
             mcp_bridge.initialize_registration_storage(self.root, restarted, AgentTrigger(restarted, self.root))
         write.assert_not_called()
+        write_cursors.assert_not_called()
         self.assert_names("live", "sleeping")
 
     def test_reclaimable_session_keeps_state_until_superseded(self):
@@ -117,7 +119,7 @@ class RegistrationCleanupTests(unittest.TestCase):
         self.initialize()
         with (patch.object(mcp_bridge, "registry", self.registry),
               patch.object(mcp_bridge, "_authenticated_instance", return_value=original),
-              patch.object(mcp_bridge, "touch_presence"),
+              patch.object(mcp_bridge.presence, "touch_presence"),
               patch.object(mcp_bridge.presence, "_renamed_from", set())):
             claimed = mcp_bridge.chat_claim("codex", name="renamed")
 

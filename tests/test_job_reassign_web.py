@@ -27,7 +27,7 @@ class JobReassignWebTests(unittest.TestCase):
         self.stale = self.registry.register("codex", requested_name="stale")
         self.reclaimable = self.registry.register("codex", requested_name="reclaimable")
         self.role_changed = self.registry.register("codex", requested_name="role-changed")
-        self.enterContext(patch.multiple(mcp_bridge, _roles={
+        self.enterContext(patch.multiple(mcp_bridge.roles, _roles={
             "worker": "Builder", "leader": "Leader", "revoked": "Leader", "stale": "Leader",
             "reclaimable": "Leader", "role-changed": "Builder",
         }))

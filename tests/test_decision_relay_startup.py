@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 from aichat.common import config_loader
 from aichat.mail import leader_relay
-from aichat.server import app as room, mcp_bridge
+from aichat.server import app as room, decision_mail_wiring, mcp_bridge
 
 mode = {mode!r}
 mailbox = "owner@example.test"
@@ -87,12 +87,12 @@ def configure(config, session_token=""):
     global fake_now
     if mode == "invalid_reply_from":
         assert config["decision_email"]["reply_from"] == "irrelevant-private@example.test,second@example.test"
-        with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
+        with patch.object(decision_mail_wiring.log, "warning", wraps=decision_mail_wiring.log.warning) as warning:
             original_configure(config, session_token)
         warning.assert_called_once_with("Decision email disabled. reply_from must be one bare email address")
     elif mode in ("invalid_reply_check_seconds", "invalid_reply_check_max_age_seconds"):
         key = mode.removeprefix("invalid_")
-        with patch.object(room.log, "warning", wraps=room.log.warning) as warning:
+        with patch.object(decision_mail_wiring.log, "warning", wraps=decision_mail_wiring.log.warning) as warning:
             original_configure(config, session_token)
         warning.assert_called_once_with(f"Decision email disabled. {{key}} must be a positive integer")
     else:

@@ -128,7 +128,7 @@ class BackgroundLoopTests(unittest.TestCase):
             patch.object(mcp_bridge.presence, "_activity", activity),
             patch.object(mcp_bridge.presence, "_activity_ts", {"sample": 100}),
             patch.object(mcp_bridge.presence, "_renamed_from", set()),
-            patch.object(mcp_bridge, "is_needs_input", return_value=False),
+            patch.object(mcp_bridge.presence, "is_needs_input", return_value=False),
         ):
             for name, operation in (
                 ("prune", prune), ("expire", expire),

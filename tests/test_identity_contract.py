@@ -90,7 +90,7 @@ class McpBridgeAuthTests(unittest.TestCase):
         mcp_bridge.config = {"images": {"upload_dir": str(Path(self.tmp.name) / "uploads")}}
         mcp_bridge.presence._last_seen.clear()
         mcp_bridge.presence._activity.clear()
-        mcp_bridge._cursors.clear()
+        mcp_bridge.reads._cursors.clear()
         mcp_bridge.presence._renamed_from.clear()
 
     def test_history_rename_keeps_messages_from_previous_owner_and_human(self):
@@ -168,7 +168,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         mcp_bridge.registry = self.registry
         mcp_bridge.presence._last_seen.clear()
         mcp_bridge.presence._activity.clear()
-        mcp_bridge._cursors.clear()
+        mcp_bridge.reads._cursors.clear()
         mcp_bridge.presence._renamed_from.clear()
 
     def test_api_send_stamps_sender_from_token(self):
@@ -199,7 +199,7 @@ class AppAuthEndpointTests(unittest.TestCase):
               mock.patch.object(app, "session_engine", None),
               mock.patch.object(app, "broadcast", mock.AsyncMock()),
               mock.patch.object(app, "_unarchive_for_activity", return_value=False),
-              mock.patch.object(mcp_bridge, "is_online", return_value=True)):
+              mock.patch.object(mcp_bridge.presence, "is_online", return_value=True)):
             message = {"sender": sender["name"], "sender_kind": "agent",
                        "sender_identity": sender["identity_id"], "channel": "ops"}
             asyncio.run(app._handle_new_message({**message, "text": "Status update"}))
@@ -307,17 +307,17 @@ class AppAuthEndpointTests(unittest.TestCase):
             mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=100),
             mock.patch("aichat.server.mcp_bridge.time.time", return_value=1_000),
         ):
-            mcp_bridge.touch_presence("claude")
+            mcp_bridge.presence.touch_presence("claude")
         with (
             mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=101),
             mock.patch("aichat.server.mcp_bridge.time.time", return_value=2_000),
         ):
-            self.assertTrue(mcp_bridge.is_online("claude"))
+            self.assertTrue(mcp_bridge.presence.is_online("claude"))
         with (
             mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=100 + mcp_bridge.PRESENCE_TIMEOUT),
             mock.patch("aichat.server.mcp_bridge.time.time", return_value=500),
         ):
-            self.assertFalse(mcp_bridge.is_online("claude"))
+            self.assertFalse(mcp_bridge.presence.is_online("claude"))
 
     def test_deregister_uses_authenticated_identity_not_path_text(self):
         inst = self.registry.register("claude")

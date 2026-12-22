@@ -225,8 +225,8 @@ class BoundJobMessageTests(unittest.TestCase):
                 with (patch.object(bridge, "jobs", jobs),
                       patch.object(bridge, "_resolve_tool_actor",
                                    return_value=(label, authenticated, None)),
-                      patch.object(bridge, "_last_read_job_id", {}),
-                      patch.object(bridge, "_last_read_channel", {}),
+                      patch.object(bridge.reads, "_last_job", {}),
+                      patch.object(bridge.reads, "_last_channel", {}),
                       patch.object(bridge, "_resolve_attachments",
                                    side_effect=resolve_allowed) as resolve_attachments):
                     messages = json.loads(bridge.chat_read(sender=label, job_id=1))

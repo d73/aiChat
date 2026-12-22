@@ -231,7 +231,7 @@ class OneShotDeliveryTests(unittest.TestCase):
             patch.object(self.app, "_last_active_channel", "general"),
             patch.object(self.app, "broadcast", AsyncMock()),
             patch.object(self.app, "_unarchive_for_activity", return_value=False),
-            patch("aichat.server.mcp_bridge.is_online", return_value=True),
+            patch("aichat.server.mcp_bridge.presence.is_online", return_value=True),
         ):
             for once in (True, False):
                 with self.subTest(one_shot=once):

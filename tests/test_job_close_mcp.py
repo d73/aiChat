@@ -23,13 +23,14 @@ class JobCloseMcpTests(unittest.TestCase):
         self.leader = self.registry.register("codex", requested_name="leader")
         self.other = self.registry.register("codex", requested_name="other")
         self.worker = self.registry.register("codex", requested_name="worker")
-        for name, value in {"jobs": self.jobs, "registry": self.registry, "_roles": {}, "_ROLES_FILE": None,
+        for name, value in {"jobs": self.jobs, "registry": self.registry,
                             "room_settings": {"channels": ["general", "dev"]}}.items():
             self.enterContext(patch.object(bridge, name, value))
+        self.enterContext(patch.multiple(bridge.roles, _roles={}, _path=None))
         self.set_role(self.leader, "Leader")
         self.set_role(self.other, "leader")
         self.set_role(self.worker, "Worker")
-        self.enterContext(patch.object(bridge, "touch_presence"))
+        self.enterContext(patch.object(bridge.presence, "touch_presence"))
         self.events = Mock()
         self.jobs.on_change(self.events)
 
@@ -57,7 +58,7 @@ class JobCloseMcpTests(unittest.TestCase):
         return bridge.job_set_waiting_on(job["id"], value, ctx=self.context(agent))
 
     def set_role(self, agent, role):
-        bridge.set_role(agent["name"], role, registration=(self.registry, agent["identity_id"]))
+        bridge.roles.set(agent["name"], role, registration=(self.registry, agent["identity_id"]))
 
     def test_close_commits_lifecycle_note_and_waiting_history_once(self):
         job = self.start()
@@ -198,7 +199,7 @@ class JobCloseMcpTests(unittest.TestCase):
 
     def test_both_tools_recheck_registration_after_authentication(self):
         job = self.start()
-        with patch.object(bridge, "touch_presence",
+        with patch.object(bridge.presence, "touch_presence",
                           side_effect=lambda name: self.registry.deregister(name, reclaimable=True)):
             self.assertIn("active peer registration", self.close(job))
             self.assertIn("active peer registration", self.waiting(job, self.leader, "Derek"))

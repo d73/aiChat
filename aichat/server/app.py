@@ -28,11 +28,6 @@ from aichat.jobs.job_service import JobService
 from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
-from aichat.mail.configuration import build_leader_relay, delivery_settings
-from aichat.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
-from aichat.mail.relay import DecisionMailRelayCoordinator
-from aichat.mail.replies import ReplyHandler, bind_decision_resolver
-from aichat.mail.store import DecisionMailStore
 from aichat.mail.templates import DECISION_TEMPLATE_FILENAME, check_decision_template
 from aichat.server.schedules import ScheduleStore
 from aichat.server.router import Router
@@ -68,7 +63,7 @@ from aichat.common.subprocess_helpers import git_probe as _git_probe
 from aichat.common.channel_names import (
     BUILT_IN_CHANNELS, SYSTEM_READ_ONLY, is_system_channel,
 )
-from aichat.common.config_loader import configured_port, web_ui_url
+from aichat.common.config_loader import configured_port
 from aichat.server.server_runtime import start_background_runners
 from aichat.server.system_event_producers import BootEvents, record_system_event
 from aichat.server.system_events import build_system_event
@@ -86,6 +81,7 @@ from aichat.server.presence_monitor import PresenceMonitor
 from aichat.server.channel_editor import ChannelEditor, ReservedChannel
 from aichat.server.context import AppContext
 from aichat.server.agent_hats import AgentHats
+from aichat.server.decision_mail_wiring import DecisionMailWiring
 from aichat.server.state_files import read_object
 
 # --- REST endpoints ---
@@ -159,8 +155,14 @@ class Application(AppContext):
             lambda: self._settings_path().parent / "channel-instructions",
         )
         self._away_state = away.AwayState(self.room_settings, lambda: self._save_settings())
-        self.app.on_event("startup")(self._start_decision_mail)
-        self.app.on_event("shutdown")(self._stop_decision_mail)
+        self._decision_mail = DecisionMailWiring(
+            self, broadcast=lambda payload: self._broadcast(payload),
+            get_loop=lambda: self._event_loop, set_loop=self.set_event_loop,
+            operator_name=self._watchdog_operator, is_away=lambda: self._away_state.is_on(),
+            record_event=self._system_event,
+        )
+        self.app.on_event("startup")(self._decision_mail.start)
+        self.app.on_event("shutdown")(self._decision_mail.stop)
         from aichat.server.web_routes import mention_receipts
         self.app.include_router(mention_receipts.build_router(self))
         self.app.get("/api/settings/decision-email-template/verify")(self.verify_decision_email_template)
@@ -623,7 +625,7 @@ class Application(AppContext):
 
         self.jobs = JobStore(str(jobs_path), history_next_id=self.store.next_job_id_from_history, message_store=self.store,
                         boot_id=_SERVER_BOOT_ID, wait_identity=self._registered_wait_assignee, record_event=record_event,
-                        notify_decision_closed=self._notify_closed_decision,
+                        notify_decision_closed=self._decision_mail.notify_closed_decision,
                         known_handoff_identity=lambda identity: bool(self.registry and self.registry.is_known_identity(identity)))
         self.jobs.on_change(self._on_job_change)
         limits = RotationLimits.from_config(cfg)
@@ -676,7 +678,7 @@ class Application(AppContext):
         # registry.on_change updates it dynamically when instances register/deregister
         from aichat.server import mcp_bridge
         configure_handoffs(
-            job_store, room_registry, producers, presence=mcp_bridge, clock=time.time,
+            job_store, room_registry, producers, presence=mcp_bridge.presence, clock=time.time,
             grace=lambda: self.room_settings.get("quota_handoff_grace_minutes", 10),
         )
 
@@ -686,7 +688,7 @@ class Application(AppContext):
             default_mention=cfg.get("routing", {}).get("default", "none"),
             max_hops=max_hops,
             online_checker=lambda: set(self.registry.get_active_names()) if self.registry else set(),
-            roles_checker=mcp_bridge.get_all_roles,
+            roles_checker=mcp_bridge.roles.snapshot,
         )
         self.agents = AgentTrigger(self.registry, data_dir=data_dir, quota_pause=producers.pause)
         self.agents.mentions.history.changed = self._notify_receipts
@@ -708,12 +710,13 @@ class Application(AppContext):
         self._load_settings()
         self._away_state = away.AwayState(self.room_settings, lambda: self._save_settings())
         self._load_hats()
-        self._configure_decision_mail(
+        self._decision_mail.configure(
             data_path, decision_mail_transport, handle_decision_mail_reply, matches_decision_mail_reply,
+            self.job_write_handlers.resolve_decision_choice,
         )
-        from aichat.server.mcp_bridge import presence_state
+        from aichat.server.mcp_bridge import presence
         self.job_watchdog = JobWatchdog(self.jobs, self.store, self.registry, self.agents, self._watchdog_operator,
-                                   watchdog_interval, presence_state)
+                                   watchdog_interval, presence.presence_state)
 
         # Apply saved loop guard setting
         if "max_agent_hops" in self.room_settings:
@@ -797,135 +800,10 @@ class Application(AppContext):
     def _theme_data_directory(self):
         return Path(self.config.get("server", {}).get("data_dir", "./data"))
 
-    def _decision_mail_asker(self, card):
-        identity = card.get("sender_identity") if card.get("sender_kind") == "agent" else None
-        if identity and self.registry:
-            author = self.registry.get_active_instance_by_identity(identity)
-            return author["name"] if author else None
-        return card.get("sender")
-
-    def _configure_decision_mail(self, data_path, transport, handle_reply, matches_reply):
-        from aichat.server import mcp_bridge
-
-        mcp_bridge.set_app_context(self)
-        self.app.state.decision_mail_store = None
-        self.app.state.decision_mail_runner = None
-        set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
-        if set_relay is not None:
-            set_relay()
-        settings = self.config.get("decision_email", {})
-        mail_path = data_path / "decision_mail.json"
-        if not isinstance(settings, dict) or settings.get("enabled") is not True:
-            if mail_path.is_file():
-                try:
-                    repair_verified_questions(DecisionMailStore(mail_path), self.store)
-                except (OSError, ValueError, TypeError, KeyError, AttributeError):
-                    log.warning("Could not repair decision mail markers from local history")
-            return
-        delivery = delivery_settings(settings, log)
-        if delivery is None:
-            return
-        reply_from = delivery.reply_from
-        options = {
-            "recipient": delivery.recipient, "get_username": self._watchdog_operator,
-            "get_room_title": lambda: self.room_settings.get("title", "aiChat"),
-            "is_away": self._away_state.is_on,
-            "notify": self._notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(self.config)),
-            "notify_message": self._notify_decision_message,
-            "record_event": self._system_event,
-        }
-        mail_store = DecisionMailStore(mail_path)
-        try:
-            repair_verified_questions(mail_store, self.store)
-        except OSError:
-            log.warning("Decision mail marker repair will retry on the next pass")
-        if transport is not None:
-            coordinator = DecisionMailCoordinator(
-                mail_store, self.store, self.jobs, transport, handle_reply=handle_reply, matches_reply=matches_reply, **options,
-            )
-        else:
-            if set_relay is None:
-                log.warning("Decision email disabled. The leader relay bridge is unavailable")
-                return
-            relay = build_leader_relay(
-                settings, self.registry, self.agents, get_role=mcp_bridge.get_role,
-                is_online=mcp_bridge.is_online, log=log,
-            )
-            if relay is None:
-                return
-            handler = ReplyHandler(
-                transport=None, messages=self.store, address=reply_from, username=self._watchdog_operator,
-                resolve_choice=bind_decision_resolver(
-                    self.job_write_handlers.resolve_decision_choice, lambda: self._event_loop, self.store,
-                ),
-                scope_current=lambda entry: coordinator.scope_is_current(entry),
-                resolve_asker=self._decision_mail_asker,
-                jobs=self.jobs,
-            )
-            coordinator = DecisionMailRelayCoordinator(
-                mail_store, self.store, self.jobs, select_leader=relay.select_leader,
-                wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from,
-                select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup,
-                select_attachment_leader=relay.select_attachment_leader, allows_attachments=relay.allows_attachments,
-                **delivery.reply_check_options, **options,
-            )
-            set_relay(coordinator, relay)
-        self.app.state.decision_mail_store = mail_store
-        self.app.state.decision_mail_runner = DecisionMailRunner(coordinator)
-
     def _notify_receipts(self):
         if self._event_loop is not None and self._event_loop.is_running():
             event = json.dumps({"type": "mention_receipts"})
             asyncio.run_coroutine_threadsafe(self._broadcast(event), self._event_loop)
-
-    def _notify_decision_mail(self, state):
-        if self._event_loop is not None and self._event_loop.is_running():
-            event = json.dumps({"type": "decision_mail", "data": state})
-            asyncio.run_coroutine_threadsafe(self._broadcast(event), self._event_loop)
-
-    def _notify_decision_message(self, message):
-        self._publish_decision_update(message, lambda current: (
-            current.get("decision_emailed") is True or bool(current.get("decision_chat_resolution"))
-        ))
-
-    def _notify_closed_decision(self, message):
-        self._publish_decision_update(message, lambda current: bool((current.get("metadata") or {}).get("closed_by_job")))
-
-    def _publish_decision_update(self, message, matches):
-        loop = self._event_loop
-        if loop is None or not loop.is_running():
-            return
-
-        async def publish():
-            # Re-read on the event loop so a concurrent resolution or deletion
-            # cannot be overwritten by the worker's earlier message snapshot.
-            current = self.require_store().get_by_id(message["id"])
-            if (current and current.get("uid") == message["uid"]
-                    and matches(current)):
-                await self._broadcast(json.dumps({"type": "message_update", "message": current}))
-
-        asyncio.run_coroutine_threadsafe(publish(), loop)
-
-    async def _start_decision_mail(self):
-        path = getattr(self.app.state, "decision_template_path", None)
-        if path is not None:
-            await asyncio.to_thread(check_decision_template, path)
-        runner = getattr(self.app.state, "decision_mail_runner", None)
-        if runner is not None:
-            loop = asyncio.get_running_loop()
-            if self._event_loop is not loop:
-                self.set_event_loop(loop)
-            runner.start()
-
-    async def _stop_decision_mail(self):
-        from aichat.server import mcp_bridge
-
-        runner = getattr(self.app.state, "decision_mail_runner", None)
-        if runner is not None:
-            await asyncio.to_thread(runner.stop)
-        set_relay = getattr(mcp_bridge, "set_decision_mail_relay", None)
-        if set_relay is not None:
-            set_relay()
 
     def _browser_operator(self, request: Request | WebSocket, *, browser_token: str | None = None) -> str | None:
         origin = request.headers.get("origin")
@@ -1003,7 +881,7 @@ class Application(AppContext):
         """Build one room maintenance pass with per-runner presence state."""
         from aichat.server import mcp_bridge
 
-        monitor = PresenceMonitor(mcp_bridge)
+        monitor = PresenceMonitor(mcp_bridge.presence)
 
         def post_leave(name):
             self.require_store().add(
@@ -1081,7 +959,7 @@ class Application(AppContext):
         expired = set()
         cutoff = now - self.require_registry().HEARTBEAT_TIMEOUT
         for name, instance in self.require_registry().get_all().items():
-            last_presence = mcp_bridge.last_presence(name)
+            last_presence = mcp_bridge.presence.last_presence(name)
             if not 0 < last_presence < cutoff:
                 continue
             if not self.require_registry().deregister(name, reclaimable=True, identity_id=instance["identity_id"],
@@ -1383,7 +1261,7 @@ class Application(AppContext):
 
         editor = ChannelEditor(
             self.room_settings, self._channel_work_folders, get_store=self.require_store,
-            agents=self.agents, cursors=mcp_bridge, rename_references=self._rename_channel_references,
+            agents=self.agents, cursors=mcp_bridge.reads, rename_references=self._rename_channel_references,
             save=self._save_settings,
         )
         try:
@@ -1486,7 +1364,7 @@ class Application(AppContext):
         if (configured_role_titles() is not None
                 or lower in PRESET_ROLES
                 or any(saved.lower() == lower for saved in previous)):
-            mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
+            mcp_bridge.roles.set(name, role, registration=registration)
             return False
 
         self.room_settings["custom_roles"] = [*previous, role][-20:]
@@ -1496,7 +1374,7 @@ class Application(AppContext):
             self.room_settings["custom_roles"] = previous
             raise
         try:
-            mcp_bridge.set_role(name, role, registration=registration, source="launcher registration")
+            mcp_bridge.roles.set(name, role, registration=registration)
         except (OSError, ValueError):
             self.room_settings["custom_roles"] = previous
             try:

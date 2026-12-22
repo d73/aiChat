@@ -113,10 +113,9 @@ class MentionRecoveryTests(unittest.TestCase):
         self.enterContext(patch.object(mcp_bridge.presence, "_last_seen", {}))
         self.enterContext(patch.multiple(
             mcp_bridge, store=self.store, registry=self.registry, agents=self.trigger,
-            _cursors={}, _empty_read_count={}, _CURSORS_FILE=None,
-            _last_read_channel={}, _last_read_job_id={},
         ))
-        self.enterContext(patch.object(mcp_bridge, "is_online", return_value=True))
+        self.enterContext(patch.multiple(mcp_bridge.reads, _cursors={}, _empty_reads={}, _path=None, _last_channel={}, _last_job={}))
+        self.enterContext(patch.object(mcp_bridge.presence, "is_online", return_value=True))
 
     def read(self, worker=None, *, resync=False, **kwargs):
         worker = worker or self.worker
@@ -281,7 +280,7 @@ class MentionRecoveryTests(unittest.TestCase):
         client = self.receipt_client()
         url = "/api/mention-receipts"
         self.trigger.mentions.history.clock = lambda: 0
-        with patch.object(mcp_bridge, "is_online", return_value=False):
+        with patch.object(mcp_bridge.presence, "is_online", return_value=False):
             message_id = self.send()
             self.trigger.mentions = MentionRecovery(self.root)
             self.trigger.mentions.history.clock = lambda: 31
@@ -321,8 +320,8 @@ class MentionRecoveryTests(unittest.TestCase):
         client = self.receipt_client()
         url = "/api/mention-receipts"
 
-        with (patch.object(mcp_bridge, "is_online", return_value=True),
-              patch.object(mcp_bridge, "managed_status", return_value="Idle") as status):
+        with (patch.object(mcp_bridge.presence, "is_online", return_value=True),
+              patch.object(mcp_bridge.presence, "managed_status", return_value="Idle") as status):
             row, = client.get(url).json()
             self.assertEqual(("", "sent"), (row["reason"], row["state"]))
 
