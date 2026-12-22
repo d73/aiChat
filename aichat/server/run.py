@@ -44,6 +44,7 @@ def _parse_args():
                "can isolate per-project instances by passing matching values to "
                "each process.",
     )
+    parser.add_argument("--dtu", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--data-dir",      default=None, help="Override server.data_dir (path)")
     parser.add_argument(
         "--rules-file", type=Path,
@@ -147,6 +148,31 @@ def main():
         port_store.claim_candidate(args.web_port_attempt, args.web_port_candidate, os.getpid())
         port = args.web_port_candidate
         server_config["port"] = port
+    if args.dtu:
+        import socket
+
+        if not os.environ.get("DTU_CHAT_ID") or args.interactive_start:
+            raise ValueError("Expected a managed DTU profile")
+        import msvcrt
+
+        # Keep the profile exclusively owned until this process exits.
+        lock = (logs_dir(data_dir) / "server.lock").open("a+b")
+        if not lock.tell():
+            lock.write(b"0")
+            lock.flush()
+        lock.seek(0)
+        msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        host = "127.0.0.1"
+        server_config.update(host=host, allow_lan=False)
+        # Let Windows assign both ports and keep ownership until uvicorn takes over.
+        args.web_socket = socket.socket()
+        args.mcp_socket = socket.socket()
+        for listener in (args.web_socket, args.mcp_socket):
+            listener.bind((host, 0))
+        port = server_config["port"] = args.web_socket.getsockname()[1]
+        mcp_port = config["mcp"]["http_port"] = args.mcp_socket.getsockname()[1]
+        os.environ.update(AICHAT_PORT=str(port), AICHAT_MCP_HTTP_PORT=str(mcp_port))
+        locked_by = "env"
     browser_url = web_ui_url(host, port)
     if args.print_launch_config:
         import json
@@ -314,6 +340,8 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
         startup.ready = lambda: bool(getattr(app.state, "job_waits_ready", None) and app.state.job_waits_ready.is_set())
     if args.interactive_start and startup is not None:
         http_port = start_mcp_listener(app, config, plugins, admission=startup.ready)
+    elif args.dtu:
+        http_port = start_mcp_listener(app, config, plugins, listener=args.mcp_socket)
     else:
         http_port = start_mcp_listener(app, config, plugins)
     logging.getLogger(__name__).info("MCP Streamable HTTP on port %d", http_port)
@@ -387,7 +415,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     print()  # the session token is deliberately never printed or logged
 
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())
-    if managed:
+    if managed or args.dtu:
         record_runtime(data_dir, port=port, mcp_port=http_port, host=host)
     web_app = startup.wrap(app, hold=args.interactive_start) if startup is not None else app
     server = uvicorn.Server(uvicorn.Config(
@@ -413,6 +441,8 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     app.on_event("shutdown")(controls.stop_notices)
     if args.interactive_start and startup is not None:
         run_web_server(server, context.set_shutdown_hook, plugins, sockets=[startup.detach()])
+    elif args.dtu:
+        run_web_server(server, context.set_shutdown_hook, plugins, sockets=[args.web_socket])
     else:
         run_web_server(server, context.set_shutdown_hook, plugins)
 

@@ -53,7 +53,7 @@ def start_background_runners(*, check_room, dispatch_schedules, maintain_data, m
     threading.Thread(target=run_schedules, daemon=True).start()
 
 
-def start_mcp_listener(app, config, plugins, *, admission=None):
+def start_mcp_listener(app, config, plugins, *, admission=None, listener=None):
     """Start Streamable HTTP with an instance-specific readiness proof."""
     from aichat.server import mcp_bridge
 
@@ -64,6 +64,8 @@ def start_mcp_listener(app, config, plugins, *, admission=None):
     app.state.mcp_readiness = readiness
     plugin_tools = plugins.tools if plugins is not None else ()
     options = {"admission": admission} if admission is not None else {}
+    if listener is not None:
+        options["listener"] = listener
     threading.Thread(
         target=mcp_bridge.run_http_server, args=(plugin_tools, readiness), kwargs=options, daemon=True,
     ).start()

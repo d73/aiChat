@@ -1,5 +1,6 @@
 """Runtime, readiness, settings, and build routes."""
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable, Sized
@@ -48,6 +49,8 @@ class RuntimeHandlers:
         if pending is None and wait_readiness is not None and not wait_readiness.is_set():
             pending = "job_waits"
         result = {"service": "aichat", "ready": pending is None}
+        if profile := os.environ.get("DTU_CHAT_ID"):
+            result.update(profile=profile, pid=os.getpid(), mcp_port=int(os.environ["AICHAT_MCP_HTTP_PORT"]))
         if pending is not None:
             result["pending"] = pending
         else:

@@ -1,6 +1,7 @@
 """Read group membership from the running sibling TermGrid team, never from job titles."""
 
 import json
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -48,7 +49,7 @@ def _members(path, team, revision):
 def active_groups():
     """Return the immediate group only. TermGrid resolves all reporting relationships."""
     try:
-        team = _active_name(ROOT)
+        team = os.environ.get("DTU_CHAT_TEAM") or _active_name(ROOT)
         if team:
             path = ROOT / "config" / "teams.jsonc"
             stat = path.stat()

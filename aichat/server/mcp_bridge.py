@@ -1349,12 +1349,12 @@ mcp_http = _create_server(8200)
 # (store is set by run.py before starting)
 
 
-def run_http_server(plugin_tools=(), readiness=None, *, admission=None):
+def run_http_server(plugin_tools=(), readiness=None, *, admission=None, listener=None):
     """Block — run streamable-http MCP in a background thread."""
     server = _create_server(mcp_http.settings.port, plugin_tools) if plugin_tools else mcp_http
     if readiness is not None:
         readiness.install_route(server)
-    if admission is None:
+    if admission is None and listener is None:
         server.run(transport="streamable-http")
         return
 
@@ -1365,7 +1365,7 @@ def run_http_server(plugin_tools=(), readiness=None, *, admission=None):
     app = server.streamable_http_app()
 
     async def gated_app(scope, receive, send):
-        if scope["type"] == "http" and scope["path"] != _MCP_READY_PATH and not admission():
+        if scope["type"] == "http" and scope["path"] != _MCP_READY_PATH and admission is not None and not admission():
             await Response(status_code=503)(scope, receive, send)
             return
         await app(scope, receive, send)
@@ -1373,4 +1373,4 @@ def run_http_server(plugin_tools=(), readiness=None, *, admission=None):
     uvicorn.Server(uvicorn.Config(
         gated_app, host=server.settings.host, port=server.settings.port,
         log_level=server.settings.log_level.lower(), proxy_headers=False,
-    )).run()
+    )).run(sockets=[listener] if listener is not None else None)

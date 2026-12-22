@@ -78,6 +78,9 @@ def _readable_file(path: Path) -> bool:
 
 def config_file(root: Path, relative: Path) -> Path:
     """Resolve an installation-relative config file without falling back on errors."""
+    instance = os.environ.get("DTU_CHAT_HOME")
+    if instance and relative in (DEFAULT_CONFIG, LOCAL_CONFIG):
+        return Path(instance) / "config" / relative
     current = root / "config" / relative
     if uses_new_config_layout(root):
         return current
@@ -275,7 +278,7 @@ def load_config(root: Path | None = None) -> dict:
             else:
                 print(f"  Warning: Ignoring local agent '{name}' (already defined in config.toml)")
 
-    local_port = WebPortStore(root).read().get("active_port")
+    local_port = None if os.environ.get("DTU_CHAT_HOME") else WebPortStore(root).read().get("active_port")
     if local_port is not None:
         config.setdefault("server", {})["port"] = local_port
     _apply_env_overrides(config)

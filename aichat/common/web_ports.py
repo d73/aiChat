@@ -48,6 +48,7 @@ def _invalid_state():
 
 class WebPortStore:
     def __init__(self, root: Path):
+        root = Path(os.environ.get("DTU_CHAT_HOME", root))
         self.path = root / "config/web-port.json"
         self.lock_path = root / "logs/web-port.lock"
 
