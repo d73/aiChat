@@ -511,33 +511,20 @@
     field.innerHTML = `
         <div class="pack-row"><strong id="pack-title">Theme packs</strong>
             <button id="pack-close" aria-label="Close theme packs">×</button></div>
-        <label for="pack-preset">Desktop preset</label>
-        <select id="pack-preset"><option value="" disabled>Choose a preset or mix below</option></select>
-        <div class="pack-row">
-            <label>Skin <select id="pack-skin"></select></label>
-            <label>Palette <select id="pack-palette"></select></label>
-        </div>
-        <div class="pack-row">
-            <button id="pack-preview-mix">Preview</button>
-            <button id="pack-export">Export CSS</button>
-            <button id="pack-default">Restore default</button>
-        </div>
-        <label for="pack-list">Saved appearance</label>
-        <select id="pack-list"></select>
-        <div class="pack-row">
-            <button id="pack-import">Preview CSS…</button>
-            <input type="file" accept=".css" id="pack-file" hidden>
-            <button id="pack-remove">Remove</button>
-        </div>
+        <label for="pack-preset">Look &amp; Feel</label>
+        <select id="pack-preset"><option value="">Default</option></select>
+        <button id="pack-editor" type="button">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M4 16L17 3Q18 2 19 3L21 5Q22 6 21 7L8 20L3 21Z M15 5L19 9"/>
+            </svg>Edit Current Theme</button>
+        <strong id="pack-heading">Your Themes</strong>
+        <ul id="pack-list" aria-labelledby="pack-heading"></ul>
+        <input type="file" accept=".css" id="pack-file" hidden>
         <div id="pack-mode" aria-live="polite" hidden></div>
         <button id="pack-reset" type="button" hidden>Forget mode choice for this pack</button>
         <div id="pack-status" role="status"></div>
         <div id="pack-preview" class="pack-row" hidden>
             <button id="pack-apply">Install</button><button id="pack-cancel">Cancel</button>
-        </div>
-        <p>CSS up to 10 MiB with skins, colors, gradients and embedded images. Saved in the app’s local data folder.</p>
-        <div class="pack-row">
-            <button id="pack-editor" type="button">Open Theme Editor</button>
         </div>`;
     document.body.append(field);
     document.addEventListener('click', event => {
@@ -575,52 +562,19 @@
     };
 
 
-    const select = find('list');
+    const list = find('list');
     const status = find('status');
     status.setAttribute('aria-live', 'assertive');
     const file = find('file');
     const maxBytes = 10 * 1024 * 1024;
-    const skin = find('skin');
-    const palette = find('palette');
     const preset = find('preset');
     let look = null;
-    for (const name of Object.keys(skins)) {
-        preset.add(new Option(name, name));
-        skin.add(new Option(name, name));
-        palette.add(new Option(name, name));
-    }
-    function syncPicker(value) {
-        skin.value = value?.skin || 'Graphite';
-        palette.value = value?.palette || 'Graphite';
-        preset.value = value && skin.value === palette.value ? skin.value : '';
-    }
-    function previewLook() {
-        const choice = {skin: skin.value, palette: palette.value};
-        const css = appearance(choice);
-        const sheet = compile(css);
-        pending = {look: choice, css, sheet};
-        syncPicker(choice);
-        paint(sheet, choice.skin + ' / ' + choice.palette);
-        find('apply').textContent = 'Apply';
-        find('preview').hidden = false;
-        find('remove').disabled = true;
-        status.textContent = 'Previewing ' + choice.skin + ' with ' + choice.palette + ' colors.';
-    }
+    for (const name of Object.keys(skins)) preset.add(new Option(name, name));
     preset.onchange = () => {
-        if (!preset.value) return;
-        skin.value = palette.value = preset.value;
-        previewLook();
+        const name = preset.value;
+        const choice = {skin: name, palette: name};
+        save('', name ? {look: choice, sheet: compile(appearance(choice))} : null);
     };
-    find('preview-mix').onclick = skin.onchange = palette.onchange = previewLook;
-    find('export').onclick = () => {
-        const css = appearance({skin: skin.value, palette: palette.value});
-        const link = document.createElement('a');
-        link.download = skin.value + '-' + palette.value + '.css';
-        link.href = URL.createObjectURL(new Blob([css], {type: 'text/css'}));
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-    };
-
 
     let packs = new Map();
     let active = '';
@@ -640,6 +594,27 @@
     // standalone library or remember a temporary host preview.
     window.suitePacks = {
         editorView,
+        editorTheme() {
+            if (look) return {name: look.skin === look.palette ? look.skin : look.skin + ' Mix', css: appearance(look)};
+            return {name: active || 'Default', css: active ? packs.get(active) : ''};
+        },
+        async saveAs(name, css) {
+            if (new Blob([css]).size > maxBytes) throw Error('Choose CSS up to 10 MiB.');
+            compile(css);
+            busy(true);
+            try {
+                const names = [...packs.keys(), ...await library()];
+                if (names.some(item => item.toLowerCase() === name.toLowerCase())) {
+                    throw Error('This theme already exists. Choose another name.');
+                }
+                await library('PUT', name, css);
+                packs = new Map([[name, null], ...packs]);
+                refresh();
+                list.scrollTop = 0;
+            } finally {
+                busy(false);
+            }
+        },
         current: () => currentSource,
         follow(source) {
             if (typeof source !== 'string' || source.length > maxBytes) return;
@@ -669,12 +644,34 @@
 
     function refresh(message = '') {
         pending = null;
-        select.replaceChildren(new Option('Built-in appearance', ''));
-        for (const name of packs.keys()) select.add(new Option(name, name));
-        syncPicker(look);
-        if (look) select.add(new Option(look.skin + ' / ' + look.palette, ':desktop:', false, true));
-        else select.value = active;
-        find('remove').disabled = !active;
+        preset.querySelector('[hidden]')?.remove();
+        if (active || (look && look.skin !== look.palette)) {
+            const custom = new Option(active.replace(/\.css$/i, '') || look.skin + ' / ' + look.palette, ':custom:');
+            custom.hidden = custom.disabled = true;
+            preset.add(custom);
+            preset.value = custom.value;
+        } else preset.value = look?.skin || '';
+        list.replaceChildren();
+        if (!packs.size) list.textContent = 'No saved themes yet.';
+        for (const name of packs.keys()) {
+            const row = document.createElement('li');
+            const label = name.replace(/\.css$/i, '');
+            const choose = document.createElement('button');
+            choose.type = 'button';
+            choose.textContent = name === active ? '✓ Active' : 'Select';
+            choose.setAttribute('aria-pressed', String(name === active));
+            choose.setAttribute('aria-label', 'Select ' + label);
+            choose.onclick = () => save(name);
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.textContent = '×';
+            remove.setAttribute('aria-label', 'Remove ' + label);
+            remove.onclick = () => removeTheme(name);
+            const title = document.createElement('span');
+            title.textContent = label;
+            row.append(choose, title, remove);
+            list.append(row);
+        }
         find('preview').hidden = true;
         status.textContent = message;
     }
@@ -693,10 +690,9 @@
     }
 
     function busy(value) {
-        for (const control of [select, preset, skin, palette, find('default'), find('preview-mix'), find('import'), find('apply'), find('cancel')]) {
+        for (const control of [preset, find('editor'), find('apply'), find('cancel'), ...list.querySelectorAll('button')]) {
             control.disabled = value;
         }
-        find('remove').disabled = value || !active;
     }
 
     let revision = 0;
@@ -723,7 +719,7 @@
                 files = await library();
             } catch {
                 if (!following && version === revision) {
-                    if (!select.options.length) refresh();
+                    refresh();
                     status.textContent = 'Could not load local theme files. Check the app server.';
                 }
                 return;
@@ -752,7 +748,7 @@
         }
     }
 
-    async function save(name, preview, remove = false) {
+    async function save(name, preview, remove = null) {
         const version = ++revision;
         busy(true);
         try {
@@ -760,13 +756,13 @@
             const remaining = new Map(legacy);
             const css = name ? preview?.css ?? next.get(name) ?? await library('GET', name) : '';
             const sheet = preview?.sheet ?? (name ? compile(css) : null);
-            if (name && (preview || remaining.has(name))) {
+            if (!remove && name && (preview || remaining.has(name))) {
                 await library('PUT', name, css);
                 remaining.delete(name);
             } else if (remove) {
-                if (!remaining.has(active)) await library('DELETE', active);
-                remaining.delete(active);
-                next.delete(active);
+                if (!remaining.has(remove)) await library('DELETE', remove);
+                remaining.delete(remove);
+                next.delete(remove);
             }
             if (active && !remaining.has(active) && next.has(active)) next.set(active, null);
             if (name) next.set(name, css);
@@ -796,9 +792,14 @@
         refresh();
     }
 
-    select.onchange = () => select.value === ':desktop:' ? restore() : save(select.value);
-    find('default').onclick = () => save('');
-    find('import').onclick = () => file.click();
+    // Dropped external files still get a preview before replacing an existing file.
+    field.ondragover = event => event.preventDefault();
+    field.ondrop = event => {
+        event.preventDefault();
+        if (event.dataTransfer.files.length !== 1 || preset.disabled) return;
+        file.files = event.dataTransfer.files;
+        file.onchange();
+    };
     file.onchange = async () => {
         const [chosen] = file.files;
         file.value = '';
@@ -814,7 +815,6 @@
             const replacing = packs.has(chosen.name);
             find('apply').textContent = replacing ? 'Replace' : 'Install';
             find('preview').hidden = false;
-            find('remove').disabled = true;
             status.textContent = 'Previewing ' + chosen.name + (replacing ? ' over the saved copy.' : '.');
         } catch (error) {
             status.textContent = error.message;
@@ -824,15 +824,15 @@
         if (pending) save(pending.name || '', pending);
     };
     find('cancel').onclick = restore;
-    find('remove').onclick = async () => {
-        if (!active || !confirm('Remove ' + active + ' from the local theme folder?')) return;
-        const removed = active;
-        const mode = selected.sheet?.themeMode;
-        await save('', null, true);
-        if (!active) {
-            try { localStorage.removeItem(key + ':mode:' + JSON.stringify([removed, mode])); } catch { /* optional */ }
+    async function removeTheme(name) {
+        if (!confirm('Remove ' + name + ' from Your Themes?')) return;
+        const keep = name !== active;
+        const mode = selected?.sheet?.themeMode;
+        await save(keep ? active : '', keep && look ? {look, sheet: savedSheet()} : null, name);
+        if (!keep && !packs.has(name)) {
+            try { localStorage.removeItem(key + ':mode:' + JSON.stringify([name, mode])); } catch { /* optional */ }
         }
-    };
+    }
     window.addEventListener('storage', event => {
         if (!following && (event.key === key || event.key === null)) load();
     });

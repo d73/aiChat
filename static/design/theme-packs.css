@@ -16,6 +16,17 @@
 :is(#theme-packs, #sound-packs) button:enabled:hover { border-color:var(--accent); }
 :is(#theme-packs, #sound-packs) :is(p,[role=status]) { font-size:13px; overflow-wrap:anywhere; margin:0; }
 :is(#theme-packs, #sound-packs) [role=status]:empty { display:none; }
+#theme-packs #pack-preset { width:100%; min-width:0; }
+#theme-packs #pack-editor { display:flex; align-items:center; justify-content:center; gap:8px; padding:10px; font-weight:600; }
+#theme-packs #pack-heading { border-top:1px solid var(--border); margin-top:10px; padding-top:16px; }
+#pack-list { margin:0; padding:0; list-style:none; max-height: min(40vh, 340px); overflow:auto; }
+#pack-list li { display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:12px; padding:9px 0; }
+#pack-list li + li { border-top:1px solid var(--border); }
+#pack-list span { overflow-wrap:anywhere; }
+#theme-packs #pack-list button:first-child { min-width:74px; padding:6px 9px; }
+#theme-packs #pack-list button[aria-pressed=true] { color:var(--accent-ink,var(--text)); border-color:var(--accent); }
+#theme-packs #pack-list button:last-child { background:none; border:none; font-size:21px; padding:2px 8px; }
+#theme-packs #pack-list button:last-child:hover { color:var(--danger,#ec674b); }
 #theme-packs a { color:var(--accent-ink,var(--accent)); }
 #theme-packs #pack-apply { background:var(--text); color:var(--bg); }
 @media(max-width:760px) {
