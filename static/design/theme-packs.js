@@ -19,7 +19,7 @@
         '#input': '#input',
         '.job-card': '#jobs-panel .job-card',
         '.job-card.idle': '#jobs-panel .job-card:not(:hover,.needs-you,.job-card-attention)',
-        '.ui-pill': '#agent-status .status-pill, #mention-toggles .mention-all-toggle, #recipient-picker .mention-toggle',
+        '.ui-pill': '#agent-status .status-pill, .jobs-conv-header .job-detail-pill, #mention-toggles .mention-all-toggle, #recipient-picker .mention-toggle',
         '.status-pill': '#agent-status .status-pill:not(:hover,.working)',
         '.status-label': '#agent-status .status-pill .status-label',
         '.ui-send': '#chat-composer .send-group:not(.inactive) :is(#send,.send-clock):enabled',
