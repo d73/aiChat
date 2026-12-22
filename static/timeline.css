@@ -206,10 +206,11 @@
 /* --- Timeline --- */
 
 main#timeline {
+    --timeline-inset: 8px;
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 16px 8px;
+    padding: 16px var(--timeline-inset);
     scroll-behavior: smooth;
     min-width: 0;
     height: 100%;
@@ -393,14 +394,20 @@ main#timeline {
     position: relative;
 }
 
-/* Mirror the 32px avatar and 8px gap until the bubble needs the space. */
+/* Double the avatar-side inset (32px avatar + 8px gap + row and timeline padding).
+   One copy of the padding is already present on the opposite edge. */
+.message {
+    --opposite-gap: clamp(0px, 100% - 240px, 80px + 6px + var(--timeline-inset, 0px));
+}
+
 .message.other > .chat-bubble {
     min-width: min(200px, calc(100% - 40px));
-    max-width: clamp(100% - 80px, 200px, 100% - 40px);
+    max-width: calc(100% - 40px - var(--opposite-gap));
 }
 
 .message.self .chat-bubble {
-    max-width: 100%;
+    min-width: min(200px, 100%);
+    max-width: calc(100% - var(--opposite-gap));
     border-top-left-radius: 16px;
     border-top-right-radius: 4px;
 }
