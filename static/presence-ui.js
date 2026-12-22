@@ -140,7 +140,7 @@ window.createPresenceUi = function createPresenceUi({
         const pill = document.createElement('div');
         pill.className = 'status-pill';
         pill.style.setProperty('--agent-color', colorOverride(name) || cfg.color || '#4ade80');
-        pill.innerHTML = `<span class="status-dot"></span><span class="status-label">${escapeHtml([cfg.label || name, cfg.model, cfg.effort].filter(Boolean).join(' · '))}</span>`;
+        pill.innerHTML = `<span class="status-dot"></span><span class="status-label">${escapeHtml(cfg.label || name)}</span>`;
         return pill;
     }
 

@@ -11,8 +11,15 @@ with sync_playwright() as p:
     page.set_content('<div id="status-c2" class="status-pill"><span class="status-unknown" hidden>ⓘ</span></div>')
     page.add_script_tag(path=root / 'static' / 'presence-ui.js')
     page.evaluate('''() => {
-        window.updateStatus = createPresenceUi({colorOverride: () => undefined}).updateStatus;
+        const ui = createPresenceUi({colorOverride: () => undefined, escapeHtml: String});
+        window.updateStatus = ui.updateStatus;
+        document.body.append(
+            ui.createStatusPill('luke', {label: 'Luke', model: 'Default model', effort: 'Default effort'}),
+            ui.createStatusPill('vader', {model: 'custom', effort: 'high'})
+        );
     }''')
+    assert page.locator('.status-label').all_text_contents() == ['Luke', 'vader']
+    assert page.locator('.status-dot').count() == 2
     page.evaluate("updateStatus({c2: {available: true, busy: true, activity_known: false}})")
     assert page.locator('.status-unknown').is_visible()
     assert not page.locator('#status-c2').evaluate("e => e.classList.contains('working')")
