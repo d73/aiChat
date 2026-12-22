@@ -302,27 +302,55 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
     }
     function drawLayers(sheet, layers, images, sharedChatImage) {
         const rule = text => sheet.insertRule(text, sheet.cssRules.length);
-        // Wallpaper replaces only built-in paint. Like pack declarations these
-        // defaults beat application styles, but :where has zero specificity,
-        // so any explicit pack selector wins regardless of source order.
-        const clear = selector => rule(':where(' + selector + '){background-color:transparent!important;background-image:none!important}');
+        // Apply translucency to paint only. Grouped theme rules can target
+        // several kinds of pane, so resolve the alpha on each element.
+        if (layers.size || sharedChatImage) {
+            for (const {style} of sheet.cssRules) {
+                const color = style.backgroundColor;
+                if (!color || color === 'transparent' || !CSS.supports('color', color)) continue;
+                style.setProperty('background-color',
+                    'rgb(from ' + color + ' r g b / min(alpha,var(--pane-alpha,1)))', 'important');
+            }
+        }
+        const tint = (selector, alpha, color = 'var(--bg,#151921)') => {
+            // Reset at the boundary so controls inside a pane keep their own colors.
+            rule(':where(' + selector + ') > *{--pane-alpha:initial}');
+            rule(':where(' + selector + '){--pane-alpha:' + alpha + ';background-color:rgb(from ' +
+                color + ' r g b / ' + alpha + ')!important;background-image:none!important}');
+        };
         if (layers.has('termgrid')) {
-            clear('body:has(.grid) :is(.topbar,.grid,.tile,.tile-head,.managed-view)');
+            tint('.grid', 0.08);
+            tint('.grid .tile', 0.22);
+            tint('.tile .managed-view,.tile .terminal', 0.26);
+            tint('.topbar,.tile-head', 0.8);
             // Signal xterm to let the pane background show through its canvas.
-            rule(':where(body .grid .tile .terminal){background-color:transparent!important;background-image:linear-gradient(transparent,transparent)!important}');
+            rule(':where(body .grid .tile .terminal){background-image:linear-gradient(transparent,transparent)!important}');
         }
         if (layers.has('teambuilder')) {
             rule('#team-panel > dialog.team-wizard{position:relative}');
-            clear('dialog.team-wizard :is(.guide,.wrap,.shell,.mast,.rail,.sheet,.foot,.wrap > main),body > .builder-home');
+            tint('.team-wizard :is(.guide,.wrap,.shell,.wrap > main)', 0.08);
+            tint('.team-wizard .sheet,body > .builder-home', 0.32);
+            tint('.team-wizard .rail', 0.52);
+            tint('.team-wizard :is(.mast,.foot)', 0.8);
         }
-        if (layers.has('room')) clear('#app > :is(header,#channel-bar,#session-bar,#content-area)');
-        if (layers.has('room') || sharedChatImage) {
-            clear('#app #content-area :is(#timeline,#main-job-view,#messages)');
-            // Keep a readable tint on unstyled sidebars, especially when they overlay chat.
-            rule(':where(#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer)){background-color:color-mix(in srgb,var(--bg) 53%,transparent)!important;background-image:none!important}');
-            rule('@media(max-width:950px){:where(#app #content-area :is(#channel-sidebar,.side-panel)){background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important}}');
+        const room = layers.has('room') || sharedChatImage;
+        if (layers.has('room')) {
+            rule(':where(#app > #content-area){background:transparent!important}');
+            tint('#app > :is(header,#channel-bar,#session-bar)', 0.8);
         }
-        if (layers.has('conversation')) clear('#app #content-area #messages');
+        if (room) {
+            tint('#timeline,#main-job-view', 0.12);
+            tint('#channel-sidebar,.side-panel', 0.52);
+            tint('#chat-composer,.side-panel-header', 0.8);
+            // Narrow sidebars overlap text in the conversation.
+            rule('@media(max-width:950px){:where(#channel-sidebar,.side-panel){--pane-alpha:0.94;background-color:rgb(from var(--bg,#151921) r g b / 0.94)!important}}');
+        }
+        if (room || layers.has('conversation')) tint('#messages', 0.16);
+        if (room || layers.has('conversation') || layers.has('details')) {
+            tint(':is(#messages,#jobs-conv-message-content) .chat-bubble:not(.direct-mention,.direct-mention > *)', 0.95,
+                'color-mix(in srgb,var(--bubble-color,var(--text-dim,#888)) 10%,var(--bg-msg,var(--bg,#151921)))');
+            tint('#jobs-panel .job-card:not(:hover,.needs-you,.job-card-attention)', 0.88);
+        }
         // Always put local layers above the room wallpaper. No user CSS is
         // interpolated into selectors, positioning, or filter functions.
         for (const [name, [, , target]] of surfaces) {
