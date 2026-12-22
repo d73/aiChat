@@ -393,6 +393,12 @@ main#timeline {
     position: relative;
 }
 
+/* Mirror the 32px avatar and 8px gap until the bubble needs the space. */
+.message.other > .chat-bubble {
+    min-width: min(200px, calc(100% - 40px));
+    max-width: clamp(100% - 80px, 200px, 100% - 40px);
+}
+
 .message.self .chat-bubble {
     max-width: 100%;
     border-top-left-radius: 16px;
