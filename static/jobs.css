@@ -1525,7 +1525,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
     font-size: var(--fs-base);
 }
 
-.main-job :is(#timeline, #scroll-anchor, #job-detail-channel),
+.main-job :is(#timeline, #scroll-anchor, #job-detail-channel) { display: none; }
 #main-job-view:not([hidden]) {
     display: flex;
     flex: 1 1 0;
