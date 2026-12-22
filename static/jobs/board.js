@@ -496,6 +496,16 @@ export function createJobsBoard({
             ${reasons.length ? `<div class="job-attention-reasons">${escape(reasons.join(' · '))}</div>` : ''}
         `;
 
+        for (const [selector, sender] of [
+            ['.job-assignment-manual', a.assignee],
+            ['.job-waiting-on-agent', a.waiting_on],
+        ]) {
+            const pill = card.querySelector(selector);
+            if (!pill || !sender) continue;
+            const appearance = window.senderAppearance?.({ sender });
+            if (appearance?.agent) pill.style.setProperty('--agent-color', appearance.color);
+        }
+
         for (const anchor of card.querySelectorAll('.job-title, .job-channel, [data-wait-tooltip]')) {
             attachCardTooltip(anchor);
         }

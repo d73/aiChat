@@ -82,6 +82,7 @@ def check_board(page, url, mode, width, screenshots):
     def connect(socket):
         sockets.append(socket)
         send("settings", data={"username": "Reviewer"})
+        send("agents", data={"available-worker": {"label": "available-worker", "color": "#21bc89", "base": "codex", "state": "named"}})
         send("jobs", data=jobs)
         send("history_complete", has_more={})
 
@@ -133,6 +134,11 @@ def check_board(page, url, mode, width, screenshots):
     else:
         expect(card.locator(".job-status-dot.done")).to_be_visible()
         expect(card.locator(".job-assignment-manual")).to_have_text("Assigned: available-worker")
+        assigned = card.locator(".job-assignment-manual")
+        expect(assigned).to_have_css("color", "rgb(33, 188, 137)")
+        for prop in ("padding", "border-radius", "background-color", "line-height"):
+            value = assigned.evaluate("(el, prop) => getComputedStyle(el).getPropertyValue(prop)", prop)
+            expect(card.locator(".job-waiting-on")).to_have_css(prop, value)
         expect(panel.locator('.job-card[data-id="5"] .job-idle')).to_have_text("11m")
         expect(panel.locator('.job-card[data-id="5"] .job-idle')).to_have_attribute("data-hint", re.compile("created"))
         panel.locator(".jobs-group-header.archived").click()
@@ -224,7 +230,7 @@ def check_board(page, url, mode, width, screenshots):
             card.dispatch_event("drop", {"dataTransfer": data_transfer, "clientY": card.bounding_box()["y"] + 1})
         assert reorder.value.post_data_json == {"status": "done", "ordered_ids": [5, 14]}
 
-    panel.get_by_role("button", name="Close Jobs").first.click()
+    page.locator("#inbox-toggle").click()
     page.wait_for_function("!window.idleTick")
     assert not errors, errors
 
