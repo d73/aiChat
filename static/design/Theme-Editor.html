@@ -630,10 +630,26 @@ const code=$('#editor'),layer=$('#syntax'),tip=$('#target'),workspace=$('#worksp
 const maps=packCompiler(false,CSSStyleSheet,true);
 let marks=[],activeLine=-1,hovered='',delay,dirty=false,images=[];
 function safe(t){return t.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')}
+// Show background alpha in ordinary CSS percentage syntax. Leave comments,
+// terminal palette tokens (six-digit hex only) and image references intact.
+function visibleOpacity(css){
+ return css.replace(/\/\*[\s\S]*?\*\/|((?<![\w-])(?:background(?:-color)?|--ui-(?:paper|canvas|control)|--bg(?:-msg(?:-hover)?|-input|-elevated|-header)?)\s*:\s*)#([a-f0-9]{3,4}|[a-f0-9]{6}|[a-f0-9]{8})(?=\s*[;}])/gi,
+  (match,prefix,hex)=>{
+   if(!hex)return match;
+   if(hex.length<=4)hex=[...hex].map(c=>c+c).join('');
+   const [r,g,b,a=255]=hex.match(/../g).map(pair=>parseInt(pair,16));
+   return prefix+'rgb('+r+' '+g+' '+b+' / '+Number((a*100/255).toFixed(3))+'%)';
+  });
+}
 function showCode(){
  clearTimeout(delay);hovered='';clearMarks();const css=assets.packs[0]||'';$('#download').disabled=!css;
  images=[];
- code.value=css.replace(/url\(\s*(["']?)data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*\1\s*\)/gi,uri=>'url(picture-'+images.push(uri)+')');
+ const draft=css.replace(/url\(\s*(["']?)data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*\1\s*\)/gi,uri=>'url(picture-'+images.push(uri)+')');
+ const formatted=visibleOpacity(draft);
+ // Keep valid near-limit packs editable even if spelling out alpha adds bytes.
+ const fits=formatted.length<=32768 && new Blob([css]).size+formatted.length-draft.length<=10*1024*1024;
+ code.value=fits?formatted:draft;
+ if(css===savedCSS)savedCSS=expanded();
  code.readOnly=!css;
  code.placeholder=css?'':'Open a CSS file to start editing.';
  code.scrollTop=code.scrollLeft=0;dirty=false;renderCode();syncLayer();
