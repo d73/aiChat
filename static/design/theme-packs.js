@@ -71,23 +71,26 @@
         ],
     };
     const dashboard = typeof dash !== 'undefined' && dash;
-    const mounted = chat ? ['aichat'] : dashboard ? ['mydash'] : ['termgrid','teambuilder','settings'];
-    const roles = new Map();
-    const shared = ['.ui-theme', '.ui-header', '.ui-panel', '.ui-content', '.ui-control'];
-    shared.forEach((role, index) => {
-        roles.set(role, index ? mounted.map(app => products[app][index]).join(', ') : ':root:root');
-        for (const app of Object.keys(products)) {
-            // Add specificity so an override survives a later shared rule.
-            const target = mounted.includes(app) ? ':is(' + products[app][index] + '):not(:root)' : ':not(*)';
-            roles.set('.app-' + app + ' ' + role, target);
-        }
-    });
-    roles.set('.ui-heading', chat
-        ? '#channel-sidebar .channel-sidebar-header, .side-panel .side-panel-title'
-        : dashboard ? ':not(*)' : '.team-wizard :is(h1,h2,.mast strong), .builder-home h1, .suite-settings h2, .tile-head');
-    roles.set('.ui-field', chat
-        ? '#chat-composer #input, #app .settings-section :is(input,select,textarea)'
-        : dashboard ? ':not(*)' : ':is(.team-wizard,.suite-settings,.builder-home) :is(input,select,textarea,button):not(#theme-packs *)');
+    function productRoles(chat, preview) {
+        const mounted = chat ? ['aichat'] : dashboard ? ['mydash'] : ['termgrid','teambuilder','settings'];
+        const roles = new Map();
+        const shared = ['.ui-theme', '.ui-header', '.ui-panel', '.ui-content', '.ui-control'];
+        shared.forEach((role, index) => {
+            roles.set(role, index ? mounted.map(app => products[app][index]).join(', ') : preview ? '.preview-root.preview-root' : ':root:root');
+            for (const app of Object.keys(products)) {
+                // Add specificity so an override survives a later shared rule.
+                const target = mounted.includes(app) ? ':is(' + products[app][index] + '):not(:root)' : ':not(*)';
+                roles.set('.app-' + app + ' ' + role, target);
+            }
+        });
+        roles.set('.ui-heading', chat
+            ? '#channel-sidebar .channel-sidebar-header, .side-panel .side-panel-title'
+            : dashboard ? ':not(*)' : '.team-wizard :is(h1,h2,.mast strong), .builder-home h1, .suite-settings h2, .tile-head');
+        roles.set('.ui-field', chat
+            ? '#chat-composer #input, #app .settings-section :is(input,select,textarea)'
+            : dashboard ? ':not(*)' : ':is(.team-wizard,.suite-settings,.builder-home) :is(input,select,textarea,button):not(#theme-packs *)');
+        return roles;
+    }
     // Rebind aliases at the declaration site. Root-level var() aliases have
     // already resolved by the time a descendant overrides the palette.
     const aliases = new Map([
@@ -199,26 +202,29 @@
         }
         return {image, fit, opacity, blur};
     }
-    function drawLayers(sheet, layers, images) {
+    function drawLayers(sheet, layers, images, sharedChatImage) {
         const rule = text => sheet.insertRule(text, sheet.cssRules.length);
+        // Wallpaper replaces only built-in paint. Like pack declarations these
+        // defaults beat application styles, but :where has zero specificity,
+        // so any explicit pack selector wins regardless of source order.
+        const clear = selector => rule(':where(' + selector + '){background-color:transparent!important;background-image:none!important}');
         if (layers.has('termgrid')) {
-            // Paint once on the app root. The transparent gradient also tells
-            // xterm to leave its canvas transparent when no pane image is set.
-            rule('body:has(.grid) :is(.topbar,.grid,.tile,.tile-head,.managed-view){background:transparent!important}');
-            rule('body .grid .tile .terminal{background:linear-gradient(transparent,transparent)!important}');
+            clear('body:has(.grid) :is(.topbar,.grid,.tile,.tile-head,.managed-view)');
+            // Signal xterm to let the pane background show through its canvas.
+            rule(':where(body .grid .tile .terminal){background-color:transparent!important;background-image:linear-gradient(transparent,transparent)!important}');
         }
         if (layers.has('teambuilder')) {
             rule('#team-panel > dialog.team-wizard{position:relative}');
-            rule('dialog.team-wizard :is(.guide,.wrap,.shell,.mast,.rail,.sheet,.foot,.wrap > main){background:transparent!important}');
-            rule('body > .builder-home{background:transparent!important}');
+            clear('dialog.team-wizard :is(.guide,.wrap,.shell,.mast,.rail,.sheet,.foot,.wrap > main),body > .builder-home');
         }
-        if (layers.has('room')) {
-            rule('#app > :is(header,#channel-bar,#session-bar,#content-area){background:transparent!important}');
-            rule('#app #content-area :is(#timeline,#main-job-view,#messages){background:transparent!important}');
-            rule('#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer){background:color-mix(in srgb,var(--bg) 53%,transparent)!important}');
-            rule('@media(max-width:950px){#app #content-area :is(#channel-sidebar,.side-panel){background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important}}');
+        if (layers.has('room')) clear('#app > :is(header,#channel-bar,#session-bar,#content-area)');
+        if (layers.has('room') || sharedChatImage) {
+            clear('#app #content-area :is(#timeline,#main-job-view,#messages)');
+            // Keep a readable tint on unstyled sidebars, especially when they overlay chat.
+            rule(':where(#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer)){background-color:color-mix(in srgb,var(--bg) 53%,transparent)!important;background-image:none!important}');
+            rule('@media(max-width:950px){:where(#app #content-area :is(#channel-sidebar,.side-panel)){background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important}}');
         }
-        if (layers.has('conversation')) rule('#app #content-area #messages{background:transparent!important}');
+        if (layers.has('conversation')) clear('#app #content-area #messages');
         // Always put local layers above the room wallpaper. No user CSS is
         // interpolated into selectors, positioning, or filter functions.
         for (const [name, [, , target]] of surfaces) {
@@ -229,7 +235,8 @@
             // background-image presence as the signal for a transparent canvas.
             rule(':where(' + target + '){position:relative}');
             const base = name === 'terminals' ? 'linear-gradient(transparent,transparent)' : 'none';
-            rule(target + '{isolation:isolate;background-image:' + base + '!important}');
+            rule(target + '{isolation:isolate}');
+            rule(':where(' + target + '){background-image:' + base + '!important}');
             const index = sheet.insertRule(target + '::before{}', sheet.cssRules.length);
             const style = sheet.cssRules[index].style;
             style.cssText = 'content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;' +
@@ -317,7 +324,9 @@
     }
 
 
-    function compile(source) {
+    function compile(source, preview = null) {
+        const forChat = preview ? preview === 'chat' : chat;
+        const roles = productRoles(forChat, preview);
         const layers = new Map();
         const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
         // Keep encoded image bytes out of the declaration splitter. Never allow
@@ -330,9 +339,10 @@
         const sheet = new CSSStyleSheet();
         const rules = /\s*([^{}]+)\{([^{}]*)\}/gy;
         let end = 0;
+        const contentRules = [];
         let contentImage = '';
         let appOverride = false;
-        const local = chat ? targets : dashboard ? new Map() : gridTargets;
+        const local = forChat ? targets : dashboard ? new Map() : gridTargets;
         for (const match of flat.matchAll(rules)) {
             end = match.index + match[0].length;
             const layer = /^\.wallpaper-([a-z]+)$/.exec(match[1].trim());
@@ -369,6 +379,7 @@
                 if (terminalColors.has(key) && names.every(name => name === '.terminal')) {
                     if (!/^#[0-9a-f]{6}$/i.test(raw)) throw Error('Use six-digit hex for ' + key);
                     style.setProperty(key, raw, 'important');
+                    if (key === '--terminal-background') style.setProperty('background-color', raw, 'important');
                     continue;
                 }
                 if (colon < 1 || !(properties.has(key) || colors.has(key))) {
@@ -405,10 +416,13 @@
                 }
             }
             // The app-specific content role outranks shared and legacy selectors.
-            if (chat && style.backgroundImage) {
+            if (forChat && style.backgroundImage) {
                 const override = names.includes('.app-aichat .ui-content');
-                if (override || (!appOverride && names.some(name =>
-                    ['.ui-content', '#timeline', '#main-job-view'].includes(name)))) {
+                const shared = names.some(name => ['.ui-content', '#timeline', '#main-job-view'].includes(name));
+                if ((override || shared) && style.backgroundImage.includes('url(')) {
+                    contentRules.push(style);
+                }
+                if (override || (!appOverride && shared)) {
                     contentImage = style.backgroundImage;
                     appOverride = override;
                 }
@@ -419,28 +433,19 @@
         // Paint embedded artwork once, including its gradient layers. Child
         // surfaces reveal the same crop as panels open, close or resize.
         if (contentImage.includes('url(')) {
+            // The legacy image moves to the common parent. Keep explicit
+            // colors and any separate child images on their original elements.
+            for (const style of contentRules) style.removeProperty('background-image');
             const workspace = sheet.insertRule('#app #content-area {}', sheet.cssRules.length);
             const style = sheet.cssRules[workspace].style;
             style.setProperty('background-image', contentImage, 'important');
             style.setProperty('background-size', 'cover', 'important');
             style.setProperty('background-position', 'center', 'important');
-            sheet.insertRule(`#app #content-area :is(#timeline,#main-job-view,#messages) {
-                background: transparent !important;
-            }`, sheet.cssRules.length);
-            sheet.insertRule(`#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer) {
-                background: color-mix(in srgb, var(--bg) 53%, transparent) !important;
-            }`, sheet.cssRules.length);
-            // Narrow layouts overlay the conversation. Keep underlying text legible only once.
-            sheet.insertRule(`@media (max-width:950px) {
-                #app #content-area :is(#channel-sidebar,.side-panel) {
-                    background-color: color-mix(in srgb, var(--bg) 94%, transparent) !important;
-                }
-            }`, sheet.cssRules.length);
         }
         for (const name of layers.keys()) {
-            if (dashboard || (surfaces.get(name)[0] === 2) !== chat) layers.delete(name);
+            if (dashboard || (surfaces.get(name)[0] === 2) !== forChat) layers.delete(name);
         }
-        drawLayers(sheet, layers, images);
+        drawLayers(sheet, layers, images, contentImage.includes('url('));
         sheet.themeMode = themeMode(source);
         sheet.packSource = css; // Keep comments and filenames out of cross-frame messages.
         return sheet;

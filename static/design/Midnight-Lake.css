@@ -57,7 +57,7 @@ header, #channel-bar {
 }
 .channel-sidebar-row.active { background-color: #74e5cc; color: #102737; }
 #timeline, #main-job-view {
-    background-color: #081727;
+    background-color: transparent;
     color: #ebfaff;
     --text: #ebfaff;
     --text-dim: #c5e6ee;
