@@ -88,7 +88,7 @@ window.SystemChannel = (() => {
         if (!channel) {
             try {
                 const response = await fetch(`/api/messages/${id}`, {
-                    headers: { 'X-Session-Token': window.SESSION_TOKEN },
+                    headers: window.sessionHeaders(),
                 });
                 if (response.ok) {
                     const decision = await response.json();

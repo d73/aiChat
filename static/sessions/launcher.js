@@ -5,7 +5,7 @@ let sessionTemplates = [];
 
 export async function fetchSessionTemplates() {
     try {
-        const res = await fetch('/api/sessions/templates', { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
+        const res = await fetch('/api/sessions/templates', { headers: window.sessionHeaders() });
         if (res.ok) sessionTemplates = await res.json();
     } catch (e) {
         console.warn('Failed to fetch session templates', e);
@@ -68,7 +68,7 @@ export async function sendDesignRequest() {
     try {
         const res = await fetch('/api/sessions/request-draft', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ agent: agent, description: desc, channel: window.activeChannel, sender: window.username }),
         });
         if (!res.ok) alert('Failed to send design request (HTTP ' + res.status + ')');
@@ -164,7 +164,7 @@ async function deleteSessionTemplate(templateId) {
     try {
         const res = await fetch(`/api/sessions/templates/${encodeURIComponent(templateId)}`, {
             method: 'DELETE',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (res.ok) {
             await fetchSessionTemplates();

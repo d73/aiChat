@@ -9,6 +9,16 @@ export const SLASH_COMMANDS = [
 
 const personCollator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
+// Position of the '@' that opens the mention being typed at the cursor, or -1.
+// Multi-word display labels may contain spaces; an '@' inside a word (an email) is not a mention.
+export function mentionQueryStart(text, cursor) {
+    for (let i = cursor - 1; i >= 0 && cursor - i <= 31; i--) {
+        if (text[i] === '@') return i > 0 && /\w/.test(text[i - 1]) ? -1 : i;
+        if (!/[\w\-\s]/.test(text[i])) return -1;
+    }
+    return -1;
+}
+
 export function comparePersonOptions(first, second) {
     return personCollator.compare(first.label, second.label)
         || personCollator.compare(first.name, second.name)
@@ -114,18 +124,8 @@ export function createMenus({ state, orderedAgentEntries, escapeHtml, restartVoi
             return;
         }
 
-        // Find the '@' before cursor that starts this mention
-        let atPos = -1;
-        for (let i = cursor - 1; i >= 0; i--) {
-            if (text[i] === '@') { atPos = i; break; }
-            // Allow spaces when matching a multi-word display label.
-            if (!/[\w\-\s]/.test(text[i])) break;
-            // Optimization: don't look back more than 30 chars
-            if (cursor - i > 30) break;
-        }
-
-        if (atPos < 0 || (atPos > 0 && /\w/.test(text[atPos - 1]))) {
-            // No @ found, or @ is mid-word (e.g. email)
+        const atPos = mentionQueryStart(text, cursor);
+        if (atPos < 0) {
             hideMentionMenu();
             return;
         }

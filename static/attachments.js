@@ -54,7 +54,7 @@ async function downloadAttachment(event, link) {
     event.preventDefault();
     try {
         const response = await fetch(link.getAttribute('href'), {
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (!response.ok) throw new Error('Download failed. Refresh the page and try again.');
         const url = URL.createObjectURL(await response.blob());
@@ -74,7 +74,7 @@ async function uploadAttachment(file) {
     // Multipart headers percent-escape quotes; keep the original display name.
     form.append('display_name', file.name);
     const response = await fetch('/api/upload', {
-        method: 'POST', headers: { 'X-Session-Token': window.SESSION_TOKEN }, body: form,
+        method: 'POST', headers: window.sessionHeaders(), body: form,
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Upload failed. Please try again.');

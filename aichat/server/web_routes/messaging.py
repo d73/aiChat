@@ -18,6 +18,7 @@ from aichat.server.inbox import unanswered
 from aichat.server.rules import RuleStore
 from aichat.server.store import MessageStore
 from aichat.server.summaries import SummaryStore
+from aichat.server.http_errors import error_response, json_object
 
 
 def build_router(
@@ -48,7 +49,7 @@ def build_router(
         allowed_files = {str(value).lower() for value in file_cfg.get("allowed_extensions", ["*"])}
         is_image = ext in IMAGE_UPLOAD_EXTS
         if not is_image and "*" not in allowed_files and ext not in allowed_files:
-            return JSONResponse({"error": f"unsupported file type: {ext or '(no extension)'}"}, status_code=400)
+            return error_response(f"unsupported file type: {ext or '(no extension)'}", 400)
 
         if is_image:
             max_mb, max_bytes = image_upload_limit(config)
@@ -69,7 +70,7 @@ def build_router(
                     destination.write(chunk)
         except ValueError as exc:
             filepath.unlink(missing_ok=True)
-            return JSONResponse({"error": str(exc)}, status_code=413)
+            return error_response(str(exc), 413)
         except BaseException:
             filepath.unlink(missing_ok=True)
             raise
@@ -91,7 +92,7 @@ def build_router(
                 app_version=get_config().get("server", {}).get("version", ""),
             )
         except Exception as exc:
-            return JSONResponse({"error": f"export failed: {exc}"}, status_code=500)
+            return error_response(f"export failed: {exc}", 500)
         filename = f"aichat-export-{time.strftime('%Y%m%d-%H%M%S')}.zip"
         return Response(
             content=zip_bytes,
@@ -104,7 +105,7 @@ def build_router(
         """Upload a zip archive and merge it into current stores."""
         import aichat.server.archive as _archive
         if not file.filename or not file.filename.lower().endswith(".zip"):
-            return JSONResponse({"error": "unsupported file type: expected .zip"}, status_code=400)
+            return error_response("unsupported file type: expected .zip", 400)
         content = await file.read()
         if len(content) > _archive.MAX_IMPORT_SIZE:
             return JSONResponse(
@@ -120,7 +121,7 @@ def build_router(
                 can_restore_jobs=lambda: operator_for(request),
             )
         except _archive.ArchiveImportDenied as exc:
-            return JSONResponse({"error": str(exc)}, status_code=403)
+            return error_response(str(exc), 403)
         if not report.get("ok"):
             error = report.get("error", "import failed")
             status = 409 if "already running" in error else 400
@@ -163,13 +164,10 @@ def build_router(
 
     async def clear_history(request: Request):
         if not operator_for(request):
-            return JSONResponse({"error": "Local operator session required"}, status_code=403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or body.keys() != {"channel"} or not is_system_channel(body["channel"]):
-            return JSONResponse({"error": "Specify the system channel"}, status_code=400)
+            return error_response("Local operator session required", 403)
+        body = await json_object(request)
+        if body is None or body.keys() != {"channel"} or not is_system_channel(body["channel"]):
+            return error_response("Specify the system channel", 400)
         get_store().clear(SYSTEM_CHANNEL, allow_system=True)
         await broadcast_clear(SYSTEM_CHANNEL)
         return {"ok": True, "channel": SYSTEM_CHANNEL}
@@ -183,23 +181,23 @@ def build_router(
         """
         auth = request.headers.get("authorization", "")
         if not auth.lower().startswith("bearer "):
-            return JSONResponse({"error": "missing Authorization: Bearer <token>"}, status_code=401)
+            return error_response("missing Authorization: Bearer <token>", 401)
         token = auth[7:].strip()
         inst = resolve_agent_token(token)
         if not inst:
-            return JSONResponse({"error": "invalid or expired token"}, status_code=403)
+            return error_response("invalid or expired token", 403)
 
         sender = inst["name"]
         body = await request.json()
         text = body.get("text", "").strip()
         if not text:
-            return JSONResponse({"error": "text is required"}, status_code=400)
+            return error_response("text is required", 400)
         channel = body.get("channel", "general")
         channel = match_channel_name(channel, get_room_settings()["channels"]) or channel
         store = get_store()
         reply = body.get("reply_to")
         if is_system_channel(channel) or type(reply) is int and store.is_system_message(reply):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+            return error_response(SYSTEM_READ_ONLY, 403)
 
         msg = store.add(
             sender, text, channel=channel, sender_kind="agent",
@@ -212,7 +210,7 @@ def build_router(
         upload_dir = resolve_upload_root(get_config())
         filepath = (upload_dir / filename).resolve()
         if not filepath.is_relative_to(upload_dir.resolve()):
-            return JSONResponse({"error": "invalid path"}, status_code=400)
+            return error_response("invalid path", 400)
         if filepath.is_file():
             extension = filepath.suffix.lower()
             if extension == ".svg":
@@ -227,7 +225,7 @@ def build_router(
             return FileResponse(filepath, media_type="application/octet-stream",
                                 filename=filepath.name,
                                 headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
-        return JSONResponse({"error": "not found"}, status_code=404)
+        return error_response("not found", 404)
 
     router = APIRouter()
     router.add_api_websocket_route("/ws", websocket_endpoint)

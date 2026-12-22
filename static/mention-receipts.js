@@ -34,7 +34,7 @@
         render();
         try {
             const response = await fetch('/api/mention-receipts/' + encodeURIComponent(row.key), {
-                method: 'POST', headers: { 'X-Session-Token': window.__SESSION_TOKEN__ }
+                method: 'POST', headers: window.sessionHeaders()
             });
             if (!response.ok) throw new Error();
             const status = (await response.json()).pending ? 'pending' : 'done';
@@ -173,7 +173,7 @@
         if (loading) { dirty = true; return; }
         loading = true;
         try {
-            const response = await fetch('/api/mention-receipts', {headers: {'X-Session-Token': window.__SESSION_TOKEN__}});
+            const response = await fetch('/api/mention-receipts', {headers: window.sessionHeaders()});
             if (response.ok) apply(await response.json());
             else if (response.status === 403) apply([]);
         } catch { /* Reconnect or the next change refreshes the snapshot. */ }

@@ -23,6 +23,7 @@ from pathlib import Path
 
 from aichat.common.chat_ids import sanitize_chat_id as sanitize_chat_id, chat_id_format_error
 from aichat.common.atomic_io import atomic_write_text, repair_corrupt_json
+from aichat.common.listeners import Listeners
 from aichat.server.quota_reports import initialize_quota_registry, sync_quota_registry
 from aichat.common.role_labels import role_audit_log
 
@@ -63,7 +64,7 @@ class RuntimeRegistry:
         self._instances: dict[str, Instance] = {}   # canonical name → Instance
         self._renames: dict[str, str] = {}           # old name → new name (for heartbeat redirect)
         self._reclaimable: dict[str, Instance] = {}  # name → deregistered Instance, recoverable on reconnect
-        self._on_change_cbs: list = []
+        self._change_listeners = Listeners("Registry change")
         self._on_retirement_cbs: list = []
         self._record_lifecycle = record_lifecycle
         self.has_persisted_snapshot = False
@@ -106,7 +107,7 @@ class RuntimeRegistry:
 
     def on_change(self, cb):
         """Register a callback fired after any registry mutation."""
-        self._on_change_cbs.append(cb)
+        self._change_listeners.add(cb)
 
     def on_retirement(self, cb):
         """Register cleanup for identities that can no longer reconnect."""
@@ -124,11 +125,7 @@ class RuntimeRegistry:
                 log.warning("Could not finish cleanup for %d retired registrations", len(identities))
 
     def _notify(self):
-        for cb in self._on_change_cbs:
-            try:
-                cb()
-            except Exception:
-                pass
+        self._change_listeners.notify()
 
     # --- Rename persistence ---
 

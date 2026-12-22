@@ -210,16 +210,7 @@ export function createJobsBoard({
         if (!list) return;
         // Preserve in-progress create form across re-renders (save focus state)
         const activeForm = list.querySelector('.job-create-form');
-        let savedForm = null, savedFocusSelector = null, savedSelStart = 0, savedSelEnd = 0;
-        if (activeForm) {
-            const focused = document.activeElement;
-            if (focused && activeForm.contains(focused)) {
-                savedFocusSelector = focused.tagName.toLowerCase() + (focused.className ? '.' + focused.className.split(' ')[0] : '');
-                savedSelStart = focused.selectionStart || 0;
-                savedSelEnd = focused.selectionEnd || 0;
-            }
-            savedForm = activeForm.parentNode.removeChild(activeForm);
-        }
+        const savedForm = window.PreservedForm.detach(activeForm);
         const oldFilters = list.querySelector('.job-group-filters');
         const focusedFilter = oldFilters?.contains(document.activeElement)
             ? document.activeElement.dataset.filter : undefined;
@@ -396,16 +387,7 @@ export function createJobsBoard({
         refreshIdleLabels();
 
         // Re-insert preserved create form at top and restore focus
-        if (savedForm) {
-            list.prepend(savedForm);
-            if (savedFocusSelector) {
-                const el = savedForm.querySelector(savedFocusSelector);
-                if (el) {
-                    el.focus();
-                    try { el.setSelectionRange(savedSelStart, savedSelEnd); } catch {}
-                }
-            }
-        }
+        window.PreservedForm.restore(savedForm, list);
     }
 
     function createAttentionReveal(job, filter) {

@@ -104,7 +104,7 @@ class RulesTextImportTests(unittest.TestCase):
             ("archive", 3, None, "#all", None),
         ], [tuple(change[key] for key in ("kind", "old_line", "new_line", "old_tag", "new_tag"))
             for change in preview["changes"]])
-        with patch.object(rules, "atomic_write_text", wraps=rules.atomic_write_text) as write:
+        with patch.object(rules, "write_json_document", wraps=rules.write_json_document) as write:
             self.assertEqual({"epoch": epoch + 1, "active_count": 3, "changed": True},
                              self.apply(text, preview["epoch"]).json())
             write.assert_called_once()

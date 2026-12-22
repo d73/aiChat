@@ -273,7 +273,7 @@
         position();
     }
 
-    const sessionHeaders = { 'X-Session-Token': window.__SESSION_TOKEN__ || '' };
+    const sessionHeaders = window.sessionHeaders();
     async function request(url, method = 'GET', headers = sessionHeaders) {
         const response = await fetch(url, { method, headers, cache: 'no-store' });
         if (!response.ok) throw Error('Usage request failed.');

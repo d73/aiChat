@@ -174,7 +174,7 @@
 
     function setupAway(sendSettings) {
         setupIdleMinutes(sendSettings);
-        fetch('/api/settings', { headers: { 'X-Session-Token': window.SESSION_TOKEN } })
+        fetch('/api/settings', { headers: window.sessionHeaders() })
             .then(response => response.ok ? response.json() : null)
             .then(settings => {
                 if (awaySettingsReceived) return;

@@ -22,6 +22,7 @@ from aichat.jobs.jobs import (
 from aichat.server.agents import AgentTrigger
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.store import MessageStore
+from aichat.server.http_errors import error_response, json_object, operator_required
 
 
 @dataclass
@@ -52,12 +53,12 @@ class JobWriteHandlers:
         store = self.get_store()
         msg = store.get_by_id(msg_id)
         if msg and is_system_channel(msg.get("channel")):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+            return error_response(SYSTEM_READ_ONLY, 403)
         if not msg:
             return self.missing_message(msg_id)
         msg_type = msg.get("type")
         if msg_type not in {"job_proposal", "session_draft"}:
-            return JSONResponse({"error": "not a proposal"}, status_code=400)
+            return error_response("not a proposal", 400)
         meta = msg.get("metadata", {})
         updated_fields = {"type": "chat", "metadata": {}}
 
@@ -113,7 +114,7 @@ class JobWriteHandlers:
         """Resolve an inline decision card by recording the chosen option."""
         body = await request.json()
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "Local operator session required"}, status_code=403)
+            return error_response("Local operator session required", 403)
         return await self.resolve_decision_choice(msg_id, body.get("choice", ""), operator_request=request)
 
     async def resolve_decision_choice(
@@ -124,7 +125,7 @@ class JobWriteHandlers:
         store = self.get_store()
         jobs = self.get_jobs()
         if not chosen:
-            return JSONResponse({"error": "choice is required"}, status_code=400)
+            return error_response("choice is required", 400)
         guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
         with guard as pending_owner:
             try:
@@ -135,7 +136,7 @@ class JobWriteHandlers:
                     payload["message"] = exc.card
                 return JSONResponse(payload, status_code=409 if exc.conflict else 400)
             except PermissionError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=403)
+                return error_response(str(exc), 403)
         if not msg:
             return self.missing_message(msg_id)
         channel = msg.get("channel", "general")
@@ -171,7 +172,7 @@ class JobWriteHandlers:
 
     async def quota_handoff_action(self, job_id: int, request: Request):
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "Local browser session required"}, status_code=403)
+            return operator_required()
         try:
             body = await request.json()
             if not isinstance(body, dict) or body.keys() != {"episode", "choice"}:
@@ -180,11 +181,11 @@ class JobWriteHandlers:
                 job_id, body["episode"], body["choice"], time.time(), is_operator=True,
             )
         except WaitPermissionError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=403)
+            return error_response(str(exc), 403)
         except AssignmentConflict as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return error_response(str(exc), 400)
         if job is None:
             return self.missing_job(job_id)
         self.get_agents().dispatch_job_invitations(self._jobs())
@@ -192,7 +193,7 @@ class JobWriteHandlers:
 
     async def update_handoff_policy(self, job_id: int, request: Request):
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "Local browser session required"}, status_code=403)
+            return operator_required()
         try:
             body = await request.json()
             if not isinstance(body, dict) or body.keys() != {
@@ -204,9 +205,9 @@ class JobWriteHandlers:
                 expected_assignment_id=body["expected_assignment_id"], is_operator=True,
             )
         except AssignmentConflict as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return error_response(str(exc), 400)
         if job is None:
             return self.missing_job(job_id)
         return job
@@ -225,36 +226,36 @@ class JobWriteHandlers:
         jobs = self._jobs()
         body = await request.json()
         if not isinstance(body, dict):
-            return JSONResponse({"error": "Expected a Job update object"}, status_code=400)
+            return error_response("Expected a Job update object", 400)
         if "assignee" in body:
             if not self.can_reassign(request):
                 return JSONResponse({"error": "Only the operator or an active peer can reassign a Job."},
                                     status_code=403)
             if not isinstance(body["assignee"], str):
-                return JSONResponse({"error": "Assignee must be a string."}, status_code=400)
+                return error_response("Assignee must be a string.", 400)
         if "wait_target" in body:
             if body.keys() != {"wait_target"}:
-                return JSONResponse({"error": "wait_target must be the only Job update"}, status_code=400)
+                return error_response("wait_target must be the only Job update", 400)
             if self.operator_for(request) is None:
-                return JSONResponse({"error": "Local browser session required"}, status_code=403)
+                return operator_required()
             try:
                 result = jobs.set_wait_target(job_id, body["wait_target"], can_read=lambda job: True,
                                               is_operator=True)
             except AssignmentConflict as exc:
-                return JSONResponse({"error": str(exc)}, status_code=409)
+                return error_response(str(exc), 409)
             except ValueError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=400)
+                return error_response(str(exc), 400)
             return result if result is not None else self.missing_job(job_id)
         waiting_on = None
         if "waiting_on" in body:
             try:
                 waiting_on = normalize_waiting_on(body["waiting_on"])
             except ValueError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=400)
+                return error_response(str(exc), 400)
         result = None
         if "status" in body:
             if self.operator_for(request) is None:
-                return JSONResponse({"error": "Local operator session required"}, status_code=403)
+                return error_response("Local operator session required", 403)
             result = jobs.update_status(job_id, body["status"])
             if result is None:
                 return self.missing_job(job_id, "not found or invalid transition")
@@ -264,12 +265,12 @@ class JobWriteHandlers:
             try:
                 result = jobs.update_assignee(job_id, body["assignee"])
             except AssignmentConflict as exc:
-                return JSONResponse({"error": str(exc)}, status_code=409)
+                return error_response(str(exc), 409)
         if "waiting_on" in body:
             try:
                 result = jobs.update_waiting_on(job_id, waiting_on, is_operator=self.operator_for(request) is not None)
             except WaitPermissionError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=403)
+                return error_response(str(exc), 403)
         if result is None:
             return self.missing_job(job_id, "not found or invalid")
         return result
@@ -277,20 +278,19 @@ class JobWriteHandlers:
     async def apply_job_watchdog_action(self, job_id: int, request: Request):
         actor = self.operator_for(request)
         if actor is None:
-            return JSONResponse({"error": "Local browser session required"}, status_code=403)
-        try:
-            body = await request.json()
-        except ValueError:
-            return JSONResponse({"error": "Expected a watchdog action object"}, status_code=400)
-        if not isinstance(body, dict) or body.get("action") not in ("snooze", "reping"):
-            return JSONResponse({"error": "Invalid watchdog action"}, status_code=400)
+            return operator_required()
+        body = await json_object(request)
+        if body is None:
+            return error_response("Expected a watchdog action object", 400)
+        if body.get("action") not in ("snooze", "reping"):
+            return error_response("Invalid watchdog action", 400)
         action, minutes = body["action"], body.get("minutes")
         if action == "snooze" and (type(minutes) is not int or minutes not in (15, 30, 60)):
-            return JSONResponse({"error": "Snooze duration must be 15, 30, or 60 minutes"}, status_code=400)
+            return error_response("Snooze duration must be 15, 30, or 60 minutes", 400)
         try:
             result = self.get_watchdog().action(job_id, action, minutes)
         except WatchdogConflict as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         if result is None:
             return self.missing_job(job_id)
         return result
@@ -298,20 +298,17 @@ class JobWriteHandlers:
     async def create_job_reopen_request(self, job_id: int, request: Request):
         jobs = self._jobs()
         store = self.get_store()
-        try:
-            body = await request.json()
-        except ValueError:
-            return JSONResponse({"error": "Expected JSON for the reopen request"}, status_code=400)
-        if not isinstance(body, dict):
-            return JSONResponse({"error": "Expected a reopen request object"}, status_code=400)
+        body = await json_object(request)
+        if body is None:
+            return error_response("Expected JSON for the reopen request", 400)
         try:
             result = jobs.request_reopen(job_id, expected_uid=body.get("job_uid"),
                                          expected_version=body.get("expected_version"),
                                          requester="local-browser", reason=body.get("reason"))
         except ReopenConflict as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return error_response(str(exc), 400)
         reopen = result["request"]
         job = result["job"]
         card = store.add(
@@ -328,19 +325,18 @@ class JobWriteHandlers:
         jobs = self._jobs()
         actor = self.operator_for(request)
         if actor is None:
-            return JSONResponse({"error": "Local browser session required"}, status_code=403)
-        try:
-            body = await request.json()
-        except ValueError:
-            return JSONResponse({"error": "Expected JSON for the reopen decision"}, status_code=400)
-        if not isinstance(body, dict) or body.get("decision") not in ("approve", "decline", "clarify"):
-            return JSONResponse({"error": "Invalid reopen decision"}, status_code=400)
+            return operator_required()
+        body = await json_object(request)
+        if body is None:
+            return error_response("Expected JSON for the reopen decision", 400)
+        if body.get("decision") not in ("approve", "decline", "clarify"):
+            return error_response("Invalid reopen decision", 400)
         try:
             result = jobs.decide_reopen(job_id, request_id, expected_uid=body.get("job_uid"),
                                         expected_version=body.get("expected_version"), actor=actor,
                                         role="owner", decision=body["decision"], source="local-browser")
         except ReopenConflict as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         return result
 
     async def reorder_jobs(self, request: Request):
@@ -349,7 +345,7 @@ class JobWriteHandlers:
         status = body.get("status", "open")
         ordered_ids = body.get("ordered_ids", [])
         if not isinstance(ordered_ids, list) or len(ordered_ids) == 0:
-            return JSONResponse({"error": "ordered_ids required"}, status_code=400)
+            return error_response("ordered_ids required", 400)
         updated = self._jobs().reorder(status=status, ordered_ids=ordered_ids)
         return {"ok": True, "updated": len(updated)}
 
@@ -360,7 +356,7 @@ class JobWriteHandlers:
         sender = body.get("sender", "user")
         attachments = body.get("attachments", [])
         if not text and not attachments:
-            return JSONResponse({"error": "text or attachments required"}, status_code=400)
+            return error_response("text or attachments required", 400)
         msg_type = body.get("type", "chat")
         reply = {key: body[key] for key in ("reply_to", "reply_job_uid") if key in body}
         try:
@@ -370,9 +366,9 @@ class JobWriteHandlers:
                 **({"reply": reply} if reply else {}),
             )
         except InvalidJobReply as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return error_response(str(exc), 400)
         except UnavailableJobReply as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         if msg is None:
             return self.missing_job(job_id, "job not found")
         if msg_type == "chat" and self.on_operator_activity is not None:
@@ -382,31 +378,31 @@ class JobWriteHandlers:
     async def set_job_message_pin(self, job_id: int, msg_id: int, request: Request):
         """Set the pin state of one message in the identified Job."""
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "operator access required"}, status_code=403)
+            return error_response("operator access required", 403)
         try:
             body = await request.json()
         except ValueError:
-            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+            return error_response("invalid JSON", 400)
 
         if msg_id < 0:
-            return JSONResponse({"error": "invalid message id"}, status_code=400)
+            return error_response("invalid message id", 400)
         if not isinstance(body, dict) or not isinstance(body.get("job_uid"), str) or not body["job_uid"]:
-            return JSONResponse({"error": "job_uid is required"}, status_code=400)
+            return error_response("job_uid is required", 400)
         if "state" not in body or body["state"] not in (None, "todo", "done"):
-            return JSONResponse({"error": "state must be todo, done, or null"}, status_code=400)
+            return error_response("state must be todo, done, or null", 400)
 
         try:
             target = self._jobs().set_message_pin(job_id, body["job_uid"], msg_id, body["state"])
         except JobPinConflict as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         if target is None:
-            return JSONResponse({"error": "Job message not found"}, status_code=404)
+            return error_response("Job message not found", 404)
         return target
 
     async def delete_job_message(self, job_id: int, msg_id: int, request: Request):
         """Soft-delete a message in a job thread."""
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "operator access required"}, status_code=403)
+            return error_response("operator access required", 403)
         result = self._jobs().delete_message(job_id, msg_id)
         if result is None:
             return self.missing_job(job_id)
@@ -419,7 +415,7 @@ class JobWriteHandlers:
         try:
             result = self._jobs().resolve_message(job_id, msg_index, resolution)
         except IndexError:
-            return JSONResponse({"error": "invalid message index"}, status_code=400)
+            return error_response("invalid message index", 400)
         if result is None:
             return self.missing_job(job_id)
         author_identity, channel = result
@@ -431,14 +427,14 @@ class JobWriteHandlers:
     async def delete_job(self, job_id: int, request: Request):
         """Delete or archive a job. ?permanent=true for real delete."""
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "operator access required"}, status_code=403)
+            return error_response("operator access required", 403)
         jobs = self._jobs()
         permanent = request.query_params.get("permanent", "").lower() == "true"
         if permanent:
             try:
                 result = jobs.delete(job_id)
             except DecisionReconciliationPending as exc:
-                return JSONResponse({"error": str(exc)}, status_code=503)
+                return error_response(str(exc), 503)
         else:
             result = jobs.update_status(job_id, "archived", cancel=True)
         if result is None:

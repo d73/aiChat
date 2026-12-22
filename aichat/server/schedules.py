@@ -1,6 +1,5 @@
 """Schedule store — recurring prompts fired without human intervention."""
 
-import json
 import math
 import re
 import threading
@@ -10,7 +9,8 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from aichat.common.atomic_io import atomic_write_text
+from aichat.common.json_document import json_list, read_json_document, write_json_document
+from aichat.common.listeners import Listeners
 
 
 # Interval parsing: "every 30m", "every 1h", "every 2h", "daily at 09:00"
@@ -110,39 +110,19 @@ class ScheduleStore:
     def __init__(self, path: str):
         self._path = Path(path)
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._schedules: list[dict] = []
         self._lock = threading.Lock()
-        self._callbacks: list = []
-        self._load()
-
-    def _load(self):
-        if not self._path.exists():
-            return
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-            if not isinstance(raw, list):
-                raise ValueError("expected a JSON list")
-            self._schedules = raw
-        except (json.JSONDecodeError, TypeError, ValueError) as exc:
-            raise ValueError(f"Cannot load schedules from {self._path.resolve()}: {exc}. The file was not changed.") from exc
+        self._listeners = Listeners("Schedule")
+        self._schedules: list[dict] = read_json_document(self._path, "schedules", json_list) or []
 
     def _save(self):
-        atomic_write_text(
-            self._path,
-            json.dumps(self._schedules, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        write_json_document(self._path, self._schedules)
 
     def on_change(self, callback):
         """Register callback(action, schedule) on any change."""
-        self._callbacks.append(callback)
+        self._listeners.add(callback)
 
     def _fire(self, action: str, schedule: dict):
-        for cb in self._callbacks:
-            try:
-                cb(action, schedule)
-            except Exception:
-                pass
+        self._listeners.notify(action, schedule)
 
     def list_all(self, active_only: bool = False) -> list[dict]:
         with self._lock:

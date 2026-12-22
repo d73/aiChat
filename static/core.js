@@ -44,6 +44,30 @@ const Hub = (() => {
 // Once all modules use ES imports, this can be removed.
 window.Hub = Hub;
 
+// Keep an in-progress form, its focused field and caret across a list re-render.
+window.PreservedForm = {
+    detach(form) {
+        if (!form) return null;
+        const focused = document.activeElement;
+        const field = focused && form.contains(focused)
+            ? focused.tagName.toLowerCase() + (focused.className ? '.' + focused.className.split(' ')[0] : '')
+            : null;
+        const saved = { form, field, start: field ? focused.selectionStart || 0 : 0, end: field ? focused.selectionEnd || 0 : 0 };
+        form.parentNode.removeChild(form);
+        return saved;
+    },
+    restore(saved, list, beforeFocus) {
+        if (!saved) return;
+        list.prepend(saved.form);
+        beforeFocus?.(saved.form);
+        const field = saved.field && saved.form.querySelector(saved.field);
+        if (field) {
+            field.focus();
+            try { field.setSelectionRange(saved.start, saved.end); } catch {}
+        }
+    },
+};
+
 // All hover and keyboard hints share one delay and one lifetime. A custom
 // renderer can retain panel-specific positioning and return its own cleanup.
 window.Hints = (() => {

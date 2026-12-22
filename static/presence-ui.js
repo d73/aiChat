@@ -171,9 +171,7 @@ window.createPresenceUi = function createPresenceUi({
         panel.showModal();
         async function call(body) {
             const response = await fetch('/api/managed/' + encodeURIComponent(name) + '/request', {
-                method: 'POST', cache: 'no-store', headers: {
-                    'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN,
-                }, body: JSON.stringify(body),
+                method: 'POST', cache: 'no-store', headers: window.jsonSessionHeaders(), body: JSON.stringify(body),
             });
             if (!response.ok) throw new Error();
             return response.json();

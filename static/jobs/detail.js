@@ -1,7 +1,7 @@
-import { comparePersonOptions } from '../composer/menus.js';
+import { comparePersonOptions, mentionQueryStart } from '../composer/menus.js';
 import { createVoiceInput } from '../composer/voice.js?v=4';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=6';
+import { createJobThread } from './thread.js?v=7';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [
@@ -452,7 +452,7 @@ export function createJobDetail({
         try {
             const resp = await fetch(`/api/jobs/${jobId}/messages`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({
                     text: outboundText,
                     sender: window.username,
@@ -562,7 +562,7 @@ export function createJobDetail({
                 try {
                     const response = await fetch(`/api/jobs/${job.id}`, {
                         method: 'PATCH',
-                        headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                        headers: window.jsonSessionHeaders(),
                         body: JSON.stringify({ title: newTitle }),
                     });
                     await window.requireOk(response);
@@ -654,7 +654,7 @@ export function createJobDetail({
         try {
             const response = await fetch(`/api/jobs/${job.id}`, {
                 method: 'PATCH',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                headers: window.jsonSessionHeaders(),
                 body: JSON.stringify(body),
             });
             await window.requireOk(response);
@@ -904,14 +904,8 @@ export function createJobDetail({
         const text = input.value;
         const cursor = input.selectionStart;
 
-        let atPos = -1;
-        for (let i = cursor - 1; i >= 0; i--) {
-            if (text[i] === '@') { atPos = i; break; }
-            if (!/[\w\-\s]/.test(text[i])) break;
-            if (cursor - i > 30) break;
-        }
-
-        if (atPos < 0 || (atPos > 0 && /\w/.test(text[atPos - 1]))) {
+        const atPos = mentionQueryStart(text, cursor);
+        if (atPos < 0) {
             closeJobMentionMenu();
             return;
         }

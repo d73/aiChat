@@ -91,7 +91,7 @@ async function appendConfiguredRoleChips(container, agentName, close) {
     try {
         const response = await fetch(`/api/roles/${encodeURIComponent(agentName)}`, {
             cache: 'no-store',
-            headers: { 'X-Session-Token': SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (!response.ok) throw new Error('Could not load agent role');
         const { title, verified_worker_subtype: grant, registration_identity: identity } = await response.json();
@@ -224,7 +224,7 @@ function showPillPopover(pillEl, opts) {
             try {
                 const response = await fetch('/api/nickname/' + encodeURIComponent(opts.name), {
                     method: 'POST',
-                    headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+                    headers: window.jsonSessionHeaders(),
                     body: JSON.stringify({nickname: label, identity_id: opts.identity}),
                 });
                 const result = await response.json();
@@ -514,7 +514,7 @@ function _syncBubbleRolePills(agentName) {
 function _setRole(agentName, role, { verifyWorkerSubtype = false, registrationIdentity = null } = {}) {
     const request = fetch(`/api/roles/${agentName}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+        headers: window.jsonSessionHeaders(),
         body: JSON.stringify(verifyWorkerSubtype
             ? { role, verify_worker_subtype: true, registration_identity: registrationIdentity } : { role }),
     });

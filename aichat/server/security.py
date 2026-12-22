@@ -18,6 +18,7 @@ from starlette.types import ASGIApp
 
 from aichat.common.attachment_storage import IMAGE_UPLOAD_EXTS
 from aichat.server.quota_reports import QUOTA_REPORT_PATH
+from aichat.server.http_errors import error_response
 
 
 log = logging.getLogger(__name__)
@@ -121,9 +122,9 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         # can trigger synchronous hostname resolution on a cold interface cache.
         if request.method == "GET" and request.scope["path"] == self.ready_path:
             if not request.client or not is_loopback_client(request.client.host):
-                return JSONResponse({"error": "forbidden: loopback required"}, status_code=403)
+                return error_response("forbidden: loopback required", 403)
         if not request_host_allowed(request.headers, self.port):
-            return JSONResponse({"error": "forbidden: host not allowed"}, status_code=403)
+            return error_response("forbidden: host not allowed", 403)
 
         path = request.url.path
         # Public image previews and static assets do not require the browser token.
@@ -141,11 +142,11 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         origin = request.headers.get("origin")
         if path.startswith(("/api/register", "/api/deregister/", "/api/heartbeat/")):
             if path == "/api/register" and origin and not origin_allowed(origin, self.port):
-                return JSONResponse({"error": "forbidden: origin not allowed"}, status_code=403)
+                return error_response("forbidden: origin not allowed", 403)
             return await call_next(request)
 
         if origin and not origin_allowed(origin, self.port):
-            return JSONResponse({"error": "forbidden: origin not allowed"}, status_code=403)
+            return error_response("forbidden: origin not allowed", 403)
         if request.method == "GET" and path == self.ready_path:
             return await call_next(request)
         if request.method == "POST" and path == QUOTA_REPORT_PATH:
@@ -166,7 +167,7 @@ class SecurityMiddleware(BaseHTTPMiddleware):
                     log.warning("Plugin service credential validator failed")
                     authorized = False
                 if authorized is not True:
-                    return JSONResponse({"error": "plugin service credential required"}, status_code=403)
+                    return error_response("plugin service credential required", 403)
                 return await call_next(request)
 
         auth_header = request.headers.get("authorization", "")
@@ -177,5 +178,5 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
         supplied_token = request.headers.get("x-session-token") or request.query_params.get("token")
         if not token_matches(supplied_token, self.session_token):
-            return JSONResponse({"error": "forbidden: invalid or missing session token"}, status_code=403)
+            return error_response("forbidden: invalid or missing session token", 403)
         return await call_next(request)

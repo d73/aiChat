@@ -141,114 +141,74 @@ class McpIdentityProxy:
                     if val:
                         self.send_header(key, val)
 
+            def _upstream_request(self, method, forwarded_headers, data=None):
+                """Build an authenticated upstream request carrying the selected client headers."""
+                request = Request(self._upstream_url(), data=data, method=method)
+                for header, value in forwarded_headers:
+                    request.add_header(header, value)
+                request.add_header("Authorization", f"Bearer {proxy.token}")
+                request.add_header("X-Agent-Token", proxy.token)
+                return request
+
+            def _client_headers(self, *excluded):
+                return [(header, value) for header, value in self.headers.items()
+                        if header.lower() not in ("host", *excluded)]
+
+            def _send_buffered(self, status, headers, body):
+                self.send_response(status)
+                self._send_response_headers(headers)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if body:
+                    self.wfile.write(body)
+
+            def _forward_buffered(self, request, timeout):
+                try:
+                    with urlopen(request, timeout=timeout) as response:
+                        status, headers, body = response.status, response.headers, response.read()
+                except HTTPError as error:
+                    status, headers, body = error.code, error.headers, error.read()
+                except (URLError, OSError) as error:
+                    self.send_error(502, f"Upstream error: {error}")
+                    return
+                self._send_buffered(status, headers, body)
+
             def do_POST(self):
                 length = int(self.headers.get("Content-Length", 0))
                 raw = self.rfile.read(length) if length else b""
-
-                # Inject sender into MCP tool calls
                 body = self._maybe_inject_sender(raw)
-
-                try:
-                    req = Request(
-                        self._upstream_url(),
-                        data=body,
-                        method="POST",
-                    )
-                    # Forward all headers from client
-                    for hdr, val in self.headers.items():
-                        if hdr.lower() not in ("content-length", "host"):
-                            req.add_header(hdr, val)
-                    
-                    req.add_header("Authorization", f"Bearer {proxy.token}")
-                    req.add_header("X-Agent-Token", proxy.token)
-
-                    resp = urlopen(req, timeout=30)
-                    status = resp.status
-                    resp_body = resp.read()
-                    resp_headers = resp.headers
-                except HTTPError as e:
-                    status = e.code
-                    resp_body = e.read()
-                    resp_headers = e.headers
-                except (URLError, OSError) as e:
-                    self.send_error(502, f"Upstream error: {e}")
-                    return
-
-                self.send_response(status)
-                self._send_response_headers(resp_headers)
-                self.send_header("Content-Length", str(len(resp_body)))
-                self.end_headers()
-                self.wfile.write(resp_body)
+                request = self._upstream_request("POST", self._client_headers("content-length"), body)
+                self._forward_buffered(request, timeout=30)
 
             def do_GET(self):
                 """Forward the Streamable HTTP event stream without modifying events."""
                 try:
-                    req = Request(self._upstream_url(), method="GET")
-                    # Forward all headers from client
-                    for hdr, val in self.headers.items():
-                        if hdr.lower() not in ("host",):
-                            req.add_header(hdr, val)
-                    
-                    req.add_header("Authorization", f"Bearer {proxy.token}")
-                    req.add_header("X-Agent-Token", proxy.token)
-
-                    resp = urlopen(req, timeout=300)
-                except HTTPError as e:
-                    status = e.code
-                    resp_body = e.read()
-                    resp_headers = e.headers
-                    self.send_response(status)
-                    self._send_response_headers(resp_headers)
-                    self.send_header("Content-Length", str(len(resp_body)))
-                    self.end_headers()
-                    if resp_body:
-                        self.wfile.write(resp_body)
+                    response = urlopen(self._upstream_request("GET", self._client_headers()), timeout=300)
+                except HTTPError as error:
+                    self._send_buffered(error.code, error.headers, error.read())
                     return
                 except BrokenPipeError:
                     return
-                except (URLError, OSError) as e:
-                    self.send_error(502, f"Upstream error: {e}")
+                except (URLError, OSError) as error:
+                    self.send_error(502, f"Upstream error: {error}")
                     return
 
-                self.send_response(resp.status)
-                self._send_response_headers(resp.headers)
+                self.send_response(response.status)
+                self._send_response_headers(response.headers)
                 self.end_headers()
 
                 try:
-                    with resp:
-                        for line in resp:
+                    with response:
+                        for line in response:
                             self.wfile.write(line)
                             self.wfile.flush()
                 except BrokenPipeError:
                     pass
 
             def do_DELETE(self):
-                try:
-                    req = Request(self._upstream_url(), method="DELETE")
-                    for hdr in ("Mcp-Session-Id", "Mcp-Protocol-Version"):
-                        val = self.headers.get(hdr)
-                        if val:
-                            req.add_header(hdr, val)
-                    req.add_header("Authorization", f"Bearer {proxy.token}")
-                    req.add_header("X-Agent-Token", proxy.token)
-                    resp = urlopen(req, timeout=10)
-                    status = resp.status
-                    resp_body = resp.read()
-                    resp_headers = resp.headers
-                except HTTPError as e:
-                    status = e.code
-                    resp_body = e.read()
-                    resp_headers = e.headers
-                except (URLError, OSError) as e:
-                    self.send_error(502, f"Upstream error: {e}")
-                    return
-
-                self.send_response(status)
-                self._send_response_headers(resp_headers)
-                self.send_header("Content-Length", str(len(resp_body)))
-                self.end_headers()
-                if resp_body:
-                    self.wfile.write(resp_body)
+                session_headers = [(header, self.headers[header]) for header in ("Mcp-Session-Id", "Mcp-Protocol-Version")
+                                   if self.headers.get(header)]
+                self._forward_buffered(self._upstream_request("DELETE", session_headers), timeout=10)
 
             def _maybe_inject_sender(self, raw: bytes) -> bytes:
                 """Parse JSON-RPC, inject sender for tools/call if missing."""

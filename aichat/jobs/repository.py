@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Callable
 
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.common.decision_cards import ordinary_decision
+from aichat.common.listeners import Listeners
 from aichat.common.rotation import (
     archive_records,
     archived_id,
@@ -105,7 +106,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         self._warned_guard_history: set[int] = set()
         self._next_id = 1
         self._lock = threading.Lock()
-        self._callbacks: list = []  # (action, job) on any change
+        self._listeners = Listeners("Job")
         marker = self._read_next_id_marker()
         if marker is not None:
             self._next_id = max(self._next_id, marker)
@@ -251,14 +252,10 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
     def on_change(self, callback):
         """Register a callback(action, job) on any change.
         action: 'create', 'update', 'message', 'message_delete', 'message_pin'."""
-        self._callbacks.append(callback)
+        self._listeners.add(callback)
 
     def _fire(self, action: str, job: dict):
-        for cb in self._callbacks:
-            try:
-                cb(action, deepcopy(job) if action == "message" else job)
-            except Exception:
-                pass
+        self._listeners.notify(action, job, isolated=action == "message")
 
     def _snapshot(self, job, can_read=None, *, now=None):
         return public_job(

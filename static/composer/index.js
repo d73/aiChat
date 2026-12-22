@@ -1,4 +1,4 @@
-import { createMenus } from './menus.js?v=8';
+import { createMenus } from './menus.js?v=9';
 import { createMentions } from './mentions.js?v=5';
 import { createReplies } from './replies.js?v=2';
 import { createUploads } from './uploads.js?v=5';

@@ -70,7 +70,7 @@
         async function request(path, body) {
             const response = await fetch(path, {
                 method: body ? 'POST' : 'GET',
-                headers: { 'X-Session-Token': window.SESSION_TOKEN, 'Content-Type': 'application/json' },
+                headers: window.jsonSessionHeaders(),
                 body: body ? JSON.stringify(body) : undefined,
             });
             await window.requireOk(response);

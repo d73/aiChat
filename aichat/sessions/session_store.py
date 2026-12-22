@@ -3,6 +3,8 @@
 from copy import deepcopy
 import json
 from aichat.common.atomic_io import atomic_write_text
+from aichat.common.json_document import json_list, read_json_document, write_json_document
+from aichat.common.listeners import Listeners
 import time
 import threading
 import logging
@@ -22,7 +24,7 @@ class SessionStore:
         self._sessions: list[dict] = []
         self._next_id = 1
         self._lock = threading.Lock()
-        self._callbacks: list = []
+        self._listeners = Listeners("Session")
         self._custom_templates_path = self._path.parent / "custom_templates.json"
         self._template_lock = threading.Lock()
         self._templates: dict[str, dict] = {}
@@ -40,24 +42,16 @@ class SessionStore:
     # --- Persistence ---
 
     def _load(self):
-        if not self._path.exists():
-            return
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-            if not isinstance(raw, list):
-                raise ValueError("expected a JSON list")
-            if isinstance(raw, list):
-                self._sessions = raw
-                if self._sessions:
-                    self._next_id = max(s["id"] for s in self._sessions) + 1
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-            raise ValueError(f"Cannot load sessions from {self._path.resolve()}: {exc}. The file was not changed.") from exc
+        def parse(raw):
+            sessions = json_list(raw)
+            return sessions, max((session["id"] for session in sessions), default=0) + 1
+
+        loaded = read_json_document(self._path, "sessions", parse)
+        if loaded is not None:
+            self._sessions, self._next_id = loaded
 
     def _save(self):
-        atomic_write_text(self._path, 
-            json.dumps(self._sessions, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        write_json_document(self._path, self._sessions)
 
     # --- Templates ---
 
@@ -170,14 +164,10 @@ class SessionStore:
     def on_change(self, callback):
         """Register a callback(action, session) on any change.
         action: 'create', 'update', 'complete', 'interrupt'."""
-        self._callbacks.append(callback)
+        self._listeners.add(callback)
 
     def _fire(self, action: str, session: dict):
-        for cb in self._callbacks:
-            try:
-                cb(action, session)
-            except Exception:
-                pass
+        self._listeners.notify(action, session)
 
     # --- Session lifecycle ---
 

@@ -118,7 +118,7 @@
     }
 
     function setup() {
-        const headers = { 'X-Session-Token': window.SESSION_TOKEN };
+        const headers = window.sessionHeaders();
         const initialVersion = broadcastVersion;
         fetch('/api/settings', { headers })
             .then(response => response.ok ? response.json() : null)

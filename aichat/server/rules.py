@@ -1,13 +1,13 @@
 """Rules store — shared working style for agents. Agents propose, humans approve."""
 
-import json
 import time
 import threading
 import uuid
 from copy import deepcopy
 from pathlib import Path
 
-from aichat.common.atomic_io import atomic_write_text
+from aichat.common.json_document import read_json_document, write_json_document
+from aichat.common.listeners import Listeners
 from aichat.common.profile_groups import active_groups
 from aichat.common.role_labels import normalize_role, rule_audience
 from aichat.server.rules_text import (
@@ -49,31 +49,25 @@ class RuleStore:
         self._epoch = 0
         self._agent_sync: dict[str, int] = {}  # agent_name -> last_epoch_seen
         self._lock = threading.Lock()
-        self._callbacks: list = []
-        self._load()
+        self._listeners = Listeners("Rule")
+        read_json_document(self._path, "rules", self._load)
 
-    def _load(self):
-        if not self._path.exists():
-            return
-        try:
-            raw = json.loads(self._path.read_text("utf-8"))
-            # Support both legacy list format and new dict format
-            if isinstance(raw, dict):
-                self._rules = raw.get("rules", [])
-                self._epoch = raw.get("epoch", 0)
-            elif isinstance(raw, list):
-                # Migration from decisions.json
-                self._rules = raw
-                self._migrate_legacy()
-                self._epoch = 1
-            else:
-                raise ValueError("expected a JSON object or list")
-            if not isinstance(self._rules, list):
-                raise ValueError("rules must be a list")
-            if self._rules:
-                self._next_id = max(d["id"] for d in self._rules) + 1
-        except (json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
-            raise ValueError(f"Cannot load rules from {self._path.resolve()}: {exc}. The file was not changed.") from exc
+    def _load(self, raw):
+        # Support both legacy list format and new dict format
+        if isinstance(raw, dict):
+            self._rules = raw.get("rules", [])
+            self._epoch = raw.get("epoch", 0)
+        elif isinstance(raw, list):
+            # Migration from decisions.json
+            self._rules = raw
+            self._migrate_legacy()
+            self._epoch = 1
+        else:
+            raise ValueError("expected a JSON object or list")
+        if not isinstance(self._rules, list):
+            raise ValueError("rules must be a list")
+        if self._rules:
+            self._next_id = max(d["id"] for d in self._rules) + 1
 
     def _migrate_legacy(self):
         """Migrate legacy decision format to rules format."""
@@ -96,24 +90,15 @@ class RuleStore:
         self._write_snapshot(self._rules, self._epoch)
 
     def _write_snapshot(self, rules: list[dict], epoch: int):
-        data = {"epoch": epoch, "rules": rules}
-        atomic_write_text(
-            self._path,
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n",
-            "utf-8",
-        )
+        write_json_document(self._path, {"epoch": epoch, "rules": rules})
 
     def on_change(self, callback):
         """Register a callback(action, rule) fired on any change.
         An 'import' event carries the full list in its 'rules' field."""
-        self._callbacks.append(callback)
+        self._listeners.add(callback)
 
     def _fire(self, action: str, rule: dict):
-        for cb in self._callbacks:
-            try:
-                cb(action, deepcopy(rule))
-            except Exception:
-                pass
+        self._listeners.notify(action, rule, isolated=True)
 
     def _bump_epoch(self):
         """Bump epoch when the active rule set changes."""

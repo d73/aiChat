@@ -5,6 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '../../static');
 const jobs = fs.readFileSync(path.join(root, 'jobs.js'), 'utf8');
+const sessionHeaders = fs.readFileSync(path.join(root, 'session-headers.js'), 'utf8');
 const chat = require('./chat-source.cjs');
 const between = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 const boardModule = import('../../static/jobs/board.js');
@@ -207,12 +208,16 @@ function decisionCard(status, result) {
     const ctx = vm.createContext({
         SESSION_TOKEN: 'session', Event,
         document: { createElement: makeNode, dispatchEvent(event) { events.push(event.type); } },
-        window: { async requireOk(response) { if (response.status !== 200) throw new Error('server reply'); } },
+        window: {
+            __SESSION_TOKEN__: 'session',
+            async requireOk(response) { if (response.status !== 200) throw new Error('server reply'); },
+        },
         async fetch(path, options) {
             requested.push([path, options.headers, JSON.parse(options.body)]);
             return { status, async json() { return result; } };
         },
     });
+    vm.runInContext(sessionHeaders, ctx);
     vm.runInContext(between(chat, 'function boundJobDecisionRequest', 'async function resolveDecision'), ctx);
     return { ctx, button, card, requested, events };
 }

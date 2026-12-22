@@ -73,7 +73,7 @@ class InlineSessionTests(unittest.TestCase):
             return atomic_write_text(path, body, encoding)
 
         self.trigger.trigger_sync.side_effect = verify_before_wake
-        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=capture_write):
+        with patch("aichat.common.json_document.atomic_write_text", side_effect=capture_write):
             response = self.start(draft_message_id=self.draft["id"])
         self.assertEqual(response.status_code, 200)
         initial_run, = first_writes[0]
@@ -131,7 +131,7 @@ class InlineSessionTests(unittest.TestCase):
     def test_first_write_failure_leaves_no_run_callback_or_wake_and_retry_can_start(self):
         changed = Mock()
         self.runs.on_change(changed)
-        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
+        with patch("aichat.common.json_document.atomic_write_text", side_effect=OSError("fixture disk busy")):
             with self.assertRaisesRegex(OSError, "fixture disk busy"):
                 self.start(draft_message_id=self.draft["id"])
         self.assertEqual(self.runs.list_all(), [])
@@ -228,7 +228,7 @@ class InlineSessionTests(unittest.TestCase):
         legacy = self.write_legacy_run()
         durable = self.run_path.read_bytes()
         runs, messages, engine = self.recreate_engine()
-        with patch("aichat.sessions.session_store.atomic_write_text", side_effect=OSError("fixture disk busy")):
+        with patch("aichat.common.json_document.atomic_write_text", side_effect=OSError("fixture disk busy")):
             with self.assertLogs("aichat.sessions.session_engine", "ERROR") as logs:
                 engine.resume_active_sessions()
         self.assertIn("could not persist end", logs.output[0])

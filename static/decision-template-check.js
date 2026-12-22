@@ -64,7 +64,7 @@
         feedback.textContent = 'Checking template…';
         try {
             const response = await fetch('/api/settings/decision-email-template/verify', {
-                headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+                headers: window.sessionHeaders(),
                 cache: 'no-store',
             });
             if (response.status === 403 || response.status === 404) {

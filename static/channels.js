@@ -603,7 +603,7 @@ async function openLinkedFolder(name, containerId, index = 0) {
     try {
         const response = await fetch(CHANNEL_FOLDER_API + '/open', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ channel: name, revision: folder.revision, ...(index ? { index } : {}) }),
         });
         if (response.ok) return;
@@ -637,7 +637,7 @@ async function refreshChannelWorkFolders() {
     let doubleClickMs;
     try {
         const response = await fetch(CHANNEL_FOLDER_API, {
-            headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+            headers: window.sessionHeaders(),
             signal: controller.signal,
         });
         if (response.ok) ({ channels, double_click_ms: doubleClickMs } = await response.json());
@@ -878,7 +878,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
                 : { path: saving ? values[0] || '' : input.value };
             const response = await fetch(CHANNEL_FOLDER_API + (saving ? (extended ? '/context' : '') : '/validate'), {
                 method: saving ? 'PUT' : 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+                headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({ channel: name, ...payload, revision: editor.revision }),
                 signal: controller.signal,
             });
@@ -935,7 +935,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
         try {
             const response = await fetch(CHANNEL_FOLDER_API + '/pick', {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+                headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({ channel: name, revision: editor.revision }),
                 signal: controller.signal,
             });
@@ -961,7 +961,7 @@ function openChannelWorkFolder(name, trigger, containerId, error) {
     if (loading) {
         const query = new URLSearchParams({ channel: name, revision: editor.revision });
         fetch(CHANNEL_FOLDER_API + '/instructions?' + query, {
-            headers: { 'X-Session-Token': window.__SESSION_TOKEN__ || '' },
+            headers: window.sessionHeaders(),
         }).then(async response => {
             if (!response.ok) throw new Error();
             const data = await response.json();

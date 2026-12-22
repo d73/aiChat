@@ -49,6 +49,7 @@ from aichat.common.role_labels import PRESET_ROLES, configure_role_groups, confi
 from aichat.sessions.session_drafts import store_session_draft
 from aichat.sessions.session_store import SessionStore
 from aichat.sessions.session_engine import SessionEngine
+from aichat.server.http_errors import error_response, operator_required
 from aichat.server.plugin_host import ASSET_PREFIX
 from aichat.server.quota_reports import QuotaProducers
 from aichat.server.ai_usage import UsageCoordinator
@@ -1470,10 +1471,10 @@ class Application(AppContext):
             await session.run()
 
     def _missing_message(self, msg_id, fallback="message not found"):
-        return JSONResponse({"error": missing_record(self.store, "Message", msg_id, fallback)}, status_code=404)
+        return error_response(missing_record(self.store, "Message", msg_id, fallback), 404)
 
     def _missing_job(self, job_id, fallback="not found"):
-        return JSONResponse({"error": missing_record(self.jobs, "Job", job_id, fallback)}, status_code=404)
+        return error_response(missing_record(self.jobs, "Job", job_id, fallback), 404)
 
     def _assign_startup_role(self, name: str, role: str, identity_id: str) -> bool:
         """Save the picker assignment and return whether its custom list changed."""
@@ -1518,14 +1519,14 @@ class Application(AppContext):
 
     async def edit_quota_handoff_grace(self, request: Request):
         if self._browser_operator(request) is None:
-            return JSONResponse({"error": "Local browser session required"}, status_code=403)
+            return operator_required()
         try:
             body = await request.json()
         except ValueError:
             body = None
         value = body.get("quota_handoff_grace_minutes") if isinstance(body, dict) else None
         if not isinstance(body, dict) or type(value) is not int or not 0 <= value <= 1440 or len(body) != 1:
-            return JSONResponse({"error": "Enter a whole number from 0 to 1440 (0 = manual only)."}, status_code=400)
+            return error_response("Enter a whole number from 0 to 1440 (0 = manual only).", 400)
 
         def save():
             previous = self.room_settings.get("quota_handoff_grace_minutes", 10)

@@ -104,7 +104,7 @@ function urlNode([text]) {
 let serverPlatform = 'win32';  // default, updated on connect
 async function detectPlatform() {
     try {
-        const r = await fetch('/api/platform', { headers: { 'X-Session-Token': SESSION_TOKEN } });
+        const r = await fetch('/api/platform', { headers: window.sessionHeaders() });
         const data = await r.json();
         serverPlatform = data.platform || 'win32';
     } catch (e) { /* fallback to win32 */ }
@@ -164,7 +164,7 @@ async function openPath(path) {
     try {
         const response = await fetch('/api/open-path', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ path: path }),
         });
         await window.requireOk(response);

@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 
 from aichat.server.schedules import parse_schedule_spec
+from aichat.server.http_errors import error_response
 
 
 async def get_schedules(request: Request):
@@ -18,13 +19,13 @@ async def create_schedule(request: Request):
     targets = body.get("targets", [])
     channel = body.get("channel", "general")
     if is_system_channel(channel):
-        return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+        return error_response(SYSTEM_READ_ONLY, 403)
     spec = body.get("spec", "")
     one_shot = bool(body.get("one_shot", False))
     send_at_date = body.get("send_at_date", "")  # "YYYY-MM-DD" for one-shot
     created_by = body.get("created_by", "user")
     if not prompt or not targets or not spec:
-        return JSONResponse({"error": "prompt, targets, and spec are required"}, status_code=400)
+        return error_response("prompt, targets, and spec are required", 400)
     # A relative send ("in 2h 30m") is resolved by the client, which posts the
     # resulting moment directly; there is no recurrence to parse out of it.
     # A send_at names a single moment, so it only means anything for a one-shot.
@@ -42,9 +43,9 @@ async def create_schedule(request: Request):
     try:
         interval_sec, daily_at = parse_schedule_spec(spec)
     except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
+        return error_response(str(exc), 400)
     if interval_sec is None and explicit_send_at is None:
-        return JSONResponse({"error": f"Invalid schedule spec: {spec}"}, status_code=400)
+        return error_response(f"Invalid schedule spec: {spec}", 400)
     # For one-shot, compute exact send_at timestamp from date + daily_at time
     send_at = explicit_send_at
     if send_at is None and one_shot and daily_at and send_at_date:
@@ -62,21 +63,21 @@ async def create_schedule(request: Request):
             created_by=created_by,
         )
     except ValueError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
+        return error_response(str(exc), 400)
     return JSONResponse(s)
 
 
 async def delete_schedule(schedule_id: str, request: Request):
     removed = request.app.state.schedule_store.delete(schedule_id)
     if not removed:
-        return JSONResponse({"error": "not found"}, status_code=404)
+        return error_response("not found", 404)
     return JSONResponse({"ok": True})
 
 
 async def toggle_schedule(schedule_id: str, request: Request):
     result = request.app.state.schedule_store.toggle(schedule_id)
     if not result:
-        return JSONResponse({"error": "not found"}, status_code=404)
+        return error_response("not found", 404)
     return JSONResponse(result)
 
 

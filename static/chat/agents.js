@@ -194,7 +194,7 @@ document.addEventListener('mouseup', (e) => {
         // Send DELETE to server
         fetch(`/api/hat/${agent}`, {
             method: 'DELETE',
-            headers: { 'X-Session-Token': SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         }).catch(err => console.error('Hat delete failed:', err));
 
         // Cleanup after animation

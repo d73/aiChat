@@ -35,7 +35,7 @@ window.RulesTransfer = (() => {
     }
 
     async function request(path, data) {
-        const headers = { 'X-Session-Token': window.SESSION_TOKEN };
+        const headers = window.sessionHeaders();
         const options = { headers };
         if (data) {
             headers['Content-Type'] = 'application/json';

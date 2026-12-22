@@ -10,13 +10,14 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.server.rules import RuleStore
 from aichat.server.rules_text import RuleTextError, StaleRulePreview
+from aichat.server.http_errors import error_response, json_object
 
 
 log = logging.getLogger(__name__)
 
 
 def _operator_required() -> JSONResponse:
-    return JSONResponse({"error": "Local operator session required"}, status_code=403)
+    return error_response("Local operator session required", 403)
 
 
 def _text_errors(errors: list[dict]) -> JSONResponse:
@@ -24,11 +25,8 @@ def _text_errors(errors: list[dict]) -> JSONResponse:
 
 
 async def _import_body(request: Request) -> dict:
-    try:
-        body = await request.json()
-    except ValueError:
-        body = None
-    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+    body = await json_object(request)
+    if body is None or not isinstance(body.get("text"), str):
         raise RuleTextError([{"line": 1, "message": "Provide rule text as a JSON string."}])
     return body
 
@@ -51,9 +49,9 @@ def add_routes(
         if not msg:
             return missing_message(msg_id)
         if is_system_channel(msg.get("channel")):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+            return error_response(SYSTEM_READ_ONLY, 403)
         if msg.get("type") != "rule_proposal":
-            return JSONResponse({"error": "not a rule proposal"}, status_code=400)
+            return error_response("not a rule proposal", 400)
         return msg
 
     async def update_proposal(store, msg_id, changes):
@@ -76,17 +74,17 @@ def add_routes(
 
         if action == "activate" and rule_id is not None:
             if not rules.activate(int(rule_id)):
-                return JSONResponse({"error": "Rule no longer exists."}, status_code=409)
+                return error_response("Rule no longer exists.", 409)
             meta["status"] = "activated"
         elif action == "draft" and rule_id is not None:
             if not rules.make_draft(int(rule_id)):
-                return JSONResponse({"error": "Rule no longer exists."}, status_code=409)
+                return error_response("Rule no longer exists.", 409)
             meta["status"] = "drafted"
         elif action == "dismiss" and rule_id is not None:
             rules.delete(int(rule_id))
             meta["status"] = "dismissed"
         else:
-            return JSONResponse({"error": "invalid action"}, status_code=400)
+            return error_response("invalid action", 400)
 
         return await update_proposal(store, msg_id, {"metadata": meta})
 
@@ -151,12 +149,12 @@ def add_routes(
                 raise RuleTextError([{"line": 1, "message": "Provide the epoch from the import preview."}])
             return request.app.state.rule_store.apply_text(body["text"], epoch, operator)
         except StaleRulePreview as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         except RuleTextError as exc:
             return _text_errors(exc.errors)
         except OSError:
             log.exception("Could not save the rules text import")
-            return JSONResponse({"error": "Could not save the rules import."}, status_code=500)
+            return error_response("Could not save the rules import.", 500)
 
     async def remind_agents(request: Request):
         """Set remind flag — agents get rules on next trigger."""
@@ -165,10 +163,9 @@ def add_routes(
 
     async def report_rule_sync(agent_name: str, request: Request):
         """Wrapper reports that an agent has seen rules at a given epoch."""
-        try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse({"error": "invalid json"}, status_code=400)
+        body = await json_object(request)
+        if body is None:
+            return error_response("invalid json", 400)
         epoch = body.get("epoch", 0)
         rules = request.app.state.rule_store
         rules.report_agent_sync(agent_name, epoch)

@@ -15,6 +15,7 @@ from aichat.common.attachment_storage import UPLOAD_URL_PREFIX, upload_reference
 from aichat.common.atomic_io import atomic_write_text
 from aichat.common.channel_names import BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, normalize_channel_name
 from aichat.common.decision_cards import answered_card, closed_decision_card, ordinary_decision
+from aichat.common.listeners import Listeners
 from aichat.common.rotation import (
     DAY, archive_records, archived_attachment_messages, archived_id, archived_system_event,
     archived_system_index, recover_rotation, rotation_pending,
@@ -58,11 +59,11 @@ class MessageStore:
         self._log_dirty = False
         self._log_error = None
         self._log_repair_required = False
-        self._log_callbacks: list = []
-        self._callbacks: list = []  # called on each new message
+        self._log_listeners = Listeners("Message log status")
+        self._message_listeners = Listeners("New message")
         self._archived_system = None
-        self._todo_callbacks: list = []  # called on todo changes
-        self._delete_callbacks: list = []  # called on message deletion
+        self._todo_listeners = Listeners("Todo")
+        self._delete_listeners = Listeners("Message deletion")
         self.upload_dir = self._path.parent.parent / "uploads"  # Default fallback
         self._load()
         if self._id_path.exists():
@@ -118,10 +119,10 @@ class MessageStore:
 
     def on_message(self, callback):
         """Register a callback(msg) called whenever a message is added."""
-        self._callbacks.append(callback)
+        self._message_listeners.add(callback)
 
     def on_log_status(self, callback):
-        self._log_callbacks.append(callback)
+        self._log_listeners.add(callback)
 
     def log_status(self):
         with self._lock:
@@ -232,16 +233,8 @@ class MessageStore:
         # Fire callbacks outside the lock (skip during bulk import)
         if not _bulk:
             if log_status_changed:
-                for cb in self._log_callbacks:
-                    try:
-                        cb()
-                    except Exception:
-                        log.exception("Log status callback failed")
-            for cb in self._callbacks:
-                try:
-                    cb(msg)
-                except Exception:
-                    pass
+                self._log_listeners.notify()
+            self._message_listeners.notify(msg)
 
         if persistence_error:
             return {**msg, "persistence_error": persistence_error}
@@ -758,18 +751,13 @@ class MessageStore:
                 except Exception:
                     pass
 
-        # Fire callbacks
-        for cb in self._delete_callbacks:
-            try:
-                cb(deleted)
-            except Exception:
-                pass
+        self._delete_listeners.notify(deleted)
 
         return deleted
 
     def on_delete(self, callback):
         """Register a callback(ids) called when messages are deleted."""
-        self._delete_callbacks.append(callback)
+        self._delete_listeners.add(callback)
 
     def update_message(self, msg_id: int, updates: dict) -> dict | None:
         """Update fields on a message. Returns the updated message or None."""
@@ -935,14 +923,10 @@ class MessageStore:
     def on_todo(self, callback):
         """Register a callback(msg_id, status) called on todo changes.
         status is 'todo', 'done', or None (removed)."""
-        self._todo_callbacks.append(callback)
+        self._todo_listeners.add(callback)
 
     def _fire_todo(self, msg_id: int, status: str | None):
-        for cb in self._todo_callbacks:
-            try:
-                cb(msg_id, status)
-            except Exception:
-                pass
+        self._todo_listeners.notify(msg_id, status)
 
     def add_todo(self, msg_id: int) -> bool:
         with self._lock:

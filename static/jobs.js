@@ -40,7 +40,7 @@ const jobAttention = window.createJobAttention({
     onChange: refreshJobAttention,
     lookupDecision: async id => {
         const response = await fetch(`/api/messages/${id}`, {
-            cache: 'no-store', headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            cache: 'no-store', headers: window.sessionHeaders(),
         });
         if (response.status === 404) return null;
         if (!response.ok) throw new Error(`Could not load decision #${id}`);
@@ -50,7 +50,7 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=11').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=12').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -86,7 +86,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=19').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=20').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => {
@@ -599,7 +599,7 @@ function _shouldSuppressJobUpdateRender(data) {
 async function _persistJobOrder(status, orderedIds) {
     const resp = await fetch('/api/jobs/reorder', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+        headers: window.jsonSessionHeaders(),
         body: JSON.stringify({ status, ordered_ids: orderedIds }),
     });
     if (!resp.ok) {
@@ -630,7 +630,7 @@ async function reorderJobWithinGroup(status, draggedId, targetId, insertAfter) {
         // Reload canonical state from server on failure.
         try {
             const resp = await fetch('/api/jobs', {
-                headers: { 'X-Session-Token': window.SESSION_TOKEN },
+                headers: window.sessionHeaders(),
             });
             if (resp.ok) {
                 jobsData = await resp.json();
@@ -647,7 +647,7 @@ async function changeJobStatusFromBoard(jobId, status) {
     try {
         const response = await fetch(`/api/jobs/${jobId}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ status }),
         });
         if (!response.ok) throw new Error(`Status change rejected: ${response.status}`);
@@ -755,7 +755,7 @@ function handleJobEvent(action, data) {
 async function postJobAction(path, body) {
     const response = await fetch(path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+        headers: window.jsonSessionHeaders(),
         body: JSON.stringify(body),
     });
     await window.requireOk(response);
@@ -863,7 +863,7 @@ async function confirmDeleteJobPermanent() {
     try {
         const response = await fetch(`/api/jobs/${jobId}?permanent=true`, {
             method: 'DELETE',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (!response.ok) throw new Error('Delete failed');
     } catch {

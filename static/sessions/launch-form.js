@@ -17,7 +17,7 @@ export async function startSession(source) {
     try {
         const res = await fetch('/api/sessions/start', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({
                 ...source,
                 channel: window.activeChannel,

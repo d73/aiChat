@@ -16,6 +16,7 @@ from aichat.server.agents import AgentTrigger
 from aichat.server.readiness import WEB_READY_PATH, is_loopback_request
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.router import Router
+from aichat.server.http_errors import error_response, json_object
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,7 @@ class RuntimeHandlers:
 
     async def service_ready(self, request: Request):
         if not is_loopback_request(request):
-            return JSONResponse({"error": "forbidden: loopback required"}, status_code=403)
+            return error_response("forbidden: loopback required", 403)
 
         readiness = getattr(request.app.state, "mcp_readiness", None)
         pending = (
@@ -80,21 +81,21 @@ class RuntimeHandlers:
 
     async def control_server(self, request: Request):
         if not is_loopback_request(request) or not self.is_operator(request):
-            return JSONResponse({"error": "Local operator access required."}, status_code=403)
+            return error_response("Local operator access required.", 403)
         try:
             body = await request.json()
         except ValueError:
             body = None
         if body not in ({"action": "restart"}, {"action": "shutdown"}):
-            return JSONResponse({"error": "Invalid server action."}, status_code=400)
+            return error_response("Invalid server action.", 400)
         controls = getattr(request.app.state, "server_controls", None)
         if not controls or body["action"] not in controls.actions:
-            return JSONResponse({"error": "Server action unavailable or already in progress."}, status_code=409)
+            return error_response("Server action unavailable or already in progress.", 409)
         try:
             await controls.request(body["action"])
         except OSError:
             log.exception("Could not prepare aiChat restart")
-            return JSONResponse({"error": "Could not prepare restart. aiChat is still running."}, status_code=503)
+            return error_response("Could not prepare restart. aiChat is still running.", 503)
         return JSONResponse({"accepted": True}, status_code=202)
 
     async def edit_web_port(self, request: Request):
@@ -103,11 +104,8 @@ class RuntimeHandlers:
 
         if not self.is_operator(request):
             return reject(403, "operator_required", "Only the local room operator can change the web port.")
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or set(body) != {"port"}:
+        body = await json_object(request)
+        if body is None or set(body) != {"port"}:
             return reject(400, "invalid_port", "Send one port number or null to undo.")
         ports = self.get_web_ports()
         if ports is None:
@@ -155,7 +153,7 @@ async def open_path(body: dict):
     """
     path = body.get("path", "")
     if not path:
-        return JSONResponse({"error": "no path"}, status_code=400)
+        return error_response("no path", 400)
 
     p = Path(path).expanduser().resolve()
     try:

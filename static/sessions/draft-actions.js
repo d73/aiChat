@@ -1,6 +1,6 @@
 import { autoCast, buildSessionCastEditor, getAvailableAgents } from './cast.js?v=2';
 import { createSessionModal, startSession } from './launch-form.js';
-import { fetchSessionTemplates } from './launcher.js?v=4';
+import { fetchSessionTemplates } from './launcher.js?v=5';
 
 export function runDraft(msgId) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
@@ -46,7 +46,7 @@ export async function saveDraft(msgId, btn) {
     try {
         const res = await fetch('/api/sessions/save-draft', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ message_id: msgId }),
         });
         if (res.ok) {
@@ -129,7 +129,7 @@ export function submitDraftChanges(draftId, proposedBy, msgId) {
 export function dismissDraft(msgId) {
     fetch(`/api/messages/${msgId}/demote`, {
         method: 'POST',
-        headers: { 'X-Session-Token': window.SESSION_TOKEN },
+        headers: window.sessionHeaders(),
     }).then((res) => {
         if (!res.ok) alert('Failed to dismiss session proposal (HTTP ' + res.status + ')');
     }).catch((e) => {

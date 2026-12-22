@@ -193,7 +193,7 @@ class OneShotDeliveryTests(unittest.TestCase):
 
     def test_one_shot_does_not_repost_after_cleanup_write_fails(self):
         self.app._post_scheduled_message(self.schedule, "user", "@codex ping", "general")
-        with patch("aichat.server.schedules.atomic_write_text", side_effect=OSError("disk unavailable")):
+        with patch("aichat.common.json_document.atomic_write_text", side_effect=OSError("disk unavailable")):
             with self.assertRaises(OSError):
                 self.schedules.delete(self.schedule["id"])
         self.assertIsNotNone(self.schedules.get(self.schedule["id"]))

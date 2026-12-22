@@ -13,6 +13,7 @@ from aichat.server.store import MessageStore
 from aichat.server.web_routes import rules
 from aichat.sessions.session_engine import SessionEngine
 from aichat.sessions.session_store import InvalidInlineTemplate, SessionStore, validate_inline_template
+from aichat.server.http_errors import error_response
 
 
 @dataclass
@@ -25,7 +26,7 @@ class SessionHandlers:
     async def get_session_templates(self):
         session_store = self.get_session_store()
         if not session_store:
-            return JSONResponse({"error": "sessions not configured"}, status_code=500)
+            return error_response("sessions not configured", 500)
         return JSONResponse(session_store.get_templates())
 
     async def get_active_session(self, channel: str = "general"):
@@ -45,13 +46,13 @@ class SessionHandlers:
         session_engine = self.get_session_engine()
         session_store = self.get_session_store()
         if not session_engine or not session_store:
-            return JSONResponse({"error": "sessions not configured"}, status_code=500)
+            return error_response("sessions not configured", 500)
         body = await request.json()
         template_id = body.get("template_id", "")
         draft_message_id = body.get("draft_message_id")
         channel = body.get("channel", "general")
         if is_system_channel(channel):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+            return error_response(SYSTEM_READ_ONLY, 403)
         cast = body.get("cast", {})
         goal = body.get("goal", "")
         started_by = body.get("started_by", "user")
@@ -62,25 +63,25 @@ class SessionHandlers:
             try:
                 draft_message_id = int(draft_message_id)
             except (TypeError, ValueError, OverflowError):
-                return JSONResponse({"error": "invalid draft message ID"}, status_code=400)
+                return error_response("invalid draft message ID", 400)
             draft_msg = self.get_store().get_by_id(draft_message_id)
             if not draft_msg:
-                return JSONResponse({"error": "draft message not found"}, status_code=404)
+                return error_response("draft message not found", 404)
             meta = draft_msg.get("metadata", {})
             if not meta.get("valid"):
-                return JSONResponse({"error": "draft is not valid"}, status_code=400)
+                return error_response("draft is not valid", 400)
             inline_template = meta.get("template")
             if not isinstance(inline_template, dict) or not inline_template:
-                return JSONResponse({"error": "draft has no template"}, status_code=400)
+                return error_response("draft has no template", 400)
             template_id = inline_template.get("id", f"draft-{draft_message_id}")
             try:
                 validate_inline_template(template_id, inline_template)
             except InvalidInlineTemplate as exc:
-                return JSONResponse({"error": str(exc)}, status_code=400)
+                return error_response(str(exc), 400)
 
         tmpl = inline_template if inline_template is not None else session_store.get_template(template_id)
         if not tmpl:
-            return JSONResponse({"error": f"unknown template: {template_id}"}, status_code=400)
+            return error_response(f"unknown template: {template_id}", 400)
 
         # Auto-fill cast from available agents if not fully provided
         if not cast:
@@ -98,7 +99,7 @@ class SessionHandlers:
             template_id, channel, cast, started_by, goal, inline_template=inline_template,
         )
         if not session:
-            return JSONResponse({"error": "could not start session (one may already be active)"}, status_code=409)
+            return error_response("could not start session (one may already be active)", 409)
 
         # Add start banner to chat (only after confirmed success)
         self.get_store().add(
@@ -115,10 +116,10 @@ class SessionHandlers:
     async def end_session(self, session_id: int):
         session_engine = self.get_session_engine()
         if not session_engine:
-            return JSONResponse({"error": "sessions not configured"}, status_code=500)
+            return error_response("sessions not configured", 500)
         session = session_engine.end_session(session_id)
         if not session:
-            return JSONResponse({"error": "session not found or already ended"}, status_code=404)
+            return error_response("session not found or already ended", 404)
 
         # Banner is added by _on_session_change("interrupt", ...) callback
         return JSONResponse(session)
@@ -130,10 +131,10 @@ class SessionHandlers:
         description = body.get("description", "").strip()
         channel = body.get("channel", "general")
         if is_system_channel(channel):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
+            return error_response(SYSTEM_READ_ONLY, 403)
         sender = body.get("sender", "user")
         if not agent_name or not description:
-            return JSONResponse({"error": "agent and description required"}, status_code=400)
+            return error_response("agent and description required", 400)
 
         store = self.get_store()
         mention_str = f"@{agent_name}"
@@ -164,20 +165,20 @@ class SessionHandlers:
     async def save_draft(self, request: Request):
         session_store = self.get_session_store()
         if not session_store:
-            return JSONResponse({"error": "sessions not configured"}, status_code=500)
+            return error_response("sessions not configured", 500)
         body = await request.json()
         msg_id = body.get("message_id")
         if not msg_id:
-            return JSONResponse({"error": "message_id required"}, status_code=400)
+            return error_response("message_id required", 400)
         msg = self.get_store().get_by_id(int(msg_id))
         if not msg:
-            return JSONResponse({"error": "message not found"}, status_code=404)
+            return error_response("message not found", 404)
         meta = msg.get("metadata", {})
         if not meta.get("valid"):
-            return JSONResponse({"error": "draft is not valid"}, status_code=400)
+            return error_response("draft is not valid", 400)
         tmpl = meta.get("template")
         if not tmpl:
-            return JSONResponse({"error": "no template in draft"}, status_code=400)
+            return error_response("no template in draft", 400)
 
         tmpl.setdefault("id", f"custom-{msg_id}")
         session_store.save_custom_template(tmpl)
@@ -186,10 +187,10 @@ class SessionHandlers:
     async def delete_session_template(self, template_id: str):
         session_store = self.get_session_store()
         if not session_store:
-            return JSONResponse({"error": "sessions not configured"}, status_code=500)
+            return error_response("sessions not configured", 500)
         deleted = session_store.delete_custom_template(template_id)
         if not deleted:
-            return JSONResponse({"error": "template not found or not custom"}, status_code=404)
+            return error_response("template not found or not custom", 404)
         return JSONResponse({"ok": True, "template_id": template_id})
 
 

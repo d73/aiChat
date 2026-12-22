@@ -79,7 +79,7 @@ async function saveQuotaGrace(input) {
     try {
         const response = await fetch('/api/settings/quota-handoff', {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ quota_handoff_grace_minutes: value }),
         });
         const body = await response.json();

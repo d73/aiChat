@@ -26,7 +26,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
 
         try {
             const resp = await fetch(`/api/jobs/${jobId}/messages`, {
-                headers: { 'X-Session-Token': window.SESSION_TOKEN }
+                headers: window.sessionHeaders()
             });
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
             const msgs = await resp.json();
@@ -143,7 +143,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         try {
             const response = await fetch('/api/jobs/' + jobId + '/messages/' + messageId, {
                 method: 'DELETE',
-                headers: { 'X-Session-Token': window.SESSION_TOKEN },
+                headers: window.sessionHeaders(),
             });
             if (!response.ok) throw new Error('HTTP ' + response.status);
             const row = getRow(jobId, messageId);
@@ -274,7 +274,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         try {
             const response = await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+                headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({ resolution }),
             });
             await window.requireOk(response);

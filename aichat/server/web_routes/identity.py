@@ -18,6 +18,7 @@ from aichat.server.registry import RuntimeRegistry
 from aichat.common.chat_ids import sanitize_chat_id
 from aichat.server.store import MessageStore
 from aichat.sessions.session_engine import SessionEngine
+from aichat.server.http_errors import error_response, json_object, operator_required
 
 
 @dataclass
@@ -76,12 +77,9 @@ class IdentityHandlers:
         headers = {"Cache-Control": "no-store"}
         if self.operator_for(request) is None:
             return JSONResponse({"error": "Local operator required"}, status_code=403, headers=headers)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict):
-            return JSONResponse({"error": "Invalid response"}, status_code=400)
+        body = await json_object(request)
+        if body is None:
+            return error_response("Invalid response", 400)
         registry = self.get_registry()
         agent = registry.get_instance(agent_name) if registry else None
         record = self.runtime_requests.get(agent["identity_id"]) if agent else None
@@ -132,20 +130,20 @@ class IdentityHandlers:
     async def set_mail_relay(self, agent_name: str, request: Request):
         """Approve or revoke one registration. The configured mail allowlist still applies."""
         if self.operator_for(request) is None:
-            return JSONResponse({"error": "Local operator session required"}, status_code=403)
+            return error_response("Local operator session required", 403)
         body = await request.json()
         if (not isinstance(body, dict) or not isinstance(body.get("registration_identity"), str)
                 or type(body.get("enabled")) is not bool):
-            return JSONResponse({"error": "Registration identity and enabled flag required"}, status_code=400)
+            return error_response("Registration identity and enabled flag required", 400)
         registry = self.get_registry()
         if registry is None:
-            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+            return error_response("Registry unavailable", 503)
         try:
             registry.update_registration_grants(
                 agent_name, body["registration_identity"], mail_relay=body["enabled"],
             )
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         return {"ok": True}
 
     async def set_agent_role(self, agent_name: str, request: Request):
@@ -154,64 +152,60 @@ class IdentityHandlers:
         registry = self.get_registry()
         target = registry.get_instance(agent_name, include_reclaimable=True) if registry else None
         registration = (registry, target["identity_id"]) if target else None
-        try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse({"error": "invalid json"}, status_code=400)
-        if not isinstance(body, dict):
-            return JSONResponse({"error": "expected a role object"}, status_code=400)
+        body = await json_object(request)
+        if body is None:
+            return error_response("invalid json", 400)
         grant_operator = None
         if body.get("verify_worker_subtype") is True:
             grant_operator = self.operator_for(request)
             if grant_operator is None:
-                return JSONResponse({"error": "Local browser session required"}, status_code=403)
+                return operator_required()
             if registration is None or body.get("registration_identity") != registration[1]:
-                return JSONResponse({"error": "Registration changed. Select the agent again."}, status_code=409)
+                return error_response("Registration changed. Select the agent again.", 409)
         raw_role = body.get("role", "")
         try:
             role = "" if isinstance(raw_role, str) and not raw_role.strip() else validate_role_label(raw_role)
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=400)
+            return error_response(str(exc), 400)
         try:
             grant = {} if grant_operator is None else {"worker_grant_operator": grant_operator}
             mcp_bridge.set_role(agent_name, role, registration=registration, **grant)
         except ValueError as exc:
             await self.broadcast_status()
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         except OSError:
             self.logger.exception("Failed to save role for %s", agent_name)
             # The browser updates the role optimistically; restore the saved value.
             await self.broadcast_status()
-            return JSONResponse({"error": "Could not save agent role"}, status_code=500)
+            return error_response("Could not save agent role", 500)
         await self.broadcast_status()
         return JSONResponse({"ok": True, "role": role})
 
     async def register_agent(self, request: Request):
         """Wrapper calls this to register a new agent instance."""
-        try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        body = await json_object(request)
+        if body is None:
+            return error_response("invalid JSON", 400)
         base = body.get("base", "")
         label = body.get("label")
         if not base:
-            return JSONResponse({"error": "base is required"}, status_code=400)
+            return error_response("base is required", 400)
         role = None
         if "role" in body:
             try:
                 role = validate_role_label(body["role"])
             except ValueError as exc:
-                return JSONResponse({"error": str(exc)}, status_code=400)
+                return error_response(str(exc), 400)
         color = body.get("color")
         if "color" in body:
             if not isinstance(color, str) or not self.hex_color_pattern.fullmatch(color):
-                return JSONResponse({"error": "color must be # followed by six hex digits"}, status_code=400)
+                return error_response("color must be # followed by six hex digits", 400)
             color = color.lower()
         if isinstance(body.get("name"), str) and body["name"].lower() == self.get_username().lower():
-            return JSONResponse({"error": "That name is reserved for the human user"}, status_code=409)
+            return error_response("That name is reserved for the human user", 409)
         registry = self.get_registry()
         if registry is None:
-            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+            return error_response("Registry unavailable", 503)
         try:
             if color is not None:
                 result = registry.register(base, label, body.get("name"), startup_color=color)
@@ -219,13 +213,13 @@ class IdentityHandlers:
                 result = (registry.register(base, label, body["name"]) if "name" in body
                           else registry.register(base, label))
         except ValueError as exc:
-            return JSONResponse({"error": str(exc)}, status_code=409)
+            return error_response(str(exc), 409)
         except OSError:
             self.logger.exception("Could not persist a new agent registration")
             return JSONResponse({"error": "Agent registration could not be saved. Retry when storage is available."},
                                 status_code=503)
         if result is None:
-            return JSONResponse({"error": f"unknown base: {base}"}, status_code=400)
+            return error_response(f"unknown base: {base}", 400)
         # Touch presence so the instance doesn't immediately time out
         from aichat.server import mcp_bridge
         for expired_name in result.pop("_expired", []):
@@ -275,8 +269,8 @@ class IdentityHandlers:
         registry = self.get_registry()
         if not token:
             if registry and registry.is_agent_family(name):
-                return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
-            return JSONResponse({"error": "not found"}, status_code=404)
+                return error_response("authenticated agent session required", 403)
+            return error_response("not found", 404)
 
         try:
             retired_name = registry.retire_authenticated(token) if registry else None
@@ -285,60 +279,56 @@ class IdentityHandlers:
             return JSONResponse({"error": "Agent retirement could not be saved. Retry when storage is available."},
                                 status_code=503)
         if retired_name is None:
-            return JSONResponse({"error": "stale_session"}, status_code=409)
+            return error_response("stale_session", 409)
 
         from aichat.server import mcp_bridge
         mcp_bridge.purge_identity(retired_name, require_unregistered=True)
         return JSONResponse({"ok": True})
 
     async def save_nickname(self, name: str, request: Request):
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
-        if not isinstance(body, dict) or not isinstance(body.get("nickname"), str):
-            return JSONResponse({"error": "Invalid nickname"}, status_code=400)
+        body = await json_object(request)
+        if body is None or not isinstance(body.get("nickname"), str):
+            return error_response("Invalid nickname", 400)
         nickname = body["nickname"].strip()
         if len(nickname) > 24 or (nickname and not nickname.isprintable()):
-            return JSONResponse({"error": "Use up to 24 printable characters."}, status_code=400)
+            return error_response("Use up to 24 printable characters.", 400)
         registry = self.get_registry()
         if registry is None:
-            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+            return error_response("Registry unavailable", 503)
         try:
             saved = registry.set_nickname(name, nickname, body.get("identity_id"))
         except OSError:
-            return JSONResponse({"error": "Could not save nickname."}, status_code=500)
+            return error_response("Could not save nickname.", 500)
         if not saved:
-            return JSONResponse({"error": "Agent changed. Reopen the pill."}, status_code=409)
+            return error_response("Agent changed. Reopen the pill.", 409)
         return JSONResponse({"ok": True})
 
     async def rename_agent_label(self, name: str, request: Request):
         """Rename an agent (human-initiated from UI). Changes identity + label."""
-        try:
-            body = await request.json()
-        except Exception:
-            return JSONResponse({"error": "invalid JSON"}, status_code=400)
+        body = await json_object(request)
+        if body is None:
+            return error_response("invalid JSON", 400)
         label = body.get("label", "").strip()
         if not label:
-            return JSONResponse({"error": "label is required"}, status_code=400)
+            return error_response("label is required", 400)
 
         new_id = sanitize_chat_id(label) or name
         registry = self.get_registry()
         if registry is None:
-            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+            return error_response("Registry unavailable", 503)
 
         if new_id == name:
             # Same ID — label-only change
             if registry.set_label(name, label):
                 return JSONResponse({"ok": True})
-            return JSONResponse({"error": "not found"}, status_code=404)
+            return error_response("not found", 404)
 
         result = registry.rename(name, new_id, label)
         if isinstance(result, str):
             # Rename failed — try label-only as fallback
             if registry.set_label(name, label):
                 return JSONResponse({"ok": True, "warning": result})
-            return JSONResponse({"error": result}, status_code=400)
+            return error_response(result, 400)
 
         from aichat.server import mcp_bridge
         mcp_bridge.migrate_identity(name, new_id)
@@ -357,10 +347,10 @@ class IdentityHandlers:
         auth_inst = self.resolve_authenticated_agent(request)
         presented_token = self.extract_agent_token(request)
         if presented_token and not auth_inst:
-            return JSONResponse({"error": "stale_session"}, status_code=409)
+            return error_response("stale_session", 409)
         registry = self.get_registry()
         if registry and registry.is_agent_family(agent_name) and not auth_inst:
-            return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
+            return error_response("authenticated agent session required", 403)
 
         current_name = auth_inst["name"] if auth_inst else agent_name
         mcp_bridge.touch_presence(current_name)
@@ -443,7 +433,7 @@ class IdentityHandlers:
                     resp["mention_pending"] = agents.mentions.has_pending_followup(auth_inst["identity_id"])
                 except OSError:
                     self.logger.exception("Could not update mention recovery state")
-                    return JSONResponse({"error": "Mention recovery state could not be saved"}, status_code=503)
+                    return error_response("Mention recovery state could not be saved", 503)
         return resp
 
 

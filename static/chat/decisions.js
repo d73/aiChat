@@ -20,7 +20,7 @@ async function resolveBoundJobDecision(msg, choice, button) {
         const { path, body } = boundJobDecisionRequest(msg, choice);
         const response = await fetch(path, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify(body),
         });
         stale = response.status === 409;
@@ -62,7 +62,7 @@ async function resolveDecision(msgId, choice) {
     try {
         const res = await fetch(`/api/messages/${msgId}/resolve_decision`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ choice }),
         });
         if (res.status === 409) {

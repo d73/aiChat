@@ -152,7 +152,7 @@ async function changeSchedule(id, method) {
     try {
         const response = await fetch(`/api/schedules/${encodeURIComponent(id)}${method === 'PATCH' ? '/toggle' : ''}`, {
             method,
-            headers: { 'X-Session-Token': SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (!response.ok) throw new Error('Schedule request failed');
         // WebSocket events keep other clients in sync; update this view from the
@@ -482,10 +482,7 @@ async function submitSchedulePopover() {
 
         const resp = await fetch('/api/schedules', {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Session-Token': SESSION_TOKEN,
-            },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify(body),
         });
         if (resp.ok) {

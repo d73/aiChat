@@ -220,7 +220,7 @@ async function remindAgents() {
     try {
         const response = await fetch('/api/rules/remind', {
             method: 'POST',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (!response.ok) throw new Error('Could not queue rule reminder');
         button.classList.add('confirmed');
@@ -261,16 +261,7 @@ function renderRulesPanel() {
     }));
     const focusedEditor = openEditors.find(({ editor }) => editor.contains(document.activeElement));
     const editFocus = focusedEditor && document.activeElement;
-    let savedForm = null, savedFocusSelector = null, savedSelStart = 0, savedSelEnd = 0;
-    if (activeForm) {
-        const focused = document.activeElement;
-        if (focused && activeForm.contains(focused)) {
-            savedFocusSelector = focused.tagName.toLowerCase() + (focused.className ? '.' + focused.className.split(' ')[0] : '');
-            savedSelStart = focused.selectionStart || 0;
-            savedSelEnd = focused.selectionEnd || 0;
-        }
-        savedForm = activeForm.parentNode.removeChild(activeForm);
-    }
+    const savedForm = window.PreservedForm.detach(activeForm);
     list.innerHTML = '';
 
     const normalize = (s) => s === 'proposed' ? 'draft' : (s === 'approved' ? 'active' : (s || 'draft'));
@@ -482,14 +473,8 @@ function renderRulesPanel() {
     list.appendChild(helper);
 
     // Re-insert preserved create form at top
-    if (savedForm) {
-        list.prepend(savedForm);
-        savedForm.querySelector('.rule-role-editor').dispatchEvent(new Event('roles-refresh'));
-        if (savedFocusSelector) {
-            const el = savedForm.querySelector(savedFocusSelector);
-            if (el) { el.focus(); try { el.setSelectionRange(savedSelStart, savedSelEnd); } catch {} }
-        }
-    }
+    window.PreservedForm.restore(savedForm, list,
+        form => form.querySelector('.rule-role-editor').dispatchEvent(new Event('roles-refresh')));
     if (editFocus?.isConnected) editFocus.focus();
 }
 
@@ -679,7 +664,7 @@ async function resolveRuleProposal(msgId, action) {
     try {
         const response = await fetch(`/api/messages/${msgId}/resolve_rule_proposal`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.jsonSessionHeaders(),
             body: JSON.stringify({ action }),
         });
         if (!response.ok) {
@@ -696,7 +681,7 @@ async function dismissRuleProposal(msgId) {
     try {
         const response = await fetch(`/api/messages/${msgId}/demote_rule_proposal`, {
             method: 'POST',
-            headers: { 'X-Session-Token': window.SESSION_TOKEN },
+            headers: window.sessionHeaders(),
         });
         if (!response.ok) {
             const payload = await response.json().catch(() => ({}));

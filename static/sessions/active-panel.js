@@ -5,7 +5,7 @@ export function createActiveSessionPanel(hub, store) {
 
     async function fetchAllActiveSessions() {
         try {
-            const res = await fetch('/api/sessions/active-all', { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
+            const res = await fetch('/api/sessions/active-all', { headers: window.sessionHeaders() });
             if (res.ok) {
                 const sessions = await res.json();
                 activeSessionsByChannel = Object.create(null);
@@ -24,7 +24,7 @@ export function createActiveSessionPanel(hub, store) {
     async function fetchActiveSession(channelName) {
         if (channelName === undefined) channelName = window.activeChannel;
         try {
-            const res = await fetch(`/api/sessions/active?channel=${encodeURIComponent(channelName)}`, { headers: { 'X-Session-Token': window.SESSION_TOKEN } });
+            const res = await fetch(`/api/sessions/active?channel=${encodeURIComponent(channelName)}`, { headers: window.sessionHeaders() });
             if (res.ok) {
                 const data = await res.json();
                 if (data) activeSessionsByChannel[channelName] = data;
@@ -206,7 +206,7 @@ export function createActiveSessionPanel(hub, store) {
         try {
             const res = await fetch(`/api/sessions/${activeSession.id}/end`, {
                 method: 'POST',
-                headers: { 'X-Session-Token': window.SESSION_TOKEN },
+                headers: window.sessionHeaders(),
             });
             if (!res.ok) {
                 const data = await res.json();
