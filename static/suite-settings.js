@@ -89,7 +89,18 @@ function connectSuite(adapter) {
             window.suiteVolume = volume;
             if (systemTheme) renderTheme();
         },
-        typography({font, size}) {
+        typography({font, size, palette, contrast}) {
+            const palettes = [...document.querySelectorAll('input[name="theme_palette"]')];
+            const contrastInput = document.getElementById('setting-contrast');
+            const selected = palettes.find(item => item.value === palette);
+            if (selected && !selected.checked) {
+                selected.checked = true;
+                selected.dispatchEvent(new Event('change'));
+            }
+            if ([...contrastInput.options].some(option => option.value === contrast)) {
+                contrastInput.value = contrast;
+                contrastInput.dispatchEvent(new Event('change'));
+            }
             const family = document.getElementById('setting-font');
             const input = document.getElementById('setting-font-size');
             if (typeof font === 'string' && [...family.options].some(o=>o.value === font)) {
@@ -101,6 +112,10 @@ function connectSuite(adapter) {
                 input.dispatchEvent(new Event('input'));
             }
             return {font:family.value, size:currentChatFontSize(input),
+                palette:palettes.find(item => item.checked)?.value,
+                palettes:palettes.map(item => [item.value, item.value[0].toUpperCase() + item.value.slice(1)]),
+                contrast:contrastInput.value,
+                contrasts:[...contrastInput.options].map(item => [item.value, item.text]),
                 options:[...family.options].map(o=>[o.value,o.text])};
         },
         open(section) {
