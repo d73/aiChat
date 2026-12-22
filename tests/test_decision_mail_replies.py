@@ -154,14 +154,14 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.to_thread(self.coordinator.tick)
             await asyncio.wait_for(wake.wait(), timeout=3)
         expected_reply = "@asker Change\n\nUse port 9000"
+        posted = self.messages.get_by_uid("decision-email-reply-inbound")
         agents.trigger.assert_awaited_once_with(
             "asker", message=f"Derek: {expected_reply}", channel="ops", prompt="", identity_id="asker-id",
-            receipt="decision-receipt",
+            receipt="decision-receipt", human_message_id=posted["id"],
         )
         self.assertEqual(self.messages.get_by_id(self.card["id"])["metadata"], {
             "choices": CHOICES, "chosen": "Change", "resolved": True,
         })
-        posted = self.messages.get_by_uid("decision-email-reply-inbound")
         self.assertEqual((posted["sender"], posted["sender_kind"], posted["text"], posted["reply_to"]),
                          ("Derek", "human", expected_reply, self.card["id"]))
         self.assertEqual([msg["text"] for msg in self.messages.get_recent() if msg.get("reply_to") == self.card["id"]],

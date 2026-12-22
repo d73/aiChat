@@ -28,7 +28,8 @@ from aichat.server.store import MessageStore
 from aichat.server.rules import RuleStore
 from aichat.server.summaries import SummaryStore
 from aichat.jobs.jobs import JobStore
-from aichat.jobs.job_service import JobService, select_quota_handoff_worker
+from aichat.jobs.job_service import JobService
+from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
 from aichat.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
@@ -765,46 +766,10 @@ class Application(AppContext):
 
         # Router starts with base agent names (backward compat for direct MCP users),
         # registry.on_change updates it dynamically when instances register/deregister
-        from aichat.server.mcp_bridge import capture_status_presence, get_all_roles, is_needs_input, is_online
-
-        def quota_fallback(job):
-            assignment = job.get("assignment") or {}
-            assigner = assignment.get("assigned_by_identity_id")
-            pause = producers.pause(assigner)
-            if pause is None:
-                return None
-            # Never select a replacement by title or hard-coded chat handle.
-            return {"episode": pause["episode"], "identity_id": None, "name": None}
-
-        def quota_policy_exclusions(job, blocked):
-            policy = job["handoff_policy"]
-            return blocked | set(policy["excluded"]) | {policy[key] for key in ("lead", "security", "qa")}
-
-        def select_handoff(job, blocked):
-            return select_quota_handoff_worker(
-                room_registry.get_all(), required_subtype=job["handoff_policy"]["worker_subtype"],
-                subtype_for=room_registry.verified_worker_subtype, excluded=quota_policy_exclusions(job, blocked),
-                is_paused=producers.pause, capture_presence=capture_status_presence,
-            )
-
-        def valid_handoff_reservation(job, offer, blocked):
-            identity = offer["assignee_identity_id"]
-            subtype = room_registry.verified_worker_subtype(offer["assignee_name"], identity, include_reclaimable=True)
-            return identity not in quota_policy_exclusions(job, blocked) and subtype == job["handoff_policy"]["worker_subtype"]
-
-        def accept_handoff(job, offer, blocked):
-            identity = offer["assignee_identity_id"]
-            name = offer["assignee_name"]
-            return (
-                valid_handoff_reservation(job, offer, blocked)
-                and room_registry.is_active_identity(identity)
-                and producers.pause(identity) is None and is_online(name) and not is_needs_input(name)
-            )
-
-        job_store.configure_quota_handoffs(
-            producers, grace=lambda: self.room_settings.get("quota_handoff_grace_minutes", 10),
-            select=select_handoff, accept_recipient=accept_handoff, clock=time.time,
-            reservation_valid=valid_handoff_reservation, fallback=quota_fallback,
+        from aichat.server import mcp_bridge
+        configure_handoffs(
+            job_store, room_registry, producers, presence=mcp_bridge, clock=time.time,
+            grace=lambda: self.room_settings.get("quota_handoff_grace_minutes", 10),
         )
 
         agent_names = list(cfg.get("agents", {}).keys())
@@ -813,7 +778,7 @@ class Application(AppContext):
             default_mention=cfg.get("routing", {}).get("default", "none"),
             max_hops=max_hops,
             online_checker=lambda: set(self.registry.get_active_names()) if self.registry else set(),
-            roles_checker=get_all_roles,
+            roles_checker=mcp_bridge.get_all_roles,
         )
         self.agents = AgentTrigger(self.registry, data_dir=data_dir, quota_pause=producers.pause)
         self.agents.mentions.history.changed = self._notify_receipts

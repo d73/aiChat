@@ -241,7 +241,7 @@ def _resolve_tool_actor(
     if inst:
         resolved = inst["name"]
         if resolved:
-            _touch_presence(resolved)
+            touch_presence(resolved)
         return resolved, inst, None
     if token:
         return "", None, "Error: stale or unknown authenticated agent session. Re-register and retry."
@@ -259,7 +259,7 @@ def _resolve_tool_actor(
             return "", None, f"Error: authenticated agent session required for '{provided}'."
 
     if provided:
-        _touch_presence(provided)
+        touch_presence(provided)
     return provided, None, None
 
 
@@ -421,7 +421,7 @@ def chat_send(
         try:
             msg = service.post_message_sync(
                 job_id, sender, text, msg_type=msg_type, attachments=attachments or None,
-                context=context, on_saved=lambda: _touch_presence(sender),
+                context=context, on_saved=lambda: touch_presence(sender),
                 reply=job_reply,
             )
         except (AssignmentConflict, InvalidJobReply, UnavailableJobReply) as exc:
@@ -449,7 +449,7 @@ def chat_send(
                     msg_type=msg_type, metadata=metadata,
                     sender_kind="agent" if authenticated else "human",
                     sender_identity=sender_identity, sender_base=sender_base)
-    _touch_presence(sender)
+    touch_presence(sender)
     result = f"Sent (id={msg['id']})"
     if msg.get("persistence_error"):
         result += (f". Warning: message log write failed: {msg['persistence_error']}. "
@@ -979,7 +979,7 @@ def chat_who() -> str:
     return f"Online: {', '.join(online)}" if online else "Nobody online."
 
 
-def _touch_presence(name: str):
+def touch_presence(name: str):
     """Update presence timestamp — called on any MCP tool use."""
     with _presence_lock:
         now = time.monotonic()
@@ -1068,19 +1068,22 @@ def presence_state(name: str) -> bool | None:
     return None if observed is None else _presence_is_fresh(observed, now)
 
 
-def set_active(name: str, active: bool):
+def set_active(name: str, active: bool) -> bool:
+    """Record a heartbeat and return whether the activity flag changed."""
     with _presence_lock:
+        changed = _activity.get(name, False) != active
         now = time.monotonic()
         _activity[name] = active
         if active:
             _activity_ts[name] = now
         if not _activity_known.get(name, True):
-            return
+            return changed
         if active:
             _idle_since.pop(name, None)
         else:
             _idle_since.setdefault(name, now)
         _reported_activity[name] = active
+        return changed
 
 
 def set_activity_known(name: str, known: bool):
@@ -1239,7 +1242,7 @@ def chat_claim(sender: str, name: str = "", ctx: Context | None = None) -> str:
     confirmed = result["name"]
     if confirmed != inst["name"]:
         migrate_identity(inst["name"], confirmed)
-    _touch_presence(confirmed)
+    touch_presence(confirmed)
     return json.dumps({"confirmed_name": confirmed, "label": result.get("label", ""), "base": result.get("base", "")})
 
 
@@ -1340,7 +1343,7 @@ def _assignment_actor(ctx, *, require_active=True):
     if instance is None:
         return None
     if instance["state"] == "active":
-        _touch_presence(instance["name"])
+        touch_presence(instance["name"])
     elif require_active:
         return None
     return instance

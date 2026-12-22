@@ -14,7 +14,7 @@ from pathlib import Path
 from aichat.common.attachment_storage import UPLOAD_URL_PREFIX, upload_references
 from aichat.common.atomic_io import atomic_write_text
 from aichat.common.channel_names import BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, normalize_channel_name
-from aichat.common.decision_cards import closed_decision_card, ordinary_decision
+from aichat.common.decision_cards import answered_card, closed_decision_card, ordinary_decision
 from aichat.common.rotation import (
     DAY, archive_records, archived_attachment_messages, archived_id, archived_system_event,
     archived_system_index, recover_rotation, rotation_pending,
@@ -292,6 +292,21 @@ class MessageStore:
             " WHERE position = ?",
             (*self._message_fields(msg), position),
         )
+
+    def answer_decision(self, msg_id: int, chosen: str, pending_owner) -> dict | None:
+        """Caller holds the Jobs guard. Serialize validation and persistence here."""
+        with self._lock:
+            position, card = self._message_row(msg_id)
+            if not card:
+                return None
+            updated = answered_card(card, chosen, pending_owner)
+            try:
+                self._save_message(position, updated)
+                self._rewrite()
+            except OSError as exc:
+                self._save_message(position, card)
+                raise OSError(exc.errno, f"Could not save decision: {exc}", str(self._path.resolve())) from exc
+            return updated
 
     def update_reply_to(self, msg_id: int, reply_to: int):
         """Set reply_to on an existing message (used by import to rebuild links)."""

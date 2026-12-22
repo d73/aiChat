@@ -11,7 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
-from aichat.common.decision_cards import closed_decision_card
+from aichat.common.decision_cards import DecisionRejected
 
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
@@ -125,61 +125,22 @@ class JobWriteHandlers:
         jobs = self.get_jobs()
         if not chosen:
             return JSONResponse({"error": "choice is required"}, status_code=400)
-        # Atomic check + resolve under lock to prevent double-click race
-        error = None
-        channel = "general"
-        sender = ""
-        sender_identity = None
         guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
-        with guard as pending_owner, store._lock:
-            position, msg = store._message_row(msg_id)
-            if not msg:
-                error = ("message not found", 404)
-            elif is_system_channel(msg.get("channel")):
-                error = (SYSTEM_READ_ONLY, 403)
-            elif msg.get("type") != "decision":
-                error = ("not a decision message", 400)
-            else:
-                meta = msg.get("metadata") or {}
-                if not isinstance(meta, dict):
-                    error = ("invalid decision metadata", 400)
-                elif "job_reopen" in meta:
-                    error = ("use the bound Job reopen decision endpoint", 409)
-                elif meta.get("closed_by_job"):
-                    return JSONResponse({"error": "decision closed by Job", "message": msg}, status_code=409)
-                elif owner := pending_owner(msg):
-                    return JSONResponse(
-                        {"error": "decision closed by Job", "message": closed_decision_card(msg, owner)},
-                        status_code=409,
-                    )
-                elif meta.keys() - {"choices", "resolved", "chosen"}:
-                    error = ("this decision has no active handler", 409)
-                elif meta.get("resolved"):
-                    error = ("already resolved", 400)
-                else:
-                    valid_choices = meta.get("choices", [])
-                    if valid_choices and chosen not in valid_choices:
-                        error = (f"invalid choice. Valid: {valid_choices}", 400)
-                    else:
-                        previous = dict(msg)
-                        meta = dict(meta)
-                        meta["resolved"] = True
-                        meta["chosen"] = chosen
-                        msg["metadata"] = meta
-                        channel = msg.get("channel", "general")
-                        sender = msg.get("sender", "")
-                        if msg.get("sender_kind") == "agent":
-                            sender_identity = msg.get("sender_identity")
-                        try:
-                            store._save_message(position, msg)
-                            store._rewrite()
-                        except OSError as exc:
-                            store._save_message(position, previous)
-                            raise OSError(exc.errno, f"Could not save decision: {exc}", str(store._path.resolve())) from exc
-        if error == ("message not found", 404):
+        with guard as pending_owner:
+            try:
+                msg = store.answer_decision(msg_id, chosen, pending_owner)
+            except DecisionRejected as exc:
+                payload = {"error": str(exc)}
+                if exc.card is not None:
+                    payload["message"] = exc.card
+                return JSONResponse(payload, status_code=409 if exc.conflict else 400)
+            except PermissionError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=403)
+        if not msg:
             return self.missing_message(msg_id)
-        if error:
-            return JSONResponse({"error": error[0]}, status_code=error[1])
+        channel = msg.get("channel", "general")
+        sender = msg.get("sender", "")
+        sender_identity = msg.get("sender_identity") if msg.get("sender_kind") == "agent" else None
         # Post the chosen answer as a regular chat message tagged @sender
         username = self.get_username()
         metadata = None

@@ -362,7 +362,7 @@ class IdentityHandlers:
             return JSONResponse({"error": "authenticated agent session required"}, status_code=403)
 
         current_name = auth_inst["name"] if auth_inst else agent_name
-        mcp_bridge._touch_presence(current_name)
+        mcp_bridge.touch_presence(current_name)
         # Optional activity report from wrapper's terminal monitor
         _activity_changed = False
         recovery = None
@@ -382,9 +382,8 @@ class IdentityHandlers:
                 mcp_bridge.set_activity_known(current_name, known)
             if isinstance(body.get("active"), bool):
                 active_val = bool(body["active"])
-                was_active = mcp_bridge._activity.get(current_name, False)
-                mcp_bridge.set_active(current_name, active_val)
-                _activity_changed = _activity_changed or was_active != active_val
+                if mcp_bridge.set_active(current_name, active_val):
+                    _activity_changed = True
             if "needs_input" in body:
                 needs_val = bool(body["needs_input"])
                 if mcp_bridge.is_needs_input(current_name) != needs_val:

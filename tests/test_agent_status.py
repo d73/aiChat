@@ -32,7 +32,7 @@ class PresenceTests(unittest.TestCase):
             self.assertEqual(snapshot().idle_seconds, 0)
             for _ in range(60):
                 now += 5
-                mcp_bridge._touch_presence(name)
+                mcp_bridge.touch_presence(name)
                 mcp_bridge.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 300)
             self.assertEqual(build_snapshot([name], {name: snapshot()}, [], "ops")[0],
@@ -83,14 +83,14 @@ class PresenceTests(unittest.TestCase):
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
 
-            mcp_bridge._touch_presence(name)
+            mcp_bridge.touch_presence(name)
             mcp_bridge.set_active(name, False)
             now += 1
             mcp_bridge.set_active(name, False)
             self.assertEqual(snapshot().idle_seconds, 1)
             now += mcp_bridge.PRESENCE_TIMEOUT
             self.assertFalse(snapshot().online)
-            mcp_bridge._touch_presence(name)
+            mcp_bridge.touch_presence(name)
             self.assertIsNone(snapshot().active)
             self.assertIsNone(snapshot().idle_seconds)
             mcp_bridge.set_active(name, False)

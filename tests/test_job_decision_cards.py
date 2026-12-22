@@ -69,6 +69,15 @@ class JobDecisionCardTests(unittest.TestCase):
             "closed_by_job": {"job_id": job["id"], "job_uid": job["uid"]},
         })
 
+    def test_failed_answer_restores_card_and_allows_retry(self):
+        card = self.card()
+        with patch.object(self.messages, "_rewrite", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "Could not save decision"):
+                self.messages.answer_decision(card["id"], "Yes", lambda _: None)
+        self.assertEqual(self.messages.get_by_id(card["id"]), card)
+        self.assertEqual(self.choose(card).status_code, 200)
+        self.assertEqual(self.choose(card).status_code, 400)
+
     def test_browser_closes_multiple_cards_and_preserves_choices_and_other_cards(self):
         first, second, answered, unrelated = (self.card() for _ in range(4))
         reopen = self.card(job_reopen={"request_id": "fixture"})

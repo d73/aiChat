@@ -307,7 +307,7 @@ class AppAuthEndpointTests(unittest.TestCase):
             mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=100),
             mock.patch("aichat.server.mcp_bridge.time.time", return_value=1_000),
         ):
-            mcp_bridge._touch_presence("claude")
+            mcp_bridge.touch_presence("claude")
         with (
             mock.patch("aichat.server.mcp_bridge.time.monotonic", return_value=101),
             mock.patch("aichat.server.mcp_bridge.time.time", return_value=2_000),
