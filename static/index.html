@@ -834,9 +834,9 @@
             </aside>
         </div>
 
-        <button id="scroll-anchor" type="button" class="hidden" onclick="scrollToBottom()"
+        <button id="scroll-anchor" style="display:none!important" type="button" class="hidden" onclick="scrollToBottom()"
                 aria-label="Jump to latest" data-hint="Jump to latest">
-            <span class="unread-badge" aria-hidden="true">0</span>
+            <span class="unread-badge" aria-hidden="true" style="display:none"></span>
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3v10M3 8l5 5 5-5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
         <span id="unread-message-status" class="visually-hidden" role="status"></span>
@@ -882,7 +882,7 @@
     <script src="/static/horizontal-reorder.js?v=5"></script>
     <script src="/static/header-toolbar.js?v=7"></script>
     <script src="/static/visible-controls.js?v=3"></script>
-    <script src="/static/timeline.js?v=17"></script>
+    <script src="/static/timeline.js?v=18"></script>
     <script type="module" src="/static/composer/index.js?v=18"></script>
     <script src="/static/presence-ui.js?v=8"></script>
     <script src="/static/web-port-settings.js?v=3"></script>

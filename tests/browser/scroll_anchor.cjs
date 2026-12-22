@@ -13,7 +13,10 @@ function setup() {
     const status = { textContent: '' };
     const anchor = {
         classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
-        style: {}, querySelector: () => badge,
+        style: {
+            setProperty(key, value) { this[key] = value; },
+            removeProperty(key) { delete this[key]; },
+        }, querySelector: () => badge,
     };
     const events = {}, observers = [], messages = { appendChild() {} }, contentArea = {};
     const state = { autoScroll: false, historyLoading: false, activeChannel: 'general' };
@@ -59,7 +62,10 @@ function setup() {
         for (const entry of observed) entry.fn();
     }
     return { timeline, messages, state, badge, events, run, resize, update: view.updateScrollAnchor,
-        hidden: () => classes.has('hidden'), jumps: () => jumps };
+        hidden: () => {
+            assert.equal(anchor.style.display === 'none', classes.has('hidden'));
+            return classes.has('hidden');
+        }, jumps: () => jumps };
 }
 
 test('arrow requires strictly more than one viewport below the current position', () => {

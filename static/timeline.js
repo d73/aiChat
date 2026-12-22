@@ -766,7 +766,9 @@ window.createChatTimeline = function createChatTimeline({
         if (state.autoScroll || !moreThanScreenBelow) {
             if (document.activeElement === anchor) tl.focus({ preventScroll: true });
             anchor.classList.add('hidden');
+            anchor.style.setProperty('display', 'none', 'important');
         } else {
+            anchor.style.removeProperty('display');
             anchor.classList.remove('hidden');
             const badge = anchor.querySelector('.unread-badge');
             if (badge) {
