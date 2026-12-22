@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from aichat.server import archive
 from aichat.jobs.jobs import JobStore
+from aichat.jobs.retention import JobRetention
 from aichat.common.rotation import DAY, RotationLimits, job_expiry_journal
 from aichat.server.store import MessageStore
 
@@ -203,7 +204,7 @@ class JobAttachmentCleanupTests(unittest.TestCase):
         shared = self.upload("now-shared.txt")
         archive = self.rotate_closed(orphan, shared)
         journal = job_expiry_journal(archive)
-        with patch.object(self.jobs, "_finish_archive_expiry", side_effect=KeyboardInterrupt):
+        with patch.object(JobRetention, "_finish_archive_expiry", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.jobs.expire_archives(now + 30 * DAY)
         self.assertFalse(archive.exists())

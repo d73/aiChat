@@ -1,7 +1,5 @@
 import json
 import logging
-import os
-import sqlite3
 import threading
 import time
 import uuid
@@ -10,27 +8,15 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import asdict, replace
-from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from aichat.common.attachment_storage import upload_references
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.common.decision_cards import ordinary_decision
 from aichat.common.rotation import (
-    ARCHIVE_READ_ERRORS,
-    JOB_ARCHIVE_NAME,
-    archive_entries,
     archive_records,
-    archived_attachment_messages,
     archived_id,
-    check_archive_unchanged,
-    eligible_job_archives,
-    job_expiry_journal,
-    open_regular_file,
     recover_rotation,
-    regular_file,
-    rotation_pending,
 )
 from aichat.jobs.job_archive import job_lines, plan_archive
 from aichat.jobs.job_lifecycle import (
@@ -64,6 +50,8 @@ from .guard import (
     _guard_generation,
 )
 from .pins import MessagePins
+from .public_view import copy_messages, public_job
+from .retention import JobRetention
 from .waiting import (
     _WAIT_TARGET,
     _WAIT_WAKES,
@@ -76,27 +64,6 @@ if TYPE_CHECKING:
     from aichat.server.store import MessageStore
 
 log = logging.getLogger("aichat.jobs.jobs")
-
-_PUBLIC_JOB_FIELDS = frozenset({
-    "id", "uid", "type", "title", "body", "status", "lifecycle", "channel",
-    "created_by", "assignee", "waiting_on", "anchor_msg_id", "source_msg_id", "messages",
-    "created_at", "updated_at", "sort_order", "proposal_writer", "proposal_author",
-    "proposal_author_identity", "lifecycle_events", "imported_lifecycle_events", "reopen_requests", "assignment",
-    "waiting_on_events", "decision_cards", "handoff_policy", "quota_pause_card", "quota_pause_history",
-})
-
-_DETACHED_OPTIONAL_JOB_FIELDS = (
-    "decision_cards",
-    "lifecycle_events",
-    "waiting_on_events",
-    "reopen_requests",
-    "assignment",
-    "imported_lifecycle_events",
-    "handoff_policy",
-    "quota_pause_card",
-    "quota_pause_history",
-)
-
 
 class InvalidJobReply(ValueError):
     """The request did not supply a valid reply pair."""
@@ -238,60 +205,12 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             self._jobs = plan.live
             return result
 
+    def _retention_locked(self):
+        return JobRetention(self._path, self._jobs, self._message_store, self._write_text)
+
     def expire_archives(self, now):
         with self._lock:
-            directory = self._path.parent / "archive"
-            if rotation_pending(self._path):
-                log.warning("Deferred Job ZIP expiry while a rotation transaction is pending")
-                return
-            for journal in archive_entries(directory):
-                if journal.name.startswith(".") and journal.name.endswith(".expiry.json"):
-                    name = journal.name[1:-len(".expiry.json")]
-                    if JOB_ARCHIVE_NAME.fullmatch(name) and not os.path.lexists(directory / name):
-                        self._finish_archive_expiry(journal, name, retry=True)
-            for archive, info, ids, paths in eligible_job_archives(directory, now):
-                journal = job_expiry_journal(archive)
-                try:
-                    if paths and self._message_store is not None:
-                        if os.path.lexists(journal):
-                            regular_file(journal)
-                        self._write_text(journal, json.dumps({
-                            "ids": ids, "paths": paths,
-                            "upload_root": str(self._message_store.upload_dir.resolve()),
-                        }))
-                    check_archive_unchanged(archive, info)
-                    archive.unlink()
-                except ARCHIVE_READ_ERRORS:
-                    log.warning("Could not expire Job ZIP %s", archive.name)
-                    continue
-                removed = 0
-                if paths and self._message_store is not None:
-                    removed = self._finish_archive_expiry(journal, archive.name)
-                log.warning("Expired Job ZIP %s (Job IDs %s, %d uploads removed)", archive.name, ids, removed)
-
-    def _finish_archive_expiry(self, journal, archive_name, *, retry=False):
-        """Retry cleanup only after the ZIP is gone, using current references."""
-        removed = 0
-        try:
-            with open_regular_file(journal, regular_file(journal)) as stream:
-                pending = json.load(stream)
-            ids, paths = pending["ids"], pending["paths"]
-            if (not isinstance(ids, list) or not ids or any(type(job_id) is not int or job_id < 1 for job_id in ids)
-                    or not isinstance(paths, list) or not paths
-                    or not all(isinstance(path, str) for path in paths)):
-                raise ValueError("Invalid Job ZIP expiry journal")
-            if (self._message_store is None
-                    or str(self._message_store.upload_dir.resolve()) != pending["upload_root"]):
-                raise ValueError("Upload directory changed since archive expiry")
-            removed, complete = self._remove_upload_paths_locked(paths, strict=True)
-            if complete:
-                journal.unlink()
-            if retry and removed:
-                log.warning("Cleaned uploads for expired Job ZIP %s (Job IDs %s, %d uploads removed)",
-                            archive_name, ids, removed)
-        except (*ARCHIVE_READ_ERRORS, sqlite3.Error):
-            log.warning("Deferred attachment cleanup for expired Job ZIP %s", archive_name)
-        return removed
+            self._retention_locked().expire_archives(now)
 
     def _next_sort_order_locked(self, status: str) -> int:
         max_order = 0
@@ -341,42 +260,11 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             except Exception:
                 pass
 
-    @staticmethod
-    def _copy_messages(messages: list[dict]) -> list[dict]:
-        """Detach message records without recursively visiting every scalar field."""
-        copies = []
-        for message in messages:
-            item = message.copy()
-            for key, value in message.items():
-                if isinstance(value, (list, dict)):
-                    item[key] = deepcopy(value) if value else value.copy()
-            copies.append(item)
-        return copies
-
     def _snapshot(self, job, can_read=None, *, now=None):
-        public = {key: value for key, value in job.items() if key in _PUBLIC_JOB_FIELDS}
-        public.setdefault("waiting_on", None)
-        if "messages" in public:
-            public["messages"] = self._copy_messages(public["messages"])
-        public["watchdog"] = public_state(job, time.time() if now is None else now)
-        public["lifecycle"] = deepcopy(job["lifecycle"])
-        for field in _DETACHED_OPTIONAL_JOB_FIELDS:
-            if field in public:
-                public[field] = deepcopy(public[field])
-        if (fallback := self._quota_fallback(job)) and job["lifecycle"]["core_id"] != CLOSED:
-            public["quota_fallback"] = {"episode": fallback["episode"], "name": fallback["name"]}
-        if offer := job.get("_quota_offer"):
-            public["quota_offer"] = {key: offer[key] for key in ("assignment_id", "assignee_identity_id", "state")}
-        wait = job.get(_WAIT_TARGET)
-        if wait and wait["kind"] == "server_restart":
-            public["wait_target"] = {"kind": "server_restart"}
-        elif wait and wait["kind"] == "job":
-            target = next((item for item in self._jobs if item["uid"] == wait["target_uid"]), None)
-            projection = {"kind": "job", "status": wait["status"]}
-            if target is not None and (can_read is None or can_read(target)):
-                projection["job_id"] = target["id"]
-            public["wait_target"] = projection
-        return public
+        return public_job(
+            job, self._jobs, can_read, now=time.time() if now is None else now,
+            quota_fallback=self._quota_fallback,
+        )
 
     def list_all(self, channel: str | None = None,
                  status: str | None = None, *, can_read=None) -> list[dict]:
@@ -1167,77 +1055,8 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
-                    return self._copy_messages(a["messages"])
+                    return copy_messages(a["messages"])
             return None
-
-    def _remove_unreferenced_uploads_locked(self, removed_messages):
-        """Collect uploads after persisting deletion, with Jobs locked before chat."""
-        self._remove_upload_paths_locked(dict.fromkeys(upload_references(removed_messages)))
-
-    def _remove_upload_paths_locked(self, removed_paths, *, strict=False):
-        if not removed_paths or self._message_store is None:
-            return 0, not removed_paths
-
-        try:
-            root = self._message_store.upload_dir.resolve()
-        except (OSError, RuntimeError, ValueError) as exc:
-            log.warning("Could not resolve upload directory for Job attachment cleanup: %s", exc)
-            return 0, False
-
-        def resolve_upload(relative_path, *, reference=False):
-            relative = Path(relative_path)
-            if relative.anchor or ":" in relative_path:
-                return None
-            candidate = root / relative
-            try:
-                resolved = candidate.resolve()
-                if resolved != root and resolved.is_relative_to(root):
-                    return candidate, resolved
-            except (OSError, RuntimeError, ValueError):
-                if strict and reference:
-                    raise
-            return None
-
-        candidates = {}
-        for relative_path in removed_paths:
-            upload = resolve_upload(relative_path)
-            if upload is None:
-                log.warning("Refused to delete unsafe Job attachment path %r", relative_path)
-            else:
-                candidate, resolved = upload
-                candidates[candidate] = resolved
-        if not candidates:
-            return 0, True
-
-        job_messages = (msg for job in self._jobs for msg in job.get("messages", ()))
-        removed, complete = 0, True
-        with self._message_store.locked_attachment_messages() as chat_messages:
-            archived_jobs = archived_attachment_messages(self._path.parent / "archive", "jobs")
-            archived_chat = self._message_store.archived_attachment_messages()
-            try:
-                messages = chain(job_messages, chat_messages, archived_jobs, archived_chat)
-                referenced = {
-                    upload[1] for path in set(upload_references(messages, strict=strict))
-                    if (upload := resolve_upload(path, reference=True)) is not None
-                }
-            except ARCHIVE_READ_ERRORS as exc:
-                log.warning("Retained Job uploads because references could not be checked (%s)", type(exc).__name__)
-                return 0, False
-            for candidate, resolved in candidates.items():
-                if resolved not in referenced:
-                    try:
-                        if strict:
-                            if candidate != resolved:
-                                raise ValueError("Linked or noncanonical upload path")
-                            regular_file(candidate)
-                        candidate.unlink()
-                        removed += 1
-                    except FileNotFoundError:
-                        pass
-                    except (OSError, ValueError) as exc:
-                        complete = False
-                        log.warning("Could not delete Job attachment %s (%s)", candidate.name, type(exc).__name__)
-        return removed, complete
 
     def delete_message(self, job_id: int, msg_id: int) -> dict | None:
         """Soft-delete a message from a job conversation by message id."""
@@ -1258,7 +1077,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 updated_messages[index].pop("pin_state", None)
                 updated_messages[index].pop("reply_to", None)
                 self._save_job_update_locked(a, {"messages": updated_messages, "updated_at": now})
-                self._remove_unreferenced_uploads_locked([msg])
+                self._retention_locked().remove_unreferenced_uploads([msg])
                 payload = {"job_id": job_id, "message_id": msg_id}
                 break
             else:
@@ -1287,7 +1106,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                     except Exception:
                         self._jobs.insert(i, removed)
                         raise
-                    self._remove_unreferenced_uploads_locked(removed.get("messages", ()))
+                    self._retention_locked().remove_unreferenced_uploads(removed.get("messages", ()))
                     result = self._snapshot(removed)
                     wait_events = self._wait_events_locked(related, messages, "deleted")
                     break
