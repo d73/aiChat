@@ -559,6 +559,23 @@
         view.innerHTML = '<div><strong>Theme Editor</strong>' +
             '<button type="button" aria-label="Close Theme Editor">Close</button></div>' +
             '<iframe title="Theme Editor" src="/static/design/Theme-Editor.html"></iframe>';
+        // Keyboard events stay inside the editor and its nested preview.
+        const frame = view.querySelector('iframe');
+        function dismiss(event) {
+            if (event.key !== 'Escape' || event.defaultPrevented || view.hidden ||
+                frame.contentDocument.querySelector('dialog:modal')) return;
+            event.preventDefault();
+            view.querySelector('button').click();
+        }
+        frame.addEventListener('load', () => {
+            frame.contentWindow.addEventListener('keydown', dismiss);
+            const preview = frame.contentDocument.querySelector('iframe');
+            if (preview) {
+                const bind = () => preview.contentWindow.addEventListener('keydown', dismiss);
+                bind();
+                preview.addEventListener('load', bind);
+            }
+        });
         return view;
     }
     find('editor').onclick = () => {
