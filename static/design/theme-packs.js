@@ -204,20 +204,10 @@
     }
     function drawLayers(sheet, layers, images, sharedChatImage) {
         const rule = text => sheet.insertRule(text, sheet.cssRules.length);
-        // Apply translucency to paint only. Grouped theme rules can target
-        // several kinds of pane, so resolve the alpha on each element.
-        if (layers.size || sharedChatImage) {
-            for (const {style} of sheet.cssRules) {
-                const color = style.backgroundColor;
-                if (!color || color === 'transparent' || !CSS.supports('color', color)) continue;
-                style.setProperty('background-color',
-                    'rgb(from ' + color + ' r g b / min(alpha,var(--pane-alpha,1)))', 'important');
-            }
-        }
+        // Zero specificity keeps the tint as a fallback. Explicit theme
+        // backgrounds retain their full alpha range, including opaque colors.
         const tint = (selector, alpha, color = 'var(--bg,#151921)') => {
-            // Reset at the boundary so controls inside a pane keep their own colors.
-            rule(':where(' + selector + ') > *{--pane-alpha:initial}');
-            rule(':where(' + selector + '){--pane-alpha:' + alpha + ';background-color:rgb(from ' +
+            rule(':where(' + selector + '){background-color:rgb(from ' +
                 color + ' r g b / ' + alpha + ')!important;background-image:none!important}');
         };
         if (layers.has('termgrid')) {
@@ -245,7 +235,7 @@
             tint('#channel-sidebar,.side-panel', 0.52);
             tint('#chat-composer,.side-panel-header', 0.8);
             // Narrow sidebars overlap text in the conversation.
-            rule('@media(max-width:950px){:where(#channel-sidebar,.side-panel){--pane-alpha:0.94;background-color:rgb(from var(--bg,#151921) r g b / 0.94)!important}}');
+            rule('@media(max-width:950px){:where(#channel-sidebar,.side-panel){background-color:rgb(from var(--bg,#151921) r g b / 0.94)!important}}');
         }
         if (room || layers.has('conversation')) tint('#messages', 0.16);
         if (room || layers.has('conversation') || layers.has('details')) {
