@@ -40,8 +40,9 @@ class BoundJobMessageTests(unittest.TestCase):
         channel_store = MessageStore(root / "messages.jsonl")
         channel_parent = channel_store.add("Derek", "Channel question", channel="general")
         service = JobService(jobs, None, registry, None)
+        self.enterContext(patch.object(bridge.presence, "_last_seen", {}))
         self.enterContext(patch.multiple(
-            bridge, registry=registry, jobs=jobs, job_service=service, store=channel_store, _presence={},
+            bridge, registry=registry, jobs=jobs, job_service=service, store=channel_store,
         ))
         deliver = self.enterContext(patch.object(service, "_deliver_mentions"))
 
@@ -131,7 +132,7 @@ class BoundJobMessageTests(unittest.TestCase):
             with (patch.object(bridge, "registry", registry), patch.object(bridge, "jobs", jobs),
                   patch.object(bridge, "job_service", JobService(jobs, None, registry, triggers)),
                   patch.object(bridge, "agents", triggers), patch.object(bridge, "router", None),
-                  patch.object(bridge, "_presence", live)):
+                  patch.object(bridge.presence, "_last_seen", live)):
                 self.assertTrue(bridge.chat_send("fixture", "Assignment", job_id=job,
                                                 recipient=other["name"],
                                                 recipient_identity=other["identity_id"]).startswith("Sent"))

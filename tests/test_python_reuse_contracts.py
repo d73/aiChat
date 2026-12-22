@@ -124,10 +124,10 @@ class BackgroundLoopTests(unittest.TestCase):
             patch.object(app.job_watchdog, "prune_receipts", side_effect=OSError("disk busy")) as prune,
             patch.object(app.job_watchdog, "tick", side_effect=[OSError("watchdog busy"), None]) as tick,
             patch.object(app.store, "add") as add,
-            patch.object(mcp_bridge, "_presence", {"sample": 100}),
-            patch.object(mcp_bridge, "_activity", activity),
-            patch.object(mcp_bridge, "_activity_ts", {"sample": 100}),
-            patch.object(mcp_bridge, "_renamed_from", set()),
+            patch.object(mcp_bridge.presence, "_last_seen", {"sample": 100}),
+            patch.object(mcp_bridge.presence, "_activity", activity),
+            patch.object(mcp_bridge.presence, "_activity_ts", {"sample": 100}),
+            patch.object(mcp_bridge.presence, "_renamed_from", set()),
             patch.object(mcp_bridge, "is_needs_input", return_value=False),
         ):
             for name, operation in (

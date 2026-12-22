@@ -8,7 +8,6 @@ import json
 import time
 import logging
 import threading
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -32,7 +31,10 @@ from aichat.common.rotation import missing_record
 from aichat.mail.leader_relay import (
     LeaderRelay, ReportKind, claim_instructions, valid_identifier, validate_report,
 )
-from aichat.server.agent_status import MANAGED_STATUS_LABELS
+from aichat.server.presence import (
+    ACTIVITY_TIMEOUT as ACTIVITY_TIMEOUT, NEEDS_INPUT_TIMEOUT as NEEDS_INPUT_TIMEOUT,
+    PRESENCE_TIMEOUT as PRESENCE_TIMEOUT, StatusPresence as StatusPresence, PresenceTracker,
+)
 
 from aichat.common.attachment_storage import copy_image_attachment
 from aichat.common.upload_layout import resolve_upload_root
@@ -52,35 +54,28 @@ registry: "RuntimeRegistry | None" = None
 config = None         # set by run.py — full config.toml dict
 router = None         # set by run.py — Router instance
 agents = None         # set by run.py — AgentManager instance
-_presence: dict[str, float] = {}
-_activity: dict[str, bool] = {}   # True = screen changed on last poll
-_activity_known: dict[str, bool] = {}  # absent means legacy wrapper behavior
-_activity_ts: dict[str, float] = {}  # timestamp of last active=True heartbeat
-_reported_activity: dict[str, bool] = {}  # confirmed wrapper reports, unaffected by expiry
-_idle_since: dict[str, float] = {}
-_managed_status: dict[str, tuple[str, float]] = {}
 
+# Keep the MCP integration API stable while the tracker owns all mutable presence state.
+presence = PresenceTracker()
+report_managed_status = presence.report_managed_status
+managed_status = presence.managed_status
+touch_presence = presence.touch_presence
+start_registration_presence = presence.start_registration_presence
+expire_status_activity = presence.expire_status_activity
+capture_status_presence = presence.capture_status_presence
+poll_presence = presence.poll_presence
+last_presence = presence.last_presence
+consume_rename = presence.consume_rename
+get_online = presence.get_online
+is_online = presence.is_online
+presence_state = presence.presence_state
+set_active = presence.set_active
+set_activity_known = presence.set_activity_known
+is_activity_known = presence.is_activity_known
+set_needs_input = presence.set_needs_input
+is_needs_input = presence.is_needs_input
+is_active = presence.is_active
 
-def report_managed_status(name, label):
-    if label not in MANAGED_STATUS_LABELS:
-        return False
-    with _presence_lock:
-        previous = _managed_status.get(name)
-        _managed_status[name] = (label, time.monotonic())
-        return not previous or previous[0] != label
-
-
-def managed_status(name):
-    with _presence_lock:
-        record = _managed_status.get(name)
-        if not record:
-            return None
-        return record[0] if time.monotonic() - record[1] <= 15 else "Status unavailable"
-_needs_input_ts: dict[str, float] = {}  # name -> last needs_input=True heartbeat
-NEEDS_INPUT_TIMEOUT = 10  # auto-clear if the wrapper stops reporting
-ACTIVITY_TIMEOUT = 8  # auto-expire activity after 8s without a fresh active=True
-_presence_lock = threading.Lock()   # guards presence, activity, and input state
-_renamed_from: set[str] = set()    # old names from renames — suppress leave messages
 _cursors: dict[str, dict[str, int]] = {}  # agent_name → {channel_name → last_id}
 _cursors_lock = threading.Lock()
 _cursor_save_lock = threading.Lock()
@@ -92,7 +87,6 @@ _empty_read_count: dict[str, int] = {}  # sender → consecutive empty reads
 _last_read_channel: dict[str, str] = {}
 _last_read_job_id: dict[str, int] = {}
 _last_read_lock = threading.Lock()
-PRESENCE_TIMEOUT = 10  # ~2 missed heartbeats (5s interval) = offline
 
 # Roles — per-instance, persisted to roles.json
 _roles: dict[str, str] = {}  # agent_name → role string
@@ -670,20 +664,9 @@ def _prune_registration_state(get_known_names, retired_names: set[str] | None):
         log.info("Removed %d stale role entries and %d stale cursor entries", roles_removed, cursors_removed)
 
 
-def _presence_maps_locked() -> tuple:
-    """Return the current connection-state maps under the caller's presence lock."""
-    # app.py still reads and writes these maps directly under the same lock.
-    return (_presence, _activity, _activity_known, _activity_ts, _needs_input_ts,
-            _reported_activity, _idle_since, _managed_status)
-
-
 def migrate_identity(old_name: str, new_name: str):
     """Migrate all runtime state when an agent is renamed (presence, cursors, activity, roles)."""
-    with _presence_lock:
-        for state in _presence_maps_locked():
-            if old_name in state:
-                state[new_name] = state.pop(old_name)
-        _renamed_from.add(old_name)  # suppress leave message for old name
+    presence.rename(old_name, new_name)
     with _cursors_lock:
         if old_name in _cursors:
             _cursors[new_name] = _cursors.pop(old_name)
@@ -705,11 +688,9 @@ def migrate_identity(old_name: str, new_name: str):
 
 def purge_identity(name: str, *, require_unregistered: bool = False) -> bool:
     """Clear connection state, optionally skipping names that have already reconnected."""
-    with _presence_lock:
-        if require_unregistered and registry and registry.is_registered(name):
-            return False
-        for state in _presence_maps_locked():
-            state.pop(name, None)
+    check = registry.is_registered if require_unregistered and registry else None
+    if not presence.purge(name, still_registered=check):
+        return False
     with _last_read_lock:
         _last_read_channel.pop(name, None)
         _last_read_job_id.pop(name, None)
@@ -976,178 +957,6 @@ def chat_who() -> str:
     """Check who's currently online in aiChat."""
     online = get_online()
     return f"Online: {', '.join(online)}" if online else "Nobody online."
-
-
-def touch_presence(name: str):
-    """Update presence timestamp — called on any MCP tool use."""
-    with _presence_lock:
-        now = time.monotonic()
-        observed = _presence.get(name)
-        if observed is not None and not _presence_is_fresh(observed, now):
-            _clear_status_activity(name)
-        _presence[name] = now
-
-
-def start_registration_presence(name: str, *, activity_known: bool):
-    with _presence_lock:
-        for state in _presence_maps_locked():
-            state.pop(name, None)
-        _presence[name] = time.monotonic()
-        if not activity_known:
-            _activity_known[name] = False
-
-
-def _clear_status_activity(name: str):
-    """Forget confirmed status evidence after disconnect. Caller holds the lock."""
-    _managed_status.pop(name, None)
-    _reported_activity.pop(name, None)
-    _idle_since.pop(name, None)
-
-
-def expire_status_activity():
-    with _presence_lock:
-        now = time.monotonic()
-        for name in tuple(_reported_activity):
-            observed = _presence.get(name)
-            if observed is None or not _presence_is_fresh(observed, now):
-                _clear_status_activity(name)
-
-
-@dataclass(frozen=True)
-class StatusPresence:
-    online: bool
-    active: bool | None = None
-    needs_input: bool = False
-    idle_seconds: float | None = None
-
-
-def capture_status_presence(names) -> dict[str, StatusPresence]:
-    """Read every target against the same monotonic time under the presence lock."""
-    snapshots = {}
-    with _presence_lock:
-        now = time.monotonic()
-        for name in names:
-            observed = _presence.get(name)
-            online = observed is not None and _presence_is_fresh(observed, now)
-            if not online:
-                snapshots[name] = StatusPresence(online=False)
-                continue
-            active = _reported_activity.get(name)
-            if active and now - _activity_ts.get(name, 0) > ACTIVITY_TIMEOUT:
-                active = None
-            needs_input_ts = _needs_input_ts.get(name)
-            idle_since = _idle_since.get(name)
-            snapshots[name] = StatusPresence(
-                online=True, active=active,
-                needs_input=needs_input_ts is not None and now - needs_input_ts <= NEEDS_INPUT_TIMEOUT,
-                idle_seconds=now - idle_since if idle_since is not None else None,
-            )
-    return snapshots
-
-
-def _presence_is_fresh(observed: float, now: float) -> bool:
-    return now - observed < PRESENCE_TIMEOUT
-
-
-def poll_presence(now: float) -> tuple[set[str], set[str]]:
-    """Sample both flags under one lock so a fresh heartbeat cannot be cleared later."""
-    with _presence_lock:
-        online = {name for name, ts in _presence.items() if _presence_is_fresh(ts, now)}
-        active = set()
-        for name, reported in _activity.items():
-            if reported:
-                if name in online and now - _activity_ts.get(name, 0) < ACTIVITY_TIMEOUT:
-                    active.add(name)
-                else:
-                    _activity[name] = False
-        return online, active
-
-
-def last_presence(name: str) -> float:
-    with _presence_lock:
-        return _presence.get(name, 0)
-
-
-def consume_rename(name: str) -> bool:
-    with _presence_lock:
-        if name not in _renamed_from:
-            return False
-        _renamed_from.remove(name)
-        return True
-
-
-def get_online() -> list[str]:
-    now = time.monotonic()
-    with _presence_lock:
-        return [name for name, timestamp in _presence.items() if _presence_is_fresh(timestamp, now)]
-
-
-def is_online(name: str) -> bool:
-    return presence_state(name) is True
-
-
-def presence_state(name: str) -> bool | None:
-    """Distinguish an expired presence observation from a missing one."""
-    now = time.monotonic()
-    with _presence_lock:
-        observed = _presence.get(name)
-    return None if observed is None else _presence_is_fresh(observed, now)
-
-
-def set_active(name: str, active: bool) -> bool:
-    """Record a heartbeat and return whether the activity flag changed."""
-    with _presence_lock:
-        changed = _activity.get(name, False) != active
-        now = time.monotonic()
-        _activity[name] = active
-        if active:
-            _activity_ts[name] = now
-        if not _activity_known.get(name, True):
-            return changed
-        if active:
-            _idle_since.pop(name, None)
-        else:
-            _idle_since.setdefault(name, now)
-        _reported_activity[name] = active
-        return changed
-
-
-def set_activity_known(name: str, known: bool):
-    with _presence_lock:
-        _activity_known[name] = known
-        if not known:
-            _clear_status_activity(name)
-
-
-def is_activity_known(name: str) -> bool:
-    with _presence_lock:
-        return _activity_known.get(name, True)
-
-
-def set_needs_input(name: str, needs: bool):
-    with _presence_lock:
-        if needs:
-            _needs_input_ts[name] = time.monotonic()
-        else:
-            _needs_input_ts.pop(name, None)
-
-
-def is_needs_input(name: str) -> bool:
-    with _presence_lock:
-        ts = _needs_input_ts.get(name)
-        return ts is not None and time.monotonic() - ts <= NEEDS_INPUT_TIMEOUT
-
-
-def is_active(name: str) -> bool:
-    with _presence_lock:
-        if not _activity.get(name, False):
-            return False
-        # Auto-expire stale activity
-        ts = _activity_ts.get(name, 0)
-        if time.monotonic() - ts > ACTIVITY_TIMEOUT:
-            _activity[name] = False
-            return False
-        return True
 
 
 def chat_rules(

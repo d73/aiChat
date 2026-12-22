@@ -21,7 +21,7 @@ class PresenceTests(unittest.TestCase):
         name = "status-first-idle-fixture"
         self.addCleanup(mcp_bridge.purge_identity, name)
         now = 100
-        with patch.object(mcp_bridge, "time", SimpleNamespace(monotonic=lambda: now)):
+        with patch("aichat.server.presence.time", SimpleNamespace(monotonic=lambda: now)):
             snapshot = lambda: mcp_bridge.capture_status_presence([name])[name]
             mcp_bridge.start_registration_presence(name, activity_known=True)
             self.assertIsNone(snapshot().active)
@@ -57,7 +57,7 @@ class PresenceTests(unittest.TestCase):
         name = "status-presence-fixture"
         self.addCleanup(mcp_bridge.purge_identity, name)
         now = 100
-        with patch.object(mcp_bridge, "time", SimpleNamespace(monotonic=lambda: now)):
+        with patch("aichat.server.presence.time", SimpleNamespace(monotonic=lambda: now)):
             snapshot = lambda: mcp_bridge.capture_status_presence([name])[name]
             mcp_bridge.start_registration_presence(name, activity_known=False)
             mcp_bridge.set_active(name, False)
@@ -200,8 +200,8 @@ class CommandTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.multiple(
             mcp_bridge, store=self.store, summaries=self.summaries, jobs=self.jobs, router=app.router,
         ))
-        self.enterContext(patch.multiple(mcp_bridge, **{
-            "_presence": {}, "_activity": {}, "_activity_known": {}, "_activity_ts": {},
+        self.enterContext(patch.multiple(mcp_bridge.presence, **{
+            "_last_seen": {}, "_activity": {}, "_activity_known": {}, "_activity_ts": {},
             "_reported_activity": {}, "_idle_since": {}, "_needs_input_ts": {},
         }))
         for name in ("idle", "busy", "pending"):

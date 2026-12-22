@@ -31,10 +31,11 @@ class MCPImageLimitTests(unittest.TestCase):
             small.write_bytes(b"ab")
             large.write_bytes(b"abc")
 
+            stack.enter_context(patch.multiple(mcp_bridge.presence, _last_seen={}))
             for name, value in {
                 "store": store, "jobs": jobs, "job_service": JobService(jobs, None, None, None),
                 "config": config, "registry": None,
-                "router": None, "agents": None, "_presence": {}, "_update_cursor": lambda *args: None,
+                "router": None, "agents": None, "_update_cursor": lambda *args: None,
             }.items():
                 stack.enter_context(patch.object(mcp_bridge, name, value))
             stack.enter_context(patch.object(app, "config", config))

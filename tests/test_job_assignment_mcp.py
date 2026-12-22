@@ -22,11 +22,11 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.path = self.data / "jobs.json"
         self.jobs = JobStore(str(self.path))
         self.agents = AgentTrigger(self.registry, str(self.data))
+        self.enterContext(patch.multiple(bridge.presence, _last_seen={}, _activity={}, _activity_ts={}, _needs_input_ts={}))
         for name, value in {
             "_roles": {"leader": "leader", "worker": "worker", "other": "worker"},
             "registry": self.registry, "jobs": self.jobs, "agents": self.agents,
             "room_settings": {"channels": ["general", "dev"]},
-            "_presence": {}, "_activity": {}, "_activity_ts": {}, "_needs_input_ts": {},
             "_last_read_job_id": {}, "_last_read_channel": {},
         }.items():
             self.enterContext(patch.object(bridge, name, value))

@@ -20,8 +20,8 @@ class RoleWriteAccessTests(unittest.TestCase):
             patch.object(app, "session_token", None),
             patch.object(app, "registry", registry),
             patch.object(app, "_assign_startup_role", return_value=False) as assign,
-            patch("aichat.server.mcp_bridge._presence", {}),
-            patch("aichat.server.mcp_bridge._activity_known", {}),
+            patch("aichat.server.mcp_bridge.presence._last_seen", {}),
+            patch("aichat.server.mcp_bridge.presence._activity_known", {}),
         ):
             app._install_security_middleware("role-fixture", {"server": {"port": 8345}})
             with TestClient(api, base_url="http://127.0.0.1:8345", client=("127.0.0.1", 50001)) as local:

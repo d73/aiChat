@@ -88,10 +88,10 @@ class McpBridgeAuthTests(unittest.TestCase):
         mcp_bridge.decisions = None
         mcp_bridge.room_settings = {"channels": ["general"]}
         mcp_bridge.config = {"images": {"upload_dir": str(Path(self.tmp.name) / "uploads")}}
-        mcp_bridge._presence.clear()
-        mcp_bridge._activity.clear()
+        mcp_bridge.presence._last_seen.clear()
+        mcp_bridge.presence._activity.clear()
         mcp_bridge._cursors.clear()
-        mcp_bridge._renamed_from.clear()
+        mcp_bridge.presence._renamed_from.clear()
 
     def test_history_rename_keeps_messages_from_previous_owner_and_human(self):
         previous = self.store.add("builder", "previous owner", sender_kind="agent",
@@ -166,10 +166,10 @@ class AppAuthEndpointTests(unittest.TestCase):
         app.store = self.store
         mcp_bridge.store = self.store
         mcp_bridge.registry = self.registry
-        mcp_bridge._presence.clear()
-        mcp_bridge._activity.clear()
+        mcp_bridge.presence._last_seen.clear()
+        mcp_bridge.presence._activity.clear()
         mcp_bridge._cursors.clear()
-        mcp_bridge._renamed_from.clear()
+        mcp_bridge.presence._renamed_from.clear()
 
     def test_api_send_stamps_sender_from_token(self):
         inst = self.registry.register("claude", requested_name="reviewer")
@@ -245,7 +245,7 @@ class AppAuthEndpointTests(unittest.TestCase):
         instance = self.registry.register("claude")
         initial = self.registry._instances[instance["name"]].last_seen
         now = initial + self.registry.HEARTBEAT_TIMEOUT + 1
-        mcp_bridge._presence["claude"] = initial
+        mcp_bridge.presence._last_seen["claude"] = initial
         deregister = self.registry.deregister
 
         def heartbeat_then_remove(*args, **kwargs):
@@ -261,14 +261,14 @@ class AppAuthEndpointTests(unittest.TestCase):
         ):
             self.assertEqual(app._expire_crashed_agents(now), set())
         self.assertEqual(self.registry.get_instance("claude")["identity_id"], instance["identity_id"])
-        self.assertEqual(mcp_bridge._presence["claude"], now)
+        self.assertEqual(mcp_bridge.presence._last_seen["claude"], now)
         self.assertEqual(self.store.get_recent(1), [])
 
     def test_reclaimed_heartbeat_survives_timeout_runtime_cleanup(self):
         instance = self.registry.register("claude")
         initial = self.registry._instances[instance["name"]].last_seen
         now = initial + self.registry.HEARTBEAT_TIMEOUT + 1
-        mcp_bridge._presence["claude"] = initial
+        mcp_bridge.presence._last_seen["claude"] = initial
         purge = mcp_bridge.purge_identity
 
         def heartbeat_then_purge(*args, **kwargs):
@@ -286,18 +286,18 @@ class AppAuthEndpointTests(unittest.TestCase):
         ):
             self.assertEqual(app._expire_crashed_agents(now), set())
         self.assertEqual(self.registry.get_instance("claude")["identity_id"], instance["identity_id"])
-        self.assertEqual(mcp_bridge._presence["claude"], now)
+        self.assertEqual(mcp_bridge.presence._last_seen["claude"], now)
         self.assertEqual(self.store.get_recent(1), [])
 
     def test_timeout_removes_stale_instance_and_keeps_its_token_reclaimable(self):
         instance = self.registry.register("claude")
         initial = self.registry._instances[instance["name"]].last_seen
-        mcp_bridge._presence["claude"] = initial
+        mcp_bridge.presence._last_seen["claude"] = initial
 
         self.assertEqual(app._expire_crashed_agents(initial + self.registry.HEARTBEAT_TIMEOUT + 1),
                          {"claude"})
         self.assertIsNone(self.registry.get_instance("claude"))
-        self.assertNotIn("claude", mcp_bridge._presence)
+        self.assertNotIn("claude", mcp_bridge.presence._last_seen)
         self.assertEqual(self.store.get_recent(1)[0]["type"], "leave")
         self.assertEqual(self.registry.resolve_token(instance["token"])["identity_id"],
                          instance["identity_id"])
@@ -409,15 +409,15 @@ class AppAuthEndpointTests(unittest.TestCase):
 
     def test_register_replaces_expired_session_and_purges_old_runtime_state(self):
         inst = self.registry.register("claude")
-        mcp_bridge._activity["claude"] = True
+        mcp_bridge.presence._activity["claude"] = True
         since = self.registry._instances[inst["name"]].last_seen
         with mock.patch("aichat.server.registry.time.monotonic", return_value=since + 16):
             response = asyncio.run(app.register_agent(FakeRequest(body={"base": "claude"})))
         fresh = json.loads(response.body)
         self.assertEqual(fresh["name"], "claude")
         self.assertNotIn("_expired", fresh)
-        self.assertNotIn("claude", mcp_bridge._activity)
-        self.assertIn("claude", mcp_bridge._presence)
+        self.assertNotIn("claude", mcp_bridge.presence._activity)
+        self.assertIn("claude", mcp_bridge.presence._last_seen)
         stale_close = asyncio.run(app.deregister_agent(
             "claude", FakeRequest(headers={"authorization": f"Bearer {inst['token']}"})
         ))

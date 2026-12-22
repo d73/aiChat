@@ -153,7 +153,7 @@ class CleanupTests(unittest.TestCase):
         )
         self.tick()
         task = self.task("relabel_request")
-        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(self.coordinator, relay), _presence={}):
+        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(self.coordinator, relay)), patch.object(mcp_bridge.presence, "_last_seen", {}):
             def mcp_claim(token):
                 headers = {"x-agent-token": token}
                 ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
@@ -516,7 +516,7 @@ class CleanupTests(unittest.TestCase):
             ctx = SimpleNamespace(request_context=SimpleNamespace(request=SimpleNamespace(headers=headers)))
             return json.loads(mcp_bridge._mail_call(ctx, "report", "claim", "cleanup_result", payload))
 
-        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(service, relay), _presence={}):
+        with patch.multiple(mcp_bridge, registry=registry, _decision_mail_relay=(service, relay)), patch.object(mcp_bridge.presence, "_last_seen", {}):
             self.assertFalse(call(ordinary)["ok"])
             service.report.assert_not_called()
             self.assertTrue(call(capable)["ok"])

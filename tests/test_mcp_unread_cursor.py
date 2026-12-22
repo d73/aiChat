@@ -12,8 +12,9 @@ class UnreadCursorTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.store = MessageStore(str(Path(directory) / "messages.jsonl"))
+        self.enterContext(patch.object(bridge.presence, "_last_seen", {}))
         self.enterContext(patch.multiple(
-            bridge, store=self.store, registry=None, _cursors={}, _presence={},
+            bridge, store=self.store, registry=None, _cursors={},
             _empty_read_count={}, _CURSORS_FILE=None, _last_read_channel={}, _last_read_job_id={},
         ))
 

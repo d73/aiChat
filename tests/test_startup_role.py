@@ -26,8 +26,8 @@ class StartupRoleTests(unittest.IsolatedAsyncioTestCase):
             (app, "_settings_path", lambda: self.settings_file),
             (mcp_bridge, "_ROLES_FILE", self.roles_file),
             (mcp_bridge, "_roles", {}),
-            (mcp_bridge, "_presence", {}),
-            (mcp_bridge, "_activity_known", {}),
+            (mcp_bridge.presence, "_last_seen", {}),
+            (mcp_bridge.presence, "_activity_known", {}),
         ):
             self.enterContext(patch.object(owner, key, value))
         self.broadcast_settings = self.enterContext(patch.object(app, "broadcast_settings"))

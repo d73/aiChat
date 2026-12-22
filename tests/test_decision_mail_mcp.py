@@ -149,8 +149,9 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.roles = {"leader": "leader", "successor": "leader", "other-leader": "leader", "worker": "worker"}
         self.agents = AgentTrigger(self.registry, str(self.data))
         self.fixture = LeaseFixture(self.leader["identity_id"])
+        self.enterContext(patch.multiple(bridge.presence, _last_seen={}))
         for name, value in {
-            "registry": self.registry, "_presence": {}, "_roles": self.roles, "_decision_mail_relay": None,
+            "registry": self.registry, "_roles": self.roles, "_decision_mail_relay": None,
         }.items():
             self.enterContext(patch.object(bridge, name, value))
         self.relay = LeaderRelay(
@@ -234,7 +235,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         fischer = self.register("fischer", leader=True)
         self.roles.update(magnus="leader", fischer="leader")
         now = time.monotonic()
-        bridge._presence.update(magnus=now, fischer=now, worker=now)
+        bridge.presence._last_seen.update(magnus=now, fischer=now, worker=now)
         relay = LeaderRelay(
             self.registry, self.agents, ["magnus", "worker"],
             get_role=bridge.get_role, is_online=bridge.is_online,
@@ -249,10 +250,10 @@ class DecisionMailMcpTests(unittest.TestCase):
         for agent in (fischer, self.worker, {"name": "unknown", "token": "invalid"}, None):
             with self.subTest(agent=agent and agent["name"]):
                 self.assertEqual(self.call("check_replies_now", agent), denied)
-        bridge._presence["magnus"] = time.monotonic() - bridge.PRESENCE_TIMEOUT - 1
+        bridge.presence._last_seen["magnus"] = time.monotonic() - bridge.PRESENCE_TIMEOUT - 1
         self.assertEqual(self.call("check_replies_now", magnus), denied)
         self.assertFalse(bridge.is_online("magnus"))
-        bridge._presence["magnus"] = time.monotonic()
+        bridge.presence._last_seen["magnus"] = time.monotonic()
         self.registry.update_registration_grants("magnus", magnus["identity_id"], mail_relay=False)
         self.assertEqual(self.call("check_replies_now", magnus), denied)
         queue.assert_called_once_with()

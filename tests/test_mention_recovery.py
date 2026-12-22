@@ -110,9 +110,10 @@ class MentionRecoveryTests(unittest.TestCase):
             router=Router(["worker", "other"], default_mention="worker"), session_engine=None,
             room_settings={"username": "human"}, ws_clients=set(), _event_loop=None,
         ))
+        self.enterContext(patch.object(mcp_bridge.presence, "_last_seen", {}))
         self.enterContext(patch.multiple(
             mcp_bridge, store=self.store, registry=self.registry, agents=self.trigger,
-            _cursors={}, _presence={}, _empty_read_count={}, _CURSORS_FILE=None,
+            _cursors={}, _empty_read_count={}, _CURSORS_FILE=None,
             _last_read_channel={}, _last_read_job_id={},
         ))
         self.enterContext(patch.object(mcp_bridge, "is_online", return_value=True))

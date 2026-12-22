@@ -118,7 +118,7 @@ class RegistrationCleanupTests(unittest.TestCase):
         with (patch.object(mcp_bridge, "registry", self.registry),
               patch.object(mcp_bridge, "_authenticated_instance", return_value=original),
               patch.object(mcp_bridge, "touch_presence"),
-              patch.object(mcp_bridge, "_renamed_from", set())):
+              patch.object(mcp_bridge.presence, "_renamed_from", set())):
             claimed = mcp_bridge.chat_claim("codex", name="renamed")
 
         self.assertEqual(json.loads(claimed)["confirmed_name"], "renamed")
