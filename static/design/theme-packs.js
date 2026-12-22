@@ -25,13 +25,15 @@
         '.ui-send': '#chat-composer .send-group:not(.inactive) :is(#send,.send-clock):enabled',
         '#send': '#send',
     }));
+    // xterm adds its own .terminal inside our pane. Paint the outer layer only.
+    const terminalSurface = '.tile .terminal:where(:not(.xterm))';
     const gridTargets = new Map(Object.entries({
         '.topbar': '.topbar',
         '.tab': '.topbar .tab',
         '.grid': '.grid',
         '.tile': '.tile',
         '.tile-head': '.tile-head',
-        '.terminal': '.tile .terminal',
+        '.terminal': terminalSurface,
         '.managed-view': '.managed-view',
         '.team-wizard': '.team-wizard',
         '.team-wizard main': '.team-wizard main',
@@ -170,7 +172,7 @@
     // The editor reads this same catalogue from its embedded compiler.
     const surfaces = new Map([
         ['termgrid', [0, 'Whole TermGrid', 'body:has(.grid)']],
-        ['terminals', [0, 'Terminal panes', '.tile .terminal']],
+        ['terminals', [0, 'Terminal panes', terminalSurface]],
         ['tabs', [0, 'Top bar', '.topbar']],
         ['captions', [0, 'Pane headers', '.tile .tile-head']],
         ['teambuilder', [1, 'Whole Team Builder', ':is(.team-wizard,body:has(>.builder-home):not(:has(.team-wizard)))']],
@@ -184,6 +186,13 @@
         ['composer', [2, 'Message composer', '#app #chat-composer']],
         ['header', [2, 'Header', '#app > header']],
     ]);
+    function terminalOpacity(value) {
+        const rgb = /^rgb\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\s*\/\s*(\d{1,3}(?:\.\d+)?)%\s*\)$/i.exec(value);
+        if (!rgb || rgb.slice(1, 4).some(channel => Number(channel) > 255) || Number(rgb[4]) > 100) {
+            throw Error('Use #rrggbb or rgb(14 18 28 / 80%) for --terminal-background.');
+        }
+        return Number(rgb[4]);
+    }
     function readLayer(body) {
         const fields = new Map();
         for (const part of body.split(';')) {
@@ -194,7 +203,7 @@
         }
         const image = fields.get('background-image');
         const fit = fields.get('--fit') || 'fill';
-        const opacity = fields.get('--opacity') || '65';
+        const opacity = (fields.get('--opacity') || '65').replace(/%$/, '');
         const blur = fields.get('--blur') || '0';
         if (!/^@\d+@$/.test(image) || !['fill','fit','stretch','tile'].includes(fit) ||
             !/^(?:100|[1-9]?\d)$/.test(opacity) || !/^(?:2[0-4]|1?\d)$/.test(blur)) {
@@ -213,10 +222,10 @@
         if (layers.has('termgrid')) {
             tint('.grid', 0.08);
             tint('.grid .tile', 0.22);
-            tint('.tile .managed-view,.tile .terminal', 0.26);
+            tint('.tile .managed-view,' + terminalSurface, 0.26);
             tint('.topbar,.tile-head', 0.8);
             // Signal xterm to let the pane background show through its canvas.
-            rule(':where(body .grid .tile .terminal){background-image:linear-gradient(transparent,transparent)!important}');
+            rule(':where(body .grid ' + terminalSurface + '){background-image:linear-gradient(transparent,transparent)!important}');
         }
         if (layers.has('teambuilder')) {
             rule('#team-panel > dialog.team-wizard{position:relative}');
@@ -360,18 +369,34 @@
         const contentRules = [];
         let contentImage = '';
         let appOverride = false;
+        let paneOpacity = 100;
         const local = forChat ? targets : dashboard ? new Map() : gridTargets;
+        // Only embedded image tokens are shareable. Resolve forward references
+        // without passing arbitrary var() expressions to the browser.
+        const sharedImages = new Map();
+        const sharedKey = /^--wallpaper(?:-\d+)?$/;
+        for (const match of flat.matchAll(rules)) {
+            if (match[1].trim() !== '.ui-theme') continue;
+            for (const field of match[2].split(';')) {
+                const pair = /^\s*(--wallpaper(?:-\d+)?)\s*:\s*(@\d+@)\s*$/.exec(field);
+                if (!pair) continue;
+                if (sharedImages.has(pair[1])) throw Error('Duplicate wallpaper variable ' + pair[1]);
+                sharedImages.set(pair[1], pair[2]);
+            }
+        }
         for (const match of flat.matchAll(rules)) {
             end = match.index + match[0].length;
-            const layer = /^\.wallpaper-([a-z]+)$/.exec(match[1].trim());
-            if (layer) {
-                const name = layer[1];
-                const surface = surfaces.get(name);
-                if (!surface || layers.has(name)) throw Error('Unknown or duplicate background panel.');
-                layers.set(name, readLayer(match[2]));
+            const names = match[1].split(',').map(part => part.trim());
+            if (names.some(name => name.startsWith('.wallpaper-'))) {
+                const settings = readLayer(match[2].replace(/var\((--wallpaper(?:-\d+)?)\)/g,
+                    (token, key) => sharedImages.get(key) || token));
+                for (const selector of names) {
+                    const name = /^\.wallpaper-([a-z]+)$/.exec(selector)?.[1];
+                    if (!surfaces.has(name) || layers.has(name)) throw Error('Unknown or duplicate background panel.');
+                    layers.set(name, settings);
+                }
                 continue;
             }
-            const names = match[1].split(',').map(part => part.trim());
             for (const name of names) {
                 if (!roles.has(name) && !targets.has(name) && !gridTargets.has(name)) throw Error('Unsupported selector ' + name.slice(0, 60));
             }
@@ -385,19 +410,30 @@
                 const paint = sheet.insertRule(roles.get(name) + '{}', sheet.cssRules.length);
                 paints.set(name, sheet.cssRules[paint].style);
             }
+            let hasSharedImage = false;
             for (const declaration of match[2].split(';')) {
                 if (!declaration.trim()) continue;
                 const colon = declaration.indexOf(':');
                 const key = declaration.slice(0, colon).trim();
                 const raw = declaration.slice(colon + 1).trim();
+                if (names.length === 1 && names[0] === '.ui-theme' && sharedKey.test(key)) {
+                    if (sharedImages.get(key) !== raw) throw Error('Use an embedded picture for ' + key);
+                    hasSharedImage = true;
+                    continue;
+                }
                 if (skinRules.has(key)) {
                     decorate(style, names, key, raw);
                     continue;
                 }
                 if (terminalColors.has(key) && names.every(name => name === '.terminal')) {
-                    if (!/^#[0-9a-f]{6}$/i.test(raw)) throw Error('Use six-digit hex for ' + key);
+                    const hex = /^#[0-9a-f]{6}$/i.test(raw);
+                    if (key === '--terminal-background') {
+                        paneOpacity = hex ? 100 : terminalOpacity(raw);
+                        style.setProperty('background-color', raw, 'important');
+                    } else if (!hex) {
+                        throw Error('Use six-digit hex for ' + key);
+                    }
                     style.setProperty(key, raw, 'important');
-                    if (key === '--terminal-background') style.setProperty('background-color', raw, 'important');
                     continue;
                 }
                 if (colon < 1 || !(properties.has(key) || colors.has(key))) {
@@ -445,7 +481,7 @@
                     appOverride = override;
                 }
             }
-            if (!style.length) throw Error('Each rule needs at least one decoration.');
+            if (!style.length && !hasSharedImage) throw Error('Each rule needs at least one decoration.');
         }
         if (!end || flat.slice(end).trim()) throw Error('Expected CSS rules. Download the example to get started.');
         // Paint embedded artwork once, including its gradient layers. Child
@@ -464,6 +500,17 @@
             if (dashboard || (surfaces.get(name)[0] === 2) !== forChat) layers.delete(name);
         }
         drawLayers(sheet, layers, images, contentImage.includes('url('));
+        if (!forChat && !dashboard) {
+            // Managed conversations live inside a terminal wrapper. Only the
+            // visible view paints its fill, even when the CLI palette is opaque.
+            const clear = ['.grid .tile > .terminal:has(> .managed-view)'];
+            if (paneOpacity < 100) {
+                clear.push('.grid:has(.tile > .terminal)', '.grid .tile:has(> .terminal)');
+            } else {
+                clear.push('.grid:has(.managed-view)', '.grid .tile:has(.managed-view)');
+            }
+            sheet.insertRule(clear.join(',') + '{background-color:transparent!important}', sheet.cssRules.length);
+        }
         sheet.themeMode = themeMode(source);
         sheet.packSource = css; // Keep comments and filenames out of cross-frame messages.
         return sheet;
@@ -488,20 +535,6 @@
         Iris: { canvas:'#fcf8ff', paper:'#f7efff', control:'#e8dcfa', ink:'#28183e', muted:'#65547c', line:'#d6c5e7', link:'#7032cc', good:'#216949', bad:'#a82552', self:'#efe5ff' },
     };
 
-    function skinCSS({font, title, corner, card, pill, inset, stroke, depth}) {
-        return `
-.ui-theme { --ui-sans: ${font}; --ui-corner: ${corner}px; --ui-panel: ${card}px; --ui-shadow: ${depth}; --ui-lift: ${depth}; }
-.ui-heading { font-family: ${title}; }
-.ui-field { border-radius: ${corner}px; }
-.ui-pill { border-radius: ${pill}px; }
-.chat-bubble, .job-card {
-    border-radius: ${card}px; padding: ${inset}px;
-    border-width: ${stroke}px; box-shadow: ${depth};
-}
-.msg-text { font-family: ${font}; }
-`;
-    }
-
     function paletteTokens(p) {
         return `--ui-canvas: ${p.canvas}; --ui-paper: ${p.paper}; --ui-control: ${p.control};
     --ui-ink: ${p.ink}; --ui-muted: ${p.muted}; --ui-secondary: ${p.muted};
@@ -509,35 +542,62 @@
     --ui-mark: ${p.link}; --accent-ink: ${p.ink}; --ui-good: ${p.good}; --ui-bad: ${p.bad};`;
     }
 
-    function paletteCSS(p) {
+    function presetCSS({font, title, corner, card, pill, inset, stroke, depth}, p) {
         const side = p.sidebar || p;
-        return `
-.ui-theme, .app-teambuilder .ui-theme { ${paletteTokens(p)} }
+        // Only generated presets use this formatter. User CSS can contain image data.
+        return `/* Shared */
+/* Typography, corner radius, shadows and base colors. */
+.ui-theme {
+    --ui-sans: ${font}; --ui-corner: ${corner}px; --ui-panel: ${card}px;
+    --ui-shadow: ${depth}; --ui-lift: ${depth};
+    ${paletteTokens(p)}
+}
+.ui-heading { font-family: ${title}; }
+.ui-field { border-radius: ${corner}px; }
+/* Surface and foreground pairs for shared areas. */
 .ui-header { --ui-paper: ${p.paper}; --ui-ink: ${p.ink}; }
 .ui-content { --ui-canvas: ${p.canvas}; --ui-ink: ${p.ink}; background-image: none; }
 .ui-panel { --ui-paper: ${p.paper}; --ui-ink: ${p.ink}; }
+
+/* aiChat */
+/* Agent badges, messages and job cards. */
+.ui-pill { border-radius: ${pill}px; }
+.chat-bubble, .job-card {
+    border-radius: ${card}px; padding: ${inset}px;
+    border-width: ${stroke}px; box-shadow: ${depth};
+}
+.msg-text { font-family: ${font}; }
+/* Sidebars and selected channel. */
 .app-aichat .ui-panel { ${paletteTokens(side)} }
 .side-panel-header { background-color: ${side.paper}; color: ${side.ink}; }
 .status-pill { background-color: ${p.control}; border-color: ${p.line}; }
 .status-label { color: ${p.ink}; }
 .channel-sidebar-row.active { background-color: ${side.link}; color: ${side.paper}; }
+/* Message input, send button and conversation colors. */
 #chat-composer, #input { background-color: ${p.paper}; color: ${p.ink}; }
 .ui-send { background-color: ${p.link}; color: ${p.canvas}; }
 .chat-bubble { background-color: ${p.paper}; border-color: ${p.line}; }
 .message.self .chat-bubble { background-color: ${p.self}; }
 .job-card.idle { background-color: ${side.control}; border-color: ${side.line}; }
+
+/* TermGrid */
+/* Background accepts rgb(14 18 28 / 80%) or hex. Other terminal colors use six-digit hex. */
 .terminal {
     --terminal-background: ${p.canvas}; --terminal-foreground: ${p.ink};
     --terminal-cursor: ${p.link}; --terminal-selection-background: ${p.control};
 }
-`;
+
+/* Team Builder */
+/* Local palette for the setup window and directory. */
+.app-teambuilder .ui-theme { ${paletteTokens(p)} }
+`.replace(/([{;]) +(?=[\w-])/g, '$1\n    ').replace(/; }/g, ';\n}');
     }
 
     function appearance(look) {
         if (!look || !Object.hasOwn(skins, look.skin) || !Object.hasOwn(palettes, look.palette)) {
             throw Error('Unknown skin or palette.');
         }
-        return skinCSS(skins[look.skin]) + paletteCSS(palettes[look.palette]);
+        return presetCSS(skins[look.skin], palettes[look.palette]);
     }
 
 
@@ -650,22 +710,28 @@
         editorView,
         editorTheme() {
             if (look) return {name: look.skin === look.palette ? look.skin : look.skin + ' Mix', css: appearance(look)};
-            return {name: active || 'Default', css: active ? packs.get(active) : ''};
+            return {name: active || 'Default', file: active || undefined, css: active ? packs.get(active) : ''};
         },
-        async saveAs(name, css) {
+        async saveAs(name, css, {overwrite = false} = {}) {
             if (new Blob([css]).size > maxBytes) throw Error('Choose CSS up to 10 MiB.');
             const sheet = compile(css);
             busy(true);
             try {
-                const names = [...await library(), ...packs.keys()];
+                const files = await library();
+                // Only overwrite an existing user library entry. A preset label
+                // or the name of an imported file is never a write target.
+                if (overwrite && (!packs.has(name) || !(files.includes(name) || legacy.has(name)))) {
+                    throw Error('Theme no longer available. Use Save CSS As to create a copy.');
+                }
+                const names = [...files, ...packs.keys()];
                 const existing = names.find(item => item.toLowerCase() === name.toLowerCase());
                 if (existing) {
-                    if (!confirm(existing + ' already exists. Replace it?'))
+                    if (!overwrite && !confirm(existing + ' already exists. Replace it?'))
                         throw Error('This theme already exists. Choose another name.');
                     name = existing;
                     if (name === active) {
                         if (!await save(name, {css, sheet})) throw Error(status.textContent);
-                        return;
+                        return name;
                     }
                 }
                 await library('PUT', name, css);
@@ -676,6 +742,7 @@
                 packs = new Map([[name, null], ...packs]);
                 refresh();
                 list.scrollTop = 0;
+                return name;
             } finally {
                 busy(false);
             }

@@ -1,12 +1,15 @@
 /* Aurora — save under a different filename to keep several looks.
-   Install the same file in aiChat or TermGrid.
+   Install the same file in aiChat, TermGrid or standalone Team Builder.
    Delete any rule to keep that part of the built-in appearance.
    Flat rules only. Use colors, gradients or embedded images, for example
    background-image: url("data:image/png;base64,...");
    Supported images are PNG, JPEG, WebP and GIF. Total file limit 10 MiB.
    Colors can also use border-color, caret-color and accent-color. */
 
-/* Chat header and channel tabs */
+/* Shared */
+/* Aurora uses the default shared controls. Add .ui-theme here to override them. */
+
+/* aiChat */
 header, #channel-bar {
     background-image: linear-gradient(105deg, #102a43, #22445b, #234b50);
     color: #e0faff;
@@ -26,7 +29,11 @@ header, #channel-bar {
     --bg-input: #162b3c;
     --border: #36556a;
 }
-.channel-sidebar-row.active { background-color: #74e5cc; color: #102737; }
+/* Selected channel and its label. */
+.channel-sidebar-row.active {
+    background-color: #74e5cc;
+    color: #102737;
+}
 
 /* Center conversation and message bubbles */
 #timeline, #messages, #main-job-view {
@@ -35,16 +42,40 @@ header, #channel-bar {
     --text: #edfaff;
     --text-dim: #a6c6da;
 }
-.chat-bubble { background-color: #193449; border-color: #31576c; }
-.message.self .chat-bubble { background-color: #164441; }
-.msg-text { color: #edfaff; }
+/* Incoming message fill, text and outline. */
+.chat-bubble {
+    background-color: #193449;
+    border-color: #31576c;
+}
+/* Your own message bubbles. */
+.message.self .chat-bubble {
+    background-color: #164441;
+}
+/* Message body text. */
+.msg-text {
+    color: #edfaff;
+}
 
 /* Bottom text bar */
-#chat-composer { background-color: #122939; --text: #e0faff; --text-dim: #abc6d7; }
-#input { background-color: #0b1c2c; color: #edfaff; caret-color: #74e5cc; }
-#send { background-color: #74e5cc; color: #102737; }
+/* Message composer and input defaults. */
+#chat-composer {
+    background-color: #122939;
+    --text: #e0faff;
+    --text-dim: #abc6d7;
+}
+/* Draft text, background and caret. */
+#input {
+    background-color: #0b1c2c;
+    color: #edfaff;
+    caret-color: #74e5cc;
+}
+/* Send button and icon. */
+#send {
+    background-color: #74e5cc;
+    color: #102737;
+}
 
-/* TermGrid tabs, terminal frames and managed panes */
+/* TermGrid */
 .topbar, .tile-head {
     background-image: linear-gradient(105deg, #102a43, #234b50);
     color: #e0faff;
@@ -53,11 +84,23 @@ header, #channel-bar {
     --surface: #132938;
     --muted: #abc6d7;
 }
-.grid { background-color: #0b1c2c; }
-.tile { border-color: #36556a; }
-.managed-view { background-color: #102737; color: #e0faff; --accent: #74e5cc; }
+/* Canvas visible between panes. */
+.grid {
+    background-color: #0b1c2c;
+}
+/* Pane background and outline. */
+.tile {
+    border-color: #36556a;
+}
+/* Agent messages, controls and links. */
+.managed-view {
+    background-color: #102737;
+    color: #e0faff;
+    --accent: #74e5cc;
+}
 
-/* xterm colors use six-digit hex. Also supports cursor-accent, black, red,
+/* The terminal background also accepts rgb(14 18 28 / 80%).
+   Use six-digit hex for other colors, including cursor-accent, black, red,
    green, yellow, blue, magenta, cyan, white and their bright- variants. */
 .terminal {
     --terminal-background: #0b1c2c;
@@ -67,4 +110,32 @@ header, #channel-bar {
     --terminal-green: #74e5cc;
     --terminal-bright-blue: #8dcaff;
     background-image: linear-gradient(150deg, #102737, #0b1c2c);
+}
+
+/* Team Builder */
+/* Setup window, text and control defaults. */
+.team-wizard {
+    background-color: #0b1c2c;
+    background-image: none;
+    color: #edfaff;
+    --bg: #0b1c2c;
+    --surface: #132938;
+    --control: #193449;
+    --border: #36556a;
+    --text: #edfaff;
+    --muted: #abc6d7;
+    --accent: #74e5cc;
+    --paper: #132938;
+    --ink: #edfaff;
+    --mark: #74e5cc;
+}
+.team-wizard main, .rail {
+    background-color: #132938;
+}
+/* Title and draft controls. */
+.mast {
+    background-image: linear-gradient(105deg, #102a43, #234b50);
+}
+.sheet, .foot {
+    background-color: #0b1c2c;
 }
