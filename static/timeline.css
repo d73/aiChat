@@ -1165,11 +1165,12 @@ main#timeline {
 #job-scroll-anchor {
     left: 50%;
     transform: translateX(-50%);
-    background: var(--accent-action);
-    color: var(--text-on-accent);
+    /* Pack accents can be as dark as the default on-accent ink. */
+    background: var(--bg-elevated);
+    color: var(--text);
     width: 40px;
     height: 40px;
-    border: 0;
+    border: 1px solid currentColor;
     padding: 0;
     border-radius: var(--radius-full);
     display: flex;

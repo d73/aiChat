@@ -762,7 +762,7 @@ window.createChatTimeline = function createChatTimeline({
         const anchor = document.getElementById('scroll-anchor');
         // Only offer the down arrow when more than one screenful of content is below the viewport.
         const tl = document.getElementById('timeline');
-        const moreThanScreenBelow = tl && (tl.scrollHeight - tl.scrollTop - tl.clientHeight) > tl.clientHeight;
+        const moreThanScreenBelow = tl && tl.clientHeight > 0 && (tl.scrollHeight - tl.scrollTop - tl.clientHeight) > tl.clientHeight;
         if (state.autoScroll || !moreThanScreenBelow) {
             if (document.activeElement === anchor) tl.focus({ preventScroll: true });
             anchor.classList.add('hidden');

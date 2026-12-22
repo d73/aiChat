@@ -30,9 +30,11 @@ function setup() {
     const context = vm.createContext({
         requestAnimationFrame() {},
         window: { addEventListener() {} },
+        MutationObserver: class { observe() {} },
         document: {
+            addEventListener() {},
             getElementById: id => ({ timeline, messages, 'scroll-anchor': anchor, 'unread-message-status': status }[id]),
-            createElement: () => ({ dataset: {}, classList: { add() {} } }),
+            createElement: tag => tag === 'canvas' ? { getContext: () => ({}) } : ({ closest: () => null, dataset: {}, classList: { add() {} } }),
             querySelector: selector => selector === 'footer' ? { offsetHeight: 100 } : contentArea,
         },
         ResizeObserver: class {

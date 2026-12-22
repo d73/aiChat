@@ -162,8 +162,24 @@ def check(page, url):
             status: document.getElementById('unread-message-status').textContent,
         })""")
 
+    # A dark custom accent must not turn the arrow into a blank disk.
+    page.add_style_tag(content=":root { --accent-action: #101018; --text-on-accent: #101018; }")
+    def check_arrow(button):
+        assert button.evaluate("""el => getComputedStyle(el.querySelector('path')).stroke
+            !== getComputedStyle(el).backgroundColor""")
+
     # The side-panel opener temporarily disables smooth scrolling while preserving the timeline position.
     page.wait_for_function("document.getElementById('timeline').style.scrollBehavior === ''")
+    main_jump = page.locator("#scroll-anchor")
+    for extra in (1, 0, -1):
+        page.locator("#timeline").evaluate("""(el, extra) => el.scrollTo({
+            top: el.scrollHeight - 2 * el.clientHeight - extra, behavior: 'instant'
+        })""", extra)
+        if extra > 0:
+            expect(main_jump).to_be_visible()
+            check_arrow(main_jump)
+        else:
+            expect(main_jump).to_be_hidden()
     page.locator("#timeline").evaluate("""timeline => {
         window.keepTimelinePosition();
         timeline.scrollTo({ top: 240, behavior: 'instant' });
@@ -183,6 +199,7 @@ def check(page, url):
     expect(page.locator(".job-brief-card")).to_be_visible()
     height = viewport.evaluate("(el) => el.clientHeight")
     assert set_remaining(height + 1) == height + 1
+    check_arrow(jump)
     expect(jump).to_be_visible()
     page.keyboard.press("Tab")
     jump.focus()
@@ -307,7 +324,7 @@ def check(page, url):
     expect(composer).to_have_value("@c2 ")
     expect(composer).to_be_focused()
     expect_anchor(20, -8)
-    page.get_by_role("button", name="Close Jobs").click()
+    page.locator("#inbox-toggle").click()
     page.locator("#jobs-toggle").click()
     open_job(41, 1)
     expect_anchor(20, -8)
