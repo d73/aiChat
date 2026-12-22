@@ -13,13 +13,13 @@ const ROLE_PRESETS = [
     { label: 'Hype', emoji: '🎉' },
 ];
 
-// --- Agent naming lightbox ---
+// --- Pending agent naming queue ---
 
 const _pendingNameQueue = [];
-let _nameModalActive = false;
+let _pendingPopoverActive = false;
 
 function _showNextPendingName() {
-    if (_nameModalActive || _pendingNameQueue.length === 0) return;
+    if (_pendingPopoverActive || _pendingNameQueue.length === 0) return;
     const next = _pendingNameQueue.shift();
     // Only show if still pending in agentConfig
     const cfg = agentConfig[next.name];
@@ -31,101 +31,7 @@ function _showNextPendingName() {
     }
 }
 
-function showAgentNameModal(opts) {
-    // opts: { name, label, color, base, mode: 'pending' | 'rename' }
-    _nameModalActive = true;
-    let modal = document.getElementById('agent-name-modal');
-    if (!modal) {
-        modal = document.createElement('div');
-        modal.id = 'agent-name-modal';
-        modal.className = 'agent-name-modal hidden';
-        modal.innerHTML = `
-            <div class="agent-name-dialog">
-                <div class="agent-name-header">
-                    <div class="agent-name-avatar"></div>
-                    <h3 class="agent-name-title"></h3>
-                </div>
-                <p class="agent-name-subtitle"></p>
-                <input type="text" class="agent-name-input" maxlength="24" spellcheck="false" autocomplete="off" />
-                <div class="agent-name-actions">
-                    <button class="agent-name-cancel">Cancel</button>
-                    <button class="agent-name-confirm">Confirm</button>
-                </div>
-            </div>`;
-        // Close on backdrop click
-        modal.addEventListener('click', (e) => {
-            if (e.target === modal) _closeAgentNameModal();
-        });
-        document.body.appendChild(modal);
-    }
-
-    const avatarEl = modal.querySelector('.agent-name-avatar');
-    const titleEl = modal.querySelector('.agent-name-title');
-    const subtitleEl = modal.querySelector('.agent-name-subtitle');
-    const inputEl = modal.querySelector('.agent-name-input');
-    const cancelBtn = modal.querySelector('.agent-name-cancel');
-    const confirmBtn = modal.querySelector('.agent-name-confirm');
-
-    // Set agent color accent
-    modal.style.setProperty('--agent-color', opts.color);
-
-    // Avatar from brand
-    const brandKey = opts.base || opts.name.replace(/-\d+$/, '');
-    avatarEl.innerHTML = BRAND_AVATARS[brandKey] || USER_AVATAR;
-    avatarEl.style.background = opts.color;
-
-    if (opts.mode === 'pending') {
-        const familyLabel = (baseColors[opts.base] || {}).label || opts.base || 'agent';
-        titleEl.textContent = 'Name this agent';
-        subtitleEl.textContent = `A new ${familyLabel} instance connected`;
-    } else {
-        titleEl.textContent = 'Rename agent';
-        subtitleEl.textContent = `Current ID: @${opts.name}`;
-    }
-
-    inputEl.value = opts.label;
-    inputEl.placeholder = opts.label;
-
-    // Remove old listeners by cloning
-    const newCancel = cancelBtn.cloneNode(true);
-    cancelBtn.parentNode.replaceChild(newCancel, cancelBtn);
-    const newConfirm = confirmBtn.cloneNode(true);
-    confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
-
-    newCancel.addEventListener('click', () => _closeAgentNameModal());
-    newConfirm.addEventListener('click', () => {
-        const label = inputEl.value.trim();
-        if (!label) return;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-            if (opts.mode === 'pending') {
-                ws.send(JSON.stringify({ type: 'name_pending', name: opts.name, label }));
-            } else {
-                ws.send(JSON.stringify({ type: 'rename_agent', name: opts.name, label }));
-            }
-        }
-        _closeAgentNameModal();
-    });
-
-    // Enter key confirms
-    inputEl.onkeydown = (e) => {
-        if (e.key === 'Enter') { newConfirm.click(); e.preventDefault(); }
-        if (e.key === 'Escape') { _closeAgentNameModal(); e.preventDefault(); }
-    };
-
-    modal.classList.remove('hidden');
-    // Focus and select input text after animation frame
-    requestAnimationFrame(() => { inputEl.focus(); inputEl.select(); });
-}
-
-function _closeAgentNameModal() {
-    const modal = document.getElementById('agent-name-modal');
-    if (modal) modal.classList.add('hidden');
-    _nameModalActive = false;
-    // Show next pending if queued
-    setTimeout(_showNextPendingName, 200);
-}
-
-// --- Pill popover (rename + role) ---
+// --- Pill popover (nickname, role and color) ---
 
 async function appendConfiguredRoleChips(container, agentName, close) {
     const input = document.createElement('input');
@@ -223,7 +129,7 @@ function bindConfiguredRoleEscape(picker, close) {
 }
 
 function showPillPopover(pillEl, opts) {
-    if (opts.mode === 'pending') _nameModalActive = true;
+    if (opts.mode === 'pending') _pendingPopoverActive = true;
 
     document.querySelectorAll('.pill-popover').forEach(p => p.remove());
 
@@ -245,10 +151,11 @@ function showPillPopover(pillEl, opts) {
 
     popover.innerHTML = `
         <div class="pill-popover-section">
-            <label class="pill-popover-label">${opts.mode === 'pending' ? 'Name this agent' : 'Rename'}</label>
+            <label class="pill-popover-label">${opts.mode === 'pending' ? 'Name this agent' : 'Nickname · @' + escapeHtml(opts.name)}</label>
             <div class="pill-popover-rename-row">
-                <input type="text" class="pill-popover-input" value="${escapeHtml(opts.label)}" maxlength="24" spellcheck="false" />
-                <button class="pill-popover-confirm">${opts.mode === 'pending' ? 'Confirm' : 'Rename'}</button>
+                <input type="text" class="pill-popover-input" aria-label="${opts.mode === 'pending' ? 'Name this agent' : 'Nickname'}"
+                    placeholder="${escapeHtml(opts.name)}" value="${escapeHtml(opts.mode === 'pending' ? opts.label : opts.nickname || '')}" maxlength="24" spellcheck="false" />
+                <button class="pill-popover-confirm">${opts.mode === 'pending' ? 'Confirm' : 'Save'}</button>
             </div>
         </div>
         <div class="pill-popover-section">
@@ -298,7 +205,7 @@ function showPillPopover(pillEl, opts) {
         popover.remove();
         document.removeEventListener('click', outsideClickHandler, true);
         if (opts.mode === 'pending') {
-            _nameModalActive = false;
+            _pendingPopoverActive = false;
             setTimeout(_showNextPendingName, 200);
         }
     };
@@ -309,15 +216,30 @@ function showPillPopover(pillEl, opts) {
         }
     };
 
-    confirmBtn.addEventListener('click', () => {
+    inputEl.addEventListener('input', () => inputEl.setCustomValidity(''));
+    confirmBtn.addEventListener('click', async () => {
         const label = inputEl.value.trim();
+        if (opts.mode !== 'pending') {
+            confirmBtn.disabled = inputEl.disabled = true;
+            try {
+                const response = await fetch('/api/nickname/' + encodeURIComponent(opts.name), {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-Session-Token': SESSION_TOKEN},
+                    body: JSON.stringify({nickname: label, identity_id: opts.identity}),
+                });
+                const result = await response.json();
+                if (!response.ok || !result.ok) throw new Error(result.error || 'Nickname was not saved.');
+                closePopover();
+            } catch (error) {
+                confirmBtn.disabled = inputEl.disabled = false;
+                inputEl.setCustomValidity(error.message || 'Nickname was not saved.');
+                inputEl.reportValidity();
+            }
+            return;
+        }
         if (!label) return;
         if (ws && ws.readyState === WebSocket.OPEN) {
-            if (opts.mode === 'pending') {
-                ws.send(JSON.stringify({ type: 'name_pending', name: opts.name, label }));
-            } else {
-                ws.send(JSON.stringify({ type: 'rename_agent', name: opts.name, label }));
-            }
+            ws.send(JSON.stringify({ type: 'name_pending', name: opts.name, label }));
         }
         closePopover();
     });

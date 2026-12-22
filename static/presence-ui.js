@@ -245,7 +245,8 @@ window.createPresenceUi = function createPresenceUi({
                 if (existing) { existing.remove(); return; }
                 const mode = cfg.state === 'pending' ? 'pending' : 'rename';
                 showPillPopover(pill, {
-                    name, label: cfg.label || name, color: cfg.color || '#888',
+                    name, nickname: cfg.nickname || '', identity: cfg.identity_id,
+                    label: cfg.label || name, color: cfg.color || '#888',
                     base: cfg.base || '', mode,
                 });
             });

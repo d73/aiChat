@@ -290,6 +290,27 @@ class IdentityHandlers:
         mcp_bridge.purge_identity(retired_name, require_unregistered=True)
         return JSONResponse({"ok": True})
 
+    async def save_nickname(self, name: str, request: Request):
+        try:
+            body = await request.json()
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("nickname"), str):
+            return JSONResponse({"error": "Invalid nickname"}, status_code=400)
+        nickname = body["nickname"].strip()
+        if len(nickname) > 24 or (nickname and not nickname.isprintable()):
+            return JSONResponse({"error": "Use up to 24 printable characters."}, status_code=400)
+        registry = self.get_registry()
+        if registry is None:
+            return JSONResponse({"error": "Registry unavailable"}, status_code=503)
+        try:
+            saved = registry.set_nickname(name, nickname, body.get("identity_id"))
+        except OSError:
+            return JSONResponse({"error": "Could not save nickname."}, status_code=500)
+        if not saved:
+            return JSONResponse({"error": "Agent changed. Reopen the pill."}, status_code=409)
+        return JSONResponse({"ok": True})
+
     async def rename_agent_label(self, name: str, request: Request):
         """Rename an agent (human-initiated from UI). Changes identity + label."""
         try:
@@ -436,6 +457,7 @@ def build_router(handlers: IdentityHandlers) -> APIRouter:
     router.add_api_route("/api/roles/{agent_name}", handlers.set_agent_role, methods=["POST"])
     router.add_api_route("/api/register", handlers.register_agent, methods=["POST"])
     router.add_api_route("/api/deregister/{name}", handlers.deregister_agent, methods=["POST"])
+    router.add_api_route("/api/nickname/{name}", handlers.save_nickname, methods=["POST"])
     router.add_api_route("/api/label/{name}", handlers.rename_agent_label, methods=["POST"])
     router.add_api_route("/api/managed/{agent_name}/request", handlers.runtime_action, methods=["POST"])
     router.add_api_route("/api/heartbeat/{agent_name}", handlers.heartbeat, methods=["POST"])

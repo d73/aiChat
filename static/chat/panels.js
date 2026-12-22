@@ -11,7 +11,11 @@ function setSidePanelOpen(name, { remember = false } = {}) {
     for (const [key, id] of Object.entries(SIDE_PANELS)) {
         const panel = document.getElementById(id);
         const active = key === name;
-        if (key === 'jobs' && !active && !panel.inert) window.Jobs?.onSidePanelLeave();
+        if (key === 'jobs' && !active && !panel.inert) {
+            const jobs = window.Jobs;
+            if (jobs?.onSidePanelLeave) jobs.onSidePanelLeave();
+            else jobs?.onSidePanelClose?.(); // Cached Jobs script from before the rename.
+        }
         panel.classList.toggle('hidden', !active);
         panel.inert = !active;
         const button = document.getElementById(key + '-toggle');

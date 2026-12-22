@@ -64,6 +64,12 @@ function connectSuite(adapter) {
         product: 'aichat',
         connect(search, close) {
             bar.onkeydown = event => {
+                if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing && !event.repeat &&
+                    bar.classList.contains("suite-panel") && !document.querySelector("dialog[open]")) {
+                    event.preventDefault();
+                    finish();
+                    return;
+                }
                 if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
                     event.preventDefault();
                     search();

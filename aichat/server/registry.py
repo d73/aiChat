@@ -82,6 +82,7 @@ class RuntimeRegistry:
         self.has_persisted_snapshot = False
         self.recovered_on_load = False
         self._data_dir = Path(data_dir)
+        self._nicknames: dict[str, str] = {}
         self._profiles: dict[str, dict[str, dict]] = {}
         self._legacy_slot_names = False
         self._load_renames()
@@ -178,6 +179,7 @@ class RuntimeRegistry:
             "instances": {n: _inst_full(i) for n, i in self._instances.items()},
             "reclaimable": {n: _inst_full(i) for n, i in self._reclaimable.items()},
             "profiles": self._profiles,
+            "nicknames": self._nicknames,
         })
 
     def _write_instances(self, data: str) -> None:
@@ -234,6 +236,10 @@ class RuntimeRegistry:
             return
         # Slot-based profiles were added when automatic slot 1 stopped using "-1".
         self._legacy_slot_names = "profiles" not in data
+        nicknames = data.get("nicknames", {})
+        if isinstance(nicknames, dict):
+            self._nicknames = {key: value for key, value in nicknames.items()
+                               if isinstance(value, str) and 0 < len(value) <= 24}
         saved_profiles = data.get("profiles", {})
         damaged = False
         if not isinstance(saved_profiles, dict):
@@ -594,6 +600,25 @@ class RuntimeRegistry:
         self._renames.pop(new_name, None)
         self._renames[old_name] = new_name
 
+    def set_nickname(self, name: str, nickname: str, identity: str) -> bool:
+        """Keep display preferences by handle across slot changes and token rotation."""
+        with self._persistence_lock, self._lock:
+            inst = self._instances.get(name)
+            if not inst or inst.identity_id != identity:
+                return False
+            previous = self._nicknames.copy()
+            if nickname:
+                self._nicknames[name] = nickname
+            else:
+                self._nicknames.pop(name, None)
+            try:
+                self._write_instances(self._serialize_instances_locked())
+            except Exception:
+                self._nicknames = previous
+                raise
+        self._notify()
+        return True
+
     def set_label(self, name: str, label: str) -> bool:
         """Set display label only (no identity change)."""
         with self._lock:
@@ -640,7 +665,9 @@ class RuntimeRegistry:
         with self._lock:
             return {
                 n: {"color": i.display_color, "label": i.label, "base": i.base, "state": i.state,
-                    "identity_id": i.identity_id}
+                    "identity_id": i.identity_id,
+                    **({"nickname": self._nicknames[n], "label": f"{self._nicknames[n]} (@{n})"}
+                       if n in self._nicknames else {})}
                 for n, i in self._instances.items()
             }
 

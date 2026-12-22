@@ -7,8 +7,6 @@ function setupKeyboardShortcuts() {
 
         if (e.key === 'Escape') {
             if (e.defaultPrevented || e.isComposing || e.repeat || _helpOpen) return;
-            const nameModal = document.getElementById('agent-name-modal');
-            if (nameModal && !nameModal.classList.contains('hidden')) { _closeAgentNameModal(); return; }
             const deleteJobModal = document.getElementById('delete-job-modal');
             if (deleteJobModal && !deleteJobModal.classList.contains('hidden')) { closeDeleteJobModal(); return; }
             if (modalOpen) { closeImageModal(); return; }
