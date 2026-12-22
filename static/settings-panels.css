@@ -626,3 +626,64 @@
 #settings-bar[data-page] details[hidden],
 #settings-bar[data-page=appearance] :is(.settings-field:has(#setting-font,#setting-font-size),[data-theme-packs]) {display:none}
 #settings-bar.suite-panel [data-sound-packs] { display: none; }
+
+/* Match the host Settings column without narrowing standalone chat. */
+#content-area #settings-bar.suite-panel[data-page] {
+    background: var(--bg);
+    border: 0;
+    padding: clamp(14px, 4vw, 56px);
+    box-sizing: border-box;
+    overflow: auto;
+}
+#settings-bar.suite-panel[data-page] > :is(.side-panel-header, .settings-sections) {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 0;
+    flex: none;
+    overflow: visible;
+    background: transparent;
+    border: 0;
+}
+#settings-bar.suite-panel[data-page] .side-panel-title {
+    font: 700 22px/1.3 "Segoe UI", sans-serif;
+    color: var(--text);
+    margin-bottom: 20px;
+    text-transform: none;
+    letter-spacing: normal;
+}
+#settings-bar.suite-panel[data-page] .settings-section > summary { display: none; }
+#settings-bar.suite-panel[data-page] .settings-section { border: 0; }
+#settings-bar.suite-panel[data-page] .settings-section-fields {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0;
+    gap: 0;
+}
+#settings-bar.suite-panel[data-page] .settings-field {
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border);
+    gap: 12px;
+}
+#settings-bar.suite-panel[data-page] .settings-field :is(select, input[type=text], input[type=email], input[type=number]) {
+    box-sizing: border-box;
+    width: min(48%, 280px);
+    min-width: 0;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--control);
+    color: inherit;
+    font: inherit;
+}
+
+#settings-bar.suite-panel[data-page] .side-panel-title:focus { outline: none; }
+#settings-bar.suite-panel[data-page] .settings-field > label {
+    font: 15px "Segoe UI", sans-serif;
+    color: var(--text);
+}
+#settings-bar.suite-panel[data-page] #visible-controls {
+    padding: 16px;
+    background: var(--surface, var(--bg));
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}

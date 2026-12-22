@@ -53,6 +53,7 @@ function connectSuite(adapter) {
         bar.classList.remove('suite-panel');
         delete bar.dataset.page;
         for (const item of bar.querySelectorAll('details.settings-section')) item.hidden = false;
+        bar.querySelector('.side-panel-title').removeAttribute('tabindex');
         bar.querySelector('.side-panel-title').textContent = 'Settings';
         if (previous() === 'settings') setSidePanelOpen(restore && restore !== 'settings' ? restore : 'inbox');
         closed();
@@ -130,9 +131,13 @@ function connectSuite(adapter) {
                 for (const item of sections) item.hidden = item !== target;
                 target.open = true;
                 bar.dataset.page = key;
-                bar.querySelector('.side-panel-title').textContent = 'aiChat · ' + target.querySelector('summary').textContent;
+                const title = bar.querySelector('.side-panel-title');
+                title.textContent = target.querySelector('summary').textContent;
+                title.tabIndex = -1;
+                bar.scrollTop = 0;
+                title.focus({preventScroll:true});
             }
-            (target || bar).querySelector('summary')?.focus();
+            if (!target) bar.querySelector('summary')?.focus();
         },
         close:finish,
         focusTrigger() {
