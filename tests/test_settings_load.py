@@ -54,7 +54,7 @@ class SettingsLoadTests(unittest.TestCase):
 
     def test_hidden_controls_only_accepts_operator_updates_and_keeps_other_preferences(self):
         app.room_settings.update(channels=["general"], hidden_controls=["mic"], font_size=19,
-                                 ui_prefs={"sidebar_mode": "sidebar"})
+                                 ui_prefs={"attention_style": "highlight"})
 
         def edit(value, request_id):
             return {
@@ -81,7 +81,7 @@ class SettingsLoadTests(unittest.TestCase):
                          [["jobs-toggle"], ["jobs-toggle"], []])
         saved = json.loads(self.path.read_text("utf-8"))
         self.assertEqual((saved["hidden_controls"], saved["font_size"]), ([], 19))
-        self.assertEqual(saved["ui_prefs"], {"sidebar_mode": "sidebar"})
+        self.assertEqual(saved["ui_prefs"], {"attention_style": "highlight"})
 
     def test_corrupt_file_is_kept_and_defaults_are_used(self):
         self.path.write_text('{"title": "mine", "channels": ["general", "x"', "utf-8")
@@ -180,7 +180,7 @@ class SettingsLoadTests(unittest.TestCase):
         }), "utf-8")
         app._load_settings()
         self.assertEqual(app.room_settings["agent_colors"], {"claude": "#ff0000"})
-        self.assertEqual(app.room_settings["ui_prefs"], {"sidebar_mode": "sidebar"})
+        self.assertEqual(app.room_settings["ui_prefs"], {})
 
     def test_wrong_typed_synced_options_return_to_uninitialized(self):
         self.path.write_text(json.dumps({"agent_colors": "x", "ui_prefs": []}), "utf-8")

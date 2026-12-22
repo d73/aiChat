@@ -121,106 +121,6 @@ function channelClearButton(name) {
 }
 
 function renderChannelTabs() {
-    const container = document.getElementById('channel-tabs');
-    if (!container) return;
-
-    cancelFolderClicks(container);
-    // Preserve inline create input if it exists
-    hideChannelName();
-    const existingCreate = container.querySelector('.channel-inline-create');
-    const focusedEditorControl = existingCreate?.contains(document.activeElement) ? document.activeElement : null;
-    const scrollLeft = container.scrollLeft;
-    container.innerHTML = '';
-
-    _groupSignature = _computeGroupSignature();
-    for (const name of sortedChannelList()) {
-        const group = channelGroup(name);
-        const tab = document.createElement('button');
-        tab.className = 'channel-tab' + (name === window.activeChannel ? ' active' : '')
-            + (group !== 'active' ? ' dimmed' : '');
-        tab.dataset.channel = name;
-        if (name === window.activeChannel) tab.setAttribute('aria-current', 'true');
-        if (group !== 'active') tab.dataset.hint = group === 'archived' ? 'Archived' : 'Inactive';
-        const needsYou = window.ChannelAttention ? window.ChannelAttention.reason(name) : '';
-        if (needsYou) { tab.classList.add('needs-you'); tab.dataset.hint = needsYou; }
-
-        const label = document.createElement('span');
-        label.className = 'channel-tab-label';
-        label.textContent = '# ' + name;
-        tab.appendChild(label);
-        showFullChannelNameOnInteraction(tab, label, name);
-        if (name === 'system') window.SystemChannel?.channelLabel(tab, label);
-
-        const unread = window.channelUnread[name] || 0;
-        if (unread > 0 && name !== window.activeChannel) {
-            const dot = document.createElement('span');
-            dot.className = 'channel-unread-dot';
-            dot.textContent = unread > 99 ? '99+' : unread;
-            tab.appendChild(dot);
-        }
-
-        // Channel actions (visible in edit mode).
-        if (!builtInChannels.includes(name)) {
-            const actions = document.createElement('span');
-            actions.className = 'channel-tab-actions';
-
-            const editBtn = document.createElement('button');
-            editBtn.className = 'ch-edit-btn';
-            editBtn.dataset.hint = 'Rename';
-            editBtn.setAttribute('aria-label', editBtn.dataset.hint);
-            editBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11.5 2.5l2 2L5 13H3v-2L11.5 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>';
-            editBtn.onclick = (e) => { e.stopPropagation(); showChannelRenameDialog(name); };
-            actions.appendChild(editBtn);
-            actions.appendChild(channelClearButton(name));
-
-            const archiveBtn = document.createElement('button');
-            archiveBtn.className = 'ch-archive-btn';
-            archiveBtn.dataset.hint = group === 'archived' ? 'Restore' : 'Archive';
-            archiveBtn.setAttribute('aria-label', archiveBtn.dataset.hint);
-            archiveBtn.innerHTML = group === 'archived' ? _RESTORE_ICON : _ARCHIVE_ICON;
-            archiveBtn.onclick = (e) => { e.stopPropagation(); _sendArchive(name, group !== 'archived'); };
-            actions.appendChild(archiveBtn);
-
-            const delBtn = document.createElement('button');
-            delBtn.className = 'ch-delete-btn';
-            delBtn.dataset.hint = 'Delete';
-            delBtn.setAttribute('aria-label', delBtn.dataset.hint);
-            delBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M6 4V3h4v1M5 4v8.5h6V4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-            delBtn.onclick = (e) => { e.stopPropagation(); deleteChannel(name); };
-            actions.appendChild(delBtn);
-
-            tab.appendChild(actions);
-        } else if (name === 'general') {
-            const actions = document.createElement('span');
-            actions.className = 'channel-tab-actions';
-            actions.appendChild(channelClearButton(name));
-            tab.appendChild(actions);
-        }
-        if (name !== 'system') addChannelWorkFolderControl(name, tab, 'channel-tabs');
-
-        tab.onclick = (e) => {
-            if (e.target.closest('.channel-tab-actions')) return;
-            if (name === window.activeChannel) {
-                // Second click on active tab -- toggle edit controls
-                if (name !== 'system') tab.classList.toggle('editing');
-            } else {
-                // Clear any editing state, switch channel
-                document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
-                switchChannel(name);
-            }
-        };
-
-        container.appendChild(tab);
-        if (name === 'system') appendSystemDivider(container);
-    }
-
-    // Re-append inline create if it was open
-    if (existingCreate) {
-        restoreChannelEditor(container, existingCreate);
-    }
-
-    container.scrollLeft = scrollLeft;
-    focusedEditorControl?.focus({ preventScroll: true });
     renderChannelSidebar();
     syncChannelWorkFolderAnchor();
 }
@@ -568,7 +468,7 @@ function switchChannel(name) {
     window.Jobs?.closeMainJob?.();
     if (name === window.activeChannel) return;
     cancelFolderClicks();
-    const focusedList = document.activeElement?.closest('#channel-tabs, #channel-sidebar-list');
+    const focusedList = document.activeElement?.closest('#channel-sidebar-list');
     const prevChannel = window.activeChannel;
     // Save top-visible message ID for current channel
     const topId = _getTopVisibleMsgId();
@@ -584,7 +484,6 @@ function switchChannel(name) {
     if (focusedList) findChannelEntry(focusedList, name)?.focus({ preventScroll: true });
     if (typeof updateEarlierHistoryControl === 'function') updateEarlierHistoryControl();
     Store.set('activeChannel', name);
-    document.querySelector('#channel-tabs .channel-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     // Restore: scroll to saved message, or bottom if none saved
     const savedId = _channelScrollMsg[name];
     if (savedId) {
@@ -750,7 +649,7 @@ async function refreshChannelWorkFolders() {
     folderDoubleClickMs = Number.isInteger(doubleClickMs) && doubleClickMs > 0 ? doubleClickMs : 500;
     const previous = channelWorkFolders;
     channelWorkFolders = new Map(Object.entries(channels || {}));
-    document.querySelectorAll('#channel-tabs .channel-tab, #channel-sidebar-list .channel-sidebar-row')
+    document.querySelectorAll('#channel-sidebar-list .channel-sidebar-row')
         .forEach(row => {
             const button = row.querySelector('.channel-folder-button');
             const folder = channelWorkFolders.get(row.dataset.channel);
@@ -1110,7 +1009,7 @@ function showFullChannelNameOnInteraction(item, label, name) {
 }
 
 function findChannelEntry(container, name) {
-    return [...container.querySelectorAll('.channel-tab, .channel-sidebar-row')]
+    return [...container.querySelectorAll('.channel-sidebar-row')]
         .find(entry => entry.dataset.channel === name);
 }
 
@@ -1142,14 +1041,7 @@ function validateChannelInput(value, oldName) {
 }
 
 function showChannelCreateDialog() {
-    const inSidebar = document.body.classList.contains('channels-in-sidebar');
-    const container = document.getElementById(inSidebar ? 'channel-sidebar-list' : 'channel-tabs');
-    const addButton = document.getElementById(inSidebar ? 'channel-sidebar-add' : 'channel-add-btn');
-    openChannelEditor(container, addButton);
-}
-
-function showChannelRenameDialog(oldName) {
-    showInlineChannelRename(document.getElementById('channel-tabs'), oldName);
+    openChannelEditor(document.getElementById('channel-sidebar-list'), document.getElementById('channel-sidebar-add'));
 }
 
 function showInlineChannelRename(container, oldName) {
@@ -1282,109 +1174,22 @@ function openChannelEditor(container, trigger, oldName) {
 // Delete
 // ---------------------------------------------------------------------------
 
-function deleteChannel(name) {
-    if (builtInChannels.includes(name)) return;
-    const tab = findChannelEntry(document.getElementById('channel-tabs'), name);
-    if (!tab || tab.classList.contains('confirm-delete')) return;
-
-    const label = tab.querySelector('.channel-tab-label');
-    const actions = tab.querySelector('.channel-tab-actions');
-    const originalText = label.textContent;
-    const originalOnclick = tab.onclick;
-
-    tab.classList.add('confirm-delete');
-    tab.classList.remove('editing');
-    label.textContent = `delete #${name}?`;
-    if (actions) actions.style.display = 'none';
-
-    const confirmBar = document.createElement('span');
-    confirmBar.className = 'channel-delete-confirm';
-
-    const tickBtn = document.createElement('button');
-    tickBtn.className = 'ch-confirm-yes';
-    tickBtn.dataset.hint = 'Confirm delete';
-    tickBtn.setAttribute('aria-label', tickBtn.dataset.hint);
-    tickBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8.5l3.5 3.5 6.5-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-
-    const crossBtn = document.createElement('button');
-    crossBtn.className = 'ch-confirm-no';
-    crossBtn.dataset.hint = 'Cancel';
-    crossBtn.setAttribute('aria-label', crossBtn.dataset.hint);
-    crossBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-
-    confirmBar.appendChild(tickBtn);
-    confirmBar.appendChild(crossBtn);
-    tab.appendChild(confirmBar);
-
-    const revert = () => {
-        tab.classList.remove('confirm-delete');
-        label.textContent = originalText;
-        if (actions) actions.style.display = '';
-        confirmBar.remove();
-        tab.onclick = originalOnclick;
-        document.removeEventListener('click', outsideClick);
-    };
-
-    tickBtn.onclick = (e) => {
-        e.stopPropagation();
-        revert();
-        window.ws.send(JSON.stringify({ type: 'channel_delete', name }));
-        if (window.activeChannel === name) switchChannel('general');
-    };
-
-    crossBtn.onclick = (e) => {
-        e.stopPropagation();
-        revert();
-    };
-
-    tab.onclick = (e) => { e.stopPropagation(); };
-
-    const outsideClick = (e) => {
-        if (!tab.contains(e.target)) revert();
-    };
-    setTimeout(() => document.addEventListener('click', outsideClick), 0);
-}
-
-// ---------------------------------------------------------------------------
-// Sidebar mode toggle + resize grip
-// ---------------------------------------------------------------------------
-
-const SIDEBAR_MODE_KEY = 'aichat-channel-sidebar-mode';
 const SIDEBAR_WIDTH_KEY = 'aichat-channel-sidebar-w';
-
-function setChannelSidebarMode(mode, persist = true) {
-    const sidebar = document.getElementById('channel-sidebar');
-    if (!sidebar) return;
-
-    const on = mode === 'sidebar';
-    document.body.classList.toggle('channels-in-sidebar', on);
-    sidebar.classList.toggle('hidden', !on);
-
-    if (persist) { localStorage.setItem(SIDEBAR_MODE_KEY, mode); if (typeof saveUiPrefs === 'function') saveUiPrefs(); }
-    const setting = document.getElementById('setting-channel-sidebar');
-    if (setting && setting.value !== mode) setting.value = mode;
-
-    if (on) renderChannelSidebar();
-}
-
-function _restoreSidebarState() {
-    let savedMode = 'top';
-    try { savedMode = localStorage.getItem(SIDEBAR_MODE_KEY) || savedMode; } catch {}
-    setChannelSidebarMode(savedMode, false);
-}
 
 // ---------------------------------------------------------------------------
 // Init
 // ---------------------------------------------------------------------------
 
 function _channelsInit() {
-    _restoreSidebarState();
-
-    const setting = document.getElementById('setting-channel-sidebar');
-    if (setting) {
-        setting.addEventListener('change', () => setChannelSidebarMode(setting.value));
-    }
-
+    // Keep this window's last confirmed list visible until room settings arrive.
+    try {
+        const saved = JSON.parse(sessionStorage.getItem('aichat-channel-list'));
+        if (Array.isArray(saved) && saved.includes('general') &&
+            saved.every(name => typeof name === 'string')) {
+            window.channelList = saved;
+        }
+    } catch {}
+    renderChannelTabs();
     document.addEventListener('keydown', (event) => {
         if (event.key === 'Escape') hideChannelName();
     });
@@ -1392,13 +1197,6 @@ function _channelsInit() {
     document.addEventListener('scroll', () => {
         if (channelNameTooltip) placeChannelPopover(channelNameTooltip, channelNameAnchor);
     }, true);
-
-    // Dismiss channel edit controls when clicking outside channel bar
-    document.addEventListener('click', (e) => {
-        if (!e.target.closest('#channel-bar')) {
-            document.querySelectorAll('.channel-tab.editing').forEach(t => t.classList.remove('editing'));
-        }
-    });
 
     // Channels go idle with the clock, not with an event, so re-check each minute
     // and redraw only when a channel actually changed group.
@@ -1415,11 +1213,8 @@ window.showChannelCreateDialog = showChannelCreateDialog;
 window.switchChannel = switchChannel;
 window.filterMessagesByChannel = filterMessagesByChannel;
 window.renderChannelTabs = renderChannelTabs;
-window.deleteChannel = deleteChannel;
-window.showChannelRenameDialog = showChannelRenameDialog;
 window.renderChannelSidebar = renderChannelSidebar;
 window.setChannelPrefs = setChannelPrefs;
 window.noteChannelActivity = noteChannelActivity;
 window.channelGroup = channelGroup;
-window.setChannelSidebarMode = setChannelSidebarMode;
 window.Channels = { init: _channelsInit };

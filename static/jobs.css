@@ -1582,7 +1582,6 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 .main-job :is(#timeline, #scroll-anchor, #job-detail-channel),
-.main-job .jobs-detail-actions .side-panel-close { display: none; }
 #main-job-view:not([hidden]) {
     display: flex;
     flex: 1 1 0;

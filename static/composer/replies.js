@@ -13,7 +13,8 @@ export function createReplies({ renderedSender, senderAppearance, escapeHtml, se
         const resolved = senderAppearance(sender).agent;
         // Prefer verified renames. A restart can replace the session behind a handle.
         const handle = sender.sender_kind === 'agent' ? sender.sender.toLowerCase() : null;
-        if (!replyingTo.bound) selectReplyTarget(resolved, handle, sender.sender_base);
+        if (!replyingTo.bound) selectReplyTarget(resolved, handle, sender.sender_base,
+            sender.sender_kind === 'human' ? text : undefined);
 
         document.getElementById('input').focus();
     }

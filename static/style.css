@@ -546,17 +546,6 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
     #header-toolbar { flex-wrap: wrap; }
 }
 
-@media (max-width: 700px) {
-    #content-area { position: relative; }
-    .side-panel {
-        --panel-min: min(260px, 100vw);
-        --panel-max: 100vw;
-        position: absolute;
-        inset: 0 0 0 auto;
-        z-index: 20;
-    }
-    .side-panel:not(.hidden) { z-index: 21; }
-}
 
 .visually-hidden {
     position: absolute;
@@ -765,6 +754,9 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
     content: '▸ ';
 }
 
+/* Empty status headers are only useful as drag destinations. */
+#rules-list:not(:has(.rule-card.dragging)) .rules-group-header.empty-group,
+#rules-list .rules-group-header.empty-group + .rules-group-items { display: none; }
 .rules-group-header.empty-group,
 .jobs-group-header.empty-group { opacity: 0.35; }
 

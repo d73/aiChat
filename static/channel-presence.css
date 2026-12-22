@@ -348,37 +348,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--text-dim);
+    color: inherit;
     background: transparent;
-    border: 1px solid transparent;
+    border: 0;
     border-radius: var(--radius-sm);
-    padding: 2px;
+    padding: 3px;
     cursor: pointer;
     line-height: 1;
-    opacity: 0.35;
-    transition: opacity 0.12s, background 0.12s;
-}
-
-.channel-sidebar-row:is(:hover, :focus-within) > .channel-folder-button,
-.channel-tab:is(:hover, :focus-within, .editing) > .channel-folder-button,
-.channel-folder-button:is(.linked, [aria-expanded="true"]) {
-    opacity: 1;
-}
-
-.channel-folder-button:hover,
-.channel-folder-button:focus-visible {
-    color: var(--text);
-    background: var(--white-08);
-}
-
-.channel-folder-button.linked {
-    color: var(--accent-ink);
-    border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.channel-folder-button.linked:is(:hover, :focus-visible) {
-    background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 
 .channel-folder-popover {

@@ -76,8 +76,6 @@ def clean_ui_prefs(raw: dict) -> dict:
     att = raw.get("attention_sound")
     if isinstance(att, str) and _re.fullmatch(r"[a-z0-9-]{1,40}", att):  # sound name, "none", or legacy on/off
         out["attention_sound"] = att
-    if raw.get("sidebar_mode") in ("top", "sidebar"):
-        out["sidebar_mode"] = raw["sidebar_mode"]
     if raw.get("channel_attention") in ("off", "highlight", "flash"):
         out["channel_attention"] = raw["channel_attention"]
     color = raw.get("attention_color")

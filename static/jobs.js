@@ -443,7 +443,7 @@ function closeMainJob() {
 }
 
 document.getElementById('sidebar-show-jobs').onclick = () => {
-    window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
+    window._preserveScroll(() => window.setSidePanelOpen('jobs', { remember: true }));
     if (!mainJob) jobDetail?.showJobsListView();
     renderJobsList();
     document.querySelector('#jobs-list-view .job-filter-trigger').focus({ preventScroll: true });
@@ -1043,7 +1043,7 @@ function closeDeleteJobModal() {
 async function openJobFromBreadcrumb(jobId) {
     const job = jobsData.find(a => a.id === jobId);
     if (!job) return;
-    window._preserveScroll(() => window.setSidePanelOpen('jobs', true, { remember: true }));
+    window._preserveScroll(() => window.setSidePanelOpen('jobs', { remember: true }));
     await openJobConversation(jobId);
 }
 
@@ -1219,7 +1219,7 @@ window.handleJobEvent = handleJobEvent;
 window.Jobs = {
     applyFilters: applyJobFilters,
     openSidebarJob, closeMainJob,
-    onSidePanelClose() {
+    onSidePanelLeave() {
         if (mainJob) {
             mainJob.sideJobId = null;
             return;

@@ -5,7 +5,6 @@
         const badge = document.getElementById('inbox-badge');
         const list = panel.querySelector('.inbox-list');
         const feedback = panel.querySelector('[role=status]');
-        const close = panel.querySelector('button');
         let timer, revision = 0, selected;
         const storageKey = 'aichat-inbox-dismissed';
         const keyOf = item => [item.job ?? 'message', item.id, item.timestamp].join(':');
@@ -55,28 +54,18 @@
             if (selected === row) clearSelection();
             row.remove();
             updateCount();
-            if (focused) (next?.querySelector('.inbox-body') || close).focus();
+            if (focused) (next?.querySelector('.inbox-body') || panel).focus();
         });
         // Navigation can move focus into the timeline. A later click elsewhere
         // ends the selection so an unrelated Backspace cannot dismiss a decision.
         document.addEventListener('pointerdown', event => {
             if (selected && !panel.contains(event.target)) clearSelection();
         }, true);
-        close.onclick = () => {
-            clearSelection();
-            closeSidePanel('inbox');
-        };
         window.toggleInboxPanel = options => toggleSidePanel('inbox', () => {
-            if (!options?.restore) close.focus();
+            if (!options?.restore) panel.focus();
             refresh();
         }, options);
         toggle.onclick = () => selectSidePanel('inbox');
-        panel.addEventListener('keydown', event => {
-            if (event.key === 'Escape' && !event.isComposing && !event.defaultPrevented) {
-                event.stopPropagation();
-                if (!event.repeat) close.click();
-            }
-        });
 
         async function request(path, body) {
             const response = await fetch(path, {
@@ -132,7 +121,6 @@
                 selected?.removeAttribute('aria-current');
                 selected = row;
                 row.setAttribute('aria-current', 'true');
-                if (matchMedia('(max-width: 700px)').matches) closeSidePanel('inbox');
                 if (item.job) {
                     navigation++;
                     window.Jobs.openSidebarJob(item.job);

@@ -22,15 +22,10 @@
   #sender-label { max-width:35%; overflow:hidden; text-overflow:ellipsis; }
   #input-row .send-group { margin-left:auto; }
 }
-/* Keep the same overlay behavior as the phone layout when a pair of
-   expanded sidebars would leave no usable room for the conversation. */
-@media (min-width:701px) and (max-width:950px) {
-  #content-area:has(#channel-sidebar:not(.hidden)) { position:relative; }
-  #content-area:has(#channel-sidebar:not(.hidden)) .side-panel {
-    position:absolute; inset:0 0 0 auto; z-index:20;
-  }
-  #content-area:has(#channel-sidebar:not(.hidden)) .side-panel:not(.hidden) { z-index:21; }
-}
+/* Keep all columns reachable when their minimum widths exceed the viewport. */
+#content-area { overflow-x:auto; }
+#conversation-column { min-width:min(320px, 90vw); }
+.side-panel.hidden { display:none; }
 @media (max-width:700px) {
   #channel-sidebar { max-width:min(40vw,400px); }
   #chat-composer { padding-inline:8px; }

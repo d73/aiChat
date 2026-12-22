@@ -316,6 +316,8 @@ function renderRulesPanel() {
     }
 
     for (const group of [drafts, ...activeGroups.values(), archive]) {
+        // Keep one activation drop target when there are no active rules.
+        if (group.key === 'active' && !group.items.length && (activeCount || group.label !== 'All')) continue;
         // Active cards follow the same store order as their numbers and the export.
         if (group.key !== 'active') group.items.sort((a, b) => b.id - a.id);
 
@@ -469,6 +471,7 @@ function renderRulesPanel() {
 
         itemsContainer.appendChild(itemsInner);
         list.appendChild(itemsContainer);
+        if (isEmpty && _expandedRulesGroupKey === accordionKey) _expandedRulesGroupKey = null;
         setRulesGroupExpanded(header, _expandedRulesGroupKey === accordionKey);
     }
 

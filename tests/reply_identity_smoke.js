@@ -107,6 +107,14 @@ replies.startReply(1);
 assert.deepEqual([...context.draftRecipients(elements.input.value).targets], []);
 assert.equal(context.senderAppearance(context.renderedSender(message)).avatar, 'user-avatar');
 
+context.applyAgentConfig({ a1: {}, a2: {}, a3: {}, a4: {} });
+message.dataset.rawText = '@a3 @a2 @a1 @A2 ignore `@a4`';
+elements.input.value = '@a4 follow up';
+replies.startReply(1);
+assert.equal(elements.input.value, '@a1 @a2 @a3 follow up');
+
+context.applyAgentConfig(roster);
+elements.input.value = '';
 message.dataset.senderKind = '';
 replies.startReply(1);
 assert.deepEqual([...context.draftRecipients(elements.input.value).targets], ['c7']);

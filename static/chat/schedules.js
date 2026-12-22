@@ -12,16 +12,10 @@ function handleScheduleEvent(action, schedule) {
     renderSchedulesPanel();
 }
 
-function toggleSchedulesPanel(forceOpen, options) {
-    toggleSidePanel('schedules', renderSchedulesPanel, {
-        ...options, forceOpen: typeof forceOpen === 'boolean' ? forceOpen : undefined,
-    });
+function toggleSchedulesPanel(options) {
+    toggleSidePanel('schedules', renderSchedulesPanel, options);
 }
 
-function closeSchedulesPanel() {
-    setSidePanelOpen('schedules', false);
-}
-window.closeSchedulesPanel = closeSchedulesPanel;
 
 function scheduleNextLabel(schedule) {
     if (schedule.active === false) return 'Paused';
@@ -181,7 +175,7 @@ async function deleteSchedule(id) {
 }
 
 function showScheduleConfirmation() {
-    toggleSchedulesPanel(true);
+    toggleSchedulesPanel();
     showScheduleFeedback('Scheduled task created.');
 }
 

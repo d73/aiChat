@@ -22,11 +22,17 @@ export function editRecipients(text, changes) {
     return missing.map(([name]) => '@' + name + ' ').join('') + body;
 }
 
-export function replyRecipients(config, resolved, handle, base) {
-    if (!resolved && handle && base && config[handle]?.base === base) resolved = handle;
+export function replyRecipients(config, resolved, handle, base, originalText, groups = new Map()) {
+    const targets = originalText === undefined ? new Set(resolved ? [resolved] : []) : draftRecipients(originalText).targets;
+    for (const alias of [...targets]) {
+        if (originalText === undefined || Object.hasOwn(config, alias)) continue;
+        const group = groups.get(alias === 'all' || alias === 'both' ? null : alias);
+        for (const member of group?.members || []) targets.add(member);
+    }
+    if (!resolved && handle && base && config[handle]?.base === base) targets.add(handle);
     const changes = new Map([['all', false], ['both', false]]);
     for (const [name, cfg] of Object.entries(config)) {
-        if (cfg.state !== 'pending') changes.set(name, name === resolved);
+        if (cfg.state !== 'pending') changes.set(name, targets.has(name));
     }
     return changes;
 }
@@ -194,9 +200,9 @@ export function createMentions({ state, orderedAgentEntries }) {
         buildMentionToggles();
     }
 
-    function selectReplyTarget(resolved, handle, base) {
+    function selectReplyTarget(resolved, handle, base, originalText) {
         close();
-        const changes = replyRecipients(state.agentConfig, resolved, handle, base);
+        const changes = replyRecipients(state.agentConfig, resolved, handle, base, originalText, groups);
         for (const alias of groups.keys()) {
             if (alias && !changes.has(alias)) changes.set(alias, false);
         }

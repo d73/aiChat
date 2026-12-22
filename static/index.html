@@ -21,12 +21,12 @@
             }
         } catch {}
     </script>
-    <link rel="stylesheet" href="/static/channel-presence.css?v=21">
+    <link rel="stylesheet" href="/static/channel-presence.css?v=22">
     <link rel="stylesheet" href="/static/timeline.css?v=14">
     <link rel="stylesheet" href="/static/composer.css?v=3">
     <link rel="stylesheet" href="/static/settings-panels.css?v=15">
     <link rel="stylesheet" href="/static/rules-schedules-pins.css?v=3">
-    <link rel="stylesheet" href="/static/style.css?v=298">
+    <link rel="stylesheet" href="/static/style.css?v=299">
     <link rel="stylesheet" href="/static/help-guide.css?v=4">
     <link rel="stylesheet" href="/static/visible-controls.css?v=2">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=1">
@@ -73,7 +73,7 @@
                         </svg>
                         <span class="jobs-badge hidden" id="jobs-badge">0</span>
                     </button>
-                    <button type="button" class="settings-btn" data-reorderable id="inbox-toggle" data-hint="Inbox" aria-label="Inbox" aria-controls="inbox-panel" aria-expanded="false">
+                    <button type="button" class="settings-btn active" data-reorderable id="inbox-toggle" data-hint="Inbox" aria-label="Inbox" aria-controls="inbox-panel" aria-expanded="true">
                         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
                             <path d="M2 9L4.5 2.5H11.5L14 9V13H2ZM2 9H5.5L6.5 10.5H9.5L10.5 9H14" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
                         </svg>
@@ -119,13 +119,6 @@
             </div>
         </header>
 
-        <div id="channel-bar">
-            <div class="channel-main">
-                <div id="channel-tabs"></div>
-                <button id="channel-add-btn" class="channel-add" onclick="showChannelCreateDialog()" aria-label="Add channel" data-hint="Add channel">+</button>
-            </div>
-        </div>
-
         <div id="session-bar" class="hidden">
             <div class="session-info">
                 <span class="session-template"></span>
@@ -152,7 +145,7 @@
             <div id="action-error-path"></div>
         </div>
         <div id="content-area">
-            <aside id="channel-sidebar" class="hidden">
+            <aside id="channel-sidebar">
                 <div class="channel-sidebar-header">
                     <span>Channels</span>
                     <button type="button" id="channel-sidebar-add" class="channel-sidebar-header-add sidebar-icon" onclick="showChannelCreateDialog()" aria-label="Add channel" data-hint="Add channel">
@@ -299,10 +292,9 @@
             <span>#system is read-only. aiChat writes these entries automatically.</span>
         </div>
             </div>
-            <aside id="inbox-panel" class="side-panel hidden" aria-label="Inbox" inert>
+            <aside id="inbox-panel" class="side-panel" aria-label="Inbox" tabindex="-1">
                 <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="inbox-panel" aria-label="Resize Inbox"></div>
                 <div class="side-panel-header"><span class="side-panel-title">Inbox</span><small>Oldest first</small>
-                    <button type="button" class="side-panel-icon side-panel-close" data-hint="Close Inbox" aria-label="Close Inbox"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <div class="inbox-list"></div>
                 <div class="inbox-feedback" role="status"></div>
@@ -313,7 +305,6 @@
                     <div class="side-panel-header">
                         <span class="side-panel-title">Jobs</span>
                         <button type="button" class="job-filter-trigger" popovertarget="jobs-view-filter" aria-controls="jobs-view-filter" aria-expanded="false">Filter: All</button>
-                        <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" data-hint="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                     </div>
                     <div id="jobs-list" tabindex="-1" role="region" aria-label="Job list"></div>
                 </div>
@@ -333,7 +324,6 @@
                                 <span class="job-stalled-badge" id="job-stalled-indicator" hidden>Stalled</span>
                                 <button type="button" id="job-watchdog-snooze" class="side-panel-icon" data-hint="Snooze watchdog" aria-label="Snooze watchdog" aria-controls="job-watchdog-durations" aria-expanded="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></button>
                                 <button type="button" id="job-reopen-button" class="side-panel-icon" data-hint="Request reopen" aria-label="Request reopen" aria-controls="job-reopen-form" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 7M3 5v6h6"/></svg></button>
-                                <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('jobs')" data-hint="Close Jobs" aria-label="Close Jobs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                             </div>
                         </div>
                         <div class="jobs-detail-title-row">
@@ -424,7 +414,6 @@
                 <div class="side-panel-header">
                     <span class="side-panel-title">Scheduled tasks</span>
                     <button type="button" class="side-panel-icon" onclick="toggleSchedulePopover(event); document.getElementById('input').focus()" data-hint="Schedule a message" aria-label="Schedule a message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('schedules')" data-hint="Close scheduled tasks" aria-label="Close scheduled tasks"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <p id="schedules-feedback" class="hidden" role="status"></p>
                 <div id="schedules-list"></div>
@@ -438,7 +427,6 @@
                     <button type="button" class="side-panel-icon" id="rules-import-btn" data-hint="Import rules (.txt)" aria-label="Import rules (.txt)" aria-expanded="false" aria-controls="rules-import-drawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3m-4 4 4-4 4 4m-12 8v5h16v-5"/></svg></button>
                     <button type="button" class="side-panel-icon rules-remind-btn" onclick="remindAgents()" data-hint="Remind agents" aria-label="Remind agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/></svg></button>
                     <button type="button" class="side-panel-icon" onclick="showCreateRule()" data-hint="Add Rule" aria-label="Add Rule"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('rules')" data-hint="Close Rules" aria-label="Close Rules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <span id="rules-remind-status" class="visually-hidden" role="status"></span>
                 <div id="rules-transfer-status" role="status"></div>
@@ -475,7 +463,6 @@
                 <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="settings-bar" aria-label="Resize Settings"></div>
                 <div class="side-panel-header">
                     <span class="side-panel-title">Settings</span>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('settings')" data-hint="Close settings" aria-label="Close settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <div class="side-panel-scroll settings-sections">
                     <details class="settings-section" name="settings-sections" data-section="profile">
@@ -583,13 +570,6 @@
                     <details class="settings-section" name="settings-sections" data-section="layout">
                         <summary>Layout &amp; Controls</summary>
                         <div class="settings-section-fields">
-                            <div class="settings-field">
-                                <label for="setting-channel-sidebar">Channels layout</label>
-                                <select id="setting-channel-sidebar">
-                                    <option value="top">Top bar</option>
-                                    <option value="sidebar">Sidebar</option>
-                                </select>
-                            </div>
                             <div class="settings-field" data-hint="Days without a new message before a channel moves to the Inactive group in the channel list. 0 = never. Synced across browsers.">
                                 <label for="setting-inactive-days">Inactive after (days)</label>
                                 <div class="sched-num-wrap">
@@ -849,7 +829,6 @@
                 <div class="side-panel-grip" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="pins-panel" aria-label="Resize Pinned messages"></div>
                 <div class="side-panel-header">
                     <span class="side-panel-title">Pinned</span>
-                    <button type="button" class="side-panel-icon side-panel-close" onclick="closeSidePanel('pins')" data-hint="Close pinned messages" aria-label="Close pinned messages"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
                 </div>
                 <div id="pins-list" class="side-panel-scroll"></div>
             </aside>
@@ -895,16 +874,16 @@
     </div>
     <script src="/static/jobs.js?v=278"></script>
     <script src="/static/system-channel.js?v=7"></script>
-    <script src="/static/channels.js?v=247"></script>
+    <script src="/static/channels.js?v=248"></script>
     <script src="/static/rules-transfer.js?v=2"></script>
-    <script src="/static/rules-panel.js?v=233"></script>
+    <script src="/static/rules-panel.js?v=234"></script>
     <script src="/static/mention-alerts.js?v=6"></script>
     <script src="/static/channel-attention.js?v=5"></script>
     <script src="/static/horizontal-reorder.js?v=5"></script>
     <script src="/static/header-toolbar.js?v=7"></script>
     <script src="/static/visible-controls.js?v=3"></script>
     <script src="/static/timeline.js?v=16"></script>
-    <script type="module" src="/static/composer/index.js?v=17"></script>
+    <script type="module" src="/static/composer/index.js?v=18"></script>
     <script src="/static/presence-ui.js?v=7"></script>
     <script src="/static/web-port-settings.js?v=3"></script>
     <script src="/static/chat/state.js?v=1"></script>
@@ -915,7 +894,7 @@
     <script src="/static/chat/render.js?v=2"></script>
     <script src="/static/chat/history.js?v=1"></script>
     <script src="/static/chat/socket.js?v=5"></script>
-    <script src="/static/chat/settings.js?v=3"></script>
+    <script src="/static/chat/settings.js?v=4"></script>
     <script src="/static/chat/panels.js?v=12"></script>
     <script src="/static/chat/roles.js?v=2"></script>
     <script src="/static/chat/agents.js?v=2"></script>
@@ -927,7 +906,7 @@
     <script src="/static/chat/composer.js?v=1"></script>
     <script src="/static/chat/message-list.js?v=1"></script>
     <script src="/static/chat.js?v=338"></script>
-    <script src="/static/chat/inbox.js?v=5"></script>
+    <script src="/static/chat/inbox.js?v=6"></script>
     <script src="/static/ai-usage-rings.js?v=2"></script>
     <script src="/static/suite-settings.js?v=4"></script>
     <dialog id="clear-chat-confirm" aria-labelledby="clear-chat-title">

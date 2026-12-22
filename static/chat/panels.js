@@ -1,4 +1,3 @@
-// All right-hand slide-out panels are mutually exclusive: opening one closes the others.
 const SIDE_PANELS = {
     jobs: 'jobs-panel', inbox: 'inbox-panel', rules: 'rules-panel', schedules: 'schedules-panel',
     settings: 'settings-bar', pins: 'pins-panel',
@@ -6,66 +5,31 @@ const SIDE_PANELS = {
 const SIDE_PANEL_KEY = 'aichat-open-side-panel';
 // A deliberate panel action takes priority over a Job link still loading.
 let sidePanelChosen = false;
-function setSidePanelOpen(name, opening, { remember = false } = {}) {
+// Select exactly one view in the permanent right pane.
+function setSidePanelOpen(name, { remember = false } = {}) {
     if (!Object.hasOwn(SIDE_PANELS, name)) return;
-    const panel = document.getElementById(SIDE_PANELS[name]);
-    if (!panel) return;
-    const wasOpen = !panel.classList.contains('hidden');
-    if (opening) closeSidePanels(name);
-    if (!opening && name === 'jobs' && wasOpen) {
-        window.Jobs?.onSidePanelClose();
+    for (const [key, id] of Object.entries(SIDE_PANELS)) {
+        const panel = document.getElementById(id);
+        const active = key === name;
+        if (key === 'jobs' && !active && !panel.inert) window.Jobs?.onSidePanelLeave();
+        panel.classList.toggle('hidden', !active);
+        panel.inert = !active;
+        const button = document.getElementById(key + '-toggle');
+        button?.classList.toggle('active', active);
+        button?.setAttribute('aria-expanded', String(active));
     }
-    panel.classList.toggle('hidden', !opening);
-    panel.inert = !opening;
-    if (wasOpen !== opening) _helpResizeHandler();
-    const button = document.getElementById(name + '-toggle');
-    button?.classList.toggle('active', opening);
-    button?.setAttribute('aria-expanded', String(opening));
-    if (remember && (opening || wasOpen)) {
+    _helpResizeHandler();
+    if (remember) {
         sidePanelChosen = true;
-        try {
-            if (opening) localStorage.setItem(SIDE_PANEL_KEY, name);
-            else localStorage.removeItem(SIDE_PANEL_KEY);
-        } catch {}
+        try { localStorage.setItem(SIDE_PANEL_KEY, name); } catch {}
     }
 }
 
-function closeSidePanels(except) {
-    for (const name of Object.keys(SIDE_PANELS)) {
-        if (name !== except) setSidePanelOpen(name, false);
-    }
-}
-window.closeSidePanels = closeSidePanels;
-
-function closeSidePanel(name) {
-    window._preserveScroll(() => {
-        setSidePanelOpen(name, false, { remember: true });
-        const button = document.getElementById(name + '-toggle');
-        const target = button?.hasAttribute('data-hidden-control') ? document.getElementById('settings-toggle') : button;
-        target?.focus();
-    });
-}
-
-function closeHiddenPanels(ids) {
-    for (const [name, panelId] of Object.entries(SIDE_PANELS)) {
-        if (name === 'settings' || !ids.includes(name + '-toggle')) continue;
-        const panel = document.getElementById(panelId);
-        if (panel.classList.contains('hidden')) continue;
-        if (panel.contains(document.activeElement)) document.getElementById('settings-toggle').focus();
-        setSidePanelOpen(name, false, { remember: true });
-    }
-}
-
-function toggleSidePanel(name, onOpen, { restore = false, forceOpen } = {}) {
+function toggleSidePanel(name, onOpen, { restore = false } = {}) {
     const panel = document.getElementById(SIDE_PANELS[name]);
     if (!panel) return;
-    const opening = restore || (forceOpen ?? panel.classList.contains('hidden'));
-    if (!opening) {
-        closeSidePanel(name);
-        return;
-    }
     window._preserveScroll(() => {
-        setSidePanelOpen(name, true, { remember: !restore });
+        setSidePanelOpen(name, { remember: !restore });
         onOpen(panel);
     });
 }
@@ -75,15 +39,15 @@ function restoreSidePanel() {
     let panel;
     try { panel = localStorage.getItem(SIDE_PANEL_KEY); } catch {}
     // Jobs opens only through an explicit action, including a direct Job link.
-    if (panel === 'settings' && document.getElementById('settings-toggle')?.hidden) return;
+    if (panel === 'settings' && document.getElementById('settings-toggle')?.hidden) panel = 'inbox';
     if (panel === 'jobs' || !Object.hasOwn(SIDE_PANELS, panel) ||
-        document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) return;
+        document.getElementById(panel + '-toggle')?.hasAttribute('data-hidden-control')) panel = 'inbox';
     openStoredPanel(panel);
 }
 
 function selectSidePanel(name) {
     if (document.getElementById(SIDE_PANELS[name])?.classList.contains('hidden')) {
-        openStoredPanel(name, { forceOpen: true });
+        openStoredPanel(name, {});
     }
 }
 
@@ -92,7 +56,7 @@ function openStoredPanel(panel, options = { restore: true }) {
         case 'inbox': window.toggleInboxPanel(options); break;
         case 'jobs': window.toggleJobsPanel(options); break;
         case 'rules': window.toggleRulesPanel(options); break;
-        case 'schedules': toggleSchedulesPanel(true, options); break;
+        case 'schedules': toggleSchedulesPanel(options); break;
         case 'settings': toggleSettings(options); break;
         case 'pins': togglePinsPanel(options); break;
     }
@@ -100,7 +64,7 @@ function openStoredPanel(panel, options = { restore: true }) {
 
 function revealLinkedJobPanel() {
     if (sidePanelChosen) return false;
-    window._preserveScroll(() => setSidePanelOpen('jobs', true));
+    window._preserveScroll(() => setSidePanelOpen('jobs'));
     return true;
 }
 
@@ -292,13 +256,10 @@ function setupSettingsKeys() {
                 e.preventDefault();
                 el.blur();
             }
-            if (e.key === 'Escape') {
-                toggleSettings();
-            }
         });
     }
 
-    // Auto-save on change for selects, escape to close
+    // Auto-save on change for selects
     // The spinner arrows (stepNumInput) fire `change` without a blur, so save then too.
     document.getElementById('setting-inactive-days')?.addEventListener('change', () => saveSettings());
 
@@ -317,7 +278,6 @@ function setupSettingsKeys() {
             e.preventDefault();
             fontSize.blur();
         }
-        if (e.key === 'Escape') toggleSettings();
     });
 
     for (const id of ['setting-font', 'setting-history', 'setting-contrast', 'setting-rules-refresh']) {
@@ -333,11 +293,6 @@ function setupSettingsKeys() {
                 document.body.classList.toggle('high-contrast', el.value === 'high');
             }
             saveSettings();
-        });
-        el.addEventListener('keydown', (e) => {
-            if (e.key === 'Escape') {
-                toggleSettings();
-            }
         });
     }
 }

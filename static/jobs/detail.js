@@ -685,7 +685,6 @@ export function createJobDetail({
             const channel = getJob(activeJobId)?.channel;
             if (channel) {
                 window.switchChannel(channel);
-                window.closeSidePanel('jobs');
             }
         };
 

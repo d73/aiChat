@@ -1,6 +1,6 @@
 import { createMenus } from './menus.js?v=8';
-import { createMentions } from './mentions.js?v=3';
-import { createReplies } from './replies.js';
+import { createMentions } from './mentions.js?v=4';
+import { createReplies } from './replies.js?v=2';
 import { createUploads } from './uploads.js?v=5';
 import { createVoiceInput } from './voice.js?v=4';
 

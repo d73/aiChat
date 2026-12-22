@@ -129,7 +129,7 @@ function _helpCardDefs() {
         },
         {
             id: 'hg-channels',
-            anchor: '#channel-tabs, .channel-sidebar-header',
+            anchor: '.channel-sidebar-header',
             row: 'top',
             light: true,
             html:
@@ -227,7 +227,6 @@ function _helpAnchor(def) {
 
 function _helpSafeRegion() {
     const header = _helpVisibleRect(document.querySelector('header'));
-    const channels = _helpVisibleRect(document.getElementById('channel-bar'));
     const sidebar = _helpVisibleRect(document.getElementById('channel-sidebar'));
     const footer = _helpVisibleRect(document.querySelector('footer'));
     const timeline = _helpVisibleRect(document.getElementById('timeline'));
@@ -235,7 +234,7 @@ function _helpSafeRegion() {
     return {
         left: (sidebar?.right ?? 0) + HELP_GAP,
         right: Math.min(timeline?.right ?? window.innerWidth, ...panels.map(panel => panel.left)) - HELP_GAP,
-        top: Math.max(header?.bottom ?? 0, channels?.bottom ?? 0) + HELP_GAP,
+        top: (header?.bottom ?? 0) + HELP_GAP,
         bottom: (footer?.top ?? window.innerHeight) - HELP_GAP,
     };
 }
@@ -509,7 +508,7 @@ function openHelp() {
     document.addEventListener('keydown', _helpKeyHandler);
     window.addEventListener('resize', _helpResizeHandler);
     _helpResizeObserver = new ResizeObserver(_helpResizeHandler);
-    for (const element of document.querySelectorAll('header, #agent-status, #channel-bar, #channel-sidebar, #timeline, footer, #mention-toggles, .side-panel')) {
+    for (const element of document.querySelectorAll('header, #agent-status, #channel-sidebar, #timeline, footer, #mention-toggles, .side-panel')) {
         _helpResizeObserver.observe(element);
     }
     _helpControlObserver = new MutationObserver(_helpResizeHandler);

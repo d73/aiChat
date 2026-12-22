@@ -217,6 +217,9 @@ function applySettings(data, appearanceRequestId) {
     }
     if (data.channels && Array.isArray(data.channels)) {
         channelList = data.channels;
+        try {
+            sessionStorage.setItem('aichat-channel-list', JSON.stringify(channelList));
+        } catch {}
         // If active channel was deleted, switch to general
         if (!channelList.includes(activeChannel)) {
             window._setActiveChannel('general');

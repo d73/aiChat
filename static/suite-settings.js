@@ -54,19 +54,12 @@ function connectSuite(adapter) {
         delete bar.dataset.page;
         for (const item of bar.querySelectorAll('details.settings-section')) item.hidden = false;
         bar.querySelector('.side-panel-title').textContent = 'Settings';
-        setSidePanelOpen('settings', false);
-        if (!previous() && restore && restore !== 'settings') setSidePanelOpen(restore,true);
+        if (previous() === 'settings') setSidePanelOpen(restore && restore !== 'settings' ? restore : 'inbox');
         closed();
     }
     new MutationObserver(() => {
         if (bar.classList.contains('hidden')) finish();
     }).observe(bar,{attributeFilter:['class']});
-    bar.addEventListener('keydown', event => {
-        if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing ||
-            !bar.classList.contains('suite-panel')) return;
-        event.preventDefault();
-        closeSidePanel('settings');
-    });
     connectSuite({
         product: 'aichat',
         connect(search, close) {
@@ -82,7 +75,7 @@ function connectSuite(adapter) {
             toggle.hidden = true;
             toggle.style.display = 'none';
             if (previous() === 'settings' && !bar.classList.contains('suite-panel')) {
-                setSidePanelOpen('settings', false);
+                openStoredPanel('inbox');
             }
         },
         preferences(mode,volume) {
@@ -108,7 +101,7 @@ function connectSuite(adapter) {
             restore = previous();
             bar.classList.add('suite-panel');
             bar.querySelector('.side-panel-title').textContent = 'aiChat';
-            setSidePanelOpen('settings',true);
+            setSidePanelOpen('settings');
             const key = section === 'palette' ? 'appearance' : section;
             const sections = [...bar.querySelectorAll('details.settings-section')];
             const target = sections.find(item=>item.dataset.section === key);

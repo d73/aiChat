@@ -57,6 +57,16 @@ def check_panels(page, url, screenshots):
         Hub.emit('jobs', {data: [{id: 42, title: 'Review', status: 'open', messages: []}]});
     }""")
 
+    expect(page.locator("#channel-sidebar")).to_be_visible()
+    expect(page.locator("#channel-bar, #setting-channel-sidebar, .side-panel-close")).to_have_count(0)
+    expect(page.locator("#inbox-panel")).to_be_visible()
+    for name, panel_id in {"inbox": "inbox-panel", **PANELS}.items():
+        toggle = page.locator(f"#{name}-toggle")
+        toggle.click()
+        toggle.click()
+        page.keyboard.press("Escape")
+        expect(page.locator(".side-panel:visible")).to_have_id(panel_id)
+
     for name, panel_id in PANELS.items():
         toggle = page.locator(f"#{name}-toggle")
         panel = page.locator(f"#{panel_id}")
@@ -76,7 +86,7 @@ def check_panels(page, url, screenshots):
             if other_name != name:
                 closed = page.locator(f"#{other_id}")
                 expect(page.locator(f"#{other_name}-toggle")).to_have_attribute("aria-expanded", "false")
-                expect(closed).to_have_css("display", "flex")
+                expect(closed).to_have_css("display", "none")
                 assert closed.evaluate("panel => panel.inert")
 
         header = panel.locator(".side-panel-header:visible")
@@ -98,7 +108,7 @@ def check_panels(page, url, screenshots):
 
         grip = panel.get_by_role("separator")
         grip.press("ArrowLeft")
-        expect(panel).to_have_css("width", "356px")
+        expect(panel).to_have_css("width", "416px")
         grip.press("Home")
         expect(panel).to_have_css("width", "260px")
         grip.press("End")
@@ -292,7 +302,7 @@ def check_panels(page, url, screenshots):
         page.locator("#settings-toggle").focus()
         settings.screenshot(path=screenshots / "settings.png", animations="disabled")
 
-    page.get_by_role("button", name="Close settings").click()
+    page.locator("#inbox-toggle").click()
     page.locator("#settings-toggle").click()
     expect(profile.locator("summary")).to_be_focused()
     assert all(not section.evaluate("section => section.open") for section in sections)
@@ -323,34 +333,27 @@ def check_panels(page, url, screenshots):
     remind.click()
     expect(page.locator("#rules-remind-status")).to_have_text("Reminder queued for the next trigger.")
     assert remind.locator("svg").count() == 1
-    page.get_by_role("button", name="Close Rules").click()
-    expect(page.locator("#rules-toggle")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(page.locator("#rules-panel")).to_be_visible()
 
     page.emulate_media(reduced_motion="reduce")
     for name, panel_id in PANELS.items():
         page.locator(f"#{name}-toggle").click()
         expect(page.locator(f"#{panel_id}")).to_have_css("transition-property", "none")
         expect(page.locator(f"#{panel_id}")).to_have_css("margin-right", "0px")
-        page.locator(f"#{panel_id} .side-panel-close:visible").click()
-        expect(page.locator(f"#{name}-toggle")).to_be_focused()
+        expect(page.locator(".side-panel:visible")).to_have_count(1)
+        expect(page.locator(".side-panel-close")).to_have_count(0)
 
-    # The mobile overlay uses the same transition and stays inside the viewport.
+    # Narrow screens can scroll across all three columns.
     page.set_viewport_size({"width": 390, "height": 760})
     page.emulate_media(reduced_motion="no-preference")
     page.locator("#settings-toggle").click()
     expect(settings).to_have_css("margin-right", "0px")
-    expect(settings).to_have_css("width", "390px")
-    box = settings.bounding_box()
-    assert 0 <= box["x"] <= box["x"] + box["width"] <= 390
+    expect(settings).to_have_css("width", "260px")
+    expect(page.locator("#channel-sidebar")).to_be_visible()
+    expect(page.locator("#conversation-column")).to_be_visible()
     assert page.evaluate("scrollX === 0")
-    assert page.locator("#content-area").evaluate("el => { el.scrollLeft = 50; return el.scrollLeft === 0; }")
-    bounds = settings.get_by_role("separator").bounding_box()
-    x, y = bounds["x"] + 3, bounds["y"] + bounds["height"] / 2
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(x + 50, y, steps=5)
-    page.mouse.up()
-    expect(settings).to_have_css("width", "290px")
+    assert page.locator("#content-area").evaluate("el => el.scrollWidth > el.clientWidth")
     assert not errors, errors
 
 
@@ -421,7 +424,7 @@ def check_font_scale(page, url, screenshots):
         "#messages .chat-bubble .msg-text", "#input", ".job-msg-text", "#jobs-conv-input-text",
     )
     metadata = (
-        "#messages .msg-sender", "#messages .msg-num", ".channel-tab", ".channel-sidebar-row",
+        "#messages .msg-sender", "#messages .msg-num", ".channel-sidebar-row",
         ".settings-field label", ".jobs-conv-title", ".session-info",
         ".job-msg-time",
     )

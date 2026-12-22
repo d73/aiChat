@@ -6,7 +6,6 @@ const UI_PREF_STORAGE = {
     attention_style: 'aichat-attention-style',
     attention_sound: 'aichat-attention-sound',
     job_filters: 'aichat-job-filters',
-    sidebar_mode: 'aichat-channel-sidebar-mode',
     channel_attention: 'aichat-channel-attention',
     attention_color: 'aichat-attention-color',
     composer_shortcuts: 'aichat-composer-shortcuts',
@@ -63,11 +62,6 @@ function applyUiPrefs(p) {
     if (window.ChannelAttention) window.ChannelAttention.apply();
     // Edits made while disconnected stay local (see the dirty-key check above); send them now.
     if (_dirtyUiPrefs.size) saveUiPrefs();
-    if (typeof setChannelSidebarMode === 'function') {
-        let m = 'top';
-        try { m = localStorage.getItem(UI_PREF_STORAGE.sidebar_mode) || 'top'; } catch (e) {}
-        setChannelSidebarMode(m, false);
-    }
 }
 const alertControls = window.createAlertControls(UI_PREF_STORAGE, saveUiPrefs);
 

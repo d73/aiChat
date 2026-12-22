@@ -264,9 +264,11 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
     // These are the only surfaces on which a pack can create an image layer.
     // The editor reads this same catalogue from its embedded compiler.
     const surfaces = new Map([
+        ['termgrid', [0, 'Whole TermGrid', 'body:has(.grid)']],
         ['terminals', [0, 'Terminal panes', '.tile .terminal']],
         ['tabs', [0, 'Top bar', '.topbar']],
         ['captions', [0, 'Pane headers', '.tile .tile-head']],
+        ['teambuilder', [1, 'Whole Team Builder', ':is(.team-wizard,body:has(>.builder-home):not(:has(.team-wizard)))']],
         ['form', [1, 'Form', '.team-wizard .sheet']],
         ['steps', [1, 'Step rail', '.team-wizard .rail']],
         ['builder', [1, 'Header', '.team-wizard .mast']],
@@ -297,6 +299,17 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
     }
     function drawLayers(sheet, layers, images) {
         const rule = text => sheet.insertRule(text, sheet.cssRules.length);
+        if (layers.has('termgrid')) {
+            // Paint once on the app root. The transparent gradient also tells
+            // xterm to leave its canvas transparent when no pane image is set.
+            rule('body:has(.grid) :is(.topbar,.grid,.tile,.tile-head,.managed-view){background:transparent!important}');
+            rule('body .grid .tile .terminal{background:linear-gradient(transparent,transparent)!important}');
+        }
+        if (layers.has('teambuilder')) {
+            rule('#team-panel > dialog.team-wizard{position:relative}');
+            rule('dialog.team-wizard :is(.guide,.wrap,.shell,.mast,.rail,.sheet,.foot,.wrap > main){background:transparent!important}');
+            rule('body > .builder-home{background:transparent!important}');
+        }
         if (layers.has('room')) {
             rule('#app > :is(header,#channel-bar,#session-bar,#content-area){background:transparent!important}');
             rule('#app #content-area :is(#timeline,#main-job-view,#messages){background:transparent!important}');

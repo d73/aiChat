@@ -6,12 +6,11 @@
     const controls = new Map(options.map(input => [
         input.value,
         input.value === 'add-channel'
-            ? [...document.querySelectorAll('#channel-add-btn, #channel-sidebar-add')]
+            ? [...document.querySelectorAll('#channel-sidebar-add')]
             : [document.getElementById(input.value)],
     ]));
     const error = document.getElementById('visible-controls-error');
     let hidden = new Set();
-    let onHide;
     let hydrated = false;
     let deferredRestore;
 
@@ -35,7 +34,6 @@
             }
         }
         if (movedFocus) document.getElementById('settings-toggle').focus({ preventScroll: true });
-        if (newlyHidden.length) onHide?.(newlyHidden);
         hydrated = true;
         const restore = deferredRestore;
         deferredRestore = null;
@@ -56,8 +54,7 @@
         }
     }
 
-    function setup(save, hideControls) {
-        onHide = hideControls;
+    function setup(save) {
         function saveHidden(ids) {
             error.textContent = '';
             save({ hidden_controls: ids });
