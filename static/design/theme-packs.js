@@ -163,6 +163,73 @@
         return mode;
     }
 
+    // These are the only surfaces on which a pack can create an image layer.
+    // The editor reads this same catalogue from its embedded compiler.
+    const surfaces = new Map([
+        ['terminals', [0, 'Terminal panes', '.tile .terminal']],
+        ['tabs', [0, 'Top bar', '.topbar']],
+        ['captions', [0, 'Pane headers', '.tile .tile-head']],
+        ['form', [1, 'Form', '.team-wizard .sheet']],
+        ['steps', [1, 'Step rail', '.team-wizard .rail']],
+        ['builder', [1, 'Header', '.team-wizard .mast']],
+        ['room', [2, 'Whole chat', '#app #content-area']],
+        ['conversation', [2, 'Conversation', '#app #timeline']],
+        ['channels', [2, 'Channels', '#app #channel-sidebar']],
+        ['details', [2, 'Right panel', '#app .side-panel']],
+        ['composer', [2, 'Message composer', '#app #chat-composer']],
+        ['header', [2, 'Header', '#app > header']],
+    ]);
+    function readLayer(body) {
+        const fields = new Map();
+        for (const part of body.split(';')) {
+            if (!part.trim()) continue;
+            const pair = /^\s*(background-image|--fit|--opacity|--blur)\s*:\s*(\S+)\s*$/.exec(part);
+            if (!pair || fields.has(pair[1])) throw Error('Invalid or duplicate background setting.');
+            fields.set(pair[1], pair[2]);
+        }
+        const image = fields.get('background-image');
+        const fit = fields.get('--fit') || 'fill';
+        const opacity = fields.get('--opacity') || '65';
+        const blur = fields.get('--blur') || '0';
+        if (!/^@\d+@$/.test(image) || !['fill','fit','stretch','tile'].includes(fit) ||
+            !/^(?:100|[1-9]?\d)$/.test(opacity) || !/^(?:2[0-4]|1?\d)$/.test(blur)) {
+            throw Error('Use an embedded picture, a valid fit, opacity 0–100 and blur 0–24.');
+        }
+        return {image, fit, opacity, blur};
+    }
+    function drawLayers(sheet, layers, images) {
+        const rule = text => sheet.insertRule(text, sheet.cssRules.length);
+        if (layers.has('room')) {
+            rule('#app #content-area :is(#timeline,#main-job-view,#messages){background:transparent!important}');
+            rule('#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer){background:color-mix(in srgb,var(--bg) 53%,transparent)!important}');
+            rule('@media(max-width:950px){#app #content-area :is(#channel-sidebar,.side-panel){background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important}}');
+        }
+        if (layers.has('conversation')) rule('#app #content-area #messages{background:transparent!important}');
+        // Always put local layers above the room wallpaper. No user CSS is
+        // interpolated into selectors, positioning, or filter functions.
+        for (const [name, [, , target]] of surfaces) {
+            if (!layers.has(name)) continue;
+            const {image, fit, opacity, blur} = layers.get(name);
+            const size = {fill:'cover', fit:'contain', stretch:'100% 100%', tile:'auto'}[fit];
+            // Keep existing absolute, sticky and fixed positioning. xterm uses
+            // background-image presence as the signal for a transparent canvas.
+            rule(':where(' + target + '){position:relative}');
+            const base = name === 'terminals' ? 'linear-gradient(transparent,transparent)' : 'none';
+            rule(target + '{isolation:isolate;background-image:' + base + '!important}');
+            const index = sheet.insertRule(target + '::before{}', sheet.cssRules.length);
+            const style = sheet.cssRules[index].style;
+            style.cssText = 'content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;' +
+                'border-radius:inherit;background-position:center;';
+            style.clipPath = 'inset(0)';
+            style.backgroundImage = images[Number(image.slice(1,-1))];
+            style.backgroundSize = size;
+            style.backgroundRepeat = fit === 'tile' ? 'repeat' : 'no-repeat';
+            style.opacity = String(Number(opacity) / 100);
+            if (Number(blur)) style.filter = 'blur(' + blur + 'px)';
+        }
+    }
+
+
     function compatible(sheet, theme) {
         const mode = ['light', 'day'].includes(theme) ? 'day' : 'night';
         return !sheet || sheet.themeMode === 'both' || sheet.themeMode === mode;
@@ -237,6 +304,7 @@
 
 
     function compile(source) {
+        const layers = new Map();
         const css = source.replace(/\/\*[\s\S]*?\*\//g, '');
         // Keep encoded image bytes out of the declaration splitter. Never allow
         // imports, remote resources, escaped identifiers or free-form selectors.
@@ -253,6 +321,14 @@
         const local = chat ? targets : dashboard ? new Map() : gridTargets;
         for (const match of flat.matchAll(rules)) {
             end = match.index + match[0].length;
+            const layer = /^\.wallpaper-([a-z]+)$/.exec(match[1].trim());
+            if (layer) {
+                const name = layer[1];
+                const surface = surfaces.get(name);
+                if (!surface || layers.has(name)) throw Error('Unknown or duplicate background panel.');
+                layers.set(name, readLayer(match[2]));
+                continue;
+            }
             const names = match[1].split(',').map(part => part.trim());
             for (const name of names) {
                 if (!roles.has(name) && !targets.has(name) && !gridTargets.has(name)) throw Error('Unsupported selector ' + name.slice(0, 60));
@@ -347,6 +423,10 @@
                 }
             }`, sheet.cssRules.length);
         }
+        for (const name of layers.keys()) {
+            if (dashboard || (surfaces.get(name)[0] === 2) !== chat) layers.delete(name);
+        }
+        drawLayers(sheet, layers, images);
         sheet.themeMode = themeMode(source);
         sheet.packSource = css; // Keep comments and filenames out of cross-frame messages.
         return sheet;
@@ -457,11 +537,8 @@
         </div>
         <p>CSS up to 10 MiB with skins, colors, gradients and embedded images. Saved in the app’s local data folder.</p>
         <div class="pack-row">
-            <a href="/static/design/Theme-Editor.html" download>Download theme editor</a>
-            <a href="/static/design/Default.css" download>Default.css</a>
-        </div>
-        <a href="/static/design/Aurora.css" download>Aurora.css</a>
-        <a href="/static/design/Midnight-Lake.css" download>Download Midnight Lake · Night</a>`;
+            <button id="pack-editor" type="button">Open Theme Editor</button>
+        </div>`;
     document.body.append(field);
     document.addEventListener('click', event => {
         if (!following && event.target.closest('[data-theme-packs]')) field.showModal();
@@ -474,6 +551,30 @@
     field.addEventListener('close', () => { if (!field.open && pending) restore(); });
     field.querySelector('#pack-close').onclick = () => field.close();
     const find = id => field.querySelector('#pack-' + id);
+    function editorView(standalone) {
+        const view = document.createElement(standalone ? 'dialog' : 'section');
+        view.className = 'theme-editor-view';
+        view.setAttribute('aria-label', 'Theme Editor');
+        view.innerHTML = '<div><strong>Theme Editor</strong>' +
+            '<button type="button" aria-label="Close Theme Editor">Close</button></div>' +
+            '<iframe title="Theme Editor" src="/static/design/Theme-Editor.html"></iframe>';
+        return view;
+    }
+    find('editor').onclick = () => {
+        if (field.matches(':modal')) field.close();
+        if (!document.dispatchEvent(new Event('termgrid:open-theme-editor', {cancelable:true}))) return;
+        // Standalone chat and builder have no host tab strip.
+        const view = editorView(true);
+        document.body.append(view);
+        view.querySelector('button').onclick = () => view.close();
+        view.onclose = () => {
+            view.remove();
+            if (!field.open && field.isConnected) field.showModal();
+        };
+        view.showModal();
+    };
+
+
     const select = find('list');
     const status = find('status');
     status.setAttribute('aria-live', 'assertive');
@@ -538,6 +639,7 @@
     // Embedded apps recompile the host selection locally. Never replace their
     // standalone library or remember a temporary host preview.
     window.suitePacks = {
+        editorView,
         current: () => currentSource,
         follow(source) {
             if (typeof source !== 'string' || source.length > maxBytes) return;

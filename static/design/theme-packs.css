@@ -37,3 +37,23 @@
 #pack-conflict button { padding:10px 14px; border:1px solid var(--border,#545962); border-radius:7px; font:600 14px system-ui; background:transparent; color:inherit; cursor:pointer; }
 #pack-conflict [data-answer=yes] { background:#ffbe90; color:#271a11; border-color:transparent; }
 #pack-reset[hidden] { display:none; }
+
+.theme-editor-view {
+  position:absolute; inset:0; z-index:13; width:100%; height:100%; max-width:none;
+  max-height:none; margin:0; padding:0; border:0; background:#121519; color:#f6f6f6;
+}
+.theme-editor-view:not([hidden]):is(section,[open]) {
+  display:grid; grid-template-rows:auto minmax(0,1fr);
+}
+.theme-editor-view > div {
+  display:flex; align-items:center; justify-content:space-between; padding:5px 12px;
+  border-bottom:1px solid #33383d; font:14px system-ui;
+}
+.theme-editor-view button {
+  border:1px solid #505760; border-radius:6px; padding:5px 12px;
+  background:#24282d; color:inherit; cursor:pointer;
+}
+.theme-editor-view iframe { width:100%; height:100%; border:0; }
+.workspace-stage:has(> .theme-editor-view:not([hidden])) > :is(.workspace-views,#team-panel) {
+  visibility:hidden;
+}
