@@ -88,7 +88,7 @@ function setupSidePanelGrips() {
         const direction = left ? 1 : -1;
         const grip = panel.querySelector(left ? '.channel-sidebar-grip' : '.side-panel-grip');
         const widthKey = left ? SIDEBAR_WIDTH_KEY : 'aichat-side-panel-width';
-        const sizeOwner = left ? panel : document.documentElement;
+        const sizeOwner = document.documentElement;
         const property = left ? '--channel-sidebar-w' : '--panel-size';
         let preferred = null;
         try {

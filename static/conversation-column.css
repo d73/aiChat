@@ -30,3 +30,18 @@
   #channel-sidebar { max-width:min(40vw,400px); }
   #chat-composer { padding-inline:8px; }
 }
+
+@media (min-width:801px) {
+  /* Subtract header padding and gap from the Channels column. */
+  body:has(#channel-sidebar:not(.hidden)) header:has(#away-banner[hidden]) .header-left {
+    flex:0 0 calc(var(--channel-sidebar-w, 200px) - 28px);
+    flex-wrap:wrap;
+  }
+  .header-left .ai-usage-rings { flex-shrink:1; flex-wrap:wrap; }
+  .header-right { flex:1; }
+  #agent-status {
+    flex:1;
+    max-width:none;
+    margin-left:-16px; /* Offset the glow padding inside the scroller. */
+  }
+}
