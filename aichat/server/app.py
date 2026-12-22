@@ -66,7 +66,6 @@ from aichat.server import idle_shutdown
 from aichat.common.subprocess_helpers import git_probe as _git_probe
 from aichat.common.channel_names import (
     BUILT_IN_CHANNELS, SYSTEM_READ_ONLY, is_system_channel,
-    normalize_channel_name,
 )
 from aichat.common.config_loader import configured_port, web_ui_url
 from aichat.server.server_runtime import start_background_runners
@@ -75,7 +74,7 @@ from aichat.server.system_events import build_system_event
 from aichat.common.loop_guard_state import GuardScope
 from aichat.server.wake_delivery import WakeDelivery
 from aichat.server.web_socket import WebSocketTransport
-from aichat.server.socket_session import SocketSession
+from aichat.server.socket_session import SocketIdentity, SocketSession, SocketSettings
 from aichat.server.web_routes import ai_usage, decision_mail, quota_pause, theme_packs
 from aichat.server.web_routes import identity as identity_routes, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
 
@@ -83,6 +82,7 @@ _SERVER_BOOT_ID = uuid.uuid4().hex
 log = logging.getLogger(__name__)
 
 from aichat.server.presence_monitor import PresenceMonitor
+from aichat.server.channel_editor import ChannelEditor, ReservedChannel
 from aichat.server.context import AppContext
 from aichat.server.agent_hats import AgentHats
 from aichat.server.state_files import read_object
@@ -166,7 +166,6 @@ class Application(AppContext):
         # --- broadcasting ---
         self._websockets = WebSocketTransport(get_clients=lambda: self.ws_clients)
         self._broadcast = self._websockets.broadcast
-        self._send_ws_frame = self._websockets.send_frame
         self.broadcast_typing = self._websockets.broadcast_typing
         self.message_dispatcher = MessageDispatcher(
             quota_pause=self._quota_pause_for,
@@ -1379,127 +1378,30 @@ class Application(AppContext):
         )
 
     async def _handle_channel_event(self, event: dict, *, actor="activity"):
-        event_type = event["type"]
-        channels = self.room_settings["channels"]
-        rename = None
-        archive_action = None
-        removed_file = None
+        from aichat.server import mcp_bridge
 
-        if event_type == "channel_rename":
-            old_value = event.get("old_name")
-            old_name = old_value.strip().lower() if isinstance(old_value, str) else None
-            new_name = normalize_channel_name(event.get("new_name"))
-            if old_name in BUILT_IN_CHANNELS or new_name in BUILT_IN_CHANNELS:
-                return "Built-in channel names are reserved."
-            if new_name is None:
-                return
-            if old_name is None or old_name not in channels or new_name in channels:
-                return
-
-            self._rename_channel_references(old_name, new_name)
-            channels[channels.index(old_name)] = new_name
-            self._channel_work_folders.rename(old_name, new_name)
-            self.room_settings["archived_channels"] = [
-                new_name if c == old_name else c
-                for c in self.room_settings.get("archived_channels", [])
-            ]
-            self.require_store().rename_channel(old_name, new_name)
-            if self.agents:
-                try:
-                    self.agents.mentions.rename_channel(old_name, new_name)
-                except OSError:
-                    log.exception("Could not migrate mention recovery state for #%s", old_name)
-            from aichat.server import mcp_bridge
-            mcp_bridge.migrate_cursors_rename(old_name, new_name)
-            rename = {
-                "type": "channel_renamed",
-                "old_name": old_name,
-                "new_name": new_name,
-            }
-
-        else:
-            value = event.get("name")
-            if event_type == "channel_create":
-                name = normalize_channel_name(value)
-                if name in BUILT_IN_CHANNELS:
-                    return "Built-in channel names are reserved."
-                if name is None or name in channels:
-                    return
-                channels.append(name)
-            elif event_type in ("channel_delete", "channel_archive"):
-                name = value.strip().lower() if isinstance(value, str) else None
-                if name in BUILT_IN_CHANNELS:
-                    return "Built-in channels cannot be deleted or archived."
-                if name is None or name not in channels:
-                    return
-                deleting = event_type == "channel_delete"
-                was_archived = name in self.room_settings.get("archived_channels", [])
-                if deleting:
-                    channels.remove(name)
-                    removed_file = self._channel_work_folders.context(name)[1]
-                    self._channel_work_folders.delete(name)
-                archived = [c for c in self.room_settings.get("archived_channels", []) if c != name]
-                if not deleting and event.get("archived", True):
-                    archived.append(name)
-                if not deleting and was_archived != (name in archived):
-                    archive_action = (name, "archived" if name in archived else "restored")
-                self.room_settings["archived_channels"] = archived
-
-                if deleting:
-                    self.require_store().delete_channel(name)
-                    if self.agents:
-                        try:
-                            self.agents.mentions.delete_channel(name)
-                        except OSError:
-                            log.exception("Could not remove mention recovery state for #%s", name)
-                    from aichat.server import mcp_bridge
-                    mcp_bridge.migrate_cursors_delete(name)
-            else:
-                return
-
-        self._save_settings()
-        if removed_file:
-            self._channel_work_folders.discard_file(removed_file)
-        if archive_action is not None:
-            self._record_channel_transition(*archive_action, actor)
-        if rename is not None:
-            # Keep the rename and its channel list in one event, including during history replay.
-            await self._broadcast(json.dumps({**rename, "data": self._settings_payload()}))
+        editor = ChannelEditor(
+            self.room_settings, self._channel_work_folders, get_store=self.require_store,
+            agents=self.agents, cursors=mcp_bridge, rename_references=self._rename_channel_references,
+            save=self._save_settings,
+        )
+        try:
+            change = editor.apply(event)
+        except ReservedChannel as exc:
+            return str(exc)
+        if change is None:
+            return
+        if change.transition:
+            self._record_channel_transition(*change.transition, actor)
+        if change.rename:
+            # Keep the rename and its channel list together during history replay.
+            old, new = change.rename
+            await self._broadcast(json.dumps({
+                "type": "channel_renamed", "old_name": old, "new_name": new,
+                "data": self._settings_payload(),
+            }))
         else:
             await self.broadcast_settings()
-
-    def _parse_ws_message_id(self, value: object) -> int:
-        if type(value) is not int and type(value) is not str:
-            raise ValueError("Expected an integer message ID.")
-        message_id = int(value)
-        if not 0 <= message_id < 2**63:  # SQLite INTEGER range
-            raise ValueError("Message ID out of range.")
-        return message_id
-
-    def _apply_rule_change(self, event: dict) -> None:
-        kind = event["type"]
-        value = event.get("id")
-        if type(value) not in (int, str) or not str(value).isascii() or not str(value).isdigit():
-            raise ValueError("Invalid rule ID.")
-        rid = int(str(value))
-        if rid < 1:
-            raise ValueError("Invalid rule ID.")
-        if kind in ("decision_approve", "rule_activate"):
-            if not self.require_rules().activate(rid):
-                raise ValueError("Rule no longer exists. Refresh the page.")
-        elif kind in ("decision_unapprove", "rule_deactivate"):
-            self.require_rules().deactivate(rid)
-        elif kind == "rule_make_draft":
-            self.require_rules().make_draft(rid)
-        elif kind in ("decision_edit", "rule_edit"):
-            text = event.get("text") or event.get("decision")
-            reason = event.get("reason")
-            self.require_rules().edit(
-                rid, text=text, reason=reason,
-                **({"roles": event["roles"]} if "roles" in event else {}),
-            )
-        elif kind in ("decision_delete", "rule_delete"):
-            self.require_rules().delete(rid)
 
     async def _rename_agent(self, name: str, label: str, *, pending: bool) -> None:
         registry = self.registry
@@ -1531,6 +1433,15 @@ class Application(AppContext):
             "type": "agent_renamed", "old_name": name, "new_name": new_id,
         }))
 
+    def _apply_operator_settings(self, new: dict) -> None:
+        previous_revision = self._away_state.revision
+        self._update_room_settings(new)
+        if self._away_state.revision != previous_revision:
+            action = "set_manual" if self._away_state.is_on() else "cleared_manual"
+            self._system_event(
+                f"away:{self._away_state.revision}:{action}", category="away", action=action, actor="operator",
+            )
+
     async def websocket_endpoint(self, websocket: WebSocket):
         async with self._websockets.connection(
             websocket,
@@ -1540,7 +1451,23 @@ class Application(AppContext):
             if not connected:
                 return
             await self._initialize_websocket(websocket)
-            await SocketSession(self, websocket).run()
+            session = SocketSession(
+                room=self, websocket=websocket, transport=self._websockets,
+                identity=SocketIdentity(
+                    is_operator=self._away_operator, resolve_agent=self._resolve_authenticated_agent,
+                    operator_name=self._watchdog_operator, record_activity=self._record_operator_activity,
+                    revision=lambda: self._away_state.revision, rename=self._rename_agent,
+                ),
+                settings=SocketSettings(
+                    update=self._apply_operator_settings, save_colors=self._save_agent_color_changes,
+                    save_preference=self.save_ui_preference, event=self._settings_event,
+                    broadcast=self.broadcast_settings,
+                ),
+                channel_event=self._handle_channel_event, browser_command=self.message_dispatcher.handle_browser_command,
+                broadcast=self._broadcast, broadcast_clear=self.broadcast_clear,
+                broadcast_todo_update=self.broadcast_todo_update,
+            )
+            await session.run()
 
     def _missing_message(self, msg_id, fallback="message not found"):
         return JSONResponse({"error": missing_record(self.store, "Message", msg_id, fallback)}, status_code=404)

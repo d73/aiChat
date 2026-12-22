@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from fastapi import WebSocket
@@ -16,23 +18,89 @@ from aichat.server.room_settings import _AWAY_MUTE_PREF
 from aichat.server.web_routes import rules as rule_routes
 
 if TYPE_CHECKING:
-    from aichat.server.app import Application
+    from aichat.server.context import AppContext
+    from aichat.server.web_socket import WebSocketTransport
 
 
 log = logging.getLogger(__name__)
 
 
+def parse_message_id(value: object) -> int:
+    if type(value) is not int and type(value) is not str:
+        raise ValueError("Expected an integer message ID.")
+    message_id = int(value)
+    if not 0 <= message_id < 2**63:  # SQLite INTEGER range
+        raise ValueError("Message ID out of range.")
+    return message_id
+
+
+def apply_rule_change(rules, event: dict) -> None:
+    kind = event["type"]
+    value = event.get("id")
+    if type(value) not in (int, str) or not str(value).isascii() or not str(value).isdigit():
+        raise ValueError("Invalid rule ID.")
+    rid = int(str(value))
+    if rid < 1:
+        raise ValueError("Invalid rule ID.")
+    if kind in ("decision_approve", "rule_activate"):
+        if not rules.activate(rid):
+            raise ValueError("Rule no longer exists. Refresh the page.")
+    elif kind in ("decision_unapprove", "rule_deactivate"):
+        rules.deactivate(rid)
+    elif kind == "rule_make_draft":
+        rules.make_draft(rid)
+    elif kind in ("decision_edit", "rule_edit"):
+        text = event.get("text") or event.get("decision")
+        reason = event.get("reason")
+        rules.edit(
+            rid, text=text, reason=reason,
+            **({"roles": event["roles"]} if "roles" in event else {}),
+        )
+    elif kind in ("decision_delete", "rule_delete"):
+        rules.delete(rid)
+
+
+@dataclass(frozen=True, slots=True)
+class SocketIdentity:
+    is_operator: Callable[..., bool]
+    resolve_agent: Callable[[WebSocket], dict | None]
+    operator_name: Callable[[], str]
+    record_activity: Callable[[str], Awaitable[None]]
+    revision: Callable[[], str]
+    rename: Callable[..., Awaitable[None]]
+
+
+@dataclass(frozen=True, slots=True)
+class SocketSettings:
+    update: Callable[[dict], None]
+    save_colors: Callable[[dict, object], dict]
+    save_preference: Callable[[str, str | bool], None]
+    event: Callable[..., str]
+    broadcast: Callable[..., Awaitable[None]]
+
+
+@dataclass(slots=True, kw_only=True)
 class SocketSession:
-    def __init__(self, app: Application, websocket: WebSocket):
-        self.app = app
-        self.websocket = websocket
+    room: AppContext
+    websocket: WebSocket
+    transport: WebSocketTransport
+    identity: SocketIdentity
+    settings: SocketSettings
+    channel_event: Callable[..., Awaitable[str | None]]
+    browser_command: Callable[..., Awaitable[bool]]
+    broadcast: Callable[[str], Awaitable[None]]
+    broadcast_clear: Callable[..., Awaitable[None]]
+    broadcast_todo_update: Callable[..., Awaitable[None]]
 
     def _is_operator(self) -> bool:
         token = self.websocket.query_params.get("token", "")
-        return self.app._away_operator(self.websocket, browser_token=token)
+        return self.identity.is_operator(self.websocket, browser_token=token)
+
+    async def _send_error(self, kind: str, error: str) -> None:
+        await self.transport.send_frame(self.websocket, json.dumps({"type": kind, "error": error}))
 
     async def _error(self, action: str, error: str) -> None:
-        await self.app._send_ws_frame(self.websocket, json.dumps({
+        await self.transport.send_frame(self.websocket, json.dumps({
             "type": "error", "action": action, "error": error,
         }))
 
@@ -61,31 +129,29 @@ class SocketSession:
             order = event.get("channels", event.get("order"))
             if (normalize_channel_name(channel) in BUILT_IN_CHANNELS
                     or isinstance(order, list) and order[:2] != list(BUILT_IN_CHANNELS)):
-                await self.app._send_ws_frame(self.websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+                await self._send_error("channel_error", SYSTEM_READ_ONLY)
             return
         if is_system_channel(event.get("channel")) and event_type in (
                 "message", "decision_propose", "rule_propose", "typing"):
             if (event_type == "message" and event.get("text") == "/clear" and not event.get("attachments")
                     and event.get("reply_to") is None and self._is_operator()):
-                self.app.require_store().clear(SYSTEM_CHANNEL, allow_system=True)
-                await self.app.broadcast_clear(SYSTEM_CHANNEL)
+                self.room.require_store().clear(SYSTEM_CHANNEL, allow_system=True)
+                await self.broadcast_clear(SYSTEM_CHANNEL)
             else:
-                await self.app._send_ws_frame(self.websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+                await self._send_error("channel_error", SYSTEM_READ_ONLY)
             return
 
         if event_type in ("decision_edit", "rule_edit", "decision_propose", "rule_propose"):
             # Validate both aliases before selecting a value. A falsey non-string
             # must never turn a rejected edit into a partial reason or role change.
             if any(key in event and not isinstance(event[key], str) for key in ("text", "decision", "reason")):
-                await self.app._send_ws_frame(self.websocket, json.dumps({
-                    "type": "rule_error", "error": "Invalid rule text or reason.",
-                }))
+                await self._send_error("rule_error", "Invalid rule text or reason.")
                 return
 
         if event_type == "operator_activity":
             revision = event.get("revision")
             if isinstance(revision, str) and self._is_operator():
-                await self.app._record_operator_activity(revision)
+                await self.identity.record_activity(revision)
             return
 
         if event_type in (
@@ -103,8 +169,8 @@ class SocketSession:
         elif event_type in ("decision_propose", "rule_propose"):
             await self._propose(event)
         elif event_type == "load_earlier":
-            await self.app._websockets.load_earlier(
-                self.websocket, event, self.app.require_store(), self.app.room_settings,
+            await self.transport.load_earlier(
+                self.websocket, event, self.room.require_store(), self.room.room_settings,
             )
         elif event_type == "agent_color_changes":
             await self._agent_colors(event)
@@ -117,43 +183,35 @@ class SocketSession:
             if not isinstance(name, str) or not name.strip() or not isinstance(label, str):
                 await self._error(event_type, "Expected an agent name and label.")
                 return
-            await self.app._rename_agent(name.strip(), label.strip(), pending=pending)
+            await self.identity.rename(name.strip(), label.strip(), pending=pending)
         elif event_type in (
             "channel_create", "channel_rename", "channel_delete", "channel_archive",
         ):
-            error = await self.app._handle_channel_event(event, actor="operator")
+            error = await self.channel_event(event, actor="operator")
             if error:
-                await self.app._send_ws_frame(self.websocket, json.dumps({"type": "channel_error", "error": error}))
+                await self._send_error("channel_error", error)
 
     async def _rule_change(self, event: dict) -> None:
         event_type = event["type"]
         if not self._is_operator():
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": "Operator authorization required.",
-            }))
+            await self._send_error("rule_error", "Operator authorization required.")
             return
         if event_type == "rule_remind":
-            await rule_routes.remind_rules(self.app.require_rules(), self.app._broadcast)
+            await rule_routes.remind_rules(self.room.require_rules(), self.broadcast)
             return
         try:
-            self.app._apply_rule_change(event)
+            apply_rule_change(self.room.require_rules(), event)
         except ValueError as exc:
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": str(exc),
-            }))
+            await self._send_error("rule_error", str(exc))
         except OSError:
             log.exception("Could not save rule")
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": "Could not save the rule.",
-            }))
+            await self._send_error("rule_error", "Could not save the rule.")
 
     async def _message(self, event: dict) -> None:
         verified_operator = self._is_operator()
-        agent = None if verified_operator else self.app._resolve_authenticated_agent(self.websocket)
+        agent = None if verified_operator else self.identity.resolve_agent(self.websocket)
         if not verified_operator and agent is None:
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "message_error", "error": "Operator or registered agent authorization required.",
-            }))
+            await self._send_error("message_error", "Operator or registered agent authorization required.")
             return
 
         text = event.get("text", "")
@@ -165,7 +223,7 @@ class SocketSession:
             await self._error("message", "Invalid message fields.")
             return
         text = text.strip()
-        channel = match_channel_name(channel, self.app.room_settings["channels"]) or channel
+        channel = match_channel_name(channel, self.room.room_settings["channels"]) or channel
 
         if not text and not attachments:
             return
@@ -173,26 +231,26 @@ class SocketSession:
         reply_to = event.get("reply_to")
         if reply_to is not None:
             try:
-                reply_to = self.app._parse_ws_message_id(reply_to)
+                reply_to = parse_message_id(reply_to)
             except ValueError:
                 await self._error("message", "Invalid message ID.")
                 return
-            if self.app.require_store().is_system_message(reply_to):
-                await self.app._send_ws_frame(self.websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+            if self.room.require_store().is_system_message(reply_to):
+                await self._send_error("channel_error", SYSTEM_READ_ONLY)
                 return
 
-        if verified_operator and await self.app.message_dispatcher.handle_browser_command(text, channel):
+        if verified_operator and await self.browser_command(text, channel):
             return
 
         # Store message — the on_message callback handles broadcast + triggers
         if agent is not None:
-            self.app.require_store().add(agent["name"], text, attachments=attachments, reply_to=reply_to,
+            self.room.require_store().add(agent["name"], text, attachments=attachments, reply_to=reply_to,
                       channel=channel, sender_kind="agent", sender_identity=agent["identity_id"],
                       sender_base=agent["base"])
         else:
-            self.app.require_store().add(self.app._watchdog_operator(), text, attachments=attachments, reply_to=reply_to,
+            self.room.require_store().add(self.identity.operator_name(), text, attachments=attachments, reply_to=reply_to,
                       channel=channel, sender_kind="human", _verified_operator=True)
-            await self.app._record_operator_activity(self.app._away_state.revision)
+            await self.identity.record_activity(self.identity.revision())
 
     async def _delete(self, event: dict) -> None:
         event_type = event["type"]
@@ -201,44 +259,42 @@ class SocketSession:
             await self._error(event_type, "Expected a list of message IDs.")
             return
         try:
-            message_ids = [self.app._parse_ws_message_id(value) for value in ids]
+            message_ids = [parse_message_id(value) for value in ids]
         except ValueError:
             await self._error(event_type, "Invalid message ID.")
             return
         if message_ids:
-            deleted = self.app.require_store().delete(message_ids)
+            deleted = self.room.require_store().delete(message_ids)
             if deleted:
-                await self.app._broadcast(json.dumps({"type": "delete", "ids": deleted}))
+                await self.broadcast(json.dumps({"type": "delete", "ids": deleted}))
 
     async def _todo(self, event: dict) -> None:
         event_type = event["type"]
         try:
-            msg_id = self.app._parse_ws_message_id(event.get("id"))
+            msg_id = parse_message_id(event.get("id"))
         except ValueError:
             await self._error(event_type, "Invalid message ID.")
             return
 
         if event_type == "todo_add":
-            if self.app.require_store().add_todo(msg_id):
-                await self.app.broadcast_todo_update(msg_id, "todo")
+            if self.room.require_store().add_todo(msg_id):
+                await self.broadcast_todo_update(msg_id, "todo")
         elif event_type == "todo_remove":
-            self.app.require_store().remove_todo(msg_id)
-            await self.app.broadcast_todo_update(msg_id, None)
+            self.room.require_store().remove_todo(msg_id)
+            await self.broadcast_todo_update(msg_id, None)
         else:
-            status = self.app.require_store().get_todo_status(msg_id)
+            status = self.room.require_store().get_todo_status(msg_id)
             if status == "todo":
-                self.app.require_store().complete_todo(msg_id)
-                await self.app.broadcast_todo_update(msg_id, "done")
+                self.room.require_store().complete_todo(msg_id)
+                await self.broadcast_todo_update(msg_id, "done")
             elif status == "done":
-                self.app.require_store().reopen_todo(msg_id)
-                await self.app.broadcast_todo_update(msg_id, "todo")
+                self.room.require_store().reopen_todo(msg_id)
+                await self.broadcast_todo_update(msg_id, "todo")
 
     async def _propose(self, event: dict) -> None:
         initial_status = event.get("initial_status", "draft")
         if initial_status not in ("draft", "active"):
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": "Initial rule status must be draft or active.",
-            }))
+            await self._send_error("rule_error", "Initial rule status must be draft or active.")
             return
         text = event.get("text") or event.get("decision", "")
         if not isinstance(event.get("channel", "general"), str):
@@ -247,39 +303,31 @@ class SocketSession:
         text = text.strip()
         verified_operator = self._is_operator()
         if initial_status == "active" and not verified_operator:
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": "Only the room user can create an active rule.",
-            }))
+            await self._send_error("rule_error", "Only the room user can create an active rule.")
             return
-        agent = None if verified_operator else self.app._resolve_authenticated_agent(self.websocket)
+        agent = None if verified_operator else self.identity.resolve_agent(self.websocket)
         if not verified_operator and agent is None:
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": "Operator or registered agent authorization required.",
-            }))
+            await self._send_error("rule_error", "Operator or registered agent authorization required.")
             return
         if not text:
             return
-        author = agent["name"] if agent is not None else self.app._watchdog_operator()
+        author = agent["name"] if agent is not None else self.identity.operator_name()
         try:
-            rule = self.app.require_rules().propose(
+            rule = self.room.require_rules().propose(
                 text, author, event.get("reason", ""),
                 initial_status="pending" if agent is not None else initial_status,
                 **({"roles": event["roles"]} if "roles" in event else {}),
             )
         except ValueError as exc:
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": str(exc),
-            }))
+            await self._send_error("rule_error", str(exc))
             return
         except OSError:
             log.exception("Could not save new rule")
-            await self.app._send_ws_frame(self.websocket, json.dumps({
-                "type": "rule_error", "error": "Could not save the new rule.",
-            }))
+            await self._send_error("rule_error", "Could not save the new rule.")
             return
         if agent is not None:
             # The message store callback broadcasts the proposal card.
-            self.app.require_store().add(
+            self.room.require_store().add(
                 author, f"Rule proposal: {text}",
                 msg_type="rule_proposal",
                 channel=event.get("channel", "general"),
@@ -296,24 +344,24 @@ class SocketSession:
             return
         ack = {"type": "agent_colors_saved", "request_id": request_id}
         try:
-            colors = self.app._save_agent_color_changes(changes, event.get("seed"))
+            colors = self.settings.save_colors(changes, event.get("seed"))
         except OSError:
             log.exception("Could not save agent colors")
             await self.websocket.send_text(json.dumps(ack))
             return
         await self.websocket.send_text(json.dumps({
-            **ack, "data": colors, "revision": self.app.room_settings["agent_colors_revision"],
+            **ack, "data": colors, "revision": self.room.room_settings["agent_colors_revision"],
         }))
-        await self.app.broadcast_settings()
+        await self.settings.broadcast()
 
     async def _settings(self, event: dict) -> None:
         new = event.get("data", {})
         if not isinstance(new, dict):
             return
-        if ("channels" in new and new["channels"] != self.app.room_settings["channels"]
+        if ("channels" in new and new["channels"] != self.room.room_settings["channels"]
                 or any(isinstance(new.get(key), list) and any(is_system_channel(c) for c in new[key])
                        for key in ("archived_channels", "hidden_channels"))):
-            await self.app._send_ws_frame(self.websocket, json.dumps({"type": "channel_error", "error": SYSTEM_READ_ONLY}))
+            await self._send_error("channel_error", SYSTEM_READ_ONLY)
             return
         preferences = new.get("ui_prefs")
         if (new.keys() == {"ui_prefs"} and isinstance(preferences, dict)
@@ -322,42 +370,37 @@ class SocketSession:
             enabled = preferences[_AWAY_MUTE_PREF]
             if type(enabled) is bool:
                 try:
-                    self.app.save_ui_preference(_AWAY_MUTE_PREF, enabled)
+                    self.settings.save_preference(_AWAY_MUTE_PREF, enabled)
                 except OSError:
                     log.exception("Could not save Away sound preference")
                 else:
-                    await self.app.broadcast_settings(request_id)
+                    await self.settings.broadcast(request_id)
                     return
-            await self.websocket.send_text(self.app._settings_event(request_id))
+            await self.websocket.send_text(self.settings.event(request_id))
             return
         if (new.keys() == {"ui_prefs"} and isinstance(preferences, dict)
                 and preferences.keys() == {"mention_alerts"}):
             request_id = event.get("typography_request_id")
             mode = preferences["mention_alerts"]
-            previous = self.app.room_settings.get("ui_prefs")
+            previous = self.room.room_settings.get("ui_prefs")
             current = (previous or {}).get("mention_alerts")
             # A legacy browser may seed the preference only while it is unset.
             if (mode in ("off", "highlight") and mode != current
                     and (event.get("seed_mention_alerts") is not True or current is None)):
                 try:
-                    self.app.save_ui_preference("mention_alerts", mode)
+                    self.settings.save_preference("mention_alerts", mode)
                 except OSError:
                     log.exception("Could not save Mention alerts preference")
                 else:
-                    await self.app.broadcast_settings(request_id)
+                    await self.settings.broadcast(request_id)
                     return
-            await self.websocket.send_text(self.app._settings_event(request_id))
+            await self.websocket.send_text(self.settings.event(request_id))
             return
-        previous_revision = self.app._away_state.revision
         try:
-            self.app._update_room_settings(new)
+            self.settings.update(new)
         except OSError:
             log.exception("Could not save room settings")
             await self._error("update_settings", "Could not save settings.")
-            await self.websocket.send_text(self.app._settings_event(event.get("typography_request_id")))
+            await self.websocket.send_text(self.settings.event(event.get("typography_request_id")))
             return
-        if self.app._away_state.revision != previous_revision:
-            action = "set_manual" if self.app._away_state.is_on() else "cleared_manual"
-            self.app._system_event(f"away:{self.app._away_state.revision}:{action}", category="away",
-                               action=action, actor="operator")
-        await self.app.broadcast_settings(event.get("typography_request_id"))
+        await self.settings.broadcast(event.get("typography_request_id"))
