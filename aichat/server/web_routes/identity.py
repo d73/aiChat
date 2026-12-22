@@ -14,7 +14,8 @@ from fastapi.responses import JSONResponse
 from aichat.common.role_labels import configured_title_for_role, validate_role_label
 from aichat.server.agents import AgentTrigger
 from aichat.server.readiness import is_loopback_request
-from aichat.server.registry import RuntimeRegistry, sanitize_chat_id
+from aichat.server.registry import RuntimeRegistry
+from aichat.common.chat_ids import sanitize_chat_id
 from aichat.server.store import MessageStore
 from aichat.sessions.session_engine import SessionEngine
 

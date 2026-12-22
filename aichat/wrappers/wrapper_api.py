@@ -20,7 +20,6 @@ How it works:
 
 import argparse
 import json
-import os
 import sys
 import threading
 import time
@@ -30,7 +29,7 @@ import urllib.request
 from aichat.common.config_loader import PROVIDER_CREDENTIALS, config_file
 from aichat.paths import INSTALL_ROOT
 
-from aichat.server.agents import take_trigger
+from aichat.jobs.wake_queue import take_trigger
 
 ROOT = INSTALL_ROOT
 
@@ -347,7 +346,7 @@ def main():
     if model:
         print(f"  Model: {model}")
     print(f"  @{name} mentions trigger model calls")
-    print(f"  Ctrl+C to stop\n")
+    print("  Ctrl+C to stop\n")
 
     try:
         while True:

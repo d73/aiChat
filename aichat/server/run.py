@@ -376,13 +376,13 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
                 print("  Aborted.\n")
                 sys.exit(1)
 
-    print(f"\n  aiChat")
+    print("\n  aiChat")
     print(f"  Web UI:  {browser_url}" + ("  (also on this PC's LAN IP; other devices are refused)" if host == "0.0.0.0" and not args.interactive_start else ""))
     print(f"  MCP HTTP: http://127.0.0.1:{http_port}/mcp  (Claude, Codex)")
     print(f"  Data:    {data_dir}")
-    print(f"  Agents auto-trigger on @mention")
+    print("  Agents auto-trigger on @mention")
     if config.get("server", {}).get("auto_shutdown", True):
-        print(f"  Auto-shutdown when the browser is closed and no agents are connected")
+        print("  Auto-shutdown when the browser is closed and no agents are connected")
     print()  # the session token is deliberately never printed or logged
 
     logging.getLogger("uvicorn.access").addFilter(_RedactTokenFilter())

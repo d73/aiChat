@@ -300,7 +300,6 @@ def get_activity_checker(pid_holder, agent_name="unknown", trigger_flag=None):
     pid_holder: not used for screen hashing, but kept for signature compatibility.
     """
     import array as _array
-    import os as _os
 
     last_chars: bytes | None = None  # previous poll's character bytes
     handle = kernel32.GetStdHandle(STD_OUTPUT_HANDLE)

@@ -43,7 +43,8 @@ from aichat.server.room_settings import (
     DEFAULT_TOOLBAR_ORDER, ROOM_SUBTITLE_MAX as ROOM_SUBTITLE_MAX, THEME_MODES as THEME_MODES, THEME_PALETTES as THEME_PALETTES,
     CHAT_FONTS as CHAT_FONTS, _HEX_COLOR_RE,
 )
-from aichat.server.registry import RuntimeRegistry, chat_id_format_error, sanitize_chat_id
+from aichat.server.registry import RuntimeRegistry
+from aichat.common.chat_ids import chat_id_format_error, sanitize_chat_id
 from aichat.common.role_labels import PRESET_ROLES, configure_role_groups, configured_role_titles
 from aichat.sessions.session_drafts import store_session_draft
 from aichat.sessions.session_store import SessionStore
@@ -64,7 +65,7 @@ from aichat.common.rotation import (
 from aichat.server import idle_shutdown
 from aichat.common.subprocess_helpers import git_probe as _git_probe
 from aichat.common.channel_names import (
-    BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel,
+    BUILT_IN_CHANNELS, SYSTEM_READ_ONLY, is_system_channel,
     normalize_channel_name,
 )
 from aichat.common.config_loader import configured_port, web_ui_url
@@ -76,7 +77,7 @@ from aichat.server.wake_delivery import WakeDelivery
 from aichat.server.web_socket import WebSocketTransport
 from aichat.server.socket_session import SocketSession
 from aichat.server.web_routes import ai_usage, decision_mail, quota_pause, theme_packs
-from aichat.server.web_routes import identity, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
+from aichat.server.web_routes import identity as identity_routes, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
 
 _SERVER_BOOT_ID = uuid.uuid4().hex
 log = logging.getLogger(__name__)
@@ -218,7 +219,7 @@ class Application(AppContext):
         )
         self.app.include_router(self.messaging_router)
         self.app.include_router(channel_work_folders.build_router(self._channel_work_folders, self._away_operator, self.broadcast_settings))
-        self.identity_handlers = identity.IdentityHandlers(
+        self.identity_handlers = identity_routes.IdentityHandlers(
             get_registry=lambda: self.registry,
             get_store=self.require_store,
             get_agents=lambda: self.agents,
@@ -247,7 +248,7 @@ class Application(AppContext):
         self.deregister_agent = self.identity_handlers.deregister_agent
         self.rename_agent_label = self.identity_handlers.rename_agent_label
         self.heartbeat = self.identity_handlers.heartbeat
-        self.identity_router = identity.build_router(self.identity_handlers)
+        self.identity_router = identity_routes.build_router(self.identity_handlers)
         self.app.include_router(self.identity_router)
         self.app.include_router(schedule_routes.router)
         self.session_handlers = sessions.SessionHandlers(

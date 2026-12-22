@@ -2,7 +2,7 @@
 
 import re
 
-from aichat.server.router import without_code
+from aichat.common.mention_text import without_code
 
 
 def _operator(message, username):

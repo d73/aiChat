@@ -289,7 +289,7 @@ class McpIdentityProxy:
 
         try:
             self._server = _ThreadingHTTPServer(("127.0.0.1", self._port), Handler)
-        except OSError as e:
+        except OSError:
             if self._port > 0:
                 # Fixed port in use — another wrapper instance owns the proxy
                 log.info(f"Proxy port {self._port} in use, skipping (another instance owns it)")

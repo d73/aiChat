@@ -9,13 +9,12 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
+from aichat.jobs.wake_queue import WAKE_CLAIM_SECONDS
 from aichat.server.mention_history import MentionHistory
 from aichat.common.atomic_io import atomic_write_text
 
 log = logging.getLogger(__name__)
 RECENT_RECEIPTS = 4096
-# Allow the Windows console's 30-second input drain, plus wrapper lookups and acknowledgment.
-WAKE_CLAIM_SECONDS = 60
 
 
 @dataclass(frozen=True)

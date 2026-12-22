@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
-from aichat.server.registry import sanitize_chat_id
+from aichat.common.chat_ids import sanitize_chat_id
 
 log = logging.getLogger(__name__)
 MAX_REPLY_RECORDS = 20

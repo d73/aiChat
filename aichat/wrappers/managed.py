@@ -4,7 +4,7 @@ import secrets
 import time
 
 from aichat.common.pty_bridge import BridgeClient, send_frame, receive_frame
-from aichat.server.agent_status import WAITING_FOR_APPROVAL, WORKING_ACTIVITY_LABELS
+from aichat.common.activity_labels import WAITING_FOR_APPROVAL, WORKING_ACTIVITY_LABELS
 
 
 class Managed:

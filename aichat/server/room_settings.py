@@ -3,7 +3,7 @@
 import re as _re
 
 from aichat.common.channel_names import ordered_room_channels
-from aichat.server.registry import chat_id_format_error
+from aichat.common.chat_ids import chat_id_format_error
 
 
 DEFAULT_CHAT_FONT = "open-sans"

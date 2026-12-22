@@ -29,9 +29,9 @@ from pathlib import Path
 
 from aichat.paths import INSTALL_ROOT
 
-from aichat.server.agents import dispatch_managed, take_trigger
+from aichat.jobs.wake_queue import dispatch_managed, take_trigger
 from aichat.common.config_loader import configured_port
-from aichat.server.registry import sanitize_chat_id
+from aichat.common.chat_ids import sanitize_chat_id
 from aichat.common.role_labels import validate_role_label
 from aichat.wrappers.wrapper_mcp import (
     SERVER_NAME as SERVER_NAME,

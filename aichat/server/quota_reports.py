@@ -12,6 +12,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 
+from aichat.common.quota_retirements import (
+    QUOTA_RETIREMENTS, QUOTA_RETIREMENT_INITIALIZED, read_quota_retirements,
+)
 from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 
 
@@ -19,8 +22,6 @@ log = logging.getLogger(__name__)
 
 
 QUOTA_REPORT_PATH = "/api/quota-pause/v1/reports"
-_QUOTA_RETIREMENTS = "quota-retired-registrations.json"
-_QUOTA_RETIREMENT_INITIALIZED = "quota-retirements.initialized"
 _RETRY_UTC = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]+)?(?:[Zz]|\+00:00)"
@@ -66,25 +67,8 @@ class QuotaReport:
 
 
 
-def read_quota_retirements(data_dir):
-    """Read the reader-safe registry, or return None for a legacy room."""
-    directory = Path(data_dir)
-    try:
-        (directory / _QUOTA_RETIREMENT_INITIALIZED).stat()
-    except FileNotFoundError:
-        return None
-    records = json.loads((directory / _QUOTA_RETIREMENTS).read_text(encoding="utf-8"))
-    if not isinstance(records, dict) or any(
-        not identity or not isinstance(record, dict) or record.keys() != {"retired", "epoch"}
-        or type(record["retired"]) is not bool or type(record["epoch"]) is not int
-        for identity, record in records.items()
-    ):
-        raise ValueError("Invalid quota retirement state")
-    return records
-
-
 def _write_quota_retirements(directory, records):
-    atomic_write_text(directory / _QUOTA_RETIREMENTS, json.dumps(records, separators=(",", ":")))
+    atomic_write_text(directory / QUOTA_RETIREMENTS, json.dumps(records, separators=(",", ":")))
 
 
 def _registry_fences(records, identities):
@@ -147,7 +131,7 @@ def initialize_quota_registry(data_dir, identities):
     with quota_wake_lock(directory, blocking=True):
         if read_quota_retirements(directory) is None:
             _write_quota_retirements(directory, _registry_fences({}, identities))
-            atomic_write_text(directory / _QUOTA_RETIREMENT_INITIALIZED, "1")
+            atomic_write_text(directory / QUOTA_RETIREMENT_INITIALIZED, "1")
 
 
 class QuotaProducers:
@@ -162,8 +146,8 @@ class QuotaProducers:
                  generation_verified=lambda *_: False, initialize_registry=None):
         self._data_dir = Path(data_dir)
         self._wake_state_path = self._data_dir / "quota-wake-state.json"
-        self._retirement_path = self._data_dir / _QUOTA_RETIREMENTS
-        self._retirement_marker = self._data_dir / _QUOTA_RETIREMENT_INITIALIZED
+        self._retirement_path = self._data_dir / QUOTA_RETIREMENTS
+        self._retirement_marker = self._data_dir / QUOTA_RETIREMENT_INITIALIZED
         self._directory = Path(data_dir) / "private" / "quota-producers"
         self._path = self._directory.parent / "quota-bindings.json"
         self._current_registration = current_registration

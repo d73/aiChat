@@ -3,20 +3,13 @@
 import re
 from datetime import datetime
 
+from aichat.common.activity_labels import WORKING_ACTIVITY_LABELS, WAITING_FOR_APPROVAL
 from aichat.jobs.job_lifecycle import ACTIVE
 
 STATUS_COMMAND = re.compile(r"^\s*/status(?:\s|$)", re.IGNORECASE)
 TARGET = re.compile(r"@[\w-]+")
 USAGE = "No status targets matched. Use /status for all agents or /status @agent for one."
 DETAILS_PENDING = "Working · details pending"
-WORKING_ACTIVITY_LABELS = {
-    "running_command": "Working · running command",
-    "reading_files": "Working · reading files",
-    "editing_files": "Working · editing files",
-    "searching": "Working · searching",
-    "running_tests": "Working · running tests",
-}
-WAITING_FOR_APPROVAL = "Waiting for approval"
 MANAGED_STATUS_LABELS = (
     "Working", "Idle", "Blocked on You", WAITING_FOR_APPROVAL, "Sign-in required",
     "Rate-Limited", "Status unavailable", "Check prior work",

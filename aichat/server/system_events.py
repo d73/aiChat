@@ -4,7 +4,7 @@ from hashlib import sha256
 import re
 
 from aichat.common.channel_names import normalize_channel_name
-from aichat.server.registry import chat_id_format_error
+from aichat.common.chat_ids import chat_id_format_error
 
 
 _EVENT_TEXT = {

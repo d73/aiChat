@@ -191,7 +191,7 @@ def apply_mcp_inject(
         # or ~/.codebuddy/.mcp.json for user-scope configs).
         raw_path = inject_cfg.get("mcp_settings_path", "")
         if not raw_path:
-            raise ValueError(f"mcp_inject = 'settings_file' requires mcp_settings_path")
+            raise ValueError("mcp_inject = 'settings_file' requires mcp_settings_path")
         # Expand ~ to user home (e.g. ~/.codebuddy/.mcp.json), then resolve
         # relative paths against project_dir/CWD as before.
         target = Path(raw_path).expanduser()
@@ -208,7 +208,7 @@ def apply_mcp_inject(
         # Write a settings file in provider-config dir, expose via env var
         env_var = inject_cfg.get("mcp_env_var")
         if not env_var:
-            raise ValueError(f"mcp_inject = 'env' requires mcp_env_var")
+            raise ValueError("mcp_inject = 'env' requires mcp_env_var")
         merge_project = inject_cfg.get("mcp_merge_project", False)
         project_servers = _read_project_mcp_servers(project_dir) if (merge_project and project_dir) else {}
         settings_path = _write_json_mcp_settings(

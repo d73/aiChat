@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 
 from aichat.common.atomic_io import atomic_write_text
-from aichat.server.registry import chat_id_format_error
+from aichat.common.chat_ids import chat_id_format_error
 
 log = logging.getLogger(__name__)
 RECONNECT_WINDOW = 9

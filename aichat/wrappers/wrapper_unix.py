@@ -260,7 +260,7 @@ def run_agent(
     start_watcher(inject_fn)
 
     print(f"  Using tmux session: {session_name}")
-    print(f"  Detach: Ctrl+B, D  (agent keeps running)")
+    print("  Detach: Ctrl+B, D  (agent keeps running)")
     print(f"  Reattach: tmux attach -t {session_name}\n")
 
     restart = RestartPolicy()

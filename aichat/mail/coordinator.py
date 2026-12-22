@@ -19,7 +19,7 @@ from aichat.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
 from aichat.mail.subjects import legacy_request_subject, request_subject
 from aichat.mail.templates import DECISION_TEMPLATE_FILENAME
 from aichat.mail.transport import SendNotAttempted
-from aichat.server.router import without_code
+from aichat.common.mention_text import without_code
 
 log = logging.getLogger(__name__)
 ANSWER_DELAY = 30 * 60
