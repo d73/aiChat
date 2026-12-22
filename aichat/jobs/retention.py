@@ -1,20 +1,85 @@
 """Job archive expiry and attachment collection under the caller's Jobs lock."""
 
+import hashlib
 import json
 import logging
 import os
 import sqlite3
+import zipfile
 from itertools import chain
 from pathlib import Path
 
 from aichat.common.attachment_storage import upload_references
 from aichat.common.rotation import (
-    ARCHIVE_READ_ERRORS, JOB_ARCHIVE_NAME, archive_entries, archived_attachment_messages,
-    check_archive_unchanged, eligible_job_archives, job_expiry_journal, open_regular_file,
+    ARCHIVE_READ_ERRORS, DAY, JOB_ARCHIVE_NAME, JOB_ARCHIVE_RETENTION_DAYS, archive_entries,
+    archived_attachment_messages, check_archive_unchanged, job_expiry_journal, open_regular_file,
     regular_file, rotation_pending,
 )
+from aichat.jobs.job_lifecycle import CLOSED, validate_lifecycle
 
 log = logging.getLogger("aichat.jobs.jobs")
+
+
+def eligible_job_archives(directory, now):
+    """Yield verified archive paths, stat snapshots, IDs, and upload references."""
+    cutoff = now - JOB_ARCHIVE_RETENTION_DAYS * DAY
+    for path in archive_entries(directory):
+        if not JOB_ARCHIVE_NAME.fullmatch(path.name):
+            continue
+        try:
+            info = regular_file(path)
+            if info.st_nlink != 1:
+                raise ValueError("Archive has multiple hard links")
+            with open_regular_file(path, info) as stream:
+                with zipfile.ZipFile(stream) as archive:
+                    member = "jobs.json"
+                    if archive.namelist() != [member, "manifest.json"]:
+                        raise ValueError("Unexpected Job ZIP members")
+                    manifest = json.loads(archive.read("manifest.json"))
+                    if (manifest["product"] != "aichat" or manifest["kind"] != "jobs"
+                            or type(manifest["rotation_version"]) is not int
+                            or manifest["rotation_version"] != 1 or manifest["member"] != member):
+                        raise ValueError("Unexpected rotation archive format")
+                    if "rotated_at" not in manifest:
+                        continue
+                    created_at = manifest["rotated_at"]
+                    if type(created_at) not in (int, float) or not 0 < created_at < 253402300800:
+                        raise ValueError("Invalid archive creation time")
+                    if created_at > cutoff:
+                        continue
+                    payload = archive.read(member)
+                    if hashlib.sha256(payload).hexdigest() != manifest["sha256"]:
+                        raise ValueError("Job archive checksum mismatch")
+                    ids, messages = _verified_job_records(manifest, json.loads(payload))
+                    paths = sorted(set(upload_references(messages, strict=True)))
+            check_archive_unchanged(path, info)
+        except ARCHIVE_READ_ERRORS:
+            log.warning("Retained unreadable, malformed or unsafe Job ZIP %s", path.name)
+            continue
+        yield path, info, ids, paths
+
+
+def _verified_job_records(manifest, records):
+    ids, uids, messages = [], set(), []
+    if not isinstance(records, list) or not records:
+        raise ValueError("Expected a nonempty list of Job records")
+    for job in records:
+        job_id, uid = job["id"], job["uid"]
+        lifecycle, thread = job["lifecycle"], job["messages"]
+        validate_lifecycle(lifecycle)
+        if (type(job_id) is not int or job_id < 1 or not isinstance(uid, str) or not uid
+                or uid in uids or lifecycle["core_id"] != CLOSED or not isinstance(thread, list)
+                or not all(isinstance(message, dict) for message in thread)):
+            raise ValueError("Invalid archived Job record")
+        ids.append(job_id)
+        uids.add(uid)
+        messages.extend(thread)
+    expected = manifest["ids"]
+    if (type(manifest["records"]) is not int or manifest["records"] != len(ids)
+            or len(set(ids)) != len(ids) or not isinstance(expected, list)
+            or any(type(job_id) is not int for job_id in expected) or sorted(ids) != expected):
+        raise ValueError("Job archive identities do not match manifest")
+    return expected, messages
 
 
 class JobRetention:

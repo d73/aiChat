@@ -111,7 +111,8 @@ def main():
     server_config = config.get("server", {})
     configured_data_dir = Path(server_config.get("data_dir", "./data"))
     if args.preview_job_zip_expiry:
-        from aichat.common.rotation import JOB_ARCHIVE_RETENTION_DAYS, RotationLimits, eligible_job_archives, rotation_pending
+        from aichat.common.rotation import JOB_ARCHIVE_RETENTION_DAYS, RotationLimits, rotation_pending
+        from aichat.jobs.retention import eligible_job_archives
 
         limits = RotationLimits.from_config(config)
         directory = configured_data_dir.absolute() / "archive"

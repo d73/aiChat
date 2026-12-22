@@ -17,9 +17,9 @@ from aichat.server import mcp_bridge
 from aichat.common import rotation
 from aichat.server import run
 from aichat.common.rotation import (
-    DAY, SERVER_OUTPUT, RotationLimits, ServerLogStream, eligible_job_archives,
-    job_expiry_journal, maintain, maintain_logs,
+    DAY, SERVER_OUTPUT, RotationLimits, ServerLogStream, job_expiry_journal, maintain, maintain_logs,
 )
+from aichat.jobs.retention import eligible_job_archives
 from aichat.server.store import MessageStore
 
 
@@ -435,9 +435,9 @@ class RotationTests(unittest.TestCase):
         log_zip.write_bytes(valid.read_bytes())
         active = self.job("done", 90)
 
-        with self.assertLogs("aichat.common.rotation", "WARNING") as warnings, self.assertLogs("aichat.jobs.jobs", "WARNING"):
+        with self.assertLogs("aichat.jobs.jobs", "WARNING") as warnings:
             self.jobs.expire_archives(NOW + 30 * DAY)
-        self.assertEqual(len(warnings.output), 5)
+        self.assertEqual(sum("Retained unreadable" in line for line in warnings.output), 5)
         self.assertFalse(valid.exists())
         for path in (legacy, wrong_kind, bad_ids, bad_checksum, damaged, chat_zip, manual, unsafe, log_zip):
             self.assertTrue(path.exists(), path.name)

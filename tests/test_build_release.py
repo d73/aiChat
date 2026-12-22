@@ -98,8 +98,13 @@ class DistributionTests(unittest.TestCase):
             for node in ast.walk(tree):
                 if isinstance(node, ast.Import):
                     modules = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom) and node.level == 0:
-                    modules = [node.module, *(f"{node.module}.{alias.name}" for alias in node.names)]
+                elif isinstance(node, ast.ImportFrom):
+                    package = source.removesuffix(".py").split("/")[:-1]
+                    if node.level:
+                        package = package[:len(package) - node.level + 1]
+                    base = ".".join([*package, node.module] if node.level and node.module
+                                    else package if node.level else [node.module])
+                    modules = [base, *(f"{base}.{alias.name}" for alias in node.names)]
                 else:
                     continue
                 for module in modules:

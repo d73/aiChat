@@ -3,14 +3,17 @@
 import json
 import re
 import uuid
+from typing import TYPE_CHECKING
 
-from aichat.server.store import MessageStore
 from aichat.sessions.session_store import validate_session_template
+
+if TYPE_CHECKING:
+    from aichat.server.store import MessageStore
 
 
 _draft_ref_re = re.compile(r'\[([a-f0-9]{8})\]')
 
-def _resolve_draft_lineage(store: MessageStore, text: str, channel: str) -> tuple[str, int]:
+def _resolve_draft_lineage(store: "MessageStore", text: str, channel: str) -> tuple[str, int]:
     """Check if a session draft block is a revision of an existing draft.
 
     Looks at the agent's own message text for a [draft_id] reference, and also
@@ -46,7 +49,7 @@ def _resolve_draft_lineage(store: MessageStore, text: str, channel: str) -> tupl
     return str(uuid.uuid4())[:8], 1
 
 
-def store_session_draft(store: MessageStore, text: str, channel: str, sender: str, draft_source: str) -> None:
+def store_session_draft(store: "MessageStore", text: str, channel: str, sender: str, draft_source: str) -> None:
     # Check if this is a revision of an existing draft
     draft_id, revision = _resolve_draft_lineage(store, text, channel)
 
