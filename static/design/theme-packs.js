@@ -17,6 +17,12 @@
         '.msg-text': '#messages .msg-text',
         '#chat-composer': '#chat-composer',
         '#input': '#input',
+        '.job-card': '#jobs-panel .job-card',
+        '.job-card.idle': '#jobs-panel .job-card:not(:hover,.needs-you,.job-card-attention)',
+        '.ui-pill': '#agent-status .status-pill, #mention-toggles .mention-all-toggle, #recipient-picker .mention-toggle',
+        '.status-pill': '#agent-status .status-pill:not(:hover,.working)',
+        '.status-label': '#agent-status .status-pill .status-label',
+        '.ui-send': '#chat-composer .send-group:not(.inactive) :is(#send,.send-clock):enabled',
         '#send': '#send',
     }));
     const gridTargets = new Map(Object.entries({
@@ -27,22 +33,27 @@
         '.tile-head': '.tile-head',
         '.terminal': '.tile .terminal',
         '.managed-view': '.managed-view',
-        // Accept legacy pack keys without applying them to any element.
-        '.team-wizard': ':not(*)',
-        '.team-wizard main': ':not(*)',
-        '.mast': ':not(*)',
-        '.rail': ':not(*)',
-        '.sheet': ':not(*)',
-        '.foot': ':not(*)',
+        '.team-wizard': '.team-wizard',
+        '.team-wizard main': '.team-wizard main',
+        '.mast': '.team-wizard .mast',
+        '.rail': '.team-wizard .rail',
+        '.sheet': '.team-wizard .sheet',
+        '.foot': '.team-wizard .foot',
     }));
-    // Only mounted products receive styles from shared packs.
+    // Public role names resolve to trusted selectors. A document may contain
+    // multiple products, including the embedded builder and settings workspace.
     const products = {
         termgrid: [
             '.topbar, .grid, .managed-view',
             '.topbar', '.grid .tile', '.grid, .managed-view',
             ':is(.topbar,.managed-view,.grid) :is(button,input,textarea,select)',
         ],
-        teambuilder: [], // Accept older packs without mounting editor styles.
+        teambuilder: [
+            '.team-wizard, .builder-home',
+            '.team-wizard .mast, .team-wizard .wrap > .row',
+            '.team-wizard .rail, .builder-home', '.team-wizard .sheet, .team-wizard .wrap > main',
+            ':is(.team-wizard,.builder-home) :is(button,input,textarea,select)',
+        ],
         settings: [
             '.suite-settings', '.suite-settings > aside > header', '.suite-settings > aside',
             '.suite-settings > .suite-page', '.suite-settings :is(button,input,textarea,select)',
@@ -51,7 +62,7 @@
             '#app', '#app > header', '#channel-sidebar, .side-panel',
             '#messages, #timeline, #main-job-view',
             // Selected mention pills keep their agent or group highlight over pack control colors.
-            '#app > header :is(button,input,select), #chat-composer :is(button,input,textarea,select)' +
+            '#app > header :is(button,input,select), :is(#chat-composer,#recipient-picker) :is(button,input,textarea,select)' +
                 ':not(:where(.mention-toggle.active,.mention-all-toggle.active))',
         ],
         mydash: [
@@ -60,7 +71,7 @@
         ],
     };
     const dashboard = typeof dash !== 'undefined' && dash;
-    const mounted = chat ? ['aichat'] : dashboard ? ['mydash'] : ['termgrid','settings'];
+    const mounted = chat ? ['aichat'] : dashboard ? ['mydash'] : ['termgrid','teambuilder','settings'];
     const roles = new Map();
     const shared = ['.ui-theme', '.ui-header', '.ui-panel', '.ui-content', '.ui-control'];
     shared.forEach((role, index) => {
@@ -71,6 +82,12 @@
             roles.set('.app-' + app + ' ' + role, target);
         }
     });
+    roles.set('.ui-heading', chat
+        ? '#channel-sidebar .channel-sidebar-header, .side-panel .side-panel-title'
+        : dashboard ? ':not(*)' : '.team-wizard :is(h1,h2,.mast strong), .builder-home h1, .suite-settings h2, .tile-head');
+    roles.set('.ui-field', chat
+        ? '#chat-composer #input, #app .settings-section :is(input,select,textarea)'
+        : dashboard ? ':not(*)' : ':is(.team-wizard,.suite-settings,.builder-home) :is(input,select,textarea,button):not(#theme-packs *)');
     // Rebind aliases at the declaration site. Root-level var() aliases have
     // already resolved by the time a descendant overrides the palette.
     const aliases = new Map([
@@ -98,6 +115,40 @@
         '--bg-elevated', '--text', '--text-muted', '--text-dim', '--border', '--accent', '--accent-ink']);
     const properties = new Set(['background', 'background-color', 'background-image', 'color',
         'border-color', 'caret-color', 'accent-color']);
+    // Geometry is limited to decorative components. The terminal, layout
+    // containers, hit targets and positioning never accept arbitrary CSS.
+    const families = new Map([
+        ['workspace', '"Workspace Sans", "Segoe UI", sans-serif'],
+        ['system', 'system-ui, sans-serif'],
+        ['mono', '"Workspace Mono", Consolas, monospace'],
+        ['serif', 'Georgia, serif'],
+    ]);
+    const shadows = new Map([
+        ['none', 'none'], ['soft', '0 2px 5px #00142512'], ['raised', '0 4px 12px #27164824'],
+    ]);
+    const cards = ['.job-card', '.chat-bubble', '.message.self .chat-bubble'];
+    const skinRules = new Map([
+        ['--ui-sans', [['.ui-theme'], families]],
+        ['--ui-shadow', [['.ui-theme'], shadows]],
+        ['--ui-lift', [['.ui-theme'], shadows]],
+        ['--ui-panel', [['.ui-theme'], /^(?:[0-9]|1[0-9]|20)px$/]],
+        ['--ui-corner', [['.ui-theme'], /^(?:[0-9]|1[0-2])px$/]],
+        ['font-family', [['.ui-heading', '.msg-text'], families]],
+        ['box-shadow', [cards, shadows]],
+        ['border-width', [cards, /^[0-2]px$/]],
+        ['padding', [cards, /^(?:[4-9]|1[0-4])px$/]],
+        ['border-radius', [[...cards, '.ui-field', '.ui-pill'], /^(?:[0-9]|1[0-9]|20)px$/]],
+    ]);
+    function decorate(style, names, key, raw) {
+        const [allowed, values] = skinRules.get(key);
+        const value = values instanceof Map ? values.get(raw) : values.test(raw) && raw;
+        if (!value || !names.every(name => allowed.includes(name))) {
+            throw Error('Unsupported skin value or target for ' + key);
+        }
+        style.setProperty(key, value, 'important');
+    }
+
+
     const functions = /^(?:(?:repeating-)?(?:linear|radial|conic)-gradient|rgba?|hsla?|oklch|oklab|color-mix)$/i;
     const raster = /url\(\s*(["']?)data:image\/(?:png|jpeg|webp|gif);base64,[a-z0-9+/]+=*\1\s*\)/gi;
 
@@ -221,6 +272,10 @@
                 const colon = declaration.indexOf(':');
                 const key = declaration.slice(0, colon).trim();
                 const raw = declaration.slice(colon + 1).trim();
+                if (skinRules.has(key)) {
+                    decorate(style, names, key, raw);
+                    continue;
+                }
                 if (terminalColors.has(key) && names.every(name => name === '.terminal')) {
                     if (!/^#[0-9a-f]{6}$/i.test(raw)) throw Error('Use six-digit hex for ' + key);
                     style.setProperty(key, raw, 'important');
@@ -298,13 +353,96 @@
     }
 
     const key = (chat ? 'aichat' : dash ? 'mydash' : 'termgrid') + '-theme-packs-v1';
+    // Emit portable, validated packs. Embedded chat and the offline editor use
+    // the same rules as the host, without access to the preset catalogue.
+    const skins = {
+        Graphite: { font: 'workspace', title: 'workspace', corner: 4, card: 5, pill: 5, inset: 6, stroke: 0, depth: 'none' },
+        Linen: { font: 'system', title: 'serif', corner: 2, card: 1, pill: 3, inset: 11, stroke: 1, depth: 'none' },
+        Lagoon: { font: 'system', title: 'system', corner: 10, card: 16, pill: 18, inset: 12, stroke: 1, depth: 'soft' },
+        Blueprint: { font: 'mono', title: 'mono', corner: 0, card: 0, pill: 2, inset: 7, stroke: 1, depth: 'none' },
+        Iris: { font: 'workspace', title: 'workspace', corner: 12, card: 18, pill: 20, inset: 10, stroke: 1, depth: 'raised' },
+    };
+    const palettes = {
+        Graphite: { canvas:'#111216', paper:'#1b1c23', control:'#292b38', ink:'#eff0fa', muted:'#b5b8cd', line:'#414453', link:'#abb5ff', good:'#80dcc0', bad:'#ff9d9d', self:'#242941' },
+        Linen: { canvas:'#fffaf4', paper:'#f5f1ec', control:'#ede5db', ink:'#2c2420', muted:'#65554a', line:'#d5bcac', link:'#aa331a', good:'#306447', bad:'#ad2721', self:'#fbe6da' },
+        Lagoon: { canvas:'#ffffff', paper:'#f1f7f8', control:'#d9eeee', ink:'#102d36', muted:'#415f69', line:'#b6ced2', link:'#006b63', good:'#176245', bad:'#ac303d', self:'#d6faf2',
+            sidebar:{ canvas:'#00252e', paper:'#00252e', control:'#103e45', ink:'#edfffa', muted:'#afced1', line:'#356169', link:'#86f5df', good:'#98ecc6', bad:'#ffa9b3' } },
+        Blueprint: { canvas:'#0e121c', paper:'#171e28', control:'#20303b', ink:'#e1efff', muted:'#afbfcd', line:'#384759', link:'#44e7fc', good:'#72eabb', bad:'#ffb567', self:'#142c39' },
+        Iris: { canvas:'#fcf8ff', paper:'#f7efff', control:'#e8dcfa', ink:'#28183e', muted:'#65547c', line:'#d6c5e7', link:'#7032cc', good:'#216949', bad:'#a82552', self:'#efe5ff' },
+    };
+
+    function skinCSS({font, title, corner, card, pill, inset, stroke, depth}) {
+        return `
+.ui-theme { --ui-sans: ${font}; --ui-corner: ${corner}px; --ui-panel: ${card}px; --ui-shadow: ${depth}; --ui-lift: ${depth}; }
+.ui-heading { font-family: ${title}; }
+.ui-field { border-radius: ${corner}px; }
+.ui-pill { border-radius: ${pill}px; }
+.chat-bubble, .job-card {
+    border-radius: ${card}px; padding: ${inset}px;
+    border-width: ${stroke}px; box-shadow: ${depth};
+}
+.msg-text { font-family: ${font}; }
+`;
+    }
+
+    function paletteTokens(p) {
+        return `--ui-canvas: ${p.canvas}; --ui-paper: ${p.paper}; --ui-control: ${p.control};
+    --ui-ink: ${p.ink}; --ui-muted: ${p.muted}; --ui-secondary: ${p.muted};
+    --ui-line: ${p.line}; --ui-edge: ${p.muted}; --ui-link: ${p.link};
+    --ui-mark: ${p.link}; --accent-ink: ${p.ink}; --ui-good: ${p.good}; --ui-bad: ${p.bad};`;
+    }
+
+    function paletteCSS(p) {
+        const side = p.sidebar || p;
+        return `
+.ui-theme, .app-teambuilder .ui-theme { ${paletteTokens(p)} }
+.ui-header { --ui-paper: ${p.paper}; --ui-ink: ${p.ink}; }
+.ui-content { --ui-canvas: ${p.canvas}; --ui-ink: ${p.ink}; background-image: none; }
+.ui-panel { --ui-paper: ${p.paper}; --ui-ink: ${p.ink}; }
+.app-aichat .ui-panel { ${paletteTokens(side)} }
+.side-panel-header { background-color: ${side.paper}; color: ${side.ink}; }
+.status-pill { background-color: ${p.control}; border-color: ${p.line}; }
+.status-label { color: ${p.ink}; }
+.channel-sidebar-row.active { background-color: ${side.link}; color: ${side.paper}; }
+#chat-composer, #input { background-color: ${p.paper}; color: ${p.ink}; }
+.ui-send { background-color: ${p.link}; color: ${p.canvas}; }
+.chat-bubble { background-color: ${p.paper}; border-color: ${p.line}; }
+.message.self .chat-bubble { background-color: ${p.self}; }
+.job-card.idle { background-color: ${side.control}; border-color: ${side.line}; }
+.terminal {
+    --terminal-background: ${p.canvas}; --terminal-foreground: ${p.ink};
+    --terminal-cursor: ${p.link}; --terminal-selection-background: ${p.control};
+}
+`;
+    }
+
+    function appearance(look) {
+        if (!look || !Object.hasOwn(skins, look.skin) || !Object.hasOwn(palettes, look.palette)) {
+            throw Error('Unknown skin or palette.');
+        }
+        return skinCSS(skins[look.skin]) + paletteCSS(palettes[look.palette]);
+    }
+
+
+
     const field = document.createElement('dialog');
     field.id = 'theme-packs';
     field.setAttribute('aria-labelledby', 'pack-title');
     field.innerHTML = `
         <div class="pack-row"><strong id="pack-title">Theme packs</strong>
             <button id="pack-close" aria-label="Close theme packs">×</button></div>
-        <label for="pack-list">Active theme</label>
+        <label for="pack-preset">Desktop preset</label>
+        <select id="pack-preset"><option value="" disabled>Choose a preset or mix below</option></select>
+        <div class="pack-row">
+            <label>Skin <select id="pack-skin"></select></label>
+            <label>Palette <select id="pack-palette"></select></label>
+        </div>
+        <div class="pack-row">
+            <button id="pack-preview-mix">Preview</button>
+            <button id="pack-export">Export CSS</button>
+            <button id="pack-default">Restore default</button>
+        </div>
+        <label for="pack-list">Saved appearance</label>
         <select id="pack-list"></select>
         <div class="pack-row">
             <button id="pack-import">Preview CSS…</button>
@@ -317,7 +455,7 @@
         <div id="pack-preview" class="pack-row" hidden>
             <button id="pack-apply">Install</button><button id="pack-cancel">Cancel</button>
         </div>
-        <p>CSS up to 10 MiB with colors, gradients and embedded images. Saved in the app’s local data folder.</p>
+        <p>CSS up to 10 MiB with skins, colors, gradients and embedded images. Saved in the app’s local data folder.</p>
         <div class="pack-row">
             <a href="/static/design/Theme-Editor.html" download>Download theme editor</a>
             <a href="/static/design/Default.css" download>Default.css</a>
@@ -328,8 +466,12 @@
     document.addEventListener('click', event => {
         if (!following && event.target.closest('[data-theme-packs]')) field.showModal();
     });
-    field.addEventListener('keydown', event => event.stopPropagation());
-    field.addEventListener('close', () => { if (pending) restore(); });
+    field.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || field.matches(':modal')) event.stopPropagation();
+    });
+    // Settings can move and reopen the dialog before a queued close event fires.
+    field.addEventListener('pack-open', () => { if (pending) restore(); });
+    field.addEventListener('close', () => { if (!field.open && pending) restore(); });
     field.querySelector('#pack-close').onclick = () => field.close();
     const find = id => field.querySelector('#pack-' + id);
     const select = find('list');
@@ -337,6 +479,48 @@
     status.setAttribute('aria-live', 'assertive');
     const file = find('file');
     const maxBytes = 10 * 1024 * 1024;
+    const skin = find('skin');
+    const palette = find('palette');
+    const preset = find('preset');
+    let look = null;
+    for (const name of Object.keys(skins)) {
+        preset.add(new Option(name, name));
+        skin.add(new Option(name, name));
+        palette.add(new Option(name, name));
+    }
+    function syncPicker(value) {
+        skin.value = value?.skin || 'Graphite';
+        palette.value = value?.palette || 'Graphite';
+        preset.value = value && skin.value === palette.value ? skin.value : '';
+    }
+    function previewLook() {
+        const choice = {skin: skin.value, palette: palette.value};
+        const css = appearance(choice);
+        const sheet = compile(css);
+        pending = {look: choice, css, sheet};
+        syncPicker(choice);
+        paint(sheet, choice.skin + ' / ' + choice.palette);
+        find('apply').textContent = 'Apply';
+        find('preview').hidden = false;
+        find('remove').disabled = true;
+        status.textContent = 'Previewing ' + choice.skin + ' with ' + choice.palette + ' colors.';
+    }
+    preset.onchange = () => {
+        if (!preset.value) return;
+        skin.value = palette.value = preset.value;
+        previewLook();
+    };
+    find('preview-mix').onclick = skin.onchange = palette.onchange = previewLook;
+    find('export').onclick = () => {
+        const css = appearance({skin: skin.value, palette: palette.value});
+        const link = document.createElement('a');
+        link.download = skin.value + '-' + palette.value + '.css';
+        link.href = URL.createObjectURL(new Blob([css], {type: 'text/css'}));
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    };
+
+
     let packs = new Map();
     let active = '';
     let pending;
@@ -385,7 +569,9 @@
         pending = null;
         select.replaceChildren(new Option('Built-in appearance', ''));
         for (const name of packs.keys()) select.add(new Option(name, name));
-        select.value = active;
+        syncPicker(look);
+        if (look) select.add(new Option(look.skin + ' / ' + look.palette, ':desktop:', false, true));
+        else select.value = active;
         find('remove').disabled = !active;
         find('preview').hidden = true;
         status.textContent = message;
@@ -405,7 +591,7 @@
     }
 
     function busy(value) {
-        for (const control of [select, find('import'), find('apply'), find('cancel')]) {
+        for (const control of [select, preset, skin, palette, find('default'), find('preview-mix'), find('import'), find('apply'), find('cancel')]) {
             control.disabled = value;
         }
         find('remove').disabled = value || !active;
@@ -418,7 +604,12 @@
         try {
             const saved = JSON.parse(localStorage.getItem(key) || '{}');
             legacy = new Map(saved.packs);
-            if (legacy.has(saved.active)) {
+            look = saved.look || null;
+            if (look) {
+                active = '';
+                paint(compile(appearance(look)));
+                refresh();
+            } else if (legacy.has(saved.active)) {
                 packs = new Map(legacy);
                 active = saved.active;
                 paint(compile(packs.get(active)));
@@ -430,6 +621,7 @@
                 files = await library();
             } catch {
                 if (!following && version === revision) {
+                    if (!select.options.length) refresh();
                     status.textContent = 'Could not load local theme files. Check the app server.';
                 }
                 return;
@@ -440,15 +632,16 @@
                 next.set(name, null);
                 legacy.delete(name);
             }
-            const name = next.has(saved.active) ? saved.active : '';
+            const name = !look && next.has(saved.active) ? saved.active : '';
             if (name && !next.get(name)) next.set(name, await library('GET', name));
             if (following || version !== revision) return;
             packs = next;
             active = name;
-            paint(active ? compile(packs.get(active)) : null);
+            paint(savedSheet());
             refresh();
         } catch {
             if (following || version !== revision) return;
+            look = null;
             paint(null);
             active = '';
             refresh('Could not restore the theme. Using the built-in appearance.');
@@ -464,8 +657,8 @@
             const next = new Map(packs);
             const remaining = new Map(legacy);
             const css = name ? preview?.css ?? next.get(name) ?? await library('GET', name) : '';
-            const sheet = name ? preview?.sheet ?? compile(css) : null;
-            if (preview || remaining.has(name)) {
+            const sheet = preview?.sheet ?? (name ? compile(css) : null);
+            if (name && (preview || remaining.has(name))) {
                 await library('PUT', name, css);
                 remaining.delete(name);
             } else if (remove) {
@@ -475,27 +668,34 @@
             }
             if (active && !remaining.has(active) && next.has(active)) next.set(active, null);
             if (name) next.set(name, css);
-            localStorage.setItem(key, JSON.stringify({ active: name, packs: [...remaining], updated: Date.now() }));
+            localStorage.setItem(key, JSON.stringify({ active: name, look: preview?.look || null, packs: [...remaining], updated: Date.now() }));
             if (following || version !== revision) return;
+            look = preview?.look || null;
             legacy = remaining;
             packs = next;
             active = name;
             paint(sheet);
             refresh();
         } catch (error) {
-            select.value = active;
+            restore();
             status.textContent = 'Could not save the theme. ' + error.message;
         } finally {
             if (version === revision) busy(false);
         }
     }
 
+    function savedSheet() {
+        if (look) return compile(appearance(look));
+        return active ? compile(packs.get(active)) : null;
+    }
+
     function restore() {
-        paint(active ? compile(packs.get(active)) : null);
+        paint(savedSheet());
         refresh();
     }
 
-    select.onchange = () => save(select.value);
+    select.onchange = () => select.value === ':desktop:' ? restore() : save(select.value);
+    find('default').onclick = () => save('');
     find('import').onclick = () => file.click();
     file.onchange = async () => {
         const [chosen] = file.files;
@@ -519,7 +719,7 @@
         }
     };
     find('apply').onclick = () => {
-        save(pending.name, pending);
+        if (pending) save(pending.name || '', pending);
     };
     find('cancel').onclick = restore;
     find('remove').onclick = async () => {
