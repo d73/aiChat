@@ -1,5 +1,5 @@
 import { createMenus } from './menus.js?v=8';
-import { createMentions } from './mentions.js?v=4';
+import { createMentions } from './mentions.js?v=5';
 import { createReplies } from './replies.js?v=2';
 import { createUploads } from './uploads.js?v=5';
 import { createVoiceInput } from './voice.js?v=4';
@@ -61,7 +61,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         const input = document.getElementById('input');
         const group = document.querySelector('.send-group');
         if (!input || !group) return;
-        const hasContent = input.value.trim().length > 0 || uploads.pendingAttachments.length > 0;
+        const hasContent = (input.value.trim().length > 0 && !mentions.isRetained()) || uploads.pendingAttachments.length > 0;
         group.classList.toggle('inactive', !hasContent || uploads.channelUploads > 0);
         document.getElementById('send').disabled = uploads.channelUploads > 0;
     }
@@ -73,7 +73,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         const text = input.value.trim();
         const { replyingTo } = replies;
 
-        if (uploads.channelUploads > 0 || (!text && uploads.pendingAttachments.length === 0)) return;
+        if (uploads.channelUploads > 0 || ((!text || mentions.isRetained()) && uploads.pendingAttachments.length === 0)) return;
         if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
             return;
@@ -100,7 +100,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
             scrollToBottom();
         }
 
-        input.value = '';
+        mentions.afterSend(text);
         voice.restartVoiceAfterEdit();
         input.style.height = 'auto';
         uploads.clearAttachments();

@@ -80,7 +80,26 @@ export function createMentions({ state, orderedAgentEntries }) {
         picker.style.bottom = above ? innerHeight - rect.top + 8 + 'px' : 'auto';
     }
 
+    let retained = '';
+
+    function afterSend(text) {
+        const targets = text.startsWith('/') ? [] : [...draftRecipients(text).targets];
+        retained = targets.filter(name => groups.get(null)?.members.includes(name))
+            .map(name => '@' + name + ' ').join('');
+        input().value = retained;
+    }
+
+    function switchChannel() {
+        close();
+        if (retained && input().value === retained) {
+            input().value = '';
+            input().dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        retained = '';
+    }
+
     function sync() {
+        if (input().value !== retained) retained = '';
         const { targets } = draftRecipients(input().value);
         for (const group of groups.values()) {
             const { button, members, label } = group;
@@ -215,6 +234,7 @@ export function createMentions({ state, orderedAgentEntries }) {
         if (updated !== field.value) field.value = updated;
     }
 
-    return { draftRecipients, sync, reconcileNames, switchChannel: close,
+    return { draftRecipients, sync, reconcileNames, switchChannel, afterSend,
+        isRetained: () => !!retained && input().value === retained,
         selectReplyTarget, buildMentionToggles, updateMentionRoles };
 }

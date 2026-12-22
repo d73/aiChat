@@ -143,6 +143,21 @@ def verify(page, url, marked):
     }, sent()
     stored = page.evaluate("JSON.parse(localStorage.getItem('aichat-channel-mentions'))")
     assert stored is None
+    input_box.fill("@c2 @c10 @all check @c2 and `@c10`")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("@c2 @c10 ")
+    expect(page.locator("#mention-all-toggle")).to_contain_text("All 2/")
+    before_followup = len(sent())
+    input_box.press("Enter")
+    input_box.press_sequentially("follow up")
+    send_button.click()
+    expect(input_box).to_have_value("@c2 @c10 ")
+    assert [frame["text"] for frame in sent()[before_followup:]] == ["@c2 @c10 follow up"]
+    input_box.fill("@c10 last one")
+    input_box.press("Enter")
+    expect(input_box).to_have_value("@c10 ")
+    page.evaluate("window._onChannelSwitchMentions()")
+    expect(input_box).to_have_value("")
     slash_menu = page.locator("#slash-menu")
     input_box.fill("/")
     expect(slash_menu.locator(".slash-cmd")).to_have_text(["/ping", "/status", "/summary", "/continue", "/clear"])
@@ -205,7 +220,7 @@ def verify(page, url, marked):
     assert card.locator(".msg-text").text_content().splitlines() == [
         "c2 · Idle for <1 min", "c10 · Working · details pending",
     ]
-    with page.expect_response(re.compile(r"/composer/index\.js\?v=17$")) as entry, \
+    with page.expect_response(re.compile(r"/composer/index\.js\?v=19$")) as entry, \
             page.expect_response(re.compile(r"/composer/menus\.js\?v=8$")) as menus:
         page.reload()
     assert entry.value.ok and menus.value.ok
