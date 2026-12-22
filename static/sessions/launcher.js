@@ -1,4 +1,5 @@
-import { autoCast, buildSessionCastEditor, getAvailableAgents, readLaunchInputs } from './cast.js';
+import { autoCast, buildSessionCastEditor, getAvailableAgents } from './cast.js?v=2';
+import { createSessionModal, startSession } from './launch-form.js';
 
 let sessionTemplates = [];
 
@@ -12,13 +13,7 @@ export async function fetchSessionTemplates() {
 }
 
 export function showSessionLauncher() {
-    let existing = document.getElementById('session-launcher-modal');
-    if (existing) existing.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'session-launcher-modal';
-    modal.className = 'session-launcher-overlay';
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    const modal = createSessionModal();
 
     let templateOptions = sessionTemplates.map(t =>
         `<div class="session-tmpl-card" onclick="showCastPreview('${window.escapeHtml(t.id)}')" data-hint="${window.escapeHtml(t.description || '')}">
@@ -118,28 +113,8 @@ export function sessionCastBack() {
     if (tmplStep) tmplStep.classList.remove('hidden');
 }
 
-export async function launchSessionWithCast(templateId) {
-    const { goal, cast } = readLaunchInputs();
-
-    try {
-        const res = await fetch('/api/sessions/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                template_id: templateId,
-                channel: window.activeChannel,
-                cast: cast,
-                goal: goal,
-                started_by: window.username,
-            }),
-        });
-        if (!res.ok) {
-            const data = await res.json();
-            alert(data.error || 'Failed to start session');
-        }
-    } catch (e) {
-        alert('Error starting session: ' + e.message);
-    }
+export function launchSessionWithCast(templateId) {
+    return startSession({ template_id: templateId });
 }
 
 function clearSessionTemplateDeleteConfirms() {

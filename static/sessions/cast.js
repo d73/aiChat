@@ -27,9 +27,8 @@ export function syncSessionCastRole(selectEl) {
 }
 
 export function buildSessionCastEditor(tmpl, cast, assignees) {
-    const phases = tmpl.phases || [];
-    if (!phases.length) {
-        return (tmpl.roles || []).map(role => {
+    function rows(roles) {
+        return (roles || []).map(role => {
             const assigned = cast ? cast[role] : '';
             const options = assignees.map(a =>
                 `<option value="${window.escapeHtml(a)}" ${a === assigned ? 'selected' : ''}>${window.escapeHtml(a)}</option>`
@@ -41,18 +40,10 @@ export function buildSessionCastEditor(tmpl, cast, assignees) {
         }).join('');
     }
 
+    const phases = tmpl.phases || [];
+    if (!phases.length) return rows(tmpl.roles);
     return phases.map((phase, idx) => {
-        const participantRows = (phase.participants || []).map(role => {
-            const assigned = cast ? cast[role] : '';
-            const options = assignees.map(a =>
-                `<option value="${window.escapeHtml(a)}" ${a === assigned ? 'selected' : ''}>${window.escapeHtml(a)}</option>`
-            ).join('');
-            return `<div class="session-cast-row">
-                <span class="session-cast-role">${window.escapeHtml(role)}</span>
-                <select class="session-cast-select" data-role="${window.escapeHtml(role)}" onchange="syncSessionCastRole(this)">${options}</select>
-            </div>`;
-        }).join('');
-
+        const participantRows = rows(phase.participants);
         return `<div class="session-cast-phase">
             <div class="session-cast-phase-head">
                 <span class="session-cast-phase-num">${idx + 1}.</span>

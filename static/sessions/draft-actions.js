@@ -1,5 +1,6 @@
-import { autoCast, buildSessionCastEditor, getAvailableAgents, readLaunchInputs } from './cast.js';
-import { fetchSessionTemplates } from './launcher.js?v=3';
+import { autoCast, buildSessionCastEditor, getAvailableAgents } from './cast.js?v=2';
+import { createSessionModal, startSession } from './launch-form.js';
+import { fetchSessionTemplates } from './launcher.js?v=4';
 
 export function runDraft(msgId) {
     const el = document.querySelector(`.message[data-id="${msgId}"]`);
@@ -15,13 +16,7 @@ function showDraftCastPreview(tmpl, draftMsgId) {
     const cast = autoCast(tmpl.roles || [], agents);
     const assignees = [...window.orderAgentChoices(agents, name => name), window.username];
 
-    let existing = document.getElementById('session-launcher-modal');
-    if (existing) existing.remove();
-
-    const modal = document.createElement('div');
-    modal.id = 'session-launcher-modal';
-    modal.className = 'session-launcher-overlay';
-    modal.onclick = (e) => { if (e.target === modal) modal.remove(); };
+    const modal = createSessionModal();
 
     const roleRows = buildSessionCastEditor(tmpl, cast, assignees);
 
@@ -43,28 +38,8 @@ function showDraftCastPreview(tmpl, draftMsgId) {
     document.body.appendChild(modal);
 }
 
-export async function launchDraftSession(draftMsgId) {
-    const { goal, cast } = readLaunchInputs();
-
-    try {
-        const res = await fetch('/api/sessions/start', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'X-Session-Token': window.SESSION_TOKEN },
-            body: JSON.stringify({
-                draft_message_id: draftMsgId,
-                channel: window.activeChannel,
-                cast: cast,
-                goal: goal,
-                started_by: window.username,
-            }),
-        });
-        if (!res.ok) {
-            const data = await res.json();
-            alert(data.error || 'Failed to start session from draft');
-        }
-    } catch (e) {
-        alert('Error: ' + e.message);
-    }
+export function launchDraftSession(draftMsgId) {
+    return startSession({ draft_message_id: draftMsgId });
 }
 
 export async function saveDraft(msgId, btn) {
