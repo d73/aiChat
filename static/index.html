@@ -630,6 +630,11 @@
                     <details class="settings-section" name="settings-sections" data-section="alerts">
                         <summary>Alerts &amp; Sounds</summary>
                         <div class="settings-section-fields">
+                            <div class="settings-field" style="display:none" id="suite-volume-row">
+                                <label for="suite-volume">Alert volume (%)</label>
+                                <input id="suite-volume" type="number" min="0" max="100" required
+                                       data-hint="Applies to terminal bells and aiChat alerts. Individual mute settings still apply.">
+                            </div>
                             <h3 class="settings-subgroup-heading">Visual alerts</h3>
                             <div class="settings-field">
                                 <label for="setting-attention-style">Needs attention</label>
@@ -910,7 +915,7 @@
     <script src="/static/chat.js?v=338"></script>
     <script src="/static/chat/inbox.js?v=7"></script>
     <script src="/static/ai-usage-rings.js?v=3"></script>
-    <script src="/static/suite-settings.js?v=7"></script>
+    <script src="/static/suite-settings.js?v=8"></script>
     <dialog id="clear-chat-confirm" aria-labelledby="clear-chat-title">
         <form method="dialog">
             <strong id="clear-chat-title"></strong>

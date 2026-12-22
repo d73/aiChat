@@ -5,6 +5,11 @@ function connectSuite(adapter) {
   function send(action, extra = {}) {
     if (origin) parent.postMessage({suite:'settings-v1', action, ...extra, product:adapter.product},origin);
   }
+  const volume = document.getElementById('suite-volume');
+  volume.addEventListener('change', () => {
+    if (volume.validity.valid) send('volume',{percent:volume.valueAsNumber});
+    else volume.value = Math.round(window.suiteVolume * 100);
+  });
   document.addEventListener('click',event=>{
     if (origin && event.target.closest('[data-theme-packs]')) {
       event.stopImmediatePropagation();
@@ -88,6 +93,8 @@ function connectSuite(adapter) {
         preferences(mode,volume) {
             window.suiteTheme = mode === 'system' ? 'auto' : mode;
             window.suiteVolume = volume;
+            document.getElementById('suite-volume-row').style.display = '';
+            document.getElementById('suite-volume').value = Math.round(volume * 100);
             if (systemTheme) renderTheme();
         },
         typography({font, size, palette, contrast}) {
