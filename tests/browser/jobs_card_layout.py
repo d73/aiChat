@@ -159,6 +159,21 @@ def check_board(page, url, mode, width, screenshots):
     expect(title).to_be_focused()
     assert page.evaluate("window.cardBeforeIdleTick === document.querySelector('.job-card[data-id=\"14\"]')")
 
+    grip = panel.locator(".side-panel-grip").bounding_box()
+    edge = grip["x"] + grip["width"]
+    assert card.bounding_box()["x"] >= edge
+    if mode == "manual":
+        heading = panel.locator(".jobs-group-header.done")
+        assert title.bounding_box()["x"] == heading.evaluate(
+            "el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)")
+        # Compact themes can reduce the card inset to just a few pixels.
+        theme = page.add_style_tag(content="#jobs-panel .job-card { padding: 7px !important; }")
+        for selector in (".job-card-header", ".job-title", ".job-card-footer"):
+            assert card.locator(selector).bounding_box()["x"] >= edge + 7
+        if screenshots:
+            panel.screenshot(path=screenshots / f"compact-{width}.png", animations="disabled")
+        theme.evaluate("el => el.remove()")
+
     header = card.locator(".job-card-header").bounding_box()
     assert all(
         header["x"] <= bounds["x"] and bounds["x"] + bounds["width"] <= header["x"] + header["width"] + 1

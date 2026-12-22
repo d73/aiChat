@@ -255,9 +255,15 @@ a.job-wait-badge:hover { text-decoration: underline; }
     flex: none;
 }
 
+/* Keep card borders and themed padding clear of the overlaid resize grip. */
+#jobs-panel .jobs-group-items-inner {
+    padding-left: var(--panel-grip-width);
+}
+
 /* Individual job card */
 .job-card {
     padding: var(--sb-padding);
+    padding-left: calc(16px - var(--panel-grip-width, 0px));
     cursor: pointer;
     transition: background var(--sb-motion-fast) ease, transform 0.18s ease, box-shadow 0.2s ease, opacity 0.18s ease, filter 0.18s ease;
     border-bottom: var(--sb-card-border-width) solid var(--sb-card-border-color);
