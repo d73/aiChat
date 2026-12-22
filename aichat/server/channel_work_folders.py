@@ -344,16 +344,21 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
             return respond({"error": OPERATOR_REQUIRED}, 403)
         return respond({"channels": folders.snapshot(), "double_click_ms": double_click_time_ms()})
 
+    async def operator_body(request):
+        if not is_operator(request):
+            return respond({"error": OPERATOR_REQUIRED}, 403)
+        try:
+            return await request.json()
+        except ValueError:
+            return None
+
     picker_lock = asyncio.Lock()
 
     @router.post("/pick")
     async def choose_folder(request: Request):
-        if not is_operator(request):
-            return respond({"error": OPERATOR_REQUIRED}, 403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
+        body = await operator_body(request)
+        if isinstance(body, JSONResponse):
+            return body
         if (not isinstance(body, dict) or set(body) != {"channel", "revision"}
                 or not all(isinstance(value, str) and value for value in body.values())):
             return respond({"error": "Invalid folder picker request."}, 400)
@@ -388,12 +393,9 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
 
     @router.put("/context")
     async def save_context(request: Request):
-        if not is_operator(request):
-            return respond({"error": OPERATOR_REQUIRED}, 403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
+        body = await operator_body(request)
+        if isinstance(body, JSONResponse):
+            return body
         if not isinstance(body, dict) or set(body) != {"channel", "revision", "paths", "instructions"}:
             return respond({"error": "Invalid channel settings."}, 400)
         channel, revision = body["channel"], body["revision"]
@@ -434,12 +436,9 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
 
     @router.post("/open")
     async def open_folder(request: Request):
-        if not is_operator(request):
-            return respond({"error": OPERATOR_REQUIRED}, 403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
+        body = await operator_body(request)
+        if isinstance(body, JSONResponse):
+            return body
         if (not isinstance(body, dict) or set(body) - {"channel", "revision", "index"}
                 or not all(isinstance(body.get(k), str) and body[k] for k in ("channel", "revision"))
                 or type(body.get("index", 0)) is not int or body.get("index", 0) < 0):
@@ -472,12 +471,9 @@ def build_router(folders, is_operator, publish_settings, *, launcher=None):
         return respond({"status": "opened"})
 
     async def update(request, *, save):
-        if not is_operator(request):
-            return respond({"error": OPERATOR_REQUIRED}, 403)
-        try:
-            body = await request.json()
-        except ValueError:
-            body = None
+        body = await operator_body(request)
+        if isinstance(body, JSONResponse):
+            return body
         if not isinstance(body, dict) or set(body) != {"channel", "path", "revision"}:
             return respond({"error": INVALID, "status": "invalid"}, 400)
         if not is_operator(request):

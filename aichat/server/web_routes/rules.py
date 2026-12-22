@@ -46,10 +46,7 @@ def add_routes(
     refresh_interval: Callable[[], int],
     operator_for: Callable[[Request], str | None],
 ) -> None:
-    async def resolve_rule_proposal(msg_id: int, request: Request):
-        """Activate or dismiss a rule proposal."""
-        store = request.app.state.rule_message_store
-        rules = request.app.state.rule_store
+    def proposal(store, msg_id):
         msg = store.get_by_id(msg_id)
         if not msg:
             return missing_message(msg_id)
@@ -57,6 +54,21 @@ def add_routes(
             return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
         if msg.get("type") != "rule_proposal":
             return JSONResponse({"error": "not a rule proposal"}, status_code=400)
+        return msg
+
+    async def update_proposal(store, msg_id, changes):
+        updated = store.update_message(msg_id, changes)
+        if updated:
+            await broadcast(json.dumps({"type": "edit", "message": updated}))
+        return updated or {"ok": True}
+
+    async def resolve_rule_proposal(msg_id: int, request: Request):
+        """Activate or dismiss a rule proposal."""
+        store = request.app.state.rule_message_store
+        rules = request.app.state.rule_store
+        msg = proposal(store, msg_id)
+        if isinstance(msg, JSONResponse):
+            return msg
         body = await request.json()
         action = body.get("action", "")
         meta = dict(msg.get("metadata") or {})
@@ -76,38 +88,21 @@ def add_routes(
         else:
             return JSONResponse({"error": "invalid action"}, status_code=400)
 
-        updated = store.update_message(msg_id, {"metadata": meta})
-        if updated:
-            # Broadcast the updated message so all clients re-render the card
-            payload = json.dumps({"type": "edit", "message": updated})
-            await broadcast(payload)
-        return updated or {"ok": True}
+        return await update_proposal(store, msg_id, {"metadata": meta})
 
     async def demote_rule_proposal(msg_id: int, request: Request):
         """Demote a rule_proposal message back to a regular chat message and delete the rule."""
         store = request.app.state.rule_message_store
         rules = request.app.state.rule_store
-        msg = store.get_by_id(msg_id)
-        if not msg:
-            return missing_message(msg_id)
-        if is_system_channel(msg.get("channel")):
-            return JSONResponse({"error": SYSTEM_READ_ONLY}, status_code=403)
-        if msg.get("type") != "rule_proposal":
-            return JSONResponse({"error": "not a rule proposal"}, status_code=400)
+        msg = proposal(store, msg_id)
+        if isinstance(msg, JSONResponse):
+            return msg
         meta = msg.get("metadata", {})
         rule_id = meta.get("rule_id")
         if rule_id is not None:
             rules.delete(int(rule_id))
         text = meta.get("text", msg.get("text", ""))
-        updated = store.update_message(msg_id, {
-            "type": "chat",
-            "text": text,
-            "metadata": {},
-        })
-        if updated:
-            payload = json.dumps({"type": "edit", "message": updated})
-            await broadcast(payload)
-        return updated or {"ok": True}
+        return await update_proposal(store, msg_id, {"type": "chat", "text": text, "metadata": {}})
 
     async def get_rules(request: Request):
         """Get all rules (all states)."""
