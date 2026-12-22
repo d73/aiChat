@@ -873,13 +873,19 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 .job-reopen-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
+#jobs-conv-message-content { container-type: inline-size; }
+
+@container (max-width: 360px) {
+    .job-msg .bubble-header { gap: 4px; }
+    .job-msg .bubble-role { display: none; }
+    .job-msg .message-header-meta { flex-direction: column; gap: 0; align-items: end; }
+}
+
+.job-msg > .chat-bubble {
+    min-width: min(200px, calc(100% - 40px));
+}
+
 .job-msg {
-    padding: 6px 12px;
-    padding-inline-start: 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    position: relative;
     transition: max-height 0.2s ease, opacity 0.2s ease, transform 0.2s ease, padding 0.2s ease;
     transform-origin: top;
 }
@@ -892,27 +898,10 @@ a.job-wait-badge:hover { text-decoration: underline; }
     pointer-events: none;
 }
 
-.job-msg-header {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--fs-sm);
-    position: relative;
-}
-
-.job-msg > .job-msg-actions {
-    display: flex;
-    align-items: center;
-    inset-inline: auto 8px;
-    top: 0;
-    transform: translateY(-78%);
-    opacity: 0;
-}
-
 #jobs-conv-message-content:has(> .job-msg) { padding-top: 16px; }
 
-.job-msg:is(:hover, :focus-within) > .job-msg-actions,
-.job-msg > .job-msg-actions.confirming {
+.job-msg:is(:hover, :focus-within) .job-msg-actions,
+.job-msg .job-msg-actions.confirming {
     opacity: 1;
     pointer-events: auto;
     z-index: 2;
@@ -924,22 +913,22 @@ a.job-wait-badge:hover { text-decoration: underline; }
     outline-offset: 1px;
 }
 
-.job-msg > .job-msg-actions [data-message-action] {
+.job-msg .job-msg-actions [data-message-action] {
     display: grid;
     place-items: center;
     min-height: 24px;
 }
 
-.job-msg > .job-msg-actions [data-message-action]:disabled {
+.job-msg .job-msg-actions [data-message-action]:disabled {
     opacity: 0.6;
     cursor: default;
 }
 
-.job-msg > .job-msg-actions.confirming {
+.job-msg .job-msg-actions.confirming {
     border-color: var(--error-color);
 }
 
-.job-msg > .job-msg-actions.confirming [data-message-action] {
+.job-msg .job-msg-actions.confirming [data-message-action] {
     display: none;
 }
 
@@ -975,7 +964,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .job-msg, .job-msg > .job-msg-actions { transition: none; }
+    .job-msg, .job-msg .job-msg-actions { transition: none; }
 }
 
 .job-message-reply {
@@ -1008,51 +997,13 @@ a.job-wait-badge:hover { text-decoration: underline; }
     border: 0;
     cursor: pointer;
 }
-.job-msg-sender {
-    font-weight: 600;
-}
-
-.job-msg-time {
-    color: var(--text-dim);
-    font-size: var(--fs-xs);
-}
-
 .job-msg-text {
     font-size: var(--chat-font-size);
-    line-height: 1.5;
-    color: var(--text);
     min-width: 0;
-    word-break: break-word;
     overflow-wrap: anywhere;
 }
 
 .job-thread-empty { padding: 16px; font-size: var(--fs-sm); }
-
-.job-msg-text ul,
-.job-msg-text ol {
-    margin: 8px 0;
-    padding-left: 20px;
-}
-
-.job-msg-text li {
-    margin: 2px 0;
-}
-
-.job-msg-text pre {
-    max-width: 100%;
-    box-sizing: border-box;
-    overflow-x: hidden;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    word-break: break-word;
-}
-
-.job-msg-text pre code {
-    display: block;
-    white-space: inherit;
-    overflow-wrap: inherit;
-    word-break: inherit;
-}
 
 .job-msg-text table {
     display: block;
@@ -1067,14 +1018,6 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 /* Suggestion messages in jobs */
-.job-suggestion {
-    border: 1px solid rgba(124, 58, 237, 0.2);
-    border-radius: var(--radius-md);
-    margin: 4px 8px;
-    padding: 8px 10px;
-    background: color-mix(in srgb, var(--accent) 4%, transparent);
-}
-
 .suggestion-pill {
     font-size: var(--fs-2xs);
     font-weight: 700;
@@ -1240,20 +1183,9 @@ a.job-wait-badge:hover { text-decoration: underline; }
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
-    margin-top: 4px;
 }
 
-.job-msg-attachments img {
-    max-width: 200px;
-    max-height: 150px;
-    border-radius: var(--radius-md);
-    cursor: pointer;
-    border: 1px solid var(--border);
-}
-
-.job-msg-attachments img:hover {
-    opacity: 0.85;
-}
+.job-msg-attachments img { max-width: min(100%, 300px); }
 
 #job-mention-menu {
     position: absolute;

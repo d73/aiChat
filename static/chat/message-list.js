@@ -1,6 +1,6 @@
 // Timeline owns rendering and viewport effects. Legacy chat code still owns transport and session state.
 const {
-    appendMessage, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
+    bubbleParts, appendMessage, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
     repositionScrollAnchor, scrollToMessage, updateSystemRow, updateDecisionCard, preserveScroll: _preserveScroll,
 } = window.createChatTimeline({
     state: {
@@ -25,3 +25,5 @@ window.scrollToBottom = scrollToBottom;
 window.scrollToMessage = scrollToMessage;
 window.appendMessage = appendMessage;
 window._preserveScroll = _preserveScroll;
+
+window.bubbleParts = bubbleParts;

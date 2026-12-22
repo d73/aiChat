@@ -197,7 +197,7 @@ def check_highlights(page, url, screenshots):
         for bubble in (chat, main_live):
             expect(bubble).to_have_css("box-shadow", shadow)
         for bubble in (job_bubble, live_job):
-            assert bubble.evaluate("el => getComputedStyle(el, '::before').boxShadow") == shadow
+            expect(bubble.locator(".chat-bubble")).to_have_css("box-shadow", shadow)
         expect(page.locator("#message-2 .chat-bubble")).to_have_css("box-shadow", "none")
         ordinary_job = page.locator("#jobs-conv-messages .job-msg[data-msg-id='11']")
         assert ordinary_job.evaluate("el => getComputedStyle(el, '::before').content") == "none"

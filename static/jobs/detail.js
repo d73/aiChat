@@ -1,7 +1,7 @@
 import { comparePersonOptions } from '../composer/menus.js';
 import { createVoiceInput } from '../composer/voice.js?v=4';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=5';
+import { createJobThread } from './thread.js?v=6';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [

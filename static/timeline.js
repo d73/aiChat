@@ -85,12 +85,6 @@ window.MessageHeaders = (() => {
 
     function surfaceLuminance(header) {
         const layers = [];
-        const highlightedJob = header.closest('.job-msg.direct-mention');
-        if (highlightedJob) {
-            const highlight = getComputedStyle(highlightedJob, '::before');
-            if (highlight.content !== 'none') layers.push(rgba(highlight.backgroundColor));
-        }
-        // Channel bubbles paint their own tint. Ordinary Job rows show the panel behind them.
         for (let element = header; element && layers.at(-1)?.[3] !== 255; element = element.parentElement) {
             const background = rgba(getComputedStyle(element).backgroundColor);
             if (background[3]) layers.push(background);
@@ -539,14 +533,30 @@ window.createChatTimeline = function createChatTimeline({
         el.innerHTML = `<span class="msg-text">${escapeHtml(msg.text)}</span>`;
     }
 
-    function renderChat(el, msg, appearance) {
-        const isError = msg.text.startsWith('[') && msg.text.includes('error');
-        if (isError) el.classList.add('error-msg');
-
+    function bubbleParts(el, msg, appearance = senderAppearance(msg)) {
         const isSelf = msg.sender_kind !== 'agent' && !msg.sender_identity
             && msg.sender.toLowerCase() === state.username.toLowerCase();
         const senderColor = appearance.color;
         el.classList.add(isSelf ? 'self' : 'other');
+
+        const agentKey = appearance.agent || '';
+        const hatSvg = agentKey && state.agentHats[agentKey];
+        const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
+        const avatarHtml = `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${appearance.avatar}</div>${hatHtml}</div>`;
+
+        const senderRole = state.agentRoles[appearance.name] || '';
+        const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
+        const roleLabel = escapeHtml(senderRole || 'choose a role');
+        const roleTitle = escapeHtml(senderRole || 'Set role').replaceAll('"', '&quot;');
+        const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this)" data-hint="${roleTitle}">${roleLabel}</button>` : '';
+        return { avatarHtml: isSelf ? '' : avatarHtml, rolePillHtml, senderColor, name: appearance.name };
+    }
+
+    function renderChat(el, msg, appearance) {
+        const isError = msg.text.startsWith('[') && msg.text.includes('error');
+        if (isError) el.classList.add('error-msg');
+
+        const { avatarHtml, rolePillHtml, senderColor } = bubbleParts(el, msg, appearance);
 
         let attachmentsHtml = '';
         if (msg.attachments && msg.attachments.length > 0) {
@@ -572,18 +582,8 @@ window.createChatTimeline = function createChatTimeline({
             }
         }
 
-        const agentKey = appearance.agent || '';
-        const hatSvg = agentKey && state.agentHats[agentKey];
-        const hatHtml = hatSvg ? `<div class="hat-overlay" data-agent="${escapeHtml(agentKey)}">${hatSvg}</div>` : '';
-        const avatarHtml = `<div class="avatar-wrap" data-agent="${escapeHtml(agentKey)}"><div class="avatar" style="background-color: ${senderColor}">${appearance.avatar}</div>${hatHtml}</div>`;
-
         const { recipients, body } = window.MessageHeaders.split(msg.text);
         el.dataset.rawText = msg.text;
-        const senderRole = state.agentRoles[appearance.name] || '';
-        const roleClass = senderRole ? 'bubble-role has-role' : 'bubble-role';
-        const roleLabel = escapeHtml(senderRole || 'choose a role');
-        const roleTitle = escapeHtml(senderRole || 'Set role').replaceAll('"', '&quot;');
-        const rolePillHtml = !isSelf ? `<button class="${roleClass}" onclick="showBubbleRolePicker(this)" data-hint="${roleTitle}">${roleLabel}</button>` : '';
         // Inline decision choices (if present)
         let choicesHtml = '';
         const meta = msg.metadata || {};
@@ -600,7 +600,7 @@ window.createChatTimeline = function createChatTimeline({
             }
         }
         el.innerHTML = `
-            <div class="todo-strip"></div>${isSelf ? '' : avatarHtml}
+            <div class="todo-strip"></div>${avatarHtml}
             <div class="chat-bubble" style="--bubble-color: ${senderColor}" tabindex="-1">
                 ${replyHtml}
                 <div class="bubble-header message-header">
@@ -903,6 +903,6 @@ window.createChatTimeline = function createChatTimeline({
         requestAnimationFrame(tick);
     }
 
-    return { appendMessage, updateSystemRow, updateDecisionCard, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
+    return { bubbleParts, appendMessage, updateSystemRow, updateDecisionCard, dayFloatRefresh, setupScroll, scrollToBottom, updateScrollAnchor,
         repositionScrollAnchor, scrollToMessage, preserveScroll: _preserveScroll };
 };

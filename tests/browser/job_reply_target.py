@@ -520,10 +520,11 @@ def check_job_voice_typing(page, url):
     speech(page, "second speech")
     expect(draft).to_have_value("Second draft second speech")
 
-    panel_toggle.click()
+    page.locator("#inbox-toggle").click()
     speech(page, "late while hidden")
     panel_toggle.click()
-    second_job.click()
+    if second_job.is_visible():
+        second_job.click()
     expect(job_mic).to_have_attribute("aria-pressed", "false")
     expect(draft).to_have_value("Second draft second speech")
     back.click()

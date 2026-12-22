@@ -85,6 +85,7 @@ def run(page, screenshots):
     page.goto(f"{ORIGIN}/static/index.html")
     page.evaluate("document.documentElement.dataset.theme = 'dark'")
 
+    fallback = page.evaluate("getComputedStyle(document.body).color")
     def row(index):
         return page.locator(f"#message-{index}")
 
@@ -122,7 +123,7 @@ def run(page, screenshots):
     expect(row(2).locator(".msg-text")).to_have_text("Routed the request. Ask @a7 for QA.")
     assert row(2).get_attribute("data-raw-text") == channel_messages[1]["text"]
     channel_boundary = check_header(row(6), ".msg-text", "Channel contrast.", ["passing"])
-    expect(channel_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(226, 232, 240)")
+    expect(channel_boundary.locator(".message-header-speaker")).to_have_css("color", fallback)
     expect(channel_boundary.locator(".message-header-recipients .message-header-name")).to_have_css(
         "color", "rgb(240, 171, 252)"
     )
@@ -136,6 +137,13 @@ def run(page, screenshots):
         return page.locator(f'.job-msg[data-msg-id="{index}"]')
 
     check_header(job_row(11), ".job-msg-text", "Please review.", ["Derek"])
+    def bubble_style(item):
+        return item.locator(".chat-bubble").evaluate("""el => {
+            const s = getComputedStyle(el);
+            return [s.backgroundColor, s.border, s.borderRadius, s.padding, s.lineHeight];
+        }""")
+    expect(job_row(14).locator(".avatar")).to_be_visible()
+    assert bubble_style(job_row(14)) == bubble_style(row(4))
     addressed = check_header(job_row(12), ".job-msg-text", "Please review when ready.", ["Agy"], edited=True)
     expect(job_row(12).locator(".job-msg-text strong")).to_have_text("Please review")
     expect(addressed.locator(".message-header-recipients .message-header-name")).to_have_css("color", "rgb(240, 171, 252)")
@@ -152,7 +160,7 @@ def run(page, screenshots):
         )
     job_boundary = check_header(job_row(17), ".job-msg-text", "Job contrast.", ["user", "passing"])
     expect(job_row(17)).to_have_class(re.compile("direct-mention"))
-    expect(job_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(226, 232, 240)")
+    expect(job_boundary.locator(".message-header-speaker")).to_have_css("color", fallback)
     job_passing = check_header(job_row(18), ".job-msg-text", "Job contrast after recolor.", ["user"])
     expect(job_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(240, 171, 252)")
     highlighted_recipient = job_boundary.locator(".message-header-recipients .message-header-name").last
@@ -162,11 +170,11 @@ def run(page, screenshots):
         **AGENTS, "agy": {"color": "#f0abfc"}, "boundary": {"color": "#8fddf0"}, "passing": {"color": "#818181"},
     }}))
     expect(channel_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(143, 221, 240)")
-    expect(channel_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(226, 232, 240)")
+    expect(channel_passing.locator(".message-header-speaker")).to_have_css("color", fallback)
     expect(job_boundary.locator(".message-header-speaker")).to_have_css("color", "rgb(143, 221, 240)")
-    expect(highlighted_recipient).to_have_css("color", "rgb(226, 232, 240)")
-    # The unhighlighted Job header uses the darker panel background, so gray still passes.
-    expect(job_passing.locator(".message-header-speaker")).to_have_css("color", "rgb(129, 129, 129)")
+    expect(highlighted_recipient).to_have_css("color", fallback)
+    # Matching sender tints use the same contrast fallback in both timelines.
+    expect(job_passing.locator(".message-header-speaker")).to_have_css("color", fallback)
     expect(row(6).locator(".msg-text")).to_have_text("Channel contrast.")
     expect(job_row(17).locator(".job-msg-text")).to_have_text("Job contrast.")
 
@@ -188,6 +196,12 @@ def run(page, screenshots):
         return names.scrollWidth > names.clientWidth
             && meta.getBoundingClientRect().right <= header.getBoundingClientRect().right;
     }""")
+    page.evaluate("""() => window.suitePacks.follow(
+        '.chat-bubble { background-color: #123456; border-radius: 10px; } .msg-text {font-family: mono;}'
+    )""")
+    for item in (row(4), job_row(14)):
+        expect(item.locator(".chat-bubble")).to_have_css("background-color", "rgb(18, 52, 86)")
+        expect(item.locator(".chat-bubble")).to_have_css("border-radius", "10px")
     assert not errors, errors
 
 

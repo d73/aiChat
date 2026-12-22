@@ -191,7 +191,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         if (!container || msg?.deleted) return;
 
         const div = document.createElement('div');
-        div.className = 'job-msg' + (msg.type === 'suggestion' ? ' job-suggestion' : '');
+        div.className = 'job-msg message history-message' + (msg.type === 'suggestion' ? ' job-suggestion' : '');
         div.dataset.msgId = String(msg.id ?? '');
         const msgId = Number(msg.id);
         const canAct = msg.id != null && Number.isSafeInteger(msgId) && msgId >= 0;
@@ -199,21 +199,32 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         const job = getJob(msg.job_id ?? activeJobId);
         div.dataset.jobUid = job?.uid || '';
         div.dataset.rawText = msg.text || '';
+        div.dataset.sender = msg.sender;
+        div.dataset.senderKind = msg.sender_kind || '';
+        div.dataset.senderIdentity = msg.sender_identity || '';
+        div.dataset.senderBase = msg.sender_base || '';
+        const { avatarHtml, rolePillHtml, senderColor, name } = window.bubbleParts(div, msg);
+        div.innerHTML = avatarHtml;
+        const bubble = document.createElement('div');
+        bubble.className = 'chat-bubble';
+        bubble.tabIndex = -1;
+        bubble.style.setProperty('--bubble-color', senderColor);
+        div.append(bubble);
         const headers = window.MessageHeaders;
         const { recipients, body } = headers.split(msg.text || '', jobMessageRecipient(msg, job?.assignment));
         const content = window.renderMarkdown(body);
         const headerContent = `
-            <span class="job-msg-sender message-header-name message-header-speaker">${window.escapeHtml(msg.sender)}</span>
+            <span class="job-msg-sender msg-sender message-header-name message-header-speaker">${window.escapeHtml(name)}</span>
             ${headers.recipientsMarkup(recipients, window.escapeHtml)}
-            ${headers.metadataMarkup(msg, window.escapeHtml, 'job-msg-time')}`;
+            ${rolePillHtml}${headers.metadataMarkup(msg, window.escapeHtml, 'job-msg-time msg-time')}`;
         if (msg.type === 'suggestion') {
             const resolved = msg.resolved;
-            div.innerHTML = `
-                <div class="job-msg-header message-header">
+            bubble.innerHTML = `
+                <div class="job-msg-header bubble-header message-header">
                     <span class="suggestion-pill">Suggestion</span>
                     ${headerContent}
                 </div>
-                <div class="job-msg-text"></div>
+                <div class="job-msg-text msg-text"></div>
                 <div class="suggestion-actions">${resolved
                     ? `<span class="suggestion-resolved">${window.escapeHtml(resolved)}</span>`
                     : `<button class="suggestion-accept" onclick="acceptSuggestion(${activeJobId}, ${msg.id})">Accept</button><button class="suggestion-dismiss" onclick="dismissSuggestion(${activeJobId}, ${msg.id})">Dismiss</button>`
@@ -222,22 +233,22 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         } else {
             let attHtml = '';
             if (msg.attachments && msg.attachments.length > 0) {
-                attHtml = '<div class="job-msg-attachments">';
+                attHtml = '<div class="job-msg-attachments msg-attachments">';
                 for (const att of msg.attachments) {
                     attHtml += attachmentMarkup(att);
                 }
                 attHtml += '</div>';
             }
-            div.innerHTML = `
-                <div class="job-msg-header message-header">
+            bubble.innerHTML = `
+                <div class="job-msg-header bubble-header message-header">
                     ${headerContent}
                 </div>
-                ${content.hasChildNodes() ? '<div class="job-msg-text"></div>' : ''}
+                ${content.hasChildNodes() ? '<div class="job-msg-text msg-text"></div>' : ''}
                 ${attHtml}
             `;
         }
         headers.attach(div.querySelector('.job-msg-header'), msg, recipients);
-        if (job?.uid) window.MentionReceipts?.attach(div, msg, job.uid);
+        if (job?.uid) window.MentionReceipts?.attach(bubble, msg, job.uid);
         if (Number.isSafeInteger(msg.reply_to) && msg.reply_to >= 0) {
             div.querySelector('.job-msg-header').after(replyQuote(activeJobId, msg.reply_to));
         }
@@ -248,7 +259,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             actions.setAttribute('role', 'group');
             actions.setAttribute('aria-label', 'Message actions');
             actions.innerHTML = window.MessageToolbar.render();
-            div.append(actions);
+            bubble.append(actions);
             window.MessageToolbar.bind(actions, {
                 copy: () => window.copyMessageContent(div, '.job-msg-text'),
                 reply: () => startReply(activeJobId, msg, div.querySelector('.job-msg-text')?.textContent),
