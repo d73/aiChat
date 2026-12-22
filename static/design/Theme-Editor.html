@@ -270,7 +270,7 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
         ['form', [1, 'Form', '.team-wizard .sheet']],
         ['steps', [1, 'Step rail', '.team-wizard .rail']],
         ['builder', [1, 'Header', '.team-wizard .mast']],
-        ['room', [2, 'Whole chat', '#app #content-area']],
+        ['room', [2, 'Whole chat', '#app']],
         ['conversation', [2, 'Conversation', '#app #timeline']],
         ['channels', [2, 'Channels', '#app #channel-sidebar']],
         ['details', [2, 'Right panel', '#app .side-panel']],
@@ -298,6 +298,7 @@ function packCompiler(chat, CSSStyleSheet, mapping=false){
     function drawLayers(sheet, layers, images) {
         const rule = text => sheet.insertRule(text, sheet.cssRules.length);
         if (layers.has('room')) {
+            rule('#app > :is(header,#channel-bar,#session-bar,#content-area){background:transparent!important}');
             rule('#app #content-area :is(#timeline,#main-job-view,#messages){background:transparent!important}');
             rule('#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer){background:color-mix(in srgb,var(--bg) 53%,transparent)!important}');
             rule('@media(max-width:950px){#app #content-area :is(#channel-sidebar,.side-panel){background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important}}');
@@ -596,6 +597,26 @@ function choosePanel(){
  }
  syncLayer();
 }
+// Older packs put a picture directly on .terminal, often in a grouped rule.
+// Split only the terminal declarations so other surfaces keep the original image.
+function terminalPictures(){
+ const blocks=[];
+ const masked=code.value.replace(/\/\*[\s\S]*?\*\//g,text=>' '.repeat(text.length));
+ for(const match of masked.matchAll(/([^{}]+)\{([^{}]*)\}/g)){
+  const names=match[1].split(',').map(s=>s.trim());
+  if(!names.includes('.terminal'))continue;
+  const body=match[2];
+  const picture=body.match(/(?:^|;)\s*background(?:-image)?\s*:[^;]*?(url\(picture-\d+\))/);
+  if(!picture)continue;
+  const start=match.index+match[1].search(/\S/);
+  const end=match.index+match[0].length;
+  const others=names.filter(name=>name!=='.terminal');
+  const keep=others.length?others.join(', ')+' '+code.value.slice(match.index+match[1].length,end)+'\n':'';
+  const rest=body.split(';').filter(part=>!(/^\s*background(?:-image)?\s*:/.test(part)&&part.includes('url(picture-'))).join(';');
+  blocks.push({start,end,token:picture[1],keep:keep+(rest.trim()?'.terminal {'+rest+'}':'')});
+ }
+ return blocks;
+}
 function layerBlock(){
  // Work on the short picture tokens, never the Base64 in the saved file.
  const re=/\/\*[\s\S]*?\*\/|\.wallpaper-([a-z]+)\s*\{([^{}]*)\}/g;
@@ -605,6 +626,10 @@ function layerBlock(){
   if(!token)return;
   return {start:match.index,end:match.index+match[0].length,token,
    settings:maps.readLayer(match[2].replace(token,'@0@'))};
+ }
+ if(panel.value==='terminals'){
+  const legacy=terminalPictures().at(-1);
+  if(legacy)return {token:legacy.token,settings:{fit:'fill',opacity:'100',blur:'0'}};
  }
 }
 function showValues(){
@@ -629,8 +654,14 @@ function updateLayer(url,remove=false){
  const rule=remove?'':'.wallpaper-'+panel.value+' {\n  background-image: '+token+
   ';\n  --fit: '+fit.value+'; --opacity: '+opacity.value+'; --blur: '+blur.value+';\n}';
  const previous=code.value;
- const draft=current?previous.slice(0,current.start)+rule+previous.slice(current.end):
-  previous.trimEnd()+'\n\n'+rule+'\n';
+ const edits=panel.value==='terminals'?terminalPictures():[];
+ if(current?.start!==undefined)edits.push({...current,keep:rule});
+ let draft=previous;
+ for(const {start,end,keep} of edits.sort((a,b)=>b.start-a.start)){
+  draft=draft.slice(0,start)+keep+draft.slice(end);
+ }
+ if(!remove&&current?.start===undefined)draft=draft.trimEnd()+'\n\n'+rule+'\n';
+ if(remove&&!draft.replace(/\/\*[\s\S]*?\*\//g,'').trim())draft+='\n'+(panel.value==='terminals'?'.terminal':'.ui-theme')+' { background-image: none; }\n';
  const source=expandTokens(draft,url?[...images,url]:images);
  try{
   validate(source);

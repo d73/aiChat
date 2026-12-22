@@ -172,7 +172,7 @@
         ['form', [1, 'Form', '.team-wizard .sheet']],
         ['steps', [1, 'Step rail', '.team-wizard .rail']],
         ['builder', [1, 'Header', '.team-wizard .mast']],
-        ['room', [2, 'Whole chat', '#app #content-area']],
+        ['room', [2, 'Whole chat', '#app']],
         ['conversation', [2, 'Conversation', '#app #timeline']],
         ['channels', [2, 'Channels', '#app #channel-sidebar']],
         ['details', [2, 'Right panel', '#app .side-panel']],
@@ -200,6 +200,7 @@
     function drawLayers(sheet, layers, images) {
         const rule = text => sheet.insertRule(text, sheet.cssRules.length);
         if (layers.has('room')) {
+            rule('#app > :is(header,#channel-bar,#session-bar,#content-area){background:transparent!important}');
             rule('#app #content-area :is(#timeline,#main-job-view,#messages){background:transparent!important}');
             rule('#app #content-area :is(#channel-sidebar,.side-panel,#chat-composer){background:color-mix(in srgb,var(--bg) 53%,transparent)!important}');
             rule('@media(max-width:950px){#app #content-area :is(#channel-sidebar,.side-panel){background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important}}');
