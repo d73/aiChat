@@ -115,7 +115,7 @@ def check(page, url, screenshots):
     capture("message-toolbar", source_bubble.locator(".bubble-actions"))
     page.get_by_role("button", name="Help", exact=True).click()
     help_card = page.locator("#hg-jobs")
-    expect(help_card).to_contain_text("Ask a Leader agent to create and assign a Job.")
+    expect(help_card).to_contain_text("Ask an active peer to create and assign a Job.")
     expect(help_card.locator(".hg-mock-panel-add")).to_have_count(0)
     capture("jobs-help", help_card)
     page.keyboard.press("Escape")
@@ -320,7 +320,7 @@ def main():
         server.shutdown()
         server.server_close()
         thread.join()
-    print("PASS: Leader-only Jobs UI, historical proposal link, Job reply, reopen, and watchdog controls")
+    print("PASS: Peer-assigned Jobs UI, historical proposal link, Job reply, reopen, and watchdog controls")
 
 
 if __name__ == "__main__":

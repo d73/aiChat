@@ -11,12 +11,10 @@ const boardModule = import('../../static/jobs/board.js');
 const presentationModule = import('../../static/jobs/presentation.js');
 const escapeHtml = value => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-test('the picker contains only the approved manual proposal writers', () => {
-    const ctx = vm.createContext({});
-    vm.runInContext(between(jobs, 'const proposalWriterOptions', '// The page loads'), ctx);
-    const options = vm.runInContext('proposalWriterOptions.map(row => [...row])', ctx);
-    assert.deepEqual(JSON.parse(JSON.stringify(options)),
-        [['antigravity', 'Agy (Default)'], ['claude', 'Claude'], ['codex', 'Codex']]);
+test('the peer-assigned board exposes no manual proposal writer picker', () => {
+    const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+    assert.doesNotMatch(html, /<(?:select|button)[^>]+(?:proposal-writer|convert-to-job)/i);
+    assert.doesNotMatch(jobs, /proposalWriterOptions/);
 });
 
 test('plugin presentation binds to the Job UID and falls back to manual status without a row', async () => {
@@ -196,6 +194,7 @@ test('status pills select sorted manual and plugin-presented Jobs while preservi
 
 function decisionCard(status, result) {
     const requested = [];
+    const events = [];
     const makeNode = () => ({ classList: { add() {} }, setAttribute() {} });
     const card = {
         children: [],
@@ -206,7 +205,8 @@ function decisionCard(status, result) {
     };
     const button = { disabled: false, closest: () => card };
     const ctx = vm.createContext({
-        SESSION_TOKEN: 'session', document: { createElement: makeNode },
+        SESSION_TOKEN: 'session', Event,
+        document: { createElement: makeNode, dispatchEvent(event) { events.push(event.type); } },
         window: { async requireOk(response) { if (response.status !== 200) throw new Error('server reply'); } },
         async fetch(path, options) {
             requested.push([path, options.headers, JSON.parse(options.body)]);
@@ -214,18 +214,19 @@ function decisionCard(status, result) {
         },
     });
     vm.runInContext(between(chat, 'function boundJobDecisionRequest', 'async function resolveDecision'), ctx);
-    return { ctx, button, card, requested };
+    return { ctx, button, card, requested, events };
 }
 
 test('clarification keeps a reopen decision pending and approval resolves it', async () => {
     const result = { request: { status: 'pending' } };
-    const { ctx, button, card, requested } = decisionCard(200, result);
+    const { ctx, button, card, requested, events } = decisionCard(200, result);
     const msg = { id: 7, metadata: {
         job_reopen: { job_id: 24, job_uid: 'job-abc', expected_version: 8, request_id: 'request-a' },
     } };
     await ctx.resolveBoundJobDecision(msg, 'Needs clarification', button);
     assert.equal(button.disabled, false);
     assert.equal(card.children[0].textContent, 'You chose: Needs clarification');
+    assert.deepEqual(events, ['decision-answered']);
     result.request.status = 'approved';
     await ctx.resolveBoundJobDecision(msg, 'Approve', button);
     const [[path, headers, body]] = requested;
