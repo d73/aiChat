@@ -636,14 +636,25 @@
         },
         async saveAs(name, css) {
             if (new Blob([css]).size > maxBytes) throw Error('Choose CSS up to 10 MiB.');
-            compile(css);
+            const sheet = compile(css);
             busy(true);
             try {
-                const names = [...packs.keys(), ...await library()];
-                if (names.some(item => item.toLowerCase() === name.toLowerCase())) {
-                    throw Error('This theme already exists. Choose another name.');
+                const names = [...await library(), ...packs.keys()];
+                const existing = names.find(item => item.toLowerCase() === name.toLowerCase());
+                if (existing) {
+                    if (!confirm(existing + ' already exists. Replace it?'))
+                        throw Error('This theme already exists. Choose another name.');
+                    name = existing;
+                    if (name === active) {
+                        if (!await save(name, {css, sheet})) throw Error(status.textContent);
+                        return;
+                    }
                 }
                 await library('PUT', name, css);
+                if (legacy.delete(name)) {
+                    localStorage.setItem(key, JSON.stringify({active, look, packs:[...legacy], updated:Date.now()}));
+                }
+                packs.delete(name);
                 packs = new Map([[name, null], ...packs]);
                 refresh();
                 list.scrollTop = 0;
@@ -810,6 +821,7 @@
             active = name;
             paint(sheet);
             refresh();
+            return true;
         } catch (error) {
             restore();
             status.textContent = 'Could not save the theme. ' + error.message;
