@@ -117,7 +117,7 @@ class RegistrationCleanupTests(unittest.TestCase):
         self.initialize()
         with (patch.object(mcp_bridge, "registry", self.registry),
               patch.object(mcp_bridge, "_authenticated_instance", return_value=original),
-              patch.object(mcp_bridge, "_touch_presence"),
+              patch.object(mcp_bridge, "touch_presence"),
               patch.object(mcp_bridge, "_renamed_from", set())):
             claimed = mcp_bridge.chat_claim("codex", name="renamed")
 

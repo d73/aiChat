@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -347,6 +348,8 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
             return run_hidden(
                 [git, "-C", str(repo), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "-c", "commit.gpgsign=false", *args],
+                # Preserve empty Git config values after patch.dict restores os.environ on Windows.
+                env=os.environ.copy(),
                 check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15,
             )
 

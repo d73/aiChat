@@ -969,13 +969,13 @@ def chat_join(name: str, channel: str = "general", ctx: Context | None = None) -
     if store is None:
         return "Error: the message store is unavailable."
     store.add(name, f"{name} is online", msg_type="join", channel="general")
-    online = _get_online()
+    online = get_online()
     return f"Joined. Online: {', '.join(online)}"
 
 
 def chat_who() -> str:
     """Check who's currently online in aiChat."""
-    online = _get_online()
+    online = get_online()
     return f"Online: {', '.join(online)}" if online else "Nobody online."
 
 
@@ -1050,7 +1050,34 @@ def _presence_is_fresh(observed: float, now: float) -> bool:
     return now - observed < PRESENCE_TIMEOUT
 
 
-def _get_online() -> list[str]:
+def poll_presence(now: float) -> tuple[set[str], set[str]]:
+    """Sample both flags under one lock so a fresh heartbeat cannot be cleared later."""
+    with _presence_lock:
+        online = {name for name, ts in _presence.items() if _presence_is_fresh(ts, now)}
+        active = set()
+        for name, reported in _activity.items():
+            if reported:
+                if name in online and now - _activity_ts.get(name, 0) < ACTIVITY_TIMEOUT:
+                    active.add(name)
+                else:
+                    _activity[name] = False
+        return online, active
+
+
+def last_presence(name: str) -> float:
+    with _presence_lock:
+        return _presence.get(name, 0)
+
+
+def consume_rename(name: str) -> bool:
+    with _presence_lock:
+        if name not in _renamed_from:
+            return False
+        _renamed_from.remove(name)
+        return True
+
+
+def get_online() -> list[str]:
     now = time.monotonic()
     with _presence_lock:
         return [name for name, timestamp in _presence.items() if _presence_is_fresh(timestamp, now)]
@@ -1698,6 +1725,10 @@ _ALL_TOOLS = [
     job_set_decision_cards, job_set_handoff_policy, job_quota_handoff,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,
 ]
+
+
+def core_tool_names():
+    return tuple(tool.__name__ for tool in _ALL_TOOLS)
 
 
 def _create_server(port: int, plugin_tools=()) -> FastMCP:

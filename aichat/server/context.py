@@ -43,7 +43,6 @@ class AppContext:
     ws_clients: set[WebSocket] = field(default_factory=set)
     session_token: str = ""
     _loaded_pill_order_names: dict[str, str] = field(default_factory=dict)
-    agent_hats: dict[str, str] = field(default_factory=dict)  # { agent_name: svg_string }
     _last_active_channel: str = "general"  # last channel any message was sent in
     _agent_last_channel: dict[str, str] = field(default_factory=dict)
 

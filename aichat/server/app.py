@@ -2,17 +2,13 @@
 
 import asyncio
 from datetime import datetime, timezone
-from email.errors import HeaderParseError
-from email.headerregistry import Address
 import json
-import re as _re
 from aichat.common.upload_layout import resolve_upload_root
 from aichat.common.atomic_io import atomic_write_text
 import threading
 import uuid
 import logging
 import time
-import shutil
 from pathlib import Path
 
 from aichat.paths import INSTALL_ROOT, config_dir, logs_dir
@@ -32,6 +28,7 @@ from aichat.jobs.job_service import JobService
 from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
+from aichat.mail.configuration import build_leader_relay, delivery_settings
 from aichat.mail.coordinator import DecisionMailCoordinator, DecisionMailRunner, repair_verified_questions
 from aichat.mail.relay import DecisionMailRelayCoordinator
 from aichat.mail.replies import ReplyHandler, bind_decision_resolver
@@ -43,8 +40,8 @@ from aichat.server.agents import AgentTrigger
 from aichat.server import room_settings as settings
 from aichat.server.room_settings import (
     DEFAULT_CHAT_FONT, DEFAULT_CHAT_FONT_SIZE, DEFAULT_THEME_MODE, DEFAULT_THEME_PALETTE,
-    DEFAULT_TOOLBAR_ORDER, ROOM_SUBTITLE_MAX as ROOM_SUBTITLE_MAX, THEME_MODES, THEME_PALETTES,
-    CHAT_FONTS as CHAT_FONTS, _HEX_COLOR_RE, _MAX_AGENT_PILL_ORDER,
+    DEFAULT_TOOLBAR_ORDER, ROOM_SUBTITLE_MAX as ROOM_SUBTITLE_MAX, THEME_MODES as THEME_MODES, THEME_PALETTES as THEME_PALETTES,
+    CHAT_FONTS as CHAT_FONTS, _HEX_COLOR_RE,
 )
 from aichat.server.registry import RuntimeRegistry, chat_id_format_error, sanitize_chat_id
 from aichat.common.role_labels import PRESET_ROLES, configure_role_groups, configured_role_titles
@@ -68,7 +65,7 @@ from aichat.server import idle_shutdown
 from aichat.common.subprocess_helpers import git_probe as _git_probe
 from aichat.common.channel_names import (
     BUILT_IN_CHANNELS, SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel,
-    normalize_channel_name, ordered_room_channels,
+    normalize_channel_name,
 )
 from aichat.common.config_loader import configured_port, web_ui_url
 from aichat.server.server_runtime import start_background_runners
@@ -84,7 +81,10 @@ from aichat.server.web_routes import identity, jobs as job_routes, messaging, ru
 _SERVER_BOOT_ID = uuid.uuid4().hex
 log = logging.getLogger(__name__)
 
+from aichat.server.presence_monitor import PresenceMonitor
 from aichat.server.context import AppContext
+from aichat.server.agent_hats import AgentHats
+from aichat.server.state_files import read_object
 
 # --- REST endpoints ---
 ALLOWED_UPLOAD_EXTS = IMAGE_UPLOAD_EXTS  # backwards-compatible image policy
@@ -125,6 +125,7 @@ class Application(AppContext):
 
     def __init__(self):
         super().__init__()
+        self._hats = AgentHats(self._hats_path)
         self.app.state.context = self
         self.app.exception_handler(OSError)(self.handle_file_error)
         # Room settings (persisted to config/settings.json)
@@ -369,65 +370,26 @@ class Application(AppContext):
             raise
         return colors
 
-    def _quarantine_corrupt(self, p: Path, reason) -> None:
-        """Keep an unreadable state file for recovery instead of silently dropping it.
-
-        The next save would otherwise overwrite it with defaults and lose the
-        original contents for good.
-        """
-        try:
-            dest = p.with_name(f"{p.name}.corrupt-{time.strftime('%Y%m%d-%H%M%S')}")
-            shutil.copy2(p, dest)
-            log.warning("Could not read %s (%s); kept a copy at %s and using defaults", p, reason, dest)
-        except Exception as exc:  # never let backup trouble block startup
-            log.warning("Could not read %s (%s); backup failed too: %s", p, reason, exc)
+    @property
+    def agent_hats(self):
+        return self._hats.snapshot()
 
     def _load_hats(self):
-        p = self._hats_path()
-        if p.exists():
-            try:
-                loaded = json.loads(p.read_text("utf-8"))
-                if not isinstance(loaded, dict):
-                    raise ValueError("expected a JSON object")
-                self.agent_hats = loaded
-            except Exception as exc:
-                self._quarantine_corrupt(p, exc)
-                self.agent_hats = {}
+        self._hats.load()
 
-    def _save_hats(self):
-        p = self._hats_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        atomic_write_text(p, json.dumps(self.agent_hats))
-
-    def _sanitize_svg(self, svg: str) -> str:
-        """Strip dangerous content from SVG string."""
-        svg = _re.sub(r'<script[^>]*>.*?</script>', '', svg, flags=_re.DOTALL | _re.IGNORECASE)
-        svg = _re.sub(r'\bon\w+\s*=', '', svg, flags=_re.IGNORECASE)
-        svg = _re.sub(r'javascript\s*:', '', svg, flags=_re.IGNORECASE)
-        return svg
-
-    def set_agent_hat(self, agent: str, svg: str) -> str | None:
-        """Validate, sanitize, and store a hat SVG. Returns error string or None."""
-        svg = svg.strip()
-        if not svg.lower().startswith("<svg"):
-            return "Hat must be an SVG element (starts with <svg)."
-        if len(svg) > 5120:
-            return "Hat SVG too large (max 5KB)."
-        svg = self._sanitize_svg(svg)
-        self.agent_hats[agent.lower()] = svg
-        self._save_hats()
+    def _notify_hats(self):
         if self._event_loop:
             asyncio.run_coroutine_threadsafe(self.broadcast_hats(), self._event_loop)
-        return None
+
+    def set_agent_hat(self, agent: str, svg: str) -> str | None:
+        error = self._hats.set(agent, svg)
+        if error is None:
+            self._notify_hats()
+        return error
 
     def clear_agent_hat(self, agent: str):
-        """Remove an agent's hat."""
-        key = agent.lower()
-        if key in self.agent_hats:
-            del self.agent_hats[key]
-            self._save_hats()
-            if self._event_loop:
-                asyncio.run_coroutine_threadsafe(self.broadcast_hats(), self._event_loop)
+        if self._hats.clear(agent):
+            self._notify_hats()
 
     def _settings_path(self) -> Path:
         data_dir = self.config.get("server", {}).get("data_dir", "./data")
@@ -450,64 +412,9 @@ class Application(AppContext):
         self.room_settings["idle_away_minutes"] = 0
         self.room_settings["quota_handoff_grace_minutes"] = 10
         self.room_settings["hidden_controls"] = []
-        p = self._settings_path()
-        if p.exists():
-            try:
-                saved = json.loads(p.read_text("utf-8"))
-                if not isinstance(saved, dict):
-                    raise ValueError("expected a JSON object")
-                self.room_settings.update(saved)
-            except Exception as exc:
-                self._quarantine_corrupt(p, exc)
-        if not settings.valid_sidebar_width(self.room_settings.get("channel_sidebar_width")):
-            self.room_settings.pop("channel_sidebar_width", None)
-        # One-time move off the old default ("all"): loading every message per channel on
-        # connect grows without bound. Users can still pick All in Settings afterwards.
-        if not self.room_settings.get("history_default_v2"):
-            if self.room_settings.get("history_limit") == "all":
-                self.room_settings["history_limit"] = 50
-            self.room_settings["history_default_v2"] = True
-        # The file is hand-editable, so run synced options through the same
-        # validators as live updates; drop them (back to "uninitialized") if invalid.
-        if "ui_prefs" in self.room_settings:
-            if isinstance(self.room_settings["ui_prefs"], dict):
-                self.room_settings["ui_prefs"] = self._clean_ui_prefs(self.room_settings["ui_prefs"])
-            else:
-                del self.room_settings["ui_prefs"]
-        if "agent_colors" in self.room_settings:
-            if isinstance(self.room_settings["agent_colors"], dict):
-                self.room_settings["agent_colors"] = self._clean_agent_colors(self.room_settings["agent_colors"])
-            else:
-                del self.room_settings["agent_colors"]
-        revision = self.room_settings.get("agent_colors_revision")
-        if type(revision) is not int or revision < 0:
-            self.room_settings.pop("agent_colors_revision", None)
-        # settings.json is hand-editable, so the file bypasses every check the
-        # live update path applies. Re-normalise on load rather than trust it.
-        self.room_settings["subtitle"] = self.normalize_room_subtitle(self.room_settings.get("subtitle")) or ""
-        self.room_settings["font"] = self._normalize_chat_font(self.room_settings.get("font")) or DEFAULT_CHAT_FONT
-        if not self._valid_chat_font_size(self.room_settings.get("font_size")):
-            self.room_settings["font_size"] = DEFAULT_CHAT_FONT_SIZE
-        if self.room_settings.get("theme_mode") not in THEME_MODES:
-            self.room_settings["theme_mode"] = DEFAULT_THEME_MODE
-        if self.room_settings.get("theme_palette") not in THEME_PALETTES:
-            self.room_settings["theme_palette"] = DEFAULT_THEME_PALETTE
-        saved_pill_order = self.room_settings.get("agent_pill_order")
-        if isinstance(saved_pill_order, list) and len(saved_pill_order) <= _MAX_AGENT_PILL_ORDER:
-            # Retired virtual pills used namespaced keys. Preserve the registered agent order.
-            saved_pill_order = [identity for identity in saved_pill_order
-                                if not (isinstance(identity, str) and ":" in identity)]
-        pill_order = self._clean_agent_pill_order(saved_pill_order) or []
-        self.room_settings["agent_pill_order"] = pill_order
-        names = self._clean_pill_order_names(pill_order, self.room_settings.pop("agent_pill_order_names", None))
-        if names:
-            self.room_settings["agent_pill_order_names"] = names
+        self.room_settings.update(read_object(self._settings_path()))
+        pill_order, names = settings.normalize_loaded(self.room_settings)
         self._loaded_pill_order_names = self._recover_pill_order_names(pill_order, names)
-        self.room_settings["toolbar_order"] = (
-            self._normalize_toolbar_order(self.room_settings.get("toolbar_order")) or list(DEFAULT_TOOLBAR_ORDER)
-        )
-        self.room_settings["hidden_controls"] = self._normalize_hidden_controls(self.room_settings.get("hidden_controls")) or []
-        self.room_settings["channels"] = ordered_room_channels(self.room_settings.get("channels"))
         self._channel_work_folders.load()
         self._normalise_channel_prefs()
         grace = self.room_settings.get("quota_handoff_grace_minutes")
@@ -914,30 +821,12 @@ class Application(AppContext):
                 except (OSError, ValueError, TypeError, KeyError, AttributeError):
                     log.warning("Could not repair decision mail markers from local history")
             return
-        reply_check_options = {}
-        for key in ("reply_check_seconds", "reply_check_max_age_seconds"):
-            if key in settings:
-                value = settings[key]
-                if type(value) is not int or value <= 0:
-                    log.warning(f"Decision email disabled. {key} must be a positive integer")
-                    return
-                reply_check_options[key] = value
-        recipient = settings.get("recipient")
-        if not isinstance(recipient, str) or not _re.fullmatch(r"[^\s@<>,;]+@[^\s@<>,;]+", recipient):
-            log.warning("Decision email disabled. One configured recipient is required")
+        delivery = delivery_settings(settings, log)
+        if delivery is None:
             return
-
-        reply_from = settings.get("reply_from", recipient)
-        if "reply_from" in settings:
-            try:
-                if not isinstance(reply_from, str) or Address(addr_spec=reply_from).addr_spec != reply_from:
-                    raise ValueError
-            except (ValueError, HeaderParseError):
-                log.warning("Decision email disabled. reply_from must be one bare email address")
-                return
-
+        reply_from = delivery.reply_from
         options = {
-            "recipient": recipient, "get_username": self._watchdog_operator,
+            "recipient": delivery.recipient, "get_username": self._watchdog_operator,
             "get_room_title": lambda: self.room_settings.get("title", "aiChat"),
             "is_away": self._away_state.is_on,
             "notify": self._notify_decision_mail, "desktop_origin": web_ui_url("127.0.0.1", configured_port(self.config)),
@@ -957,32 +846,11 @@ class Application(AppContext):
             if set_relay is None:
                 log.warning("Decision email disabled. The leader relay bridge is unavailable")
                 return
-            from aichat.mail.leader_relay import LeaderRelay, valid_leader_name
-
-            leader_names = settings.get("gmail_leaders", [])
-            if not isinstance(leader_names, list) or not leader_names or not all(map(valid_leader_name, leader_names)):
-                log.warning("Decision email disabled. Exact Gmail leader chat names are required")
-                return
-            cleanup_names = settings.get("gmail_cleanup_leaders", [])
-            if not isinstance(cleanup_names, list) or not all(
-                valid_leader_name(name) and name in leader_names for name in cleanup_names
-            ):
-                log.warning("Decision email disabled. gmail_cleanup_leaders must be a list of names in gmail_leaders")
-                return
-            attachment_names = settings.get("gmail_attachment_leaders", [])
-            if not isinstance(attachment_names, list) or not all(
-                valid_leader_name(name) and name in leader_names for name in attachment_names
-            ):
-                log.warning("Decision email disabled. gmail_attachment_leaders must be a list of names in gmail_leaders")
-                return
-            try:
-                relay = LeaderRelay(
-                    self.registry, self.agents, leader_names, get_role=mcp_bridge.get_role, is_online=mcp_bridge.is_online,
-                    html_only_leaders=settings.get("gmail_html_only_leaders", ()), cleanup_leaders=cleanup_names,
-                    attachment_leaders=attachment_names,
-                )
-            except ValueError:
-                log.warning("Decision email disabled. gmail_html_only_leaders must be a list of names in gmail_leaders")
+            relay = build_leader_relay(
+                settings, self.registry, self.agents, get_role=mcp_bridge.get_role,
+                is_online=mcp_bridge.is_online, log=log,
+            )
+            if relay is None:
                 return
             handler = ReplyHandler(
                 transport=None, messages=self.store, address=reply_from, username=self._watchdog_operator,
@@ -998,7 +866,7 @@ class Application(AppContext):
                 wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=reply_from,
                 select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup,
                 select_attachment_leader=relay.select_attachment_leader, allows_attachments=relay.allows_attachments,
-                **reply_check_options, **options,
+                **delivery.reply_check_options, **options,
             )
             set_relay(coordinator, relay)
         self.app.state.decision_mail_store = mail_store
@@ -1134,11 +1002,13 @@ class Application(AppContext):
         """Build one room maintenance pass with per-runner presence state."""
         from aichat.server import mcp_bridge
 
-        _known_online: set[str] = set()  # agents we've seen join — track for leave messages
-        _posted_leave: set[str] = set()  # agents we've already posted a leave for — debounce
+        monitor = PresenceMonitor(mcp_bridge)
 
-        _known_active = set()
-        _known_needs: set[str] = set()
+        def post_leave(name):
+            self.require_store().add(
+                name, f"{name} disconnected", msg_type="leave",
+                channel=self._agent_last_channel.get(name, self._last_active_channel),
+            )
 
         def check_room() -> bool:
             if system_boot is not None:
@@ -1158,101 +1028,12 @@ class Application(AppContext):
             except Exception:
                 pass
 
-            # Pending instances (slot 2+) wait for human naming or agent claim.
-            # No auto-confirm — identity must be explicitly resolved.
-
-            # Presence expiry — post leave messages (but do NOT deregister).
-            # Deregistration only happens via /api/deregister (wrapper shutdown)
-            # OR the 60s crash timeout below.
-            # Short timeout (10s) prevents slot theft when MCP tool calls are intermittent.
             try:
                 now = time.monotonic()
-                with mcp_bridge._presence_lock:
-                    currently_online = {
-                        name for name, ts in mcp_bridge._presence.items()
-                        if now - ts < mcp_bridge.PRESENCE_TIMEOUT
-                    }
-                    currently_active = set()
-                    for name, active in mcp_bridge._activity.items():
-                        if active:
-                            if now - mcp_bridge._activity_ts.get(name, 0) < mcp_bridge.ACTIVITY_TIMEOUT:
-                                currently_active.add(name)
-                            else:
-                                mcp_bridge._activity[name] = False  # auto-expire
-
-                _posted_leave.update(self._expire_crashed_agents(now))
-                # A heartbeat may have refreshed both registration and presence
-                # while the earlier snapshot was being checked for timeouts.
-                with mcp_bridge._presence_lock:
-                    currently_online = {
-                        name for name, ts in mcp_bridge._presence.items()
-                        if now - ts < mcp_bridge.PRESENCE_TIMEOUT
-                    }
-                registered = set(self.require_registry().get_all_names())
-
-                # Detect registered instances going offline (leave message only)
-                timed_out = registered - currently_online
-                for name in timed_out:
-                    inst = self.require_registry().get_instance(name)
-                    if not inst:
-                        continue
-                    # Skip names that were just renamed (not actually offline)
-                    with mcp_bridge._presence_lock:
-                        was_renamed = name in mcp_bridge._renamed_from
-                        if was_renamed:
-                            mcp_bridge._renamed_from.discard(name)
-                    if was_renamed:
-                        continue
-                    # Post leave message ONCE per offline transition (debounced)
-                    if name not in _posted_leave:
-                        _posted_leave.add(name)
-                        self.require_store().add(name, f"{name} disconnected", msg_type="leave", channel=self._agent_last_channel.get(name, self._last_active_channel))
-
-                # Clear leave debounce for agents that came back online
-                _posted_leave.difference_update(currently_online)
-
-                # Detect other agents (non-registered) going offline
-                went_offline = (_known_online - currently_online) - timed_out
-                for name in went_offline:
-                    # Skip leave messages for names that were just renamed
-                    with mcp_bridge._presence_lock:
-                        was_renamed = name in mcp_bridge._renamed_from
-                        if was_renamed:
-                            mcp_bridge._renamed_from.discard(name)
-                    if was_renamed:
-                        continue
-                    if not self.require_registry().is_registered(name) and name not in _posted_leave:
-                        _posted_leave.add(name)
-                        self.require_store().add(name, f"{name} disconnected", msg_type="leave", channel=self._agent_last_channel.get(name, self._last_active_channel))
-
-                if _known_online != currently_online and self._event_loop:
+                expired = self._expire_crashed_agents(now)
+                currently_online, changed = monitor.poll(now, self.require_registry(), expired, post_leave)
+                if changed and self._event_loop:
                     asyncio.run_coroutine_threadsafe(self.broadcast_status(), self._event_loop)
-
-                # Clear stale activity for agents that went offline
-                with mcp_bridge._presence_lock:
-                    stale_active = [n for n in mcp_bridge._activity
-                                    if mcp_bridge._activity.get(n) and n not in currently_online]
-                    for n in stale_active:
-                        mcp_bridge._activity[n] = False
-                    if stale_active:
-                        currently_active -= set(stale_active)
-
-                currently_needs = {n for n in currently_online if mcp_bridge.is_needs_input(n)}
-                mcp_bridge.expire_status_activity()
-                if currently_needs != _known_needs:
-                    _known_needs.clear()
-                    _known_needs.update(currently_needs)
-                    if self._event_loop:
-                        asyncio.run_coroutine_threadsafe(self.broadcast_status(), self._event_loop)
-
-                # Broadcast status on any change (online set or activity set)
-                if currently_active != _known_active or _known_online != currently_online:
-                    _known_active.clear()
-                    _known_active.update(currently_active)
-                    if self._event_loop:
-                        asyncio.run_coroutine_threadsafe(self.broadcast_status(), self._event_loop)
-                _known_online.clear()
-                _known_online.update(currently_online)
 
                 # Idle auto-shutdown: no browser tabs and no agents connected.
                 if idle and self._shutdown_hook:
@@ -1268,7 +1049,7 @@ class Application(AppContext):
                         self._shutdown_hook()
                         return False
             except Exception:
-                pass
+                log.exception("Room presence or idle check failed")
 
             try:
                 self.require_registry().reconcile_quota_fences()
@@ -1284,7 +1065,7 @@ class Application(AppContext):
                 except OSError:
                     log.exception("Could not dispatch a pending Job wait wake")
             try:
-                watchdog.tick(_posted_leave)
+                watchdog.tick(monitor.confirmed_offline)
             except Exception:
                 log.exception("Active Job watchdog check failed")
 
@@ -1299,8 +1080,7 @@ class Application(AppContext):
         expired = set()
         cutoff = now - self.require_registry().HEARTBEAT_TIMEOUT
         for name, instance in self.require_registry().get_all().items():
-            with mcp_bridge._presence_lock:
-                last_presence = mcp_bridge._presence.get(name, 0)
+            last_presence = mcp_bridge.last_presence(name)
             if not 0 < last_presence < cutoff:
                 continue
             if not self.require_registry().deregister(name, reclaimable=True, identity_id=instance["identity_id"],

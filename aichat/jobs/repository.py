@@ -19,7 +19,6 @@ from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.common.decision_cards import ordinary_decision
 from aichat.common.rotation import (
     ARCHIVE_READ_ERRORS,
-    DAY,
     JOB_ARCHIVE_NAME,
     archive_entries,
     archive_records,
@@ -33,6 +32,7 @@ from aichat.common.rotation import (
     regular_file,
     rotation_pending,
 )
+from aichat.jobs.job_archive import job_lines, plan_archive
 from aichat.jobs.job_lifecycle import (
     ACTIVE,
     AGENT_CLOSE_KINDS,
@@ -196,7 +196,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
 
     def _save(self):
         try:
-            self._write_text(self._path, self._archive_job_lines(self._jobs))
+            self._write_text(self._path, job_lines(self._jobs))
         except OSError as exc:
             raise OSError(exc.errno, f"Could not save jobs: {exc}", str(self._path.resolve())) from exc
 
@@ -223,39 +223,19 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             recover_rotation(self._path, self._path.parent / "archive")
             if not self._path.is_file():
                 return None
-            cutoff = now - limits.max_days * DAY
-            eligible = sorted(
-                (job for job in self._jobs if job["lifecycle"]["core_id"] == CLOSED
-                 and job["id"] not in self._pending_decision_closures),
-                key=lambda job: (self._last_update(job) or 0, job["id"]),
+            plan = plan_archive(
+                self._jobs, self._pending_decision_closures, limits, now, self._path.stat().st_size,
             )
-            archived = [job for job in eligible
-                        if (updated := self._last_update(job)) is not None and updated < cutoff]
-            ids = {job["id"] for job in archived}
-            if self._path.stat().st_size >= limits.max_bytes:
-                # Each indented array entry contributes its bytes and a comma/newline.
-                sizes = {job["id"]: len(self._archive_job_entry(job).encode("utf-8")) + 2
-                         for job in self._jobs if job["id"] not in ids}
-                live_bytes = sum(sizes.values()) + 2 if sizes else 3
-                for job in eligible:
-                    if live_bytes < limits.max_bytes and archived:
-                        break
-                    if job["id"] in sizes:
-                        live_bytes -= sizes[job["id"]]
-                        archived.append(job)
-                        ids.add(job["id"])
-            if not archived:
+            if plan is None:
                 return None
-            live = [job for job in self._jobs if job["id"] not in ids]
-            dates = [updated for job in archived if (updated := self._last_update(job)) is not None]
             self._write_text(self._id_path, str(self._next_id))
             result = archive_records(
-                self._path, "jobs", dates, ids,
-                lambda: (line.encode("utf-8") for line in self._archive_job_lines(archived)),
-                lambda: self._archive_job_lines(live),
-                lambda: self._write_text(self._path, self._archive_job_lines(live)), now,
+                self._path, "jobs", plan.dates, plan.ids,
+                lambda: (line.encode("utf-8") for line in job_lines(plan.archived)),
+                lambda: job_lines(plan.live),
+                lambda: self._write_text(self._path, job_lines(plan.live)), now,
             )
-            self._jobs = live
+            self._jobs = plan.live
             return result
 
     def expire_archives(self, now):
@@ -312,31 +292,6 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         except (*ARCHIVE_READ_ERRORS, sqlite3.Error):
             log.warning("Deferred attachment cleanup for expired Job ZIP %s", archive_name)
         return removed
-
-    @staticmethod
-    def _last_update(job):
-        for field in ("updated_at", "created_at"):
-            value = job.get(field)
-            if type(value) in (int, float) and 0 < value < 253402300800:
-                return value
-        return None
-
-    @staticmethod
-    def _archive_job_entry(job):
-        record = {key: value for key, value in job.items() if key != "status"}
-        return "\n".join("  " + line for line in json.dumps(record, indent=2, ensure_ascii=False).split("\n"))
-
-    @classmethod
-    def _archive_job_lines(cls, jobs):
-        if not jobs:
-            yield "[]\n"
-            return
-        yield "[\n"
-        yield cls._archive_job_entry(jobs[0])
-        for job in jobs[1:]:
-            yield ",\n"
-            yield cls._archive_job_entry(job)
-        yield "\n]\n"
 
     def _next_sort_order_locked(self, status: str) -> int:
         max_order = 0

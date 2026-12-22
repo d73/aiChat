@@ -32,7 +32,7 @@ class HistoryDeliveryTests(unittest.TestCase):
         self.settings = {'channels': ['general', 'work'], 'history_limit': 'all'}
         for name, value in {'store': self.messages, 'rules': empty, 'jobs': empty,
                             'schedules': empty, 'registry': None, 'config': {},
-                            'agent_hats': {}, 'agents': agents, 'router': router,
+                            'agents': agents, 'router': router,
                             'room_settings': self.settings, 'session_token': 'test',
                             'ws_clients': set()}.items():
             self.stack.enter_context(patch.object(app, name, value))

@@ -2,6 +2,7 @@
 
 import re as _re
 
+from aichat.common.channel_names import ordered_room_channels
 from aichat.server.registry import chat_id_format_error
 
 
@@ -257,3 +258,57 @@ def updated_settings(current: dict, new: dict) -> dict:
             if isinstance(r, str) and r.strip()
         ][:20]
     return result
+
+
+def normalize_loaded(values: dict):
+    """Normalize hand-edited settings in place and return saved agent ordering."""
+    if not valid_sidebar_width(values.get("channel_sidebar_width")):
+        values.pop("channel_sidebar_width", None)
+    # One-time move off the old default ("all"): loading every message per channel on
+    # connect grows without bound. Users can still pick All in Settings afterwards.
+    if not values.get("history_default_v2"):
+        if values.get("history_limit") == "all":
+            values["history_limit"] = 50
+        values["history_default_v2"] = True
+    # The file is hand-editable, so run synced options through the same
+    # validators as live updates; drop them (back to "uninitialized") if invalid.
+    if "ui_prefs" in values:
+        if isinstance(values["ui_prefs"], dict):
+            values["ui_prefs"] = clean_ui_prefs(values["ui_prefs"])
+        else:
+            del values["ui_prefs"]
+    if "agent_colors" in values:
+        if isinstance(values["agent_colors"], dict):
+            values["agent_colors"] = clean_agent_colors(values["agent_colors"])
+        else:
+            del values["agent_colors"]
+    revision = values.get("agent_colors_revision")
+    if type(revision) is not int or revision < 0:
+        values.pop("agent_colors_revision", None)
+    # settings.json is hand-editable, so the file bypasses every check the
+    # live update path applies. Re-normalise on load rather than trust it.
+    values["subtitle"] = normalize_room_subtitle(values.get("subtitle")) or ""
+    values["font"] = normalize_chat_font(values.get("font")) or DEFAULT_CHAT_FONT
+    if not valid_chat_font_size(values.get("font_size")):
+        values["font_size"] = DEFAULT_CHAT_FONT_SIZE
+    if values.get("theme_mode") not in THEME_MODES:
+        values["theme_mode"] = DEFAULT_THEME_MODE
+    if values.get("theme_palette") not in THEME_PALETTES:
+        values["theme_palette"] = DEFAULT_THEME_PALETTE
+    saved_pill_order = values.get("agent_pill_order")
+    if isinstance(saved_pill_order, list) and len(saved_pill_order) <= _MAX_AGENT_PILL_ORDER:
+        # Retired virtual pills used namespaced keys. Preserve the registered agent order.
+        saved_pill_order = [identity for identity in saved_pill_order
+                            if not (isinstance(identity, str) and ":" in identity)]
+    pill_order = clean_agent_pill_order(saved_pill_order) or []
+    values["agent_pill_order"] = pill_order
+    names = clean_pill_order_names(pill_order, values.pop("agent_pill_order_names", None))
+    if names:
+        values["agent_pill_order_names"] = names
+
+    values["toolbar_order"] = (
+        normalize_toolbar_order(values.get("toolbar_order")) or list(DEFAULT_TOOLBAR_ORDER)
+    )
+    values["hidden_controls"] = normalize_hidden_controls(values.get("hidden_controls")) or []
+    values["channels"] = ordered_room_channels(values.get("channels"))
+    return pill_order, names

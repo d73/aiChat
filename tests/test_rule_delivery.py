@@ -46,7 +46,7 @@ class RuleDeliveryTests(unittest.TestCase):
         context.request_context.request.headers = headers
         for key, value in dict(registry=registry, rules=rules, _roles={}, _ROLES_FILE=None).items():
             self.enterContext(patch.object(mcp_bridge, key, value))
-        self.enterContext(patch.object(mcp_bridge, "_touch_presence"))
+        self.enterContext(patch.object(mcp_bridge, "touch_presence"))
         mcp_bridge.set_role("fixture", "Reviewer", registration=registration)
 
         web = FastAPI()

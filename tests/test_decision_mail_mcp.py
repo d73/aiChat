@@ -259,7 +259,7 @@ class DecisionMailMcpTests(unittest.TestCase):
 
     def test_identity_bound_wake_survives_relaunch_and_skips_other_leaders(self):
         for agent in (self.worker, self.leader, self.successor):
-            bridge._touch_presence(agent["name"])
+            bridge.touch_presence(agent["name"])
         winner = self.relay.select_leader()
         self.assertEqual(winner, self.leader["identity_id"])
         self.assertFalse(self.relay.wake_leader(self.worker["identity_id"], "task-1"))
@@ -282,7 +282,7 @@ class DecisionMailMcpTests(unittest.TestCase):
         old_id = self.leader["identity_id"]
         new_id = replacement["identity_id"]
         self.assertNotEqual(new_id, old_id)
-        bridge._touch_presence("leader")
+        bridge.touch_presence("leader")
         self.assertFalse(self.relay.allows(new_id))
         self.assertIsNone(self.relay.select_leader())
         self.assertFalse(self.call("claim", replacement, "task-1")["ok"])
@@ -302,12 +302,12 @@ class DecisionMailMcpTests(unittest.TestCase):
         self.assertNotEqual(fresh["claim_id"], old["claim_id"])
 
     def test_select_leader_fails_over_to_an_online_configured_authorized_registration(self):
-        bridge._touch_presence("other-leader")
-        bridge._touch_presence("worker")
+        bridge.touch_presence("other-leader")
+        bridge.touch_presence("worker")
         self.assertIsNone(self.relay.select_leader())
-        bridge._touch_presence("successor")
+        bridge.touch_presence("successor")
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
-        bridge._touch_presence("leader")
+        bridge.touch_presence("leader")
         self.assertEqual(self.relay.select_leader(), self.leader["identity_id"])
         self.registry.update_registration_grants("leader", self.leader["identity_id"], mail_relay=False)
         self.assertEqual(self.relay.select_leader(), self.successor["identity_id"])
@@ -318,10 +318,10 @@ class DecisionMailMcpTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             LeaderRelay(self.registry, self.agents, names, attachment_leaders=["other-leader"], **options)
         relay = LeaderRelay(self.registry, self.agents, names, attachment_leaders=["successor"], **options)
-        bridge._touch_presence("leader")
+        bridge.touch_presence("leader")
         self.assertEqual(relay.select_leader(), self.leader["identity_id"])
         self.assertIsNone(relay.select_attachment_leader())
-        bridge._touch_presence("successor")
+        bridge.touch_presence("successor")
         self.assertEqual(relay.select_attachment_leader(), self.successor["identity_id"])
         self.assertFalse(relay.allows_attachments(self.leader["identity_id"]))
         self.assertTrue(relay.allows_attachments(self.successor["identity_id"]))

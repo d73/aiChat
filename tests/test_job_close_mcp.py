@@ -29,7 +29,7 @@ class JobCloseMcpTests(unittest.TestCase):
         self.set_role(self.leader, "Leader")
         self.set_role(self.other, "leader")
         self.set_role(self.worker, "Worker")
-        self.enterContext(patch.object(bridge, "_touch_presence"))
+        self.enterContext(patch.object(bridge, "touch_presence"))
         self.events = Mock()
         self.jobs.on_change(self.events)
 
@@ -198,7 +198,7 @@ class JobCloseMcpTests(unittest.TestCase):
 
     def test_both_tools_recheck_registration_after_authentication(self):
         job = self.start()
-        with patch.object(bridge, "_touch_presence",
+        with patch.object(bridge, "touch_presence",
                           side_effect=lambda name: self.registry.deregister(name, reclaimable=True)):
             self.assertIn("active peer registration", self.close(job))
             self.assertIn("active peer registration", self.waiting(job, self.leader, "Derek"))

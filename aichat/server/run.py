@@ -299,11 +299,11 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
             update_job_status=lambda *args, **kwargs: deepcopy(jobs.update_status(*args, **kwargs)),
             registered_agents=lambda: deepcopy(registry.get_all()),
             agent_status=lambda: deepcopy(app_agents.get_status()),
-            online_agents=mcp_bridge._get_online,
+            online_agents=mcp_bridge.get_online,
             get_message=lambda message_id: deepcopy(store.get_by_id(message_id)),
         )
         plugins.load(config["plugins"], services, core_routes=app.router.routes,
-                     core_tools=(tool.__name__ for tool in mcp_bridge._ALL_TOOLS))
+                     core_tools=mcp_bridge.core_tool_names())
         plugins.install_http(app)
         app.state.plugins = plugins
 

@@ -132,7 +132,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
 
     def test_bound_invitation_and_retry_after_committed_acceptance(self):
         worker_ctx = self.context(self.worker)
-        bridge._touch_presence("worker")
+        bridge.touch_presence("worker")
         invited = self.assign(title="Example", channel="dev")
         job_id, assignment_id = invited["job_id"], invited["assignment_id"]
         self.assertEqual("core.todo", invited["status"])
@@ -188,7 +188,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.assertEqual(len(job["messages"]), 1)
 
     def test_reassignment_dispatches_only_when_spec_changes(self):
-        bridge._touch_presence("worker")
+        bridge.touch_presence("worker")
         assigned = self.assign(title="Original", spec="Original spec")
         job_id = assigned["job_id"]
         self.assertEqual(self.take_wake(self.worker)["job_id"], job_id)
@@ -209,7 +209,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.assertIn("Run the fixture.", thread[4]["text"])
 
     def test_failed_spec_writes_emit_no_events_or_wakes(self):
-        bridge._touch_presence("worker")
+        bridge.touch_presence("worker")
         on_change = Mock()
         self.jobs.on_change(on_change)
         leader_ctx = self.context(self.leader)
@@ -236,8 +236,8 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.assertIsNone(self.take_wake(self.worker))
 
     def test_reassignment_drops_old_invitation_but_preserves_reviewer_mention(self):
-        bridge._touch_presence("worker")
-        bridge._touch_presence("other")
+        bridge.touch_presence("worker")
+        bridge.touch_presence("other")
         first = self.assign(title="Reassign before dequeue")
         job_id = first["job_id"]
         self.agents.trigger_sync("worker", channel="general", job_id=job_id,
@@ -257,7 +257,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event
 
-        bridge._touch_presence("worker")
+        bridge.touch_presence("worker")
         first = self.assign(title="Serialize")
         invitation = self.take_wake(self.worker)
         writing = Event()
@@ -284,7 +284,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
             self.assertEqual(self.jobs.get(first["job_id"])["assignee"], "other")
 
     def test_recheck_after_dequeue_and_same_worker_replacement(self):
-        bridge._touch_presence("worker")
+        bridge.touch_presence("worker")
         first = self.assign(title="Recheck")
         original = self.take_wake(self.worker)
         queue = self.data / "worker_queue.jsonl"
@@ -302,7 +302,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
         self.assertIsNone(self.take_wake(self.worker))
 
     def test_pending_invitation_survives_publish_failure_restart_and_reconnect(self):
-        bridge._touch_presence("worker")
+        bridge.touch_presence("worker")
         with (patch.object(self.agents, "trigger_sync", side_effect=OSError("test write failure")),
               self.assertLogs("aichat.server.agents", "ERROR")):
             invited = self.assign(title="Deferred")
