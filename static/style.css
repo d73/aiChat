@@ -303,15 +303,6 @@ header {
     min-width: 0;
 }
 
-.header-logo {
-    width: 24px;
-    height: 24px;
-    max-width: 24px;
-    max-height: 24px;
-    border-radius: 5px;
-    object-fit: contain;
-    flex-shrink: 0;
-}
 
 header h1 {
     font-size: var(--fs-lg);

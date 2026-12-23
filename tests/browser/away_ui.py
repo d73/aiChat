@@ -119,13 +119,13 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
 
         # Most activity is ignored while Away. The first actual visible input clears it.
         first.mouse.move(20, 140)
-        first.locator(".header-logo").dispatch_event("click")
-        first.locator(".header-logo").dispatch_event("keydown", {"key": "a"})
+        first.locator("header").dispatch_event("click")
+        first.locator("header").dispatch_event("keydown", {"key": "a"})
         first.keyboard.press("Shift")
         first.evaluate("""Object.defineProperty(document, 'visibilityState', {
             configurable: true, value: 'hidden',
         })""")
-        first.locator(".header-logo").click()
+        first.locator("header").click()
         first.evaluate("delete document.visibilityState")
         expect(moon).to_have_attribute("aria-pressed", "true")
         assert not any(frame.get("type") == "operator_activity" for frame in activity)
@@ -134,7 +134,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
             return (await response.json()).away.revision;
         }""")
         assert stale_revision
-        first.locator(".header-logo").click()
+        first.locator("header").click()
         expect(banner).to_be_hidden()
         expect(other_moon).to_have_attribute("aria-pressed", "false")
         assert [frame for frame in activity if frame.get("type") == "operator_activity"] == [
@@ -142,7 +142,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         ]
         # A second off-state click arrives immediately. Only its first ping is sent.
         activity.clear()
-        first.locator(".header-logo").dblclick()
+        first.locator("header").dblclick()
         first.wait_for_function("true")
         assert sum(frame.get("type") == "operator_activity" for frame in activity) == 1
 
@@ -258,7 +258,7 @@ def check_away(browser, directory, screenshot, desktop_screenshot, idle_screensh
         ))
         open_room(touch, url)
         expect(touch.locator("#away-banner")).to_be_visible()
-        touch.locator(".header-logo").tap()
+        touch.locator("header").tap()
         expect(moon).to_have_attribute("aria-pressed", "false")
         touch.close()
 

@@ -87,7 +87,7 @@ def check(browser, url, width, theme, captures):
     row = page.locator("#ai-usage-rings")
     buttons = row.locator(".usage-ring-trigger")
     expect(buttons).to_have_count(3)
-    expect(page.locator(".header-logo")).to_be_visible()
+    expect(page.locator(".header-logo")).to_have_count(0)
     expect(page.locator("#room-title")).to_have_class("visually-hidden")
     expect(page.locator("#room-title")).to_have_text("Fixture room")
     expect(page.locator("#room-subtitle")).to_contain_text("# fixture")
