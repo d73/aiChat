@@ -150,6 +150,20 @@ def check_browser(page, directory, screenshot, picker_only=False):
         page.keyboard.press("Escape")
         expect(grid).to_be_hidden()
         draft.fill("Review this")
+        trigger = page.locator("#recipient-trigger")
+        page.emulate_media(reduced_motion="no-preference")
+        for action in ("Enter", "Send"):
+            if action == "Enter":
+                draft.press("Enter")
+            else:
+                page.locator("#send").click(force=True)
+            expect(draft).to_have_value("Review this")
+            assert trigger.evaluate("""el => {
+                const animations = el.getAnimations();
+                const reminder = animations.find(a => a.effect.getTiming().iterations === 2);
+                reminder?.finish();
+                return !!reminder;
+            }""")
         expect(all_agents).to_have_attribute("aria-pressed", "false")
         all_agents.click(delay=600)
         expect(all_agents).to_have_attribute("aria-pressed", "true")
@@ -163,7 +177,8 @@ def check_browser(page, directory, screenshot, picker_only=False):
             const [at, field, mic, send] = ['recipient-trigger','input','mic','send']
                 .map(id => document.getElementById(id).getBoundingClientRect());
             const center = rect => rect.top + rect.height / 2;
-            return field.width > 0 && [at, mic, send].every(r => Math.abs(center(r) - center(field)) < 2);
+            const box = document.querySelector('.message-field').getBoundingClientRect();
+            return at.right < box.left && at.height >= 36 && field.width > 0 && [at, mic, send].every(r => Math.abs(center(r) - center(field)) < 2);
         }""")
         grid.locator(".mention-toggle").first.evaluate("el => el.textContent = 'LongAgentName'.repeat(6)")
         assert grid.evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth")

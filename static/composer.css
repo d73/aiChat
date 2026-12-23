@@ -94,6 +94,7 @@ footer {
     padding: 0;
 }
 #recipient-trigger {
+    border-radius: 50%;
     background: transparent;
     color: var(--accent-ink);
     font-size: 18px;

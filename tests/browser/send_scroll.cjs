@@ -24,9 +24,11 @@ function setup({ text = '@builder hello', open = true, uploads = 0, throws = fal
             addressed: text => hasRecipient(text, ['builder', 'builder-tools', 'named']) }, replies: { replyingTo: null, cancelReply() {} },
         state: { username: 'Derek', activeChannel: 'general', autoScroll: false,
             ws: { readyState: open ? 1 : 0, send(value) { if (throws) throw new Error('send failed'); sent.push(JSON.parse(value)); } } },
+        window: { matchMedia: () => ({ matches: false }) },
         WebSocket: { OPEN: 1 }, SLASH_COMMANDS: [],
         scrollToBottom() { jumps++; }, updateSendButton() {},
     });
+    status.animate = (_, options) => { status.flashes = options.iterations; };
     vm.runInContext(sendMessage, ctx);
     return { ctx, input, status, sent, jumps: () => jumps };
 }
@@ -83,6 +85,7 @@ test('send rejects drafts without a real recipient even with attachments', () =>
         s.ctx.uploads.pendingAttachments.push({});
         s.ctx.sendMessage();
         assert.equal(s.sent.length, 0);
+        assert.equal(s.status.flashes, text ? 2 : undefined);
         assert.equal(s.input.value, text);
     }
 });

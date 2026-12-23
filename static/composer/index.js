@@ -71,7 +71,10 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         if (!input || !group) return;
         const disabled = !canSend(input.value.trim());
         group.classList.toggle('inactive', disabled);
-        document.getElementById('send').disabled = disabled;
+        const send = document.getElementById('send');
+        // A missing target still needs to receive clicks for the reminder.
+        send.disabled = disabled && !missingTarget(input.value.trim());
+        send.setAttribute('aria-disabled', String(disabled));
     }
 
     function canSend(text) {
@@ -83,6 +86,11 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         return mentions.addressed(text);
     }
 
+    function missingTarget(text) {
+        return !!text && !uploads.channelUploads && !mentions.addressed(text);
+    }
+
+    let reminder;
     function sendMessage() {
         if (document.body?.classList.contains('main-job')) return;
         if (state.activeChannel === 'system') return;
@@ -90,7 +98,19 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         const text = input.value.trim();
         const { replyingTo } = replies;
 
-        if (!canSend(text)) return;
+        if (!canSend(text)) {
+            if (missingTarget(text)) {
+                reminder?.cancel();
+                const trigger = document.getElementById('recipient-trigger');
+                const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const highlight = { backgroundColor: '#ffbe59', color: '#211a12' };
+                reminder = trigger.animate(reduced ? [highlight, highlight] : [{}, highlight, {}],
+                    { duration: reduced ? 900 : 450, iterations: reduced ? 1 : 2 });
+                input.focus();
+            }
+            return;
+        }
+        reminder?.cancel();
         if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
             return;
