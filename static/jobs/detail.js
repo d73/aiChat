@@ -368,7 +368,6 @@ export function createJobDetail({
         onActiveJobChange(jobId);
         markJobRead(jobId);
 
-        const listView = document.getElementById('jobs-list-view');
         const convView = document.getElementById('jobs-conversation-view');
         const jobInput = document.getElementById('jobs-conv-input-text');
         let draft = jobDrafts.get(jobId) ?? '';
@@ -407,11 +406,8 @@ export function createJobDetail({
         }
 
         document.getElementById('jobs-conv-message-content').replaceChildren();
-        const inCenter = convView.parentElement.id === 'main-job-view';
-        if (inCenter) {
-            convView.classList.remove('hidden');
-            jobInput.placeholder = 'Message Job #' + jobId + '…';
-        }
+        convView.classList.remove('hidden');
+        jobInput.placeholder = 'Message Job #' + jobId + '�';
         const messages = await thread.load(jobId);
         if (activeJobId !== jobId || request !== jobOpenRequest) return;
         if (reveal) {
@@ -426,10 +422,6 @@ export function createJobDetail({
         if (target) jobReplyTargets[jobId] = target;
         markJobRead(jobId);
         updateJobReplyTargetUI();
-
-        // Switch views — instant swap (animation deferred to future Motion Guard impl)
-        if (!inCenter) listView.classList.add('hidden');
-        convView.classList.remove('hidden');
 
         // Pre-fill starter text for empty jobs
         const msgCount = (job.messages || []).filter(m => !m?.deleted).length;
@@ -1046,7 +1038,6 @@ export function createJobDetail({
         closeJobMentionMenu();
         updateJobReplyTargetUI();
         document.getElementById('jobs-conversation-view').classList.add('hidden');
-        document.getElementById('jobs-list-view').classList.remove('hidden');
     }
 
     function jobsBack() {

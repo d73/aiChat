@@ -62,6 +62,8 @@ def check(page, url):
     first = side.locator('[data-job-id="41"]')
     second = side.locator('[data-job-id="42"]')
     first.click()
+    expect(page.locator("#main-job-view #jobs-conversation-view")).to_be_visible()
+    expect(page.locator("#jobs-panel #jobs-conversation-view")).to_have_count(0)
     back = page.locator(".jobs-back-btn")
     expect(back).to_have_accessible_name("Back to #general")
     composer = page.locator("#jobs-conv-input-text")
