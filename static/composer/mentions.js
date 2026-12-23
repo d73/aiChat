@@ -205,12 +205,26 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
             button.setAttribute('aria-expanded', 'false');
             button.setAttribute('aria-controls', picker.id);
             button.dataset.hint = group.label + ': ' + group.members.map(name => '@' + name).join(', ');
+            let holdTimer;
+            let held = false;
+            button.onpointerdown = event => {
+                if (!event.isPrimary || event.button !== 0) return;
+                held = false;
+                clearTimeout(holdTimer);
+                holdTimer = setTimeout(() => {
+                    if (!button.isConnected) return;
+                    held = true;
+                    close();
+                    toggleGroup(group);
+                    input().focus();
+                }, 500);
+            };
+            button.onpointerup = button.onpointercancel = button.onpointerleave = () => clearTimeout(holdTimer);
             button.onclick = event => {
-                if (event.detail > 1) return;
+                if (held && event.detail) return;
                 if (open === group) close();
                 else show(group);
             };
-            button.ondblclick = () => { close(); toggleGroup(group); input().focus(); };
             row().append(button);
             if (focus?.id === button.id && (button.id || focus.dataset.role === alias)) button.focus();
         }
