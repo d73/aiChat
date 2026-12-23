@@ -1,15 +1,7 @@
-/* Aurora — save under a different filename to keep several looks.
-   Install the same file in aiChat, TermGrid or standalone Team Builder.
-   Delete any rule to keep that part of the built-in appearance.
-   Flat rules only. Use colors, gradients or embedded images, for example
-   background-image: url("data:image/png;base64,...");
-   Supported images are PNG, JPEG, WebP and GIF. Total file limit 10 MiB.
-   Colors can also use border-color, caret-color and accent-color. */
-
-/* Shared */
-/* Aurora uses the default shared controls. Add .ui-theme here to override them. */
+/* Aurora */
 
 /* aiChat */
+/* Header, sidebars and selected channel. */
 header, #channel-bar {
     background-image: linear-gradient(105deg, #102a43, #22445b, #234b50);
     color: #e0faff;
@@ -17,8 +9,6 @@ header, #channel-bar {
     --text-dim: #b1dadf;
     --accent: #83edd5;
 }
-
-/* Left and right panels */
 #channel-sidebar, .side-panel, .side-panel-header {
     background-color: #132938;
     color: #e0faff;
@@ -29,53 +19,45 @@ header, #channel-bar {
     --bg-input: #162b3c;
     --border: #36556a;
 }
-/* Selected channel and its label. */
 .channel-sidebar-row.active {
     background-color: #74e5cc;
     color: #102737;
 }
-
-/* Center conversation and message bubbles */
+/* Conversation background and message colors. */
 #timeline, #messages, #main-job-view {
     background-color: #0b1c2c;
     background-image: radial-gradient(ellipse at top left, #15464c, #0b1c2c 70%);
     --text: #edfaff;
     --text-dim: #a6c6da;
 }
-/* Incoming message fill, text and outline. */
 .chat-bubble {
     background-color: #193449;
     border-color: #31576c;
 }
-/* Your own message bubbles. */
 .message.self .chat-bubble {
     background-color: #164441;
 }
-/* Message body text. */
 .msg-text {
     color: #edfaff;
 }
-
-/* Bottom text bar */
-/* Message composer and input defaults. */
+/* Message input and send button. */
 #chat-composer {
     background-color: #122939;
     --text: #e0faff;
     --text-dim: #abc6d7;
 }
-/* Draft text, background and caret. */
 #input {
     background-color: #0b1c2c;
     color: #edfaff;
     caret-color: #74e5cc;
 }
-/* Send button and icon. */
 #send {
     background-color: #74e5cc;
     color: #102737;
 }
 
 /* TermGrid */
+/* Tabs, grid and pane borders. */
 .topbar, .tile-head {
     background-image: linear-gradient(105deg, #102a43, #234b50);
     color: #e0faff;
@@ -84,24 +66,19 @@ header, #channel-bar {
     --surface: #132938;
     --muted: #abc6d7;
 }
-/* Canvas visible between panes. */
 .grid {
     background-color: #0b1c2c;
 }
-/* Pane background and outline. */
 .tile {
     border-color: #36556a;
 }
-/* Agent messages, controls and links. */
+/* Managed pane background and foreground. */
 .managed-view {
     background-color: #102737;
     color: #e0faff;
     --accent: #74e5cc;
 }
-
-/* The terminal background also accepts rgb(14 18 28 / 80%).
-   Use six-digit hex for other colors, including cursor-accent, black, red,
-   green, yellow, blue, magenta, cyan, white and their bright- variants. */
+/* Terminal background, text and cursor colors. */
 .terminal {
     --terminal-background: #0b1c2c;
     --terminal-foreground: #e0faff;
@@ -113,7 +90,7 @@ header, #channel-bar {
 }
 
 /* Team Builder */
-/* Setup window, text and control defaults. */
+/* Setup window, navigation and form controls. */
 .team-wizard {
     background-color: #0b1c2c;
     background-image: none;
@@ -132,7 +109,6 @@ header, #channel-bar {
 .team-wizard main, .rail {
     background-color: #132938;
 }
-/* Title and draft controls. */
 .mast {
     background-image: linear-gradient(105deg, #102a43, #234b50);
 }

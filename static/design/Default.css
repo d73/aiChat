@@ -1,253 +1,183 @@
 /* Theme-Mode: both */
-/* Start here. Click the preview to locate its CSS.
-   Change colors, then save under a new name.
-   Modes: day, night, both. */
+/* Click the preview to locate a rule. Save edits under a new name.
+   Theme modes are day, night and both. Use literal colors. */
 
 /* Shared */
-/* Defaults, headers, panels, content and controls.
-   Local rules override inherited colors. Keep app-specific exceptions below.
-   Color names: --ui-canvas, --ui-paper, --ui-control, --ui-ink,
-   --ui-secondary, --ui-muted, --ui-line, --ui-edge, --ui-mark,
-   --ui-link, --ui-good, --ui-bad. Use literal colors, not var(). */
-/* Shared text, borders and accent colors. */
+/* Base colors, typography, corners and shadows. */
 .ui-theme {
-  /* Secondary text */
-  --ui-muted: #a5afb9;
-  /* Dividers and outlines */
-  --ui-line: #353c43;
-  /* Selected items and highlights */
-  --ui-mark: #ff5a00;
+    --ui-muted: #a5afb9;
+    --ui-line: #353c43;
+    --ui-mark: #ff5a00;
 }
-
-/* Header surface and foreground across apps. */
 .ui-header {
-  --ui-paper: #191e22;
-  --ui-ink: #f4f4f5;
+    --ui-paper: #191e22;
+    --ui-ink: #f4f4f5;
 }
-
-/* Optional shared surfaces
-   .ui-panel   { --ui-paper: #191e22; }
-   .ui-content { --ui-canvas: #111517; }
-   .ui-control { --ui-control: #262d32; }
-
-   For local overrides, prefix the role with .app-termgrid,
-   .app-settings, .app-aichat, .app-teambuilder or .app-mydash.
-   .app-termgrid .ui-header { --ui-paper: #254b43; }
-   .app-aichat .ui-control { --ui-control: #282444; } */
 
 /* aiChat */
-/* Room header and agent status area. */
+/* Header, sidebars and selected channel. */
 header {
-  --accent: #ff9863;
-  --accent-ink: #ffb994;
+    --accent: #ff9863;
+    --accent-ink: #ffb994;
 }
-
-/* Channel tabs and divider. */
 #channel-bar {
-  background-color: #20262b;
-  color: #d8dee9;
-  border-color: #353c43;
+    background-color: #20262b;
+    color: #d8dee9;
+    border-color: #353c43;
 }
-
-/* Channel list and secondary text. */
 #channel-sidebar {
-  background-color: #191e22;
-  color: #f4f4f5;
-  --text: #f4f4f5;
-  --text-muted: #c3cad1;
-  --text-dim: #a5afb9;
+    background-color: #191e22;
+    color: #f4f4f5;
+    --text: #f4f4f5;
+    --text-muted: #c3cad1;
+    --text-dim: #a5afb9;
 }
-
-/* Selected channel and its label. */
 .channel-sidebar-row.active {
-  background-color: #ff9863;
-  color: #24160d;
+    background-color: #ff9863;
+    color: #24160d;
 }
-
-/* Settings, inbox and jobs panels. */
 .side-panel {
-  background-color: #191e22;
-  color: #f4f4f5;
-  --bg-elevated: #262d32;
-  --border: #353c43;
+    background-color: #191e22;
+    color: #f4f4f5;
+    --bg-elevated: #262d32;
+    --border: #353c43;
 }
-
-/* Right panel title bar. */
 .side-panel-header {
-  background-color: #262d32;
-  color: #f4f4f5;
+    background-color: #262d32;
+    color: #f4f4f5;
 }
-
-/* Conversation background. */
+/* Conversation background and message colors. */
 #timeline {
-  background-color: #111517;
-  --bg: #111517;
-  --text: #f4f4f5;
+    background-color: #111517;
+    --bg: #111517;
+    --text: #f4f4f5;
 }
-
-/* Message list and hover surfaces. */
 #messages {
-  background-color: #111517;
-  --bg-msg: #20262b;
-  --bg-msg-hover: #293137;
+    background-color: #111517;
+    --bg-msg: #20262b;
+    --bg-msg-hover: #293137;
 }
-
-/* Incoming message fill, text and outline. */
 .chat-bubble {
-  background-color: #20262b;
-  color: #f4f4f5;
-  border-color: #353c43;
+    background-color: #20262b;
+    color: #f4f4f5;
+    border-color: #353c43;
 }
-
-/* Your own message bubbles. */
 .message.self .chat-bubble {
-  background-color: #33302d;
-  border-color: #594538;
+    background-color: #33302d;
+    border-color: #594538;
 }
-
-/* Message body text. */
 .msg-text {
-  color: #e7eaf0;
+    color: #e7eaf0;
 }
-
-/* Open job conversation. */
 #main-job-view {
-  background-color: #191e22;
-  color: #d8dee9;
-  border-color: #353c43;
+    background-color: #191e22;
+    color: #d8dee9;
+    border-color: #353c43;
 }
-
-/* Message composer and input defaults. */
+/* Message input and send button. */
 #chat-composer {
-  background-color: #191e22;
-  --bg-input: #111517;
-  --text: #f4f4f5;
+    background-color: #191e22;
+    --bg-input: #111517;
+    --text: #f4f4f5;
 }
-
-/* Draft text, background and caret. */
 #input {
-  background-color: #111517;
-  color: #f4f4f5;
-  caret-color: #ff9863;
+    background-color: #111517;
+    color: #f4f4f5;
+    caret-color: #ff9863;
 }
-
-/* Send button and icon. */
 #send {
-  background-color: #ff9863;
-  color: #24160d;
+    background-color: #ff9863;
+    color: #24160d;
 }
 
 /* TermGrid */
-/* Tab strip, inactive labels and active accent. */
+/* Tabs, grid and pane borders. */
 .topbar {
-  --control: #262d32;
-  --muted: #a5afb9;
-  --border: #353c43;
-  --accent: #ff8447;
+    --control: #262d32;
+    --muted: #a5afb9;
+    --border: #353c43;
+    --accent: #ff8447;
 }
-
-/* Workspace tab borders and accent. */
 .tab {
-  border-color: #424b53;
-  accent-color: #ff8447;
+    border-color: #424b53;
+    accent-color: #ff8447;
 }
-
-/* Canvas visible between panes. */
 .grid {
-  background: #111517;
+    background: #111517;
 }
-
-/* Pane background and outline. */
 .tile {
-  background-color: #191e22;
-  border-color: #353c43;
+    background-color: #191e22;
+    border-color: #353c43;
 }
-
-/* Pane title bar and caption text. */
 .tile-head {
-  background-color: #191e22;
-  color: #f4f4f5;
+    background-color: #191e22;
+    color: #f4f4f5;
 }
-
-/* Set background opacity with --terminal-background: rgb(14 18 28 / 80%).
-   Use six-digit hex for all other terminal colors.
-   For a picture, replace none with an embedded
-   PNG, JPEG, WebP or GIF data URL. */
+/* Terminal background, text and cursor colors. */
 .terminal {
-  background-image: none;
-  --terminal-background: #111622;
-  --terminal-foreground: #e2e8f0;
-  --terminal-cursor: #f8fafc;
-  --terminal-cursor-accent: #111622;
-  --terminal-selection-background: #384766;
-
-  --terminal-black: #263044;
-  --terminal-red: #ef767a;
-  --terminal-green: #78dba4;
-  --terminal-yellow: #e9c576;
-  --terminal-blue: #7eb6ff;
-  --terminal-magenta: #c899ed;
-  --terminal-cyan: #6edbd6;
-  --terminal-white: #dce4ee;
-
-  --terminal-bright-black: #77849b;
-  --terminal-bright-red: #ff9b9b;
-  --terminal-bright-green: #a2f4be;
-  --terminal-bright-yellow: #ffdf93;
-  --terminal-bright-blue: #a1cbff;
-  --terminal-bright-magenta: #e7bbff;
-  --terminal-bright-cyan: #92f6f4;
-  --terminal-bright-white: #ffffff;
+    background-image: none;
+    --terminal-background: #111622;
+    --terminal-foreground: #e2e8f0;
+    --terminal-cursor: #f8fafc;
+    --terminal-cursor-accent: #111622;
+    --terminal-selection-background: #384766;
+    --terminal-black: #263044;
+    --terminal-red: #ef767a;
+    --terminal-green: #78dba4;
+    --terminal-yellow: #e9c576;
+    --terminal-blue: #7eb6ff;
+    --terminal-magenta: #c899ed;
+    --terminal-cyan: #6edbd6;
+    --terminal-white: #dce4ee;
+    --terminal-bright-black: #77849b;
+    --terminal-bright-red: #ff9b9b;
+    --terminal-bright-green: #a2f4be;
+    --terminal-bright-yellow: #ffdf93;
+    --terminal-bright-blue: #a1cbff;
+    --terminal-bright-magenta: #e7bbff;
+    --terminal-bright-cyan: #92f6f4;
+    --terminal-bright-white: #ffffff;
 }
-
-/* Agent messages, controls and links. */
+/* Managed pane background and foreground. */
 .managed-view {
-  background-color: #191e22;
-  background-image: none;
-  color: #f4f4f5;
-  --accent: #ff9863;
-  --control: #262d32;
-  --text: #f4f4f5;
-  --border: #424b53;
+    background-color: #191e22;
+    background-image: none;
+    color: #f4f4f5;
+    --accent: #ff9863;
+    --control: #262d32;
+    --text: #f4f4f5;
+    --border: #424b53;
 }
 
 /* Team Builder */
-/* Setup window, text and control defaults. */
+/* Setup window, navigation and form controls. */
 .team-wizard {
-  background-color: #111517;
-  color: #f4f4f5;
-  --paper: #191e22;
-  --ink: #f4f4f5;
-  --mark: #ff6427;
-  --bg: #111517;
-  --surface: #191e22;
-  --control: #262d32;
-  --border: #424b53;
-  --text: #f4f4f5;
-  --muted: #a5afb9;
-  --accent: #ff9863;
+    background-color: #111517;
+    color: #f4f4f5;
+    --paper: #191e22;
+    --ink: #f4f4f5;
+    --mark: #ff6427;
+    --bg: #111517;
+    --surface: #191e22;
+    --control: #262d32;
+    --border: #424b53;
+    --text: #f4f4f5;
+    --muted: #a5afb9;
+    --accent: #ff9863;
 }
-
-/* Background around the setup form. */
 .team-wizard main {
-  background-color: #111517;
-  border-color: #353c43;
+    background-color: #111517;
+    border-color: #353c43;
 }
-
-/* Step navigation on the left. */
 .rail {
-  background-color: #191e22;
-  border-color: #353c43;
+    background-color: #191e22;
+    border-color: #353c43;
 }
-
-/* Active step and form content. */
 .sheet {
-  background-color: #111517;
-  color: #f4f4f5;
+    background-color: #111517;
+    color: #f4f4f5;
 }
-
-/* Footer and navigation buttons. */
 .foot {
-  background-color: #111517;
-  border-color: #353c43;
+    background-color: #111517;
+    border-color: #353c43;
 }
