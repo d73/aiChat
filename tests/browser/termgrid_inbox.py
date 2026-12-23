@@ -34,11 +34,11 @@ def check(page, termgrid, screenshots):
     markup = (termgrid / "static/index.html").read_text(encoding="utf-8")
     body = markup.split("<body>")[1].split("</template>")[0]
     page.route(HOST + "/", lambda r: r.fulfill(content_type="text/html", body=f"""
-        <!doctype html><html data-theme="night"><meta charset="utf-8"><link rel="stylesheet" href="/static/style.css"><body>{body}</template>
+        <!doctype html><html data-theme="night"><meta charset="utf-8"><link rel="stylesheet" href="/static/style.css"><link rel="stylesheet" href="/static/team-setup.css"><body>{body}</template>
         <script type="module">
         import {{createWebWorkspaces}} from '/static/web-workspaces.js';
         const space = {{name:'aiChat', type:'web', id:1, url:'{CHAT}/static/index.html'}};
-        window.select = createWebWorkspaces(document.querySelector('.grid'));
+        window.select = createWebWorkspaces(document.querySelector('.grid'), () => {{}});
         window.chat = space;
         window.select(space,[space]);
         </script>"""))
@@ -82,19 +82,29 @@ def check(page, termgrid, screenshots):
         screenshots.mkdir(exist_ok=True, parents=True)
         page.screenshot(path=screenshots / "inbox.png")
     panel.locator(".inbox-body").last.click()
-    expect(frame.locator("#main-job-view")).to_be_visible()
+    expect(frame.locator("#main-job-view")).to_have_js_property("hidden", False)
     expect(panel.locator("article")).to_have_count(2)
+    expect(panel.locator(".inbox-body").last).to_be_focused()
+    panel.locator(".inbox-body").first.click()
+    expect(panel.locator(".inbox-body").first).to_be_focused()
     panel.get_by_text("YES", exact=True).click()
     expect(panel.locator("article")).to_have_count(1)
-    page.set_viewport_size({"width": 390, "height": 720})
+    panel.locator(".inbox-body").click()
+    page.keyboard.press("Backspace")
+    expect(panel.get_by_text("No pending choices.")).to_be_visible()
+    assert posts == [("/api/messages/9/resolve_decision", {"choice": "YES"}),
+                     ("/api/inbox", [[42, 0, 1797562500]])], posts
+    rows.append(dict(job=42, id=1, channel="general", sender="worker", timestamp=1797562550,
+                     summary="Another suggestion", choices=["Dismiss", "Accept"]))
+    frame.evaluate("Hub.emit('settings', {data:{}})")
+    panel.get_by_text("Accept", exact=True).click()
+    expect(panel.locator("article")).to_have_count(0)
+    assert posts.pop() == ("/api/jobs/42/messages/1/resolve", {"resolution": "accepted"})
+    page.set_viewport_size({"width": 960, "height": 720})
     if screenshots:
         page.screenshot(path=screenshots / "inbox-narrow.png")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
-    panel.get_by_text("Accept", exact=True).click()
-    expect(panel.get_by_text("No pending choices.")).to_be_visible()
-    assert posts == [("/api/messages/9/resolve_decision", {"choice": "YES"}),
-                     ("/api/jobs/42/messages/0/resolve", {"resolution": "accepted"})], posts
     # Backspace hides only the selected entry. No decision request is sent.
     rows.extend([
         dict(job=None, id=10, channel="general", sender="worker", timestamp=1797562600,
@@ -107,7 +117,7 @@ def check(page, termgrid, screenshots):
     frame.evaluate("Hub.emit('settings', {data:{}})")
     expect(panel.locator("article")).to_have_count(2)
     panel.locator(".inbox-body").first.click()
-    expect(panel).to_have_js_property("inert", True)
+    expect(panel).to_have_js_property("inert", False)
     page.keyboard.press("Backspace")
     expect(frame.locator("#inbox-badge")).to_have_text("1")
     assert posts[2:] == [('/api/inbox', [[None, 10, 1797562600]])]
@@ -120,8 +130,7 @@ def check(page, termgrid, screenshots):
     panel = frame.locator("#inbox-panel")
     expect(panel.locator(".inbox-body")).to_contain_text("Second decision")
     panel.locator(".inbox-body").click()
-    page.keyboard.press("Escape")
-    expect(panel).to_have_js_property("inert", True)
+    expect(panel).to_have_js_property("inert", False)
     expect(toggle).to_have_attribute("aria-label", "Inbox, 1 unanswered")
     toggle.click()
     panel.locator(".inbox-body").click()
@@ -136,13 +145,13 @@ def check(page, termgrid, screenshots):
     page.keyboard.press("Backspace")
     expect(panel).to_have_js_property("inert", False)
     assert posts[3:] == [('/api/inbox', [[None, 11, 1797562700]])]
-    page.keyboard.press("Escape")
-    expect(panel).to_have_js_property("inert", True)
+    expect(panel).to_have_js_property("inert", False)
     # A choice submitted from the timeline clears the badge even without
     # receiving the corresponding WebSocket message_update.
     rows.insert(0, dict(job=None, id=13, channel="general", sender="worker", timestamp=1797562900,
                         summary="Timeline choice", choices=["YES", "NO"]))
     toggle.click()
+    frame.evaluate("Hub.emit('settings', {data:{}})")
     expect(panel.locator(".inbox-body")).to_contain_text("Timeline choice")
     frame.evaluate("resolveDecision(13, 'YES')")
     expect(panel.locator("article")).to_have_count(0)

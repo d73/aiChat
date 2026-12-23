@@ -123,9 +123,11 @@
                 row.setAttribute('aria-current', 'true');
                 if (item.job) {
                     navigation++;
-                    window.Jobs.openSidebarJob(item.job);
+                    window.Jobs.openSidebarJob(item.job, { focus: false });
                 }
                 else reveal(item);
+                // Returning from a Job can move focus to the composer.
+                if (!panel.inert) body.focus({ preventScroll: true });
             };
             row.append(body);
             if (item.choices.length) {

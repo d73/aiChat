@@ -379,7 +379,7 @@ function setMainJobDestination(id) {
 }
 
 // Keep the Job input, recipient picker and upload state together in the shared footer.
-function openSidebarJob(id) {
+function openSidebarJob(id, { focus = true } = {}) {
     if (!jobsData.some(job => job.id === id)) return;
     let movedCurrentJob = false;
     if (!mainJob) {
@@ -409,10 +409,10 @@ function openSidebarJob(id) {
         if (movedCurrentJob) {
             document.getElementById('jobs-conv-input-text').placeholder = 'Message Job #' + id + '…';
             refreshJobAttention([], { render: false });
-            document.querySelector('#main-job-view .jobs-back-btn').focus({ preventScroll: true });
+            if (focus) document.querySelector('#main-job-view .jobs-back-btn').focus({ preventScroll: true });
             return;
         }
-        return detail.openJobConversation(id);
+        return detail.openJobConversation(id, '', { focus });
     });
 }
 
