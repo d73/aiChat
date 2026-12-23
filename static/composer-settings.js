@@ -4,7 +4,7 @@ window.ComposerSettings = (() => {
     const presets = [...defaults, 'Ctrl+Enter', 'Alt+Enter'];
     const fields = ['setting-send-key', 'setting-newline-key'].map(id => document.getElementById(id));
     const picker = document.getElementById('setting-attention-color');
-    let pair = defaults.slice();
+    let pair = defaults.slice(), hosted;
 
     function read(key) {
         try { return localStorage.getItem(UI_PREF_STORAGE[key]); } catch { return null; }
@@ -49,7 +49,7 @@ window.ComposerSettings = (() => {
     function refresh() {
         const color = read('attention_color');
         paint(/^#[0-9a-f]{6}$/i.test(color) ? color : '#fbbf24');
-        const keys = read('composer_shortcuts')?.split('|');
+        const keys = (hosted || read('composer_shortcuts'))?.split('|');
         pair = keys?.length === 2 && keys[0] !== keys[1] &&
             keys.every(key => /^(Ctrl\+)?(Shift\+)?(Alt\+)?Enter$/.test(key)) ? keys : defaults.slice();
         render();
@@ -115,5 +115,12 @@ window.ComposerSettings = (() => {
         save('attention_color', picker.value);
     });
     refresh();
-    return { refresh, enter };
+    return { refresh, enter, host(value) {
+        hosted = value;
+        refresh();
+        const first = fields[0].closest('.settings-field');
+        first.previousElementSibling.hidden = true;
+        for (const field of fields) field.closest('.settings-field').hidden = true;
+        return pair.join('|');
+    } };
 })();

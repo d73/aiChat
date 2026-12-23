@@ -1,10 +1,34 @@
-// Optional host integration. Only presentation preferences and navigation cross origins.
+// Optional host integration. Forward only configured shortcuts to the verified local host.
 function connectSuite(adapter) {
   if (window.parent === window) return;
   let origin, showing = false;
   function send(action, extra = {}) {
     if (origin) parent.postMessage({suite:'settings-v1', action, ...extra, product:adapter.product},origin);
   }
+  let shortcuts = new Set(), taps = [];
+  function shortcut(e) {
+    if (!origin || !shortcuts.size || !e.isTrusted || e.isComposing) return;
+    let key = e.type==='wheel' ? 'Wheel' : e.type==='mousedown' || e.type==='contextmenu' ?
+      [null,'Middle-click','Right-click','Mouse 4','Mouse 5'][e.button] :
+      e.key==='Escape' ? 'Esc' : e.key===' ' ? 'Space' : e.key.length===1 ? e.key.toUpperCase() : e.key;
+    if (!key) return;
+    key=[e.ctrlKey && 'Ctrl',e.altKey && 'Alt',e.shiftKey && 'Shift',e.metaKey && 'Meta',key].filter(Boolean).join('+');
+    if (key==='Esc' && shortcuts.has('Esc ×5')) {
+      if (e.repeat) return;
+      const now=performance.now();
+      taps=taps.filter(t=>now-t<=2000);
+      taps.push(now);
+      if (taps.length<5) return;
+      key='Esc ×5';
+    }
+    taps=[];
+    if (!shortcuts.has(key)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (!e.repeat && e.type!=='contextmenu') send('shortcut',{key,delta:e.deltaY});
+  }
+  for (const type of ['keydown','mousedown','contextmenu','wheel'])
+    window.addEventListener(type,shortcut,{capture:true,passive:false});
   const volume = document.getElementById('suite-volume');
   volume.addEventListener('change', () => {
     if (volume.validity.valid) send('volume',{percent:volume.valueAsNumber});
@@ -22,7 +46,7 @@ function connectSuite(adapter) {
         !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(event.origin)) return;
     if (msg.action === 'hello') {
       origin = event.origin;
-      adapter.connect(()=>send('search'),()=>{
+      if (!msg.side) adapter.connect(()=>send('search'),()=>{
         if (showing) { showing = false; send('closed'); }
       });
       send('ready');
@@ -32,6 +56,12 @@ function connectSuite(adapter) {
     if (msg.action === 'typography') send('typography',adapter.typography(msg));
     if (msg.action === 'pack') window.suitePacks?.follow(msg.source);
     if (msg.action === 'preferences' || msg.action === 'open') {
+      if (Array.isArray(msg.shortcuts)) {
+        shortcuts=new Set(msg.shortcuts);
+        if (!shortcuts.has('Esc ×5')) taps=[];
+        const pair=window.ComposerSettings?.host(msg.composer);
+        if (pair) send('composerPair',{pair});
+      }
       if (['system','light','dark'].includes(msg.theme) && Number.isFinite(msg.volume) &&
           msg.volume >= 0 && msg.volume <= 1) adapter.preferences(msg.theme,msg.volume);
     }
