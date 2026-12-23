@@ -4,8 +4,8 @@
 *{box-sizing:border-box}body{margin:0;background:#121519;color:#f6f6f6;font:14px "Segoe UI",sans-serif;height:100dvh;display:flex;flex-direction:column}header,nav,aside{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{padding:14px 20px;border-bottom:1px solid #33383d}strong{font-size:18px;letter-spacing:-.6px;margin-right:12px}strong:before{content:"";display:inline-block;width:10px;height:10px;background:#ff6427;margin-right:10px}button,select{background:#24282d;color:inherit;border:1px solid #44484d;padding:9px 13px;border-radius:7px;font:600 13px "Segoe UI",sans-serif;cursor:pointer}button:hover,select:hover{border-color:#c9d2d9}nav{gap:3px}nav button{color:#acb4bf;background:none;border-color:transparent}button[aria-pressed=true]{background:#353a41;color:white}#download{background:#fff;color:#16191e;border-color:white}select{max-width:206px}aside{margin-left:auto}iframe{width:100%;flex:1;min-height:0;border:0;background:#171b1f}footer{padding:8px 18px;color:#abb3be;display:flex;justify-content:space-between;gap:12px;font-size:13px;overflow-wrap:anywhere}#msg.bad{color:#ff9e81}body.drag:after{position:fixed;inset:8px;border:2px dashed #ff7e40;display:grid;place-items:center;background:#12151adc;content:"Drop an image or CSS theme";font-size:26px;pointer-events:none} @media(max-width:940px){aside{margin:0}header{padding:9px;gap:6px}footer span:last-child{display:none}}@media(max-width:550px){strong{display:none}button,select{padding:6px 8px}select{max-width:135px}aside{gap:6px}}
 #wall{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 20px;background:#1b2026;border-bottom:1px solid #353b43}
 #wall label{display:flex;align-items:center;gap:7px;font-size:13px;color:#c8d1dd}
-#wall input[type=range]{width:96px;accent-color:#ff8246}
-#wall output{font-variant-numeric:tabular-nums;min-width:4ch}
+#wall input[type=text]{width:6ch;padding:6px;background:#121519;color:inherit;border:1px solid #555d66;border-radius:5px;font:inherit;text-align:right;font-variant-numeric:tabular-nums}
+#wall input:invalid{border-color:#ff8246}
 #wall :disabled{opacity:.5;cursor:default}
 #wall #picture{border-color:#ff8246;color:#ffb38d}
 #workspace{display:grid;grid-template-columns:clamp(310px,31vw,480px) minmax(0,1fr);flex:1;min-height:0}
@@ -109,8 +109,8 @@ iframe{height:100%}footer{min-height:36px;align-items:center}
  <button id="picture">Choose image</button>
  <input hidden id="upload" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
  <label>Size <select id="fit"><option value="fill">Fill</option><option value="fit">Fit</option><option value="stretch">Stretch</option><option value="tile">Tile</option></select></label>
- <label>Opacity <input type="range" id="opacity" min="0" max="100" value="65"><output for="opacity"></output></label>
- <label>Blur <input type="range" id="blur" min="0" max="24" value="0"><output for="blur"></output></label>
+ <label>Opacity <input type="text" inputmode="numeric" id="opacity" required pattern="100|[1-9]?[0-9]" title="Whole number from 0 to 100" value="65">%</label>
+ <label>Blur <input type="text" inputmode="numeric" id="blur" required pattern="2[0-4]|1?[0-9]" title="Whole number from 0 to 24" value="0">px</label>
  <button id="remove-image">Remove image</button>
 </section>
 
@@ -851,10 +851,6 @@ function layerBlock(){
   if(legacy)return {token:legacy.token,settings:{fit:'fill',opacity:'100',blur:'0'}};
  }
 }
-function showValues(){
- $('output[for=opacity]').value=opacity.value+'%';
- $('output[for=blur]').value=blur.value+'px';
-}
 function syncLayer(){
  const current=layerBlock();
  for(const input of [fit,opacity,blur,$('#remove-image')])input.disabled=!current;
@@ -862,7 +858,6 @@ function syncLayer(){
  fit.value=current?.settings.fit||'fill';
  opacity.value=current?.settings.opacity||65;
  blur.value=current?.settings.blur||0;
- showValues();
 }
 function updateLayer(url,remove=false){
  showWallpaper=true;
@@ -923,7 +918,11 @@ panel.onchange=()=>{revision++;syncLayer()};
 $('#picture').onclick=()=>upload.click();
 upload.onchange=()=>{const f=upload.files[0];upload.value='';if(f)importImage(f)};
 $('#remove-image').onclick=()=>{revision++;updateLayer(null,true)};
-for(const control of [fit,opacity,blur])control.oninput=()=>{showValues();updateLayer()};
+fit.oninput=()=>updateLayer();
+for(const control of [opacity,blur]){
+ control.oninput=()=>{if(control.validity.valid)updateLayer()};
+ control.onblur=()=>{if(!control.validity.valid)syncLayer()};
+}
 // Share repeated wallpaper pictures before expanding their Base64 bytes.
 function packDraft(css,list){
  const masked=css.replace(/\/\*[\s\S]*?\*\//g,text=>' '.repeat(text.length));
