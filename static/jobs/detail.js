@@ -1,3 +1,4 @@
+import { draftRecipients, hasRecipient } from '../composer/mentions.js?v=6';
 import { comparePersonOptions, mentionQueryStart } from '../composer/menus.js';
 import { createVoiceInput } from '../composer/voice.js?v=4';
 import { createJobScroll } from './scroll.js';
@@ -198,6 +199,7 @@ export function createJobDetail({
     }
 
     function resizeJobInput(input) {
+        updateJobSend();
         input.style.height = 'auto';
         input.style.height = Math.min(input.scrollHeight, 120) + 'px';
     }
@@ -221,20 +223,18 @@ export function createJobDetail({
     }
 
     function _extractJobMentionTargets(text) {
-        if (!text) return [];
-        const opts = getJobRecipientOptions();
-        if (opts.length === 0) return [];
-        const byLower = {};
-        for (const o of opts) byLower[o.name.toLowerCase()] = o.name;
-        const hits = [];
-        const re = /@([a-zA-Z][\w-]*)/g;
-        let m;
-        while ((m = re.exec(text)) !== null) {
-            const key = m[1].toLowerCase();
-            const canonical = byLower[key];
-            if (canonical && !hits.includes(canonical)) hits.push(canonical);
-        }
-        return hits;
+        const { targets } = draftRecipients(text);
+        return getJobRecipientOptions().map(o => o.name).filter(name => targets.has(name.toLowerCase()));
+    }
+
+    function canSendJob(text) {
+        return activeJobId && !jobUploads.has(activeJobId) &&
+            hasRecipient(text, getJobRecipientOptions().map(o => o.name));
+    }
+
+    function updateJobSend() {
+        const input = document.getElementById('jobs-conv-input-text');
+        document.getElementById('job-send').disabled = !canSendJob(input.value);
     }
 
     function resolveJobDefaultRecipient(job, messages = []) {
@@ -305,6 +305,27 @@ export function createJobDetail({
         btn.classList.remove('hidden');
     }
 
+    function addressDraft(jobId, draft, mentionTarget) {
+        const previous = jobDraftMentions.get(jobId);
+        if (previous && draft.startsWith(previous.text, previous.start)) {
+            draft = draft.slice(0, previous.start) + draft.slice(previous.start + previous.text.length);
+        }
+        jobDraftMentions.delete(jobId);
+        if (!_extractJobMentionTargets(draft).includes(mentionTarget)) {
+            const prefix = `@${mentionTarget} `;
+            draft = prefix + draft;
+            jobDraftMentions.set(jobId, { start: 0, text: prefix });
+        }
+        return draft;
+    }
+
+    function selectRecipient(name) {
+        const input = document.getElementById('jobs-conv-input-text');
+        jobReplyTargets[activeJobId] = name;
+        setJobInput(input, addressDraft(activeJobId, input.value, name));
+        updateJobReplyTargetUI();
+    }
+
     function cycleJobReplyTarget(step = 1) {
         if (!activeJobId) return;
         const opts = getJobRecipientOptions();
@@ -316,8 +337,7 @@ export function createJobDetail({
         } else {
             idx = (idx + step + opts.length) % opts.length;
         }
-        jobReplyTargets[activeJobId] = opts[idx].name;
-        updateJobReplyTargetUI();
+        selectRecipient(opts[idx].name);
         document.getElementById('jobs-conv-input-text')?.focus();
     }
 
@@ -342,19 +362,9 @@ export function createJobDetail({
         const jobInput = document.getElementById('jobs-conv-input-text');
         let draft = jobDrafts.get(jobId) ?? '';
         if (mentionTarget) {
-            const previous = jobDraftMentions.get(jobId);
-            if (previous && draft.startsWith(previous.text, previous.start)) {
-                draft = draft.slice(0, previous.start) + draft.slice(previous.start + previous.text.length);
-            }
-            jobDraftMentions.delete(jobId);
-            if (!_extractJobMentionTargets(draft).includes(mentionTarget)) {
-                const prefix = `@${mentionTarget} `;
-                draft = prefix + draft;
-                jobDraftMentions.set(jobId, { start: 0, text: prefix });
-            }
+            draft = addressDraft(jobId, draft, mentionTarget);
         }
         setJobInput(jobInput, draft);
-        document.getElementById('job-send').disabled = jobUploads.has(jobId);
         document.getElementById('job-attachment-status').textContent = '';
         renderJobAttachments();
         // Prepare content while conv view is still hidden
@@ -435,26 +445,17 @@ export function createJobDetail({
         const reply = messageReply;
         const text = draft.trim();
         const attachments = jobAttachmentDrafts.get(jobId) ?? [];
-        if (jobUploads.has(jobId) || (!text && attachments.length === 0)) return;
+        if (!canSendJob(text)) return;
         closeJobMentionMenu();
-        const explicitTargets = _extractJobMentionTargets(text);
-        const hasBroadcastMention = /@(?:all|both)\b/i.test(text);
-        let outboundText = text;
-        if (explicitTargets.length > 0) {
-            jobReplyTargets[activeJobId] = explicitTargets[0];
-        } else if (!hasBroadcastMention) {
-            const target = _normalizeJobRecipient(jobReplyTargets[activeJobId]);
-            if (target) {
-                outboundText = text ? `@${target} ${text}` : `@${target}`;
-            }
-        }
+        const [first] = _extractJobMentionTargets(text);
+        if (first) jobReplyTargets[activeJobId] = first;
 
         try {
             const resp = await fetch(`/api/jobs/${jobId}/messages`, {
                 method: 'POST',
                 headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({
-                    text: outboundText,
+                    text,
                     sender: window.username,
                     attachments,
                     ...(reply ? { reply_to: reply.messageId, reply_job_uid: reply.jobUid } : {}),
@@ -519,7 +520,7 @@ export function createJobDetail({
             const pending = jobUploads.get(jobId) - 1;
             if (pending) jobUploads.set(jobId, pending);
             else jobUploads.delete(jobId);
-            document.getElementById('job-send').disabled = jobUploads.has(activeJobId);
+            updateJobSend();
         }
     }
 
@@ -998,8 +999,7 @@ export function createJobDetail({
         }
         const recipient = _normalizeJobRecipient(name);
         if (activeJobId && recipient) {
-            jobReplyTargets[activeJobId] = recipient;
-            updateJobReplyTargetUI();
+            selectRecipient(recipient);
         }
         closeJobMentionMenu();
         document.getElementById('jobs-conv-input-text').focus();
@@ -1014,6 +1014,7 @@ export function createJobDetail({
         const mention = `@${name} `;
         input.value = before + mention + after;
         trackJobDraftMention(text, input.value);
+        updateJobSend();
         const newPos = jobMentionStart + mention.length;
         input.setSelectionRange(newPos, newPos);
         input.focus();

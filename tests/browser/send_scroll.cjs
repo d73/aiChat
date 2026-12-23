@@ -9,9 +9,10 @@ const menuSource = fs.readFileSync(path.join(__dirname, '../../static/composer/m
 const start = source.indexOf('function sendMessage() {');
 const end = source.indexOf('\n    }\n', start) + '\n    }'.length;
 assert.ok(start >= 0 && end > start);
-const sendMessage = source.slice(start, end);
+const sendMessage = source.slice(source.indexOf('function canSend('), end);
+const { hasRecipient } = require('../../static/composer/mentions.js');
 
-function setup({ text = 'hello', open = true, uploads = 0, throws = false } = {}) {
+function setup({ text = '@builder hello', open = true, uploads = 0, throws = false } = {}) {
     const input = { value: text, style: {}, focus() {}, setSelectionRange() {}, dispatchEvent() {} };
     const status = { textContent: '' }, sent = [];
     let jumps = 0;
@@ -19,7 +20,8 @@ function setup({ text = 'hello', open = true, uploads = 0, throws = false } = {}
         document: { getElementById(id) { return id === 'input' ? input : status; } },
         uploads: { channelUploads: uploads, pendingAttachments: [], clearAttachments() {} },
         menus: {}, voice: { restartVoiceAfterEdit() {} },
-        mentions: { activeMentions: new Set() }, replies: { replyingTo: null, cancelReply() {} },
+        mentions: { isRetained: () => false, afterSend() { input.value = ''; },
+            addressed: text => hasRecipient(text, ['builder', 'builder-tools', 'named']) }, replies: { replyingTo: null, cancelReply() {} },
         state: { username: 'Derek', activeChannel: 'general', autoScroll: false,
             ws: { readyState: open ? 1 : 0, send(value) { if (throws) throw new Error('send failed'); sent.push(JSON.parse(value)); } } },
         WebSocket: { OPEN: 1 }, SLASH_COMMANDS: [],
@@ -32,7 +34,7 @@ function setup({ text = 'hello', open = true, uploads = 0, throws = false } = {}
 test('sending a message resumes auto-scroll and jumps to the latest message', () => {
     const s = setup();
     s.ctx.sendMessage();
-    assert.equal(s.sent[0].text, 'hello');
+    assert.equal(s.sent[0].text, '@builder hello');
     assert.equal(s.ctx.state.autoScroll, true);
     assert.equal(s.jumps(), 1);
     assert.equal(s.input.value, '');
@@ -41,11 +43,11 @@ test('sending a message resumes auto-scroll and jumps to the latest message', ()
 test('send never restores deleted recipients', () => {
     for (const [text, expected] of [
         ['@builder-tools hello', '@builder-tools hello'],
-        ['Use `@builder`', 'Use `@builder`'],
+
         ['@Builder hello', '@Builder hello'],
     ]) {
         const s = setup({ text });
-        s.ctx.mentions.activeMentions.add('builder');
+
         s.ctx.sendMessage();
         assert.equal(s.sent[0].text, expected);
     }
@@ -58,7 +60,7 @@ test('empty, uploading, disconnected, and failed sends do not change the reading
         else s.ctx.sendMessage();
         assert.equal(s.ctx.state.autoScroll, false);
         assert.equal(s.jumps(), 0);
-        if (options.text !== ' ') assert.equal(s.input.value, 'hello');
+        if (options.text !== ' ') assert.equal(s.input.value, '@builder hello');
     }
 });
 
@@ -68,9 +70,19 @@ test('operational commands send once without adding the selected mention', () =>
     for (const text of ['/ping', '/status', '/summary', '/summarise', '/status\t ', '/ping @named']) {
         const s = setup({ text });
         s.ctx.SLASH_COMMANDS = parsed;
-        s.ctx.mentions.activeMentions.add('other');
+
         s.ctx.sendMessage();
         assert.deepEqual(s.sent.map(message => message.text), [text.trim()]);
         assert.equal(s.input.value, '');
+    }
+});
+
+test('send rejects drafts without a real recipient even with attachments', () => {
+    for (const text of ['', 'hello', 'me@builder.com', '`@builder`', '@unknown hi', '@builder2']) {
+        const s = setup({ text });
+        s.ctx.uploads.pendingAttachments.push({});
+        s.ctx.sendMessage();
+        assert.equal(s.sent.length, 0);
+        assert.equal(s.input.value, text);
     }
 });

@@ -1,12 +1,19 @@
 /* Only visible handles in the current draft can select recipients. */
 export function draftRecipients(text) {
     const targets = new Set();
-    const prompt = text.replace(/(`+)[\s\S]*?\1|@([\p{L}\p{N}_-]+)/gu, (token, code, name) => {
+    const prompt = text.replace(/(`+)[\s\S]*?\1|(?<![\p{L}\p{N}_])@([\p{L}\p{N}_-]+)/gu, (token, code, name) => {
         if (code) return token;
         targets.add(name.toLowerCase());
         return '';
     });
     return { targets, prompt: prompt.trim() };
+}
+
+export function hasRecipient(text, members, groups = new Map()) {
+    const { targets } = draftRecipients(text);
+    return members.length > 0 && (targets.has('all') || targets.has('both') ||
+        members.some(name => targets.has(name.toLowerCase())) ||
+        [...targets].some(name => groups.get(name)?.members.length));
 }
 
 export function editRecipients(text, changes) {
@@ -45,7 +52,7 @@ export function renameRecipients(text, currentName) {
     });
 }
 
-export function createMentions({ state, orderedAgentEntries }) {
+export function createMentions({ state, orderedAgentEntries, updateSendButton }) {
     let roles = {};
     let groups = new Map();
     let open;
@@ -207,7 +214,7 @@ export function createMentions({ state, orderedAgentEntries }) {
             row().append(button);
             if (focus?.id === button.id && (button.id || focus.dataset.role === alias)) button.focus();
         }
-        sync();
+        updateSendButton();
         if (previous && groups.has(previous.alias)) show(groups.get(previous.alias));
     }
 
@@ -234,7 +241,8 @@ export function createMentions({ state, orderedAgentEntries }) {
         if (updated !== field.value) field.value = updated;
     }
 
-    return { draftRecipients, sync, reconcileNames, switchChannel, afterSend,
+    return { draftRecipients, sync,
+        addressed: text => hasRecipient(text, groups.get(null)?.members || [], groups), reconcileNames, switchChannel, afterSend,
         isRetained: () => !!retained && input().value === retained,
         selectReplyTarget, buildMentionToggles, updateMentionRoles };
 }

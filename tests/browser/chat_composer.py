@@ -82,10 +82,15 @@ def verify(page, url, marked):
     expect(input_box).to_be_focused()
     expect(input_box).to_have_value("@c2 draft")
     expect(page.locator("#mention-all-toggle")).to_contain_text("All 1/")
-    input_box.fill("line one")
+    for invalid in ("hello", "me@c2.com", "ask `@c2`", "@unknown hello"):
+        input_box.fill(invalid)
+        expect(page.locator("#send")).to_be_disabled()
+        input_box.press("Enter")
+        expect(input_box).to_have_value(invalid)
+    input_box.fill("@all line one")
     input_box.press("Shift+Enter")
     input_box.type("line two")
-    expect(input_box).to_have_value("line one\nline two")
+    expect(input_box).to_have_value("@all line one\nline two")
     input_box.press("Enter")
     expect(input_box).to_have_value("")
     expect(page.locator("#reply-preview")).to_be_hidden()
@@ -95,23 +100,23 @@ def verify(page, url, marked):
         return [frame for frame in frames if frame["type"] == "message"]
 
     assert sent() == [{
-        "type": "message", "text": "line one\nline two", "sender": "user",
+        "type": "message", "text": "@all line one\nline two", "sender": "user",
         "channel": "general", "attachments": [], "reply_to": 10,
     }], sent()
     page.locator("#message-11").get_by_role("button", name="Reply", exact=True).press("Enter")
-    input_box.fill("bound answer")
+    input_box.fill("@all bound answer")
     input_box.press("Enter")
     expect(input_box).to_have_value("")
-    assert sent()[-1]["text"] == "bound answer" and sent()[-1]["reply_to"] == 11, sent()
+    assert sent()[-1]["text"] == "@all bound answer" and sent()[-1]["reply_to"] == 11, sent()
 
     sockets[0].close(code=1012, reason="fixture reconnect")
     page.wait_for_function("window.ws.readyState !== WebSocket.OPEN")
-    input_box.fill("unsent draft")
+    input_box.fill("@all unsent draft")
     input_box.press("Enter")
     expect(page.locator("#attachment-status")).to_have_text("Reconnecting. Your message has not been sent.")
-    expect(input_box).to_have_value("unsent draft")
+    expect(input_box).to_have_value("@all unsent draft")
     page.wait_for_function("window.ws.readyState === WebSocket.OPEN")
-    expect(input_box).to_have_value("unsent draft")
+    expect(input_box).to_have_value("@all unsent draft")
     assert len(sent()) == 2
     print("PASS: resolved reply identity, bound replies, multiline input, and disconnected draft preservation")
 
@@ -138,7 +143,7 @@ def verify(page, url, marked):
     expect(page.locator("#attachments .attachment-preview")).to_have_count(0)
     expect(input_box).to_have_value("")
     assert sent()[-1] == {
-        "type": "message", "text": "unsent draft", "sender": "user",
+        "type": "message", "text": "@all unsent draft", "sender": "user",
         "channel": "general", "attachments": [attachment],
     }, sent()
     stored = page.evaluate("JSON.parse(localStorage.getItem('aichat-channel-mentions'))")
@@ -188,7 +193,7 @@ def verify(page, url, marked):
     expect(input_box).to_have_value("")
     assert [frame["text"] for frame in sent()[before_menu:]] == ["/ping"], sent()
 
-    for text in ("/ping @missing", "/summary please @all"):
+    for text in ("/ping @c2", "/summary please @all"):
         input_box.fill(text)
         input_box.press("Escape")
         input_box.press("Enter")
@@ -199,7 +204,8 @@ def verify(page, url, marked):
         assert sent()[-1]["text"] == command, sent()
     input_box.fill("/artchallenge Night sky")
     input_box.press("Enter")
-    assert sent()[-1]["text"] == "/artchallenge Night sky", sent()
+    expect(input_box).to_have_value("/artchallenge Night sky")
+    expect(page.locator("#send")).to_be_disabled()
 
     input_box.fill("/status @all")
     input_box.press("Tab")
@@ -220,8 +226,8 @@ def verify(page, url, marked):
     assert card.locator(".msg-text").text_content().splitlines() == [
         "c2 · Idle for <1 min", "c10 · Working · details pending",
     ]
-    with page.expect_response(re.compile(r"/composer/index\.js\?v=19$")) as entry, \
-            page.expect_response(re.compile(r"/composer/menus\.js\?v=8$")) as menus:
+    with page.expect_response(re.compile(r"/composer/index\.js\?v=21$")) as entry, \
+            page.expect_response(re.compile(r"/composer/menus\.js\?v=9$")) as menus:
         page.reload()
     assert entry.value.ok and menus.value.ok
     expect(page.locator("#message-10 .msg-text")).to_have_text("agent message")

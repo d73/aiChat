@@ -204,7 +204,7 @@
                     </svg>
                 </button>
                 <div class="send-group">
-                    <button id="send" onclick="sendMessage()">Send</button>
+                    <button id="send" disabled onclick="sendMessage()">Send</button>
                     <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" aria-label="Schedule message" data-hint="Schedule message">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                             <circle cx="12" cy="12" r="10"/>
@@ -404,7 +404,7 @@
                                     <line x1="8" y1="23" x2="16" y2="23"/>
                                 </svg>
                             </button>
-                            <button id="job-send" onclick="sendJobMessage()">Send</button>
+                            <button id="job-send" disabled onclick="sendJobMessage()">Send</button>
                         </div>
                     </div>
                 </div>
@@ -878,7 +878,7 @@
         <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
     </div>
     <script src="/static/jobs/watchdog.js?v=1"></script>
-    <script src="/static/jobs.js?v=284"></script>
+    <script src="/static/jobs.js?v=285"></script>
     <script src="/static/system-channel.js?v=8"></script>
     <script src="/static/channels.js?v=249"></script>
     <script src="/static/rules-transfer.js?v=3"></script>
@@ -889,7 +889,7 @@
     <script src="/static/header-toolbar.js?v=8"></script>
     <script src="/static/visible-controls.js?v=3"></script>
     <script src="/static/timeline.js?v=19"></script>
-    <script type="module" src="/static/composer/index.js?v=20"></script>
+    <script type="module" src="/static/composer/index.js?v=21"></script>
     <script src="/static/presence-ui.js?v=11"></script>
     <script src="/static/web-port-settings.js?v=4"></script>
     <script src="/static/chat/state.js?v=1"></script>

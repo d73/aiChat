@@ -1,5 +1,5 @@
-import { createMenus } from './menus.js?v=9';
-import { createMentions } from './mentions.js?v=5';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=9';
+import { createMentions } from './mentions.js?v=6';
 import { createReplies } from './replies.js?v=2';
 import { createUploads } from './uploads.js?v=5';
 import { createVoiceInput } from './voice.js?v=4';
@@ -9,7 +9,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     renderedSender, senderAppearance, uploadFiles, uploadAttachment, createAttachmentPreview,
     repositionScrollAnchor, scrollToBottom }) {
     const voice = createVoiceInput({ inputId: 'input', buttonId: 'mic' });
-    const mentions = createMentions({ state, orderedAgentEntries, updateSchedulePopoverState });
+    const mentions = createMentions({ state, orderedAgentEntries, updateSendButton });
     const replies = createReplies({ renderedSender, senderAppearance, escapeHtml, selectReplyTarget: mentions.selectReplyTarget });
     const menus = createMenus({ state, orderedAgentEntries, escapeHtml, restartVoiceAfterEdit: voice.restartVoiceAfterEdit,
         sendMessage });
@@ -61,9 +61,18 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         const input = document.getElementById('input');
         const group = document.querySelector('.send-group');
         if (!input || !group) return;
-        const hasContent = (input.value.trim().length > 0 && !mentions.isRetained()) || uploads.pendingAttachments.length > 0;
-        group.classList.toggle('inactive', !hasContent || uploads.channelUploads > 0);
-        document.getElementById('send').disabled = uploads.channelUploads > 0;
+        const disabled = !canSend(input.value.trim());
+        group.classList.toggle('inactive', disabled);
+        document.getElementById('send').disabled = disabled;
+    }
+
+    function canSend(text) {
+        if (uploads.channelUploads || !text) return false;
+        if (!uploads.pendingAttachments.length) {
+            if (mentions.isRetained()) return false;
+            if (SLASH_COMMANDS.some(({ cmd }) => cmd === text.toLowerCase())) return true;
+        }
+        return mentions.addressed(text);
     }
 
     function sendMessage() {
@@ -73,7 +82,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         const text = input.value.trim();
         const { replyingTo } = replies;
 
-        if (uploads.channelUploads > 0 || ((!text || mentions.isRetained()) && uploads.pendingAttachments.length === 0)) return;
+        if (!canSend(text)) return;
         if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
             return;

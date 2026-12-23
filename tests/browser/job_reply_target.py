@@ -102,6 +102,9 @@ def check_reply_target(page, url, screenshot):
     expect(composer.locator("#job-reply-target-btn")).to_be_visible()
     assert page.locator("#job-reply-target-clear").count() == 0
     draft.fill("Please review the changes.")
+    expect(page.locator("#job-send")).to_be_disabled()
+    draft.press("Enter")
+    assert not sent
     pill_bounds = pill.bounding_box()
     draft_bounds = draft.bounding_box()
     assert abs(pill_bounds["y"] - draft_bounds["y"]) <= 4
@@ -120,7 +123,7 @@ def check_reply_target(page, url, screenshot):
     menu.press("ArrowDown")
     menu.press("Enter")
     expect(pill).to_contain_text("c1")
-    expect(draft).to_have_value("Please review the changes.")
+    expect(draft).to_have_value("@c1 Please review the changes.")
     expect(draft).to_be_focused()
     assert not sent
 
@@ -136,7 +139,7 @@ def check_reply_target(page, url, screenshot):
     expect(menu).to_be_hidden()
     expect(pill).to_be_focused()
     expect(pill).to_contain_text("c1")
-    expect(draft).to_have_value("Please review the changes.")
+    expect(draft).to_have_value("@c1 Please review the changes.")
     pill.click()
     menu.get_by_role("option", name="Claude").click()
     draft.press("Enter")
@@ -175,7 +178,7 @@ def check_escape_shortcut(page):
     expect(back).to_have_attribute("data-hint", "Back to Jobs (Esc)")
     expect(back.locator("kbd")).to_have_count(0)
 
-    draft.fill("  Draft for Job #42\nSecond line  ")
+    draft.fill("  @c1 Draft for Job #42\nSecond line  ")
     recipient.click()
     expect(picker).to_be_visible()
     page.keyboard.press("Escape")
@@ -194,7 +197,7 @@ def check_escape_shortcut(page):
     back.click()
     expect(other_row).to_be_focused()
     job_row.press("Enter")
-    expect(draft).to_have_value("  Draft for Job #42\nSecond line  ")
+    expect(draft).to_have_value("  @c1 Draft for Job #42\nSecond line  ")
 
     title = conversation.locator("#jobs-conv-title")
     title.click()
@@ -468,7 +471,7 @@ def check_job_voice_typing(page, url):
     page.route("**/api/**", api)
     page.goto(url)
     page.evaluate("""() => {
-        agentConfig = {};
+        agentConfig = {c1: {label: 'Worker'}};
         Hub.emit('jobs', {data: [
             {id: 42, title: 'First voice Job', status: 'open', messages: []},
             {id: 43, title: 'Second voice Job', status: 'open', messages: []}
@@ -491,7 +494,7 @@ def check_job_voice_typing(page, url):
 
     panel_toggle.click()
     first_job.click()
-    draft.fill("First draft")
+    draft.fill("@c1 First draft")
     expect(job_mic).to_be_visible(timeout=3000)
     expect(job_mic).to_have_attribute("data-hint", "Voice typing (local speech-to-text)")
     job_mic.click()
@@ -501,7 +504,7 @@ def check_job_voice_typing(page, url):
     expect(job_mic).to_have_attribute("aria-pressed", "true")
     first_run = page.evaluate("speech.runs.length - 1")
     speech(page, "first speech")
-    expect(draft).to_have_value("First draft first speech")
+    expect(draft).to_have_value("@c1 First draft first speech")
     expect(channel_draft).to_have_value("Channel draft channel speech")
 
     back.click()
@@ -529,10 +532,10 @@ def check_job_voice_typing(page, url):
     expect(draft).to_have_value("Second draft second speech")
     back.click()
     first_job.click()
-    expect(draft).to_have_value("First draft first speech")
+    expect(draft).to_have_value("@c1 First draft first speech")
     draft.press("Enter")
     expect(draft).to_have_value("")
-    assert sent == [(42, "First draft first speech")]
+    assert sent == [(42, "@c1 First draft first speech")]
 
     channel_mic.click()
     speech(page, "more channel speech")
@@ -734,6 +737,7 @@ def check_job_message_toolbar(page, url, screenshots):
     page.route("**/api/**", api)
     page.goto(url, wait_until="domcontentloaded")
     page.evaluate("""jobs => {
+        agentConfig = {claude: {label: 'Claude'}};
         appendMessage({id: 0, sender: 'user', text: 'Channel message', channel: 'general'});
         appendMessage({id: 1, sender: 'user', text: 'Channel decision', type: 'decision',
             channel: 'general', metadata: {choices: ['Accept', 'Dismiss']}});
@@ -811,15 +815,15 @@ def check_job_message_toolbar(page, url, screenshots):
 
     row.hover()
     reply.click()
-    composer.fill("Sent from this Job")
+    composer.fill("@claude Sent from this Job")
     panel.locator("#job-send").click()
     expect(panel.locator(".job-reply-error")).to_have_text("Cannot reply: original message is unavailable.")
-    expect(composer).to_have_value("Sent from this Job")
+    expect(composer).to_have_value("@claude Sent from this Job")
     expect(preview).to_be_visible()
     with page.expect_request(lambda request:
             request.method == "POST" and request.url.endswith("/api/jobs/42/messages")) as sent:
         panel.locator("#job-send").click()
-    assert sent.value.post_data_json["text"] == "Sent from this Job"
+    assert sent.value.post_data_json["text"] == "@claude Sent from this Job"
     assert sent.value.post_data_json["reply_to"] == 0
     assert sent.value.post_data_json["reply_job_uid"] == "first-job"
     expect(preview).to_be_hidden()
