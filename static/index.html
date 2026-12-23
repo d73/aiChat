@@ -185,24 +185,26 @@
             <div id="attachments"></div>
             <div id="attachment-status" class="attachment-status" role="status"></div>
             <div id="input-row">
-                <span id="sender-label" class="sender-label">user</span>
                 <button id="session-launch-btn" onclick="showSessionLauncher()" aria-label="Start a session" data-hint="Start a session">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <polygon points="5 3 19 12 5 21 5 3"/>
                     </svg>
                 </button>
-                <textarea id="input" aria-label="Message" aria-autocomplete="list" aria-controls="mention-menu"
-                    placeholder="Type a message... (use @name to mention agents)"
-                    rows="1"
-                    autofocus></textarea>
-                <button id="mic" class="voice-mic-btn" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" data-hint="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
-                    <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
-                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                        <line x1="12" y1="19" x2="12" y2="23"/>
-                        <line x1="8" y1="23" x2="16" y2="23"/>
-                    </svg>
-                </button>
+                <div class="message-field">
+                    <button id="recipient-trigger" type="button" aria-label="Choose agents" aria-haspopup="dialog" aria-controls="recipient-picker" aria-expanded="false">@</button>
+                    <textarea id="input" aria-label="Message" aria-autocomplete="list" aria-controls="mention-menu"
+                        placeholder="Type a message... (use @name to mention agents)"
+                        rows="1"
+                        autofocus></textarea>
+                    <button id="mic" class="voice-mic-btn" type="button" onmousedown="event.preventDefault()" onclick="toggleVoice()" data-hint="Voice typing (local speech-to-text)" aria-label="Voice typing" aria-pressed="false">
+                        <svg id="mic-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                            <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                            <line x1="12" y1="19" x2="12" y2="23"/>
+                            <line x1="8" y1="23" x2="16" y2="23"/>
+                        </svg>
+                    </button>
+                </div>
                 <div class="send-group">
                     <button id="send" disabled onclick="sendMessage()">Send</button>
                     <button id="schedule-btn" class="send-clock" onclick="toggleSchedulePopover(event)" aria-label="Schedule message" data-hint="Schedule message">

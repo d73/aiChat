@@ -87,13 +87,13 @@ def check_order(page, lower, upper=None):
     page.wait_for_function("""([lower, upper]) => {
         const ids = selector => [...document.querySelectorAll(selector)].map(pill => pill.dataset.agent);
         const all = document.getElementById('mention-all-toggle');
-        const names = all?.textContent.startsWith('All ') ?
+        const names = all?.textContent === 'All' ?
             all.dataset.hint.slice(5).split(', ').map(handle => handle.slice(1)) : ids('#mention-toggles .mention-toggle');
         return JSON.stringify(names) === JSON.stringify(lower)
             && JSON.stringify(ids('#agent-status .status-pill')) === JSON.stringify(upper);
     }""", arg=[lower, lower if upper is None else upper])
     if lower:
-        expect(page.locator("#mention-toggles > :first-child")).to_have_text(re.compile(r"^(?:@all|All [0-9]+/[0-9]+)$"))
+        expect(page.locator("#mention-toggles > :first-child")).to_have_text(re.compile(r"^(?:@all|All)$"))
 
 
 def wait_for_preview_grip(page, source_box, down, pointer):
@@ -204,7 +204,7 @@ def check_browser(page, directory, screenshot):
         page.locator('#recipient-picker [data-agent="bravo"]').click()
         page.keyboard.press("Escape")
         expect(page.locator("#input")).to_have_value("@bravo ")
-        expect(page.locator("#mention-all-toggle")).to_have_text("All 1/5")
+        expect(page.locator("#mention-all-toggle")).to_have_attribute("aria-pressed", "mixed")
         top_bravo = page.locator("#status-bravo")
         top_bravo.press("Enter")
         expect(page.locator('.pill-popover[data-agent="bravo"]')).to_be_visible()
@@ -224,13 +224,13 @@ def check_browser(page, directory, screenshot):
 
         drag_before(page, "echo", "bravo", cancel=True)
         check_order(page, names)
-        expect(page.locator("#mention-all-toggle")).to_have_text("All 1/5")
+        expect(page.locator("#mention-all-toggle")).to_have_attribute("aria-pressed", "mixed")
 
         delay_ack = True
         drag_before(page, "echo", "bravo")
         check_order(page, ["alpha", "echo", "bravo", "charlie", "delta"])
         expect(page.locator("#input")).to_have_value("@bravo ")
-        expect(page.locator("#mention-all-toggle")).to_have_text("All 1/5")
+        expect(page.locator("#mention-all-toggle")).to_have_attribute("aria-pressed", "mixed")
         pill("echo").press("Alt+Shift+ArrowRight")
         check_order(page, ["alpha", "bravo", "echo", "charlie", "delta"])
         expect(pill("echo")).to_be_focused()

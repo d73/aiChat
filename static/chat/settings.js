@@ -123,7 +123,6 @@ function applySettings(data, appearanceRequestId) {
         username = data.username;
         if (usernameChanged) window.MentionAlerts?.usernameChanged();
         updateRoomSubtitle();
-        document.getElementById('sender-label').textContent = username;
         const nameInput = document.getElementById('setting-username');
         if (document.activeElement !== nameInput) nameInput.value = username;
     }

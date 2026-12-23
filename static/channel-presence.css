@@ -1062,10 +1062,23 @@ body.hide-clear-chat .ch-clear-btn { display: none; }
     box-shadow: 0 8px 28px #0004;
 }
 .recipient-grid {
-    margin-top: 10px;
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+    display: flex;
+    flex-wrap: wrap;
     gap: 7px;
+}
+.recipient-heading {
+    flex-basis: 100%;
+    min-width: 0;
+}
+.recipient-heading:not(:first-child) { margin-top: 5px; }
+.recipient-heading button {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.recipient-grid button:not(.active):not(:hover) {
+    color: var(--text-dim);
+    background: var(--bg-subtle);
+    border-color: var(--border);
 }
 .recipient-grid .mention-toggle {
     white-space: normal;

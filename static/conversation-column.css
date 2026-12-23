@@ -17,9 +17,8 @@
 #agent-status .status-pill, .jobs-conv-header .job-detail-pill { border-radius:12px; }
 #agent-status .status-pill.working::before { border-radius:inherit; }
 @container composer (max-width:450px) {
-  #input-row { flex-wrap:wrap; gap:6px; }
-  #input { flex:1 0 100%; order:-1; }
-  #sender-label { max-width:35%; overflow:hidden; text-overflow:ellipsis; }
+  #input-row { gap:4px; }
+  #input-row :is(#recipient-trigger,#mic) { width:28px; }
   #input-row .send-group { margin-left:auto; }
 }
 /* Keep all columns reachable when their minimum widths exceed the viewport. */

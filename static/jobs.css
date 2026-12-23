@@ -1542,7 +1542,7 @@ a.job-wait-badge:hover { text-decoration: underline; }
 }
 
 .main-job #chat-composer :is(#mention-toggles, #slash-menu, #mention-menu,
-    #attachments, #attachment-status, #reply-preview, #input, #mic, .send-group,
+    #attachments, #attachment-status, #reply-preview, .message-field, #input, #mic, .send-group,
     #schedule-popover, .channel-command-hint) { display: none; }
 #input-row .jobs-conv-input {
     flex: 1;

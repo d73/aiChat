@@ -64,21 +64,21 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
     picker.setAttribute('role', 'dialog');
     const grid = document.createElement('div');
     grid.className = 'recipient-grid';
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'mention-all-toggle';
-    picker.append(toggle, grid);
+    const trigger = document.getElementById('recipient-trigger');
+    let anchor;
+    picker.append(grid);
     document.body.append(picker);
 
     function close() {
-        open?.button.setAttribute('aria-expanded', 'false');
+        anchor?.setAttribute('aria-expanded', 'false');
+        anchor = null;
         open = null;
         picker.hidden = true;
     }
 
     function position() {
         if (!open) return;
-        const rect = open.button.getBoundingClientRect();
+        const rect = anchor.getBoundingClientRect();
         if (!rect.width) return close();
         picker.style.left = Math.max(8, Math.min(rect.left, innerWidth - picker.offsetWidth - 8)) + 'px';
         const above = rect.top >= innerHeight - rect.bottom;
@@ -109,16 +109,16 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
         if (input().value !== retained) retained = '';
         const { targets } = draftRecipients(input().value);
         for (const group of groups.values()) {
-            const { button, members, label } = group;
-            const count = members.filter(name => targets.has(name)).length;
-            const full = count === members.length;
-            button.textContent = label + ' ' + count + '/' + members.length;
-            button.classList.toggle('active', count > 0);
-            button.setAttribute('aria-pressed', full ? 'true' : count ? 'mixed' : 'false');
-            if (group === open) toggle.textContent = full ? 'Clear ' + label : 'Select ' + label;
+            const count = group.members.filter(name => targets.has(name)).length;
+            const full = count === group.members.length;
+            for (const button of [group.button, group.pickerButton]) {
+                if (!button) continue;
+                button.classList.toggle('active', full);
+                button.setAttribute('aria-pressed', full ? 'true' : count ? 'mixed' : 'false');
+            }
         }
         if (!open) return;
-        for (const pill of grid.children) {
+        for (const pill of grid.querySelectorAll('[data-agent]')) {
             const selected = targets.has(pill.dataset.agent);
             pill.classList.toggle('active', selected);
             pill.setAttribute('aria-pressed', String(selected));
@@ -138,38 +138,77 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
         change(new Map(group.members.map(name => [name, select])));
     }
 
-    function show(group) {
+    function show(group, source = group.button) {
         close();
         open = group;
-        group.button.setAttribute('aria-expanded', 'true');
+        anchor = source;
+        anchor.setAttribute('aria-expanded', 'true');
         picker.setAttribute('aria-label', group.label);
         grid.replaceChildren();
-        for (const [name, cfg] of orderedAgentEntries()) {
-            if (!group.members.includes(name)) continue;
+        const entries = new Map(orderedAgentEntries());
+        function addAgent(name) {
+            const cfg = entries.get(name);
             const pill = document.createElement('button');
             pill.type = 'button';
             pill.className = 'mention-toggle';
             pill.dataset.agent = name;
             pill.textContent = cfg.label || name;
+            pill.setAttribute('aria-label', pill.textContent);
             pill.title = '@' + name;
             pill.style.setProperty('--agent-color', state.colorOverrides[name] || cfg.color);
             pill.onclick = () => change(new Map([[name, !draftRecipients(input().value).targets.has(name)]]));
             grid.append(pill);
         }
+        function addGroup(item) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'mention-all-toggle';
+            button.textContent = item.label;
+            button.setAttribute('aria-label', item.label);
+            button.onclick = () => toggleGroup(item);
+            item.pickerButton = button;
+            const heading = document.createElement('div');
+            heading.className = 'recipient-heading';
+            heading.append(button);
+            grid.append(heading);
+        }
+        addGroup(group);
+        const remaining = new Set(group.members);
+        if (!group.alias) {
+            const sections = [...groups.values()].filter(item => item.alias)
+                .sort((a, b) => a.label.localeCompare(b.label));
+            for (const section of sections) {
+                addGroup(section);
+                for (const name of section.members) {
+                    remaining.delete(name);
+                    addAgent(name);
+                }
+            }
+            if (sections.length && remaining.size) {
+                const label = document.createElement('span');
+                label.className = 'recipient-heading';
+                label.textContent = 'Ungrouped';
+                grid.append(label);
+            }
+        }
+        remaining.forEach(addAgent);
         picker.hidden = false;
         sync();
-        grid.firstElementChild?.focus({ preventScroll: true });
+        grid.querySelector('button')?.focus({ preventScroll: true });
     }
 
-    toggle.onclick = () => toggleGroup(open);
+    trigger.onclick = () => {
+        if (anchor === trigger) close();
+        else if (groups.has(null)) show(groups.get(null), trigger);
+    };
     document.addEventListener('pointerdown', event => {
-        if (open && !picker.contains(event.target) && !open.button.contains(event.target)) close();
+        if (open && !picker.contains(event.target) && !anchor.contains(event.target)) close();
     });
     document.addEventListener('keydown', event => {
         if (!open || event.key !== 'Escape') return;
         event.preventDefault();
         event.stopPropagation();
-        open.button.focus();
+        anchor.focus();
         close();
     }, true);
     window.addEventListener('resize', position);
@@ -177,6 +216,7 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
 
     function buildMentionToggles() {
         const previous = open;
+        const fromTrigger = anchor === trigger;
         const focus = document.activeElement;
         close();
         groups = new Map();
@@ -190,10 +230,12 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
             if (!groups.has(alias)) groups.set(alias, { label, members: [] });
             groups.get(alias).members.push(name);
         }
+        trigger.disabled = !all.members.length;
         row().replaceChildren();
         for (const [alias, group] of groups) {
             const button = document.createElement('button');
             group.button = button;
+            button.textContent = group.label;
             group.alias = alias;
             button.type = 'button';
             button.className = 'mention-all-toggle';
@@ -229,7 +271,7 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
             if (focus?.id === button.id && (button.id || focus.dataset.role === alias)) button.focus();
         }
         updateSendButton();
-        if (previous && groups.has(previous.alias)) show(groups.get(previous.alias));
+        if (previous && groups.has(previous.alias)) show(groups.get(previous.alias), fromTrigger ? trigger : undefined);
     }
 
     function updateMentionRoles(status) {

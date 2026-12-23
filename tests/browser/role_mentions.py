@@ -54,7 +54,7 @@ def profile(directory):
         yield
 
 
-def check_browser(page, directory, screenshot):
+def check_browser(page, directory, screenshot, picker_only=False):
     install = fixture_install(directory)
     saved_roles = {
         "watch-a": "Observer",
@@ -103,9 +103,9 @@ def check_browser(page, directory, screenshot):
         grid = page.locator("#recipient-picker")
         draft = page.locator("#input")
         expect(row.locator(":scope > button")).to_have_count(3)
-        expect(all_agents).to_have_text("All 0/9")
-        expect(leaders).to_have_text("Council 0/5")
-        expect(workers).to_have_text("Assembly 0/1")
+        expect(all_agents).to_have_attribute("aria-pressed", "false")
+        expect(leaders).to_have_attribute("aria-pressed", "false")
+        expect(workers).to_have_attribute("aria-pressed", "false")
         ordered_names = [name for name in reversed(agents) if name not in {"custom-lead", "custom-work"}]
         page.evaluate("order => saveAppearanceSettings({agent_pill_order: order})",
                       [agents[name]["identity_id"] for name in ordered_names])
@@ -113,17 +113,32 @@ def check_browser(page, directory, screenshot):
         draft.fill("Review this")
         all_agents.click()
         expect(grid.locator(".mention-toggle")).to_have_count(9)
-        expect(grid.locator(".mention-toggle").first).to_have_attribute("data-agent", "watch-a")
+        expect(grid.locator(".mention-all-toggle")).to_have_text(["All", "Assembly", "Council"])
+        expect(grid.locator(".mention-toggle").first).to_have_attribute("data-agent", "builder-a")
+        page.keyboard.press("Escape")
+        page.locator("#recipient-trigger").click()
+        everyone = grid.get_by_role("button", name="All", exact=True)
+        everyone.click()
+        expect(grid.locator(".mention-toggle.active")).to_have_count(9)
+        everyone.click()
+        expect(draft).to_have_value("Review this")
+        assembly = grid.get_by_role("button", name="Assembly", exact=True)
+        assembly.click()
+        expect(draft).to_have_value("@builder-a Review this")
+        expect(assembly).to_have_attribute("aria-pressed", "true")
+        assembly.click()
+        expect(draft).to_have_value("Review this")
         grid.locator('[data-agent="watch-a"]').click()
         grid.locator('[data-agent="rev-a"]').click()
         expect(draft).to_have_value("@rev-a @watch-a Review this")
-        expect(leaders).to_have_text("Council 1/5")
+        expect(leaders).to_have_attribute("aria-pressed", "mixed")
+        page.keyboard.press("Escape")
         leaders.dblclick()
         expect(draft).to_have_value("@rev-a @watch-a Review this")
         leaders.click(delay=600)
         expect(grid).to_be_hidden()
-        expect(leaders).to_have_text("Council 5/5")
-        expect(all_agents).to_have_text("All 6/9")
+        expect(leaders).to_have_attribute("aria-pressed", "true")
+        expect(all_agents).to_have_attribute("aria-pressed", "mixed")
         assert draft.input_value().count("@rev-a") == 1
         leaders.click(delay=600)
         expect(draft).to_have_value("@watch-a Review this")
@@ -135,19 +150,28 @@ def check_browser(page, directory, screenshot):
         page.keyboard.press("Escape")
         expect(grid).to_be_hidden()
         draft.fill("Review this")
-        expect(all_agents).to_have_text("All 0/9")
+        expect(all_agents).to_have_attribute("aria-pressed", "false")
         all_agents.click(delay=600)
-        expect(all_agents).to_have_text("All 9/9")
+        expect(all_agents).to_have_attribute("aria-pressed", "true")
         all_agents.click(delay=600)
         expect(draft).to_have_value("Review this")
 
         page.set_viewport_size({"width": 320, "height": 560})
         all_agents.click()
         expect(grid).to_be_visible()
+        assert page.evaluate("""() => {
+            const [at, field, mic, send] = ['recipient-trigger','input','mic','send']
+                .map(id => document.getElementById(id).getBoundingClientRect());
+            const center = rect => rect.top + rect.height / 2;
+            return field.width > 0 && [at, mic, send].every(r => Math.abs(center(r) - center(field)) < 2);
+        }""")
         grid.locator(".mention-toggle").first.evaluate("el => el.textContent = 'LongAgentName'.repeat(6)")
         assert grid.evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth")
         page.keyboard.press("Escape")
         page.set_viewport_size({"width": 1200, "height": 800})
+
+        if picker_only:
+            return
 
         def wakes(name, text):
             queue = directory / "data" / "identity_triggers" / agents[name]["identity_id"]
@@ -194,14 +218,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--work-dir", required=True, type=Path)
     parser.add_argument("--screenshot", type=Path)
+    parser.add_argument("--picker-only", action="store_true")
     args = parser.parse_args()
     with TemporaryDirectory(prefix="role-mentions-", dir=args.work_dir) as work_dir, sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"),
         )
-        check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot)
+        check_browser(browser.new_page(viewport={"width": 1200, "height": 800}), Path(work_dir), args.screenshot, args.picker_only)
         browser.close()
-    print("PASS: profile group pills and routing survive title changes")
+    print("PASS: grouped recipient picker" if args.picker_only else
+          "PASS: profile group pills and routing survive title changes")
 
 
 if __name__ == "__main__":

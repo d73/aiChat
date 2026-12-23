@@ -87,7 +87,7 @@ def verify(page, url, marked):
     expect(page.locator("#reply-preview")).to_contain_text("agent message")
     expect(input_box).to_be_focused()
     expect(input_box).to_have_value("@c2 draft")
-    expect(page.locator("#mention-all-toggle")).to_contain_text("All 1/")
+    expect(page.locator("#mention-all-toggle")).to_have_attribute("aria-pressed", "mixed")
     for invalid in ("hello", "me@c2.com", "ask `@c2`", "@unknown hello"):
         input_box.fill(invalid)
         expect(page.locator("#send")).to_be_disabled()
@@ -157,7 +157,7 @@ def verify(page, url, marked):
     input_box.fill("@c2 @c10 @all check @c2 and `@c10`")
     input_box.press("Enter")
     expect(input_box).to_have_value("@c2 @c10 ")
-    expect(page.locator("#mention-all-toggle")).to_contain_text("All 2/")
+    expect(page.locator("#mention-all-toggle")).to_have_attribute("aria-pressed", "mixed")
     before_followup = len(sent())
     input_box.press("Enter")
     input_box.press_sequentially("follow up")
