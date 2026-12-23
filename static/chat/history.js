@@ -158,5 +158,6 @@ function renderHistoryBatch() {
         pendingLiveEvents = [];
         for (const event of events) handleServerEvent(event);
         if (autoScroll) scrollToBottom(true);
+        window.suitePacks?.pageReady?.();
     }
 }

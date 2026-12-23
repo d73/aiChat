@@ -181,6 +181,27 @@ window.SystemChannel = (() => {
         }
     }
 
+    // Live appends can only extend the last run. History and edits still
+    // rebuild the sequence because they can change subsequent windows.
+    function appendRegistration(row, active) {
+        const registration = registrations.get(row);
+        if (!registration) return;
+        let previous = row.previousElementSibling;
+        while (previous && previous.dataset.channel !== 'system') previous = previous.previousElementSibling;
+        const parts = groupParts.get(previous);
+        const first = parts ? parts.list.firstElementChild.firstElementChild : previous;
+        const start = registrations.get(first);
+        if (!start) return;
+        const elapsed = registration.timestamp - start.timestamp;
+        if (elapsed < 0 || elapsed > registrationWindow) return;
+        const group = parts ? previous : createRegistrationGroup();
+        const rows = parts ? Array.from(parts.list.children, item => item.firstElementChild) : [previous];
+        if (!parts) previous.before(group);
+        group.style.display = active ? '' : 'none';
+        updateRegistrationGroup(group, [...rows, row]);
+        setExpanded(group, parts ? !parts.list.hidden : false);
+    }
+
     function groupRegistrations(container, active) {
         // The System channel has its own sequence. Flatten the loaded groups so
         // a prepended page can change the first event of a 10-second window.
@@ -328,5 +349,5 @@ window.SystemChannel = (() => {
         }
     }
 
-    return { setup, setActive, applyFilter, channelLabel, renderRow, groupRegistrations, visibleRow, revealRow };
+    return { setup, setActive, applyFilter, channelLabel, renderRow, appendRegistration, groupRegistrations, visibleRow, revealRow };
 })();

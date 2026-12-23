@@ -516,6 +516,7 @@
             sheet.insertRule(clear.join(',') + '{background-color:transparent!important}', sheet.cssRules.length);
         }
         sheet.themeMode = themeMode(source);
+        sheet.wallpapers = [...new Set(images.map(url => url.slice(url.search(/data:/i)).replace(/["']?\s*\)$/, '')))];
         sheet.packSource = css; // Keep comments and filenames out of cross-frame messages.
         return sheet;
     }
@@ -709,11 +710,40 @@
     let selected;
     let following = false;
     let currentSource = '';
+    const root = document.documentElement;
+    let paintId = 0;
+    let storedSelection;
+    let waitingForHost = chat && window.parent !== window;
+    // Hidden WebViews may suspend animation frames until selected.
+    const loaded = document.readyState === 'complete' ? Promise.resolve()
+        : new Promise(resolve => window.addEventListener('load', resolve, {once:true}));
+    let pageReady;
+    const content = new Promise(resolve => { pageReady = resolve; });
+    let deadline;
+    function cover() {
+        root.setAttribute('data-theme-pending', '');
+        clearTimeout(deadline);
+        deadline = setTimeout(() => root.removeAttribute('data-theme-pending'), 3000);
+    }
+    if (root.hasAttribute('data-theme-pending')) cover();
     function mount(sheet) {
+        const id = ++paintId;
         const sheets = document.adoptedStyleSheets.filter(item => item !== applied);
         document.adoptedStyleSheets = sheet ? [...sheets, sheet] : sheets;
         applied = sheet;
         currentSource = sheet?.packSource || '';
+        if (!waitingForHost && root.hasAttribute('data-theme-pending')) {
+            const decoded = (sheet?.wallpapers || []).map(src => {
+                const image = new Image();
+                image.src = src;
+                return image.decode();
+            });
+            Promise.allSettled([loaded, content, ...decoded]).then(() => {
+                if (id !== paintId) return;
+                clearTimeout(deadline);
+                root.removeAttribute('data-theme-pending');
+            });
+        }
         if (!chat && !dash) document.dispatchEvent(new Event('termgrid:theme-pack'));
     }
     // Embedded apps recompile the host selection locally. Never replace their
@@ -731,6 +761,7 @@
         return skin ? appearance({skin, palette:skin}) : '';
     }
     window.suitePacks = {
+        pageReady,
         editorView,
         choices() {
             return [
@@ -807,6 +838,7 @@
         follow(source) {
             if (typeof source !== 'string' || source.length > maxBytes) return;
             if (following && source === currentSource) return;
+            waitingForHost = false;
             following = true;
             policy.update(null, '', document.documentElement.dataset.theme);
             try { mount(source ? compile(source) : null); }
@@ -889,7 +921,9 @@
         const version = ++revision;
         busy(true);
         try {
-            const saved = JSON.parse(localStorage.getItem(key) || '{}');
+            storedSelection = localStorage.getItem(key);
+            const saved = JSON.parse(storedSelection || '{}');
+            if (!saved.active && !saved.look) paint(null);
             legacy = new Map(saved.packs);
             look = saved.look || null;
             if (look) {
@@ -908,6 +942,10 @@
                 files = await library();
             } catch {
                 if (!following && version === revision) {
+                    if (!look && !legacy.has(saved.active)) {
+                        active = '';
+                        paint(null);
+                    }
                     refresh();
                     status.textContent = 'Could not load local theme files. Check the app server.';
                 }
@@ -960,6 +998,7 @@
             localStorage.setItem(key, JSON.stringify({ active: name, look: preview?.look || null, packs: [...remaining], updated: Date.now() }));
             if (following || version !== revision) return;
             look = preview?.look || null;
+            storedSelection = localStorage.getItem(key);
             legacy = remaining;
             packs = next;
             active = name;
@@ -1027,8 +1066,26 @@
             try { localStorage.removeItem(key + ':mode:' + JSON.stringify([name, mode])); } catch { /* optional */ }
         }
     }
+    function reconcile() {
+        if (following || dash) return;
+        try {
+            if (localStorage.getItem(key) === storedSelection) return;
+        } catch { /* load handles blocked storage */ }
+        ++paintId;
+        selected = null;
+        cover();
+        // Drop the previous sheet under the cover even if the next fetch stalls.
+        document.adoptedStyleSheets = document.adoptedStyleSheets.filter(item => item !== applied);
+        applied = null;
+        currentSource = '';
+        load();
+    }
     window.addEventListener('storage', event => {
-        if (!following && (event.key === key || event.key === null)) load();
+        if (event.key === key || event.key === null) reconcile();
+    });
+    window.addEventListener('pageshow', reconcile);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) reconcile();
     });
     load();
 })();

@@ -68,3 +68,8 @@
 .workspace-stage:has(> .theme-editor-view:not([hidden])) > :is(.workspace-views,#team-panel) {
   visibility:hidden;
 }
+
+/* Preserve layout while loading. Fail open even if the scripts fail. */
+html[data-theme-pending] { background: black !important; }
+html[data-theme-pending] body { animation: theme-wait 3s step-end; }
+@keyframes theme-wait { from { opacity: 0; } to { opacity: 1; } }

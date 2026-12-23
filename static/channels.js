@@ -479,7 +479,7 @@ function switchChannel(name) {
     window.channelUnread[name] = 0;
     if (window.ChannelAttention) window.ChannelAttention.clear(name);
     localStorage.setItem('aichat-channel', name);
-    filterMessagesByChannel();
+    filterMessagesByChannel(prevChannel);
     renderChannelTabs();
     if (focusedList) findChannelEntry(focusedList, name)?.focus({ preventScroll: true });
     if (typeof updateEarlierHistoryControl === 'function') updateEarlierHistoryControl();
@@ -499,12 +499,13 @@ function switchChannel(name) {
     if (typeof dayFloatRefresh === 'function') dayFloatRefresh();
 }
 
-function filterMessagesByChannel() {
+function filterMessagesByChannel(previous) {
     const container = document.getElementById('messages');
     if (!container) return;
 
     for (const el of container.children) {
         const ch = el.dataset.channel || 'general';
+        if (previous && ch !== previous && ch !== window.activeChannel) continue;
         el.style.display = ch === window.activeChannel ? '' : 'none';
     }
     if (window.activeChannel === 'system') window.SystemChannel?.applyFilter();

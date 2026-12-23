@@ -355,6 +355,18 @@ window.createChatTimeline = function createChatTimeline({
         ['rule_proposal', renderRuleProposal],
     ]);
 
+    let pendingScrollChannel;
+    function scheduleLiveScroll(channel) {
+        if (!pendingScrollChannel) {
+            requestAnimationFrame(() => {
+                const target = pendingScrollChannel;
+                pendingScrollChannel = null;
+                if (target === state.activeChannel && state.autoScroll && !state.historyLoading) scrollToBottom();
+            });
+        }
+        pendingScrollChannel = channel;
+    }
+
     function appendMessage(msg, options = {}) {
         // History replay and a live delivery can contain the same saved message.
         if (document.getElementById(`message-${msg.id}`)) return;
@@ -411,7 +423,7 @@ window.createChatTimeline = function createChatTimeline({
 
         container.appendChild(el);
         if (systemRow && !options.history) {
-            window.SystemChannel.groupRegistrations(container, msgChannel === state.activeChannel);
+            window.SystemChannel.appendRegistration(el, msgChannel === state.activeChannel);
             if (msgChannel === state.activeChannel) window.SystemChannel.applyFilter();
         }
 
@@ -424,7 +436,7 @@ window.createChatTimeline = function createChatTimeline({
             || msgChannel !== state.activeChannel) return;
 
         if (state.autoScroll) {
-            scrollToBottom();
+            scheduleLiveScroll(msgChannel);
         } else {
             unreadCount++;
             updateScrollAnchor();
