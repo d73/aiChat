@@ -105,7 +105,7 @@ def check(page, termgrid, screenshots):
         page.screenshot(path=screenshots / "inbox-narrow.png")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
-    # Backspace hides only the selected entry. No decision request is sent.
+    # Escape hides only the selected entry. No decision request is sent.
     rows.extend([
         dict(job=None, id=10, channel="general", sender="worker", timestamp=1797562600,
              summary="First decision", choices=["YES", "NO"]),
@@ -128,7 +128,7 @@ def check(page, termgrid, screenshots):
     expect(first).to_contain_text("Updated while selected")
     expect(first.locator(".inbox-body")).to_be_focused()
     expect(panel).to_have_js_property("inert", False)
-    page.keyboard.press("Backspace")
+    page.keyboard.press("Escape")
     expect(frame.locator("#inbox-badge")).to_have_text("1")
     assert posts[2:] == [('/api/inbox', [[None, 10, 1797562600]])]
     page.set_viewport_size({"width": 1280, "height": 800})

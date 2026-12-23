@@ -30,7 +30,7 @@
         }
 
         document.addEventListener('keydown', async event => {
-            if (event.key !== 'Backspace' || event.defaultPrevented || event.isComposing || event.repeat
+            if (!['Backspace', 'Escape'].includes(event.key) || event.defaultPrevented || event.isComposing || event.repeat
                 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             // On narrow screens opening a message returns focus to the Inbox toggle.
             const target = event.target;
@@ -57,7 +57,7 @@
             if (focused) (next?.querySelector('.inbox-body') || panel).focus();
         });
         // Navigation can move focus into the timeline. A later click elsewhere
-        // ends the selection so an unrelated Backspace cannot dismiss a decision.
+        // ends the selection so an unrelated keypress cannot dismiss a decision.
         document.addEventListener('pointerdown', event => {
             if (selected && !panel.contains(event.target)) clearSelection();
         }, true);
@@ -109,7 +109,7 @@
             const body = document.createElement('button');
             body.type = 'button';
             body.className = 'inbox-body';
-            body.setAttribute('aria-keyshortcuts', 'Backspace');
+            body.setAttribute('aria-keyshortcuts', 'Backspace Escape');
             body.innerHTML = '<span><b></b><strong></strong><time></time></span><span></span>';
             body.querySelector('b').textContent = '#' + item.channel;
             body.querySelector('strong').textContent = item.job ? 'Job #' + item.job : item.sender;
