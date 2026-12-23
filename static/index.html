@@ -629,12 +629,12 @@
                     <details class="settings-section" name="settings-sections" data-section="alerts">
                         <summary>Alerts &amp; Sounds</summary>
                         <div class="settings-section-fields">
-                            <div class="settings-field" style="display:none" id="suite-volume-row">
-                                <label for="suite-volume">Alert volume (%)</label>
-                                <input id="suite-volume" type="number" min="0" max="100" required
-                                       data-hint="Applies to terminal bells and aiChat alerts. Individual mute settings still apply.">
-                            </div>
                             <h3 class="settings-subgroup-heading">Visual alerts</h3>
+                            <div class="settings-field">
+                                <label for="setting-attention-color">Highlight color</label>
+                                <input type="color" id="setting-attention-color" value="#fbbf24">
+                                <button type="button" class="side-panel-icon" id="setting-attention-color-reset" data-hint="Reset highlight color" aria-label="Reset highlight color"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg></button>
+                            </div>
                             <div class="settings-field">
                                 <label for="setting-attention-style">Needs attention</label>
                                 <select id="setting-attention-style" data-hint="Glow pulses softly, Highlight fills the pill steadily, and Flash blinks.">
@@ -650,11 +650,6 @@
                                     <option value="highlight">Highlight</option>
                                     <option value="flash">Flash</option>
                                 </select>
-                            </div>
-                            <div class="settings-field">
-                                <label for="setting-attention-color">Highlight color</label>
-                                <input type="color" id="setting-attention-color" value="#fbbf24">
-                                <button type="button" class="side-panel-icon" id="setting-attention-color-reset" data-hint="Reset highlight color" aria-label="Reset highlight color"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 1 2.5 6.2M3 12V5m0 7h7"/></svg></button>
                             </div>
                             <div class="settings-field">
                                 <label for="setting-mention-alerts">Mention alerts</label>
@@ -673,6 +668,11 @@
                                     </div>
                                 </div>
                                 <p id="away-mute-error" role="alert" hidden></p>
+                            </div>
+                            <div class="settings-field" style="display:none" id="suite-volume-row">
+                                <label for="suite-volume">Alert volume (%)</label>
+                                <input id="suite-volume" type="number" min="0" max="100" required
+                                       data-hint="Applies to terminal bells and aiChat alerts. Individual mute settings still apply.">
                             </div>
                             <div class="settings-field">
                                 <label for="setting-attention-sound">Needs attention sound</label>
