@@ -79,6 +79,21 @@ def check(page, width):
     print("PASS", width)
 
 
+def check_pack(page, name, css, expected):
+    mock_chat_routes(page, lambda socket: None)
+    page.route(CHAT + "/api/theme-packs", lambda route: route.fulfill(json=[]))
+    page.route(CHAT + "/static/**", lambda route: route.fulfill(path=ROOT / urlsplit(route.request.url).path[1:]))
+    saved = json.dumps({"active": name, "packs": [[name, css]]})
+    page.add_init_script(f"localStorage.setItem('aichat-theme-packs-v1', {json.dumps(saved)})")
+    page.goto(CHAT + "/static/index.html")
+    page.evaluate("enterDeleteMode(1)")
+    actual = page.locator("#delete-bar > div, #delete-bar button").evaluate_all(
+        "nodes => nodes.map(node => getComputedStyle(node).backgroundColor)")
+    colors = ["rgb(%d, %d, %d)" % tuple(bytes.fromhex(color)) for color in expected.split()]
+    assert actual == colors, (name, actual, colors)
+    print("PASS", name)
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
@@ -86,5 +101,15 @@ if __name__ == "__main__":
             page = browser.new_page(viewport={"width": width, "height": 800}, reduced_motion="reduce")
             page.set_default_timeout(3000)
             check(page, width)
+            page.close()
+        for name, expected in [("Default", "262d32 353c43 ff9fa8"), ("Aurora", "183345 22445b ffacb6"),
+                               ("Midnight-Lake", "17364b 21465b ffacb6"), ("Custom", "123456 345678 56789a")]:
+            page = browser.new_page()
+            css = (ROOT / "static/design" / (name + ".css")).read_text("utf-8") if name != "Custom" else """
+                #delete-bar { background-color: #123456; }
+                .delete-bar-cancel { background-color: #345678; }
+                .delete-bar-confirm { background-color: #56789a; }
+            """
+            check_pack(page, name + ".css", css, expected)
             page.close()
         browser.close()

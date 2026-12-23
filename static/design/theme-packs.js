@@ -16,6 +16,10 @@
         '.message.self .chat-bubble': ':is(#messages,#jobs-conv-message-content) .message.self .chat-bubble',
         '.msg-text': ':is(#messages,#jobs-conv-message-content) .msg-text',
         '#chat-composer': '#chat-composer',
+        '.delete-target': '#messages.delete-mode .delete-target',
+        '#delete-bar': '#chat-composer #delete-bar > div',
+        '.delete-bar-cancel': '#chat-composer #delete-bar .delete-bar-cancel',
+        '.delete-bar-confirm': '#chat-composer #delete-bar .delete-bar-confirm',
         '#input': '#input',
         '.job-card': '#jobs-panel .job-card',
         '.job-card.idle': '#jobs-panel .job-card:not(:hover,.needs-you,.job-card-attention)',
@@ -65,7 +69,7 @@
             '#messages, #timeline, #main-job-view',
             // Selected mention pills keep their agent or group highlight over pack control colors.
             '#app > header :is(button,input,select), :is(#chat-composer,#recipient-picker) :is(button,input,textarea,select)' +
-                ':not(:where(.mention-toggle.active,.mention-all-toggle.active))',
+                ':not(:where(.mention-toggle.active,.mention-all-toggle.active,.delete-bar-confirm))',
         ],
         mydash: [
             'body', 'main > header', '.summary > div, .panel, #dashboard-settings',
@@ -576,6 +580,9 @@
 /* Message input, send button and conversation colors. */
 #chat-composer, #input { background-color: ${p.paper}; color: ${p.ink}; }
 .ui-send { background-color: ${p.link}; color: ${p.canvas}; }
+#delete-bar { background-color: ${p.paper}; color: ${p.ink}; border-color: ${p.line}; }
+.delete-bar-cancel { background-color: ${p.control}; color: ${p.ink}; }
+.delete-bar-confirm { background-color: ${p.bad}; color: ${p.canvas}; }
 .chat-bubble { background-color: ${p.paper}; border-color: ${p.line}; }
 .message.self .chat-bubble { background-color: ${p.self}; }
 .job-card.idle { background-color: ${side.control}; border-color: ${side.line}; }

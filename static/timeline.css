@@ -627,14 +627,18 @@ main#timeline {
     padding: 5px 6px 5px 16px;
     background: var(--bg-header);
     border: 1px solid var(--border);
-    border-radius: 30px;
-    box-shadow: 0 4px 16px #0003;
+    border-radius: var(--ui-panel);
+    box-shadow: var(--ui-lift);
     color: var(--text);
     font-size: var(--fs-md);
 }
 
 #delete-bar button {
-    border-radius: 24px;
+    border-radius: var(--ui-corner);
+    font: inherit;
+    font-weight: 600;
+    border: none;
+    cursor: pointer;
     padding: 8px 12px;
     white-space: nowrap;
 }
@@ -655,33 +659,15 @@ main#timeline {
 }
 
 .delete-bar-cancel {
-    background: transparent;
+    background: var(--ui-control);
     color: var(--text);
-    border: none;
-    border-radius: var(--radius-md);
-    padding: 8px 16px;
-    font-family: inherit;
-    font-size: var(--fs-md);
-    font-weight: 600;
-    cursor: pointer;
-    transition: all 0.15s;
 }
 
-.delete-bar-cancel:hover {
-    background: var(--white-08);
-}
+.delete-bar-cancel:hover { filter: brightness(1.15); }
 
 .delete-bar-confirm {
-    background: var(--error-color);
-    color: var(--text-on-accent);
-    border: none;
-    border-radius: var(--radius-md);
-    padding: 8px 16px;
-    font-family: inherit;
-    font-size: var(--fs-md);
-    font-weight: 600;
-    cursor: pointer;
-    transition: opacity 0.15s;
+    background: var(--ui-bad);
+    color: var(--ui-canvas);
 }
 
 .delete-bar-confirm:hover { opacity: 0.85; }

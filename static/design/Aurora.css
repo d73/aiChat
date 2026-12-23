@@ -56,6 +56,12 @@ header, #channel-bar {
     color: #102737;
 }
 
+/* Message deletion */
+.delete-target { --accent: #83edd5; }
+#delete-bar { background-color: #183345; color: #e0faff; border-color: #36556a; }
+.delete-bar-cancel { background-color: #22445b; color: #e0faff; }
+.delete-bar-confirm { background-color: #ffacb6; color: #291017; }
+
 /* TermGrid */
 /* Tabs, grid and pane borders. */
 .topbar, .tile-head {

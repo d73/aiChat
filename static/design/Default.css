@@ -90,6 +90,12 @@ header {
     color: #24160d;
 }
 
+/* Message deletion */
+.delete-target { --accent: #ff9863; }
+#delete-bar { background-color: #262d32; color: #f4f4f5; border-color: #535e67; }
+.delete-bar-cancel { background-color: #353c43; color: #f4f4f5; }
+.delete-bar-confirm { background-color: #ff9fa8; color: #291017; }
+
 /* TermGrid */
 /* Tabs, grid and pane borders. */
 .topbar {
