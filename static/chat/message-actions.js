@@ -134,6 +134,7 @@ function updateTodoState(msgId, status) {
 let deleteMode = false;
 let deleteSelected = new Set();
 let deleteDragging = false;
+let deleteReturnFocus;
 
 function deleteClick(msgId, event) {
     event.stopPropagation();
@@ -143,109 +144,92 @@ function deleteClick(msgId, event) {
 function enterDeleteMode(initialId) {
     if (deleteMode || activeChannel === 'system') return;
     deleteMode = true;
+    deleteReturnFocus = document.activeElement;
     deleteSelected.clear();
     if (initialId != null) deleteSelected.add(initialId);
 
-    // Add delete-mode class — children transform right (no layout reflow)
-    document.getElementById('messages').classList.add('delete-mode');
+    const messages = document.getElementById('messages');
+    // Keep hover-only role labels from resizing headers as the pointer crosses rows.
+    messages.querySelector('.message:hover')?.classList.add('delete-origin');
+    messages.classList.add('delete-mode');
+    addDeleteTargets();
+    deleteObserver.observe(messages, { childList: true, subtree: true });
 
-    // Add radio circles to all messages (not joins)
-    document.querySelectorAll('.message[data-id]').forEach(el => {
-        if (el.classList.contains('join-msg') || el.classList.contains('summary-msg')) return;
-        // system-msg is excluded UNLESS it's a deletable subtype (banners, breadcrumbs, drafts)
-        if (el.classList.contains('system-msg')
-            && !el.classList.contains('session-banner')
-            && !el.classList.contains('session-draft-card')
-            && !el.classList.contains('job-breadcrumb')) return;
-        const id = parseInt(el.dataset.id);
-        const circle = document.createElement('div');
-        circle.className = 'delete-radio' + (deleteSelected.has(id) ? ' selected' : '');
-        circle.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            toggleDeleteSelect(id);
-            deleteDragging = true;
-        });
-        circle.addEventListener('mouseenter', () => {
-            if (deleteDragging) toggleDeleteSelect(id, true);
-        });
-        el.prepend(circle);
-    });
+    const footer = document.getElementById('chat-composer');
+    const bar = document.createElement('div');
+    bar.id = 'delete-bar';
+    bar.innerHTML = `<div role="group" aria-label="Delete messages">
+        <span class="delete-bar-count" aria-live="polite"></span>
+        <button class="delete-bar-cancel" type="button">Cancel</button>
+        <button class="delete-bar-confirm" type="button">Delete</button>
+    </div>`;
+    bar.querySelector('.delete-bar-cancel').onclick = exitDeleteMode;
+    bar.querySelector('.delete-bar-confirm').onclick = confirmDelete;
+    footer.append(bar);
+    updateDeleteBar();
+    bar.querySelector('.delete-bar-cancel').focus({ preventScroll: true });
+}
 
-    // Add radio circles to collapsed job-groups (selects all children)
-    document.querySelectorAll('.job-group').forEach(group => {
-        const ids = [...group.querySelectorAll('.job-breadcrumb[data-id]')].map(el => parseInt(el.dataset.id));
-        if (ids.length === 0) return;
-        const circle = document.createElement('div');
-        circle.className = 'delete-radio';
-        circle.addEventListener('mousedown', (e) => {
-            e.preventDefault();
-            const allSelected = ids.every(id => deleteSelected.has(id));
-            ids.forEach(id => {
-                if (allSelected) deleteSelected.delete(id); else deleteSelected.add(id);
-                const child = group.querySelector(`.job-breadcrumb[data-id="${id}"] .delete-radio`);
-                if (child) child.classList.toggle('selected', !allSelected);
-            });
-            circle.classList.toggle('selected', !allSelected);
-            updateDeleteBar();
-            deleteDragging = true;
-        });
-        circle.addEventListener('mouseenter', () => {
-            if (deleteDragging) {
-                ids.forEach(id => deleteSelected.add(id));
-                circle.classList.add('selected');
-                updateDeleteBar();
+// Messages can arrive or be replaced while selection is open.
+const deleteObserver = new MutationObserver(records => {
+    if (records.some(record => [...record.addedNodes].some(node =>
+        node.nodeType === 1 && !node.classList.contains('delete-target')))) {
+        addDeleteTargets();
+        updateDeleteBar();
+    }
+});
+
+function addDeleteTargets() {
+    const messages = document.getElementById('messages');
+    for (const row of messages.querySelectorAll('.message[data-id], .job-group')) {
+        const group = row.classList.contains('job-group');
+        if (row.matches('.join-msg, .summary-msg, .system-msg:not(.session-banner,.session-draft-card,.job-breadcrumb)')) continue;
+        const host = row.querySelector(group ? ':scope > .job-group-summary' : ':scope > .chat-bubble') || row;
+        const existing = host.querySelector(':scope > .delete-target');
+        if (existing?.messageIds) continue;
+        existing?.remove(); // Group summaries can be rebuilt from their HTML.
+        const target = document.createElement('button');
+        target.type = 'button';
+        target.className = 'delete-target';
+        target.setAttribute('aria-label', group ? 'Select Job messages' : 'Select message ' + row.dataset.id);
+        target.messageIds = () => group
+            ? [...row.querySelectorAll('.job-breadcrumb[data-id]')].map(child => Number(child.dataset.id))
+            : [Number(row.dataset.id)];
+        function select(force) {
+            const ids = target.messageIds();
+            const remove = !force && ids.every(id => deleteSelected.has(id));
+            for (const id of ids) {
+                if (remove) deleteSelected.delete(id);
+                else deleteSelected.add(id);
             }
-        });
-        group.prepend(circle);
-    });
-
-    // Show floating delete bar
-    showDeleteBar();
-    updateDeleteBar();
-    repositionScrollAnchor();
-}
-
-function toggleDeleteSelect(id, dragForceSelect) {
-    const el = document.querySelector(`.message[data-id="${id}"]`);
-    if (!el) return;
-    const circle = el.querySelector('.delete-radio');
-
-    if (dragForceSelect) {
-        deleteSelected.add(id);
-        if (circle) circle.classList.add('selected');
-    } else {
-        if (deleteSelected.has(id)) {
-            deleteSelected.delete(id);
-            if (circle) circle.classList.remove('selected');
-        } else {
-            deleteSelected.add(id);
-            if (circle) circle.classList.add('selected');
+            updateDeleteBar();
         }
+        target.onmousedown = event => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopPropagation();
+            select(false);
+            deleteDragging = true;
+        };
+        target.onmouseenter = () => { if (deleteDragging) select(true); };
+        target.onclick = event => {
+            event.stopPropagation();
+            if (event.detail === 0) select(false); // Keyboard and assistive activation.
+        };
+        host.append(target);
     }
-    updateDeleteBar();
-}
-
-function showDeleteBar() {
-    let bar = document.getElementById('delete-bar');
-    if (!bar) {
-        bar = document.createElement('div');
-        bar.id = 'delete-bar';
-        bar.innerHTML = `<button class="delete-bar-cancel" onclick="exitDeleteMode()">Cancel</button><span class="delete-bar-count"></span><button class="delete-bar-confirm" onclick="confirmDelete()">Delete</button>`;
-        const footer = document.querySelector('footer');
-        footer.parentNode.insertBefore(bar, footer);
-    }
-    bar.classList.remove('hidden');
 }
 
 function updateDeleteBar() {
-    const count = deleteSelected.size;
-    const span = document.querySelector('.delete-bar-count');
-    if (span) span.textContent = count > 0 ? `${count} selected` : 'Select messages';
-    const btn = document.querySelector('.delete-bar-confirm');
-    if (btn) {
-        btn.textContent = count > 0 ? `Delete (${count})` : 'Delete';
-        btn.disabled = count === 0;
+    for (const target of document.querySelectorAll('#messages .delete-target')) {
+        const ids = target.messageIds();
+        target.setAttribute('aria-pressed', String(ids.length > 0 && ids.every(id => deleteSelected.has(id))));
     }
+    const count = deleteSelected.size;
+    document.querySelector('.delete-bar-count').textContent = count + ' selected';
+    const btn = document.querySelector('.delete-bar-confirm');
+    btn.textContent = count ? 'Delete (' + count + ')' : 'Delete';
+    btn.disabled = !count;
 }
 
 function confirmDelete() {
@@ -257,25 +241,15 @@ function confirmDelete() {
 function exitDeleteMode() {
     deleteMode = false;
     deleteSelected.clear();
-    deleteDragging = false;
-
-    // Remove delete-mode — children transform back (no layout reflow)
-    document.getElementById('messages').classList.remove('delete-mode');
-
-    // Collapse bar
-    const bar = document.getElementById('delete-bar');
-    if (bar) {
-        bar.classList.add('hidden');
-    }
-
-    // Fade out radios then remove
-    document.querySelectorAll('.delete-radio').forEach(el => {
-        el.style.opacity = '0';
-        el.style.transition = 'opacity 0.2s';
-        setTimeout(() => el.remove(), 200);
-    });
-
-    repositionScrollAnchor();
+    stopDeleteDrag();
+    deleteObserver.disconnect();
+    const messages = document.getElementById('messages');
+    messages.classList.remove('delete-mode');
+    messages.querySelector('.delete-origin')?.classList.remove('delete-origin');
+    messages.querySelectorAll('.delete-target').forEach(target => target.remove());
+    document.getElementById('delete-bar')?.remove();
+    deleteReturnFocus?.focus({ preventScroll: true });
+    deleteReturnFocus = null;
 }
 
 // Auto-scroll while dragging near edges
@@ -303,15 +277,20 @@ document.addEventListener('mousemove', (e) => {
 });
 
 // Stop drag on mouseup
-document.addEventListener('mouseup', () => {
+function stopDeleteDrag() {
     deleteDragging = false;
     if (deleteScrollInterval) {
         clearInterval(deleteScrollInterval);
         deleteScrollInterval = null;
     }
-});
+}
+document.addEventListener('mouseup', stopDeleteDrag);
+window.addEventListener('blur', stopDeleteDrag);
 document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && deleteMode) exitDeleteMode();
+    if (e.key === 'Escape' && deleteMode) {
+        e.preventDefault();
+        exitDeleteMode();
+    }
 });
 
 function handleDeleteBroadcast(ids) {

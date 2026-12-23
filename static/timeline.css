@@ -568,82 +568,90 @@ main#timeline {
 
 /* --- Delete mode --- */
 
-#messages .message:not(.join-msg):not(.system-msg):not(.summary-msg) > :not(.delete-radio) {
-    transition: transform 0.2s ease;
+#messages.delete-mode .job-group-summary { position: relative; }
+
+#messages.delete-mode :is(.message, .job-group-summary):not(:has(.delete-target[aria-pressed="true"])) {
+    filter: opacity(.55);
 }
 
-#messages.delete-mode .message:not(.join-msg):not(.system-msg):not(.summary-msg) > :not(.delete-radio),
-#messages.delete-mode .message.session-banner > :not(.delete-radio),
-#messages.delete-mode .message.session-draft-card > :not(.delete-radio),
-#messages.delete-mode .message.job-breadcrumb > :not(.delete-radio),
-#messages.delete-mode .job-group > :not(.delete-radio) {
-    transform: translateX(30px);
-}
+#messages.delete-mode .msg-actions { visibility: hidden; }
 
-#messages.delete-mode .msg-actions .delete-btn {
-    display: none;
-}
-
-@keyframes radio-in {
-    from { opacity: 0; transform: scale(0.5); }
-    to { opacity: 1; transform: scale(1); }
-}
-
-.delete-radio {
+#messages .delete-target {
     position: absolute;
-    left: 10px;
-    top: 7px;
-    width: 22px;
-    height: 22px;
-    border-radius: var(--radius-full);
-    border: 2px solid var(--border);
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: inherit;
+    padding: 0;
     cursor: pointer;
-    transition: all 0.15s;
-    flex-shrink: 0;
-    z-index: 5;
-    animation: radio-in 0.15s ease-out;
+    background: transparent;
+    z-index: 10;
+    touch-action: pan-y;
 }
 
-.delete-radio:hover {
-    border-color: var(--error-color);
+#messages .delete-target:is(:hover, :focus-visible, [aria-pressed="true"]) {
+    box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-.delete-radio.selected {
-    border-color: var(--error-color);
-    background: var(--error-color);
-    box-shadow: inset 0 0 0 3px var(--bg);
+.delete-target[aria-pressed="true"]::after {
+    content: "✓";
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    font: bold 14px/20px system-ui;
+    width: 20px;
+    box-shadow: 0 0 0 2px var(--bg);
 }
 
-/* --- Delete confirmation bar --- */
+/* Leave the composer in flow so its draft and the scroll viewport stay put. */
+#chat-composer:has(#delete-bar) > :not(#delete-bar) {
+    visibility: hidden;
+}
 
 #delete-bar {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    z-index: 5;
+}
+
+#delete-bar > div {
     display: flex;
     align-items: center;
-    justify-content: center;
-    gap: 16px;
-    padding: 10px 16px;
-    background: var(--error-soft);
-    border: none;
-    z-index: 5;
-    overflow: hidden;
-    max-height: 60px;
-    opacity: 1;
-    transition: max-height 0.25s ease, opacity 0.2s ease, padding 0.25s ease;
-}
-
-#delete-bar.hidden {
-    max-height: 0;
-    opacity: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    pointer-events: none;
-}
-
-.delete-bar-count {
-    font-size: var(--fs-md);
+    gap: 8px;
+    padding: 5px 6px 5px 16px;
+    background: var(--bg-header);
+    border: 1px solid var(--border);
+    border-radius: 30px;
+    box-shadow: 0 4px 16px #0003;
     color: var(--text);
-    min-width: 100px;
-    text-align: center;
+    font-size: var(--fs-md);
+}
+
+#delete-bar button {
+    border-radius: 24px;
+    padding: 8px 12px;
+    white-space: nowrap;
+}
+
+@container composer (max-width: 300px) {
+    #delete-bar > div { gap: 2px; padding: 3px; }
+    #delete-bar button { padding-inline: 6px; }
+    .delete-bar-count { display: none; }
+}
+
+@media (max-width: 600px) {
+    #delete-bar > div {
+        position: fixed;
+        bottom: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+    }
 }
 
 .delete-bar-cancel {
@@ -971,18 +979,6 @@ main#timeline {
     justify-content: center;
     align-items: center;
     padding: 8px 16px;
-}
-
-.message.proposal-msg .delete-radio,
-.message.self .delete-radio {
-    top: 50%;
-    transform: translateY(-50%);
-    animation: radio-in-centered 0.2s ease-out both;
-}
-
-@keyframes radio-in-centered {
-    from { opacity: 0; transform: translateY(-50%) scale(0.5); }
-    to { opacity: 1; transform: translateY(-50%) scale(1); }
 }
 
 .proposal-card {
@@ -1398,7 +1394,8 @@ pre:hover .code-copy-btn { opacity: 1; }
     color: var(--bubble-color, var(--text-dim));
 }
 
-.message:hover .bubble-role { opacity: 0.4; max-width: 120px; padding: 1px 6px; color: var(--bubble-color, var(--text-dim)); }
+.message:hover:not(.delete-mode .message) .bubble-role,
+.message.delete-origin .bubble-role { opacity: 0.4; max-width: 120px; padding: 1px 6px; color: var(--bubble-color, var(--text-dim)); }
 .configured-role-picker-enabled .bubble-role:focus-visible {
     opacity: 1;
     max-width: 120px;
