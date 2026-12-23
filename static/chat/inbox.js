@@ -117,10 +117,12 @@
                 ? new Date(item.timestamp * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
                 : item.time;
             body.lastChild.textContent = item.summary;
-            body.onclick = () => {
+            row.addEventListener('click', () => {
                 selected?.removeAttribute('aria-current');
                 selected = row;
                 row.setAttribute('aria-current', 'true');
+            }, true);
+            body.onclick = () => {
                 if (item.job) {
                     navigation++;
                     window.Jobs.openSidebarJob(item.job, { focus: false });

@@ -120,6 +120,9 @@ def check(page, termgrid, screenshots):
     first = panel.locator("article").first
     first.click(position={"x": 8, "y": 8})
     expect(first).to_have_attribute("aria-current", "true")
+    panel.locator(".decision-choices").last.click(position={"x": 3, "y": 5})
+    expect(panel.locator("article").last).to_have_attribute("aria-current", "true")
+    first.click(position={"x": 8, "y": 8})
     rows[0]["summary"] = "Updated while selected"
     frame.evaluate("Hub.emit('settings', {data:{}})")
     expect(first).to_contain_text("Updated while selected")
@@ -146,7 +149,13 @@ def check(page, termgrid, screenshots):
     composer.press("Backspace")
     expect(composer).to_have_value("draf")
     expect(panel.locator("article")).to_have_count(1)
-    panel.locator(".inbox-body").focus()
+    # A failed answer leaves the clicked card selected for dismissal.
+    page.route(CHAT + "/api/messages/11/resolve_decision", lambda r: r.fulfill(status=503, json={}), times=1)
+    frame.evaluate("window.showActionError = () => {}")
+    choice = panel.get_by_text("YES", exact=True)
+    choice.click()
+    expect(choice).to_be_enabled()
+    expect(panel.locator("article")).to_have_attribute("aria-current", "true")
     page.keyboard.press("Backspace")
     expect(panel.get_by_text("No pending choices.")).to_be_visible()
     page.keyboard.press("Backspace")
