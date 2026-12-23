@@ -412,7 +412,7 @@ export function createJobDetail({
         if (activeJobId !== jobId || request !== jobOpenRequest) return;
         if (reveal) {
             if (!messages || !reveal()) {
-                showJobsListView();
+                window.Jobs.closeMainJob();
                 return;
             }
         } else if (convView.parentElement.inert) {
