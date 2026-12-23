@@ -394,20 +394,35 @@ main#timeline {
     position: relative;
 }
 
-/* Double the avatar-side inset (32px avatar + 8px gap + row and timeline padding).
-   One copy of the padding is already present on the opposite edge. */
-.message {
-    --opposite-gap: clamp(0px, 100% - 240px, 80px + 6px + var(--timeline-inset, 0px));
+/* Measure from the pane edge in both the padded timeline and unpadded Jobs.
+   A 32px avatar sits between two 4px spaces in the 40px sender gutter. */
+.message:is(.other, .self) {
+    --sender-gap: 40px;
+    --avatar-space: calc((var(--sender-gap) - 32px) / 2);
+    --pane-padding: var(--timeline-inset, 0px);
+    margin-inline: calc(-1 * var(--pane-padding));
+    max-width: none;
+    gap: var(--avatar-space);
+    /* Keep the far edge of long messages clear, yielding to 200px of text. */
+    --far-gap: clamp(6px + var(--pane-padding), 100% + 2 * var(--pane-padding) - var(--sender-gap) - 200px, 92px + 2 * var(--pane-padding));
+}
+
+.message.other {
+    padding-inline: var(--avatar-space) var(--far-gap);
+}
+
+.message.self {
+    padding-inline: var(--far-gap) var(--sender-gap);
 }
 
 .message.other > .chat-bubble {
-    min-width: min(200px, calc(100% - 40px));
-    max-width: calc(100% - 40px - var(--opposite-gap));
+    min-width: min(200px, calc(100% - 32px - var(--avatar-space)));
+    max-width: calc(100% - 32px - var(--avatar-space));
 }
 
 .message.self .chat-bubble {
     min-width: min(200px, 100%);
-    max-width: calc(100% - var(--opposite-gap));
+    max-width: 100%;
     border-top-left-radius: 16px;
     border-top-right-radius: 4px;
 }
