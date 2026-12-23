@@ -273,6 +273,14 @@
             style.cssText = 'content:"";position:absolute;inset:0;pointer-events:none;z-index:-1;' +
                 'border-radius:inherit;background-position:center;';
             style.clipPath = 'inset(0)';
+            // The terminal wallpaper spans the window, including the tabs.
+            // Extend only the wallpaper behind the tabs, keeping content in place.
+            if (name === 'teambuilder') {
+                rule('#team-panel > .team-wizard::before{top:calc(100% - 100vh)}');
+            } else if (name === 'room') {
+                // The iframe clips the excess. Standalone chat has no host height.
+                style.top = 'min(0px, calc(100vh - var(--workspace-height, 100vh)))';
+            }
             style.backgroundImage = images[Number(image.slice(1,-1))];
             style.backgroundSize = size;
             style.backgroundRepeat = fit === 'tile' ? 'repeat' : 'no-repeat';

@@ -54,6 +54,9 @@ function connectSuite(adapter) {
     }
     if (origin !== event.origin) return;
     if (msg.action === 'typography') send('typography',adapter.typography(msg));
+    if (msg.action === 'workspaceHeight' && Number.isSafeInteger(msg.height) && msg.height > 0 && msg.height <= 32768) {
+      document.documentElement.style.setProperty('--workspace-height', msg.height + 'px');
+    }
     if (msg.action === 'pack') window.suitePacks?.follow(msg.source);
     if (msg.action === 'preferences' || msg.action === 'open') {
       if (Array.isArray(msg.shortcuts)) {
