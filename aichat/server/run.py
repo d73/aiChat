@@ -1,6 +1,7 @@
 """Start the web UI and Streamable HTTP MCP on their configured ports."""
 
 import argparse
+import json
 import logging
 import os
 from pathlib import Path
@@ -162,6 +163,11 @@ def main():
             lock.flush()
         lock.seek(0)
         msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        # Leave byte zero locked. Diagnostics can read the rest before ports exist.
+        lock.seek(1)
+        lock.truncate()
+        lock.write(json.dumps({"pid": os.getpid()}).encode())
+        lock.flush()
         host = "127.0.0.1"
         server_config.update(host=host, allow_lan=False)
         # Let Windows assign both ports and keep ownership until uvicorn takes over.
@@ -175,7 +181,6 @@ def main():
         locked_by = "env"
     browser_url = web_ui_url(host, port)
     if args.print_launch_config:
-        import json
 
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError("server.port must be an integer between 1 and 65535")
