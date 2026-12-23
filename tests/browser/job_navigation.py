@@ -199,7 +199,16 @@ def check(page, url, screenshots):
     option("all").check()
     page.keyboard.press("Escape")
     expect(cards).to_have_count(109)
-    page.evaluate("closeSidePanel('jobs')")
+
+    channel_input = page.locator("#input")
+    channel_input.fill("Channel draft")
+    page.locator('.job-card[data-id="2"]').get_by_role("button", name="Job #2: Review").click()
+    expect(page.locator("#main-job-view #job-detail-id")).to_have_text("#2")
+    expect(list_trigger).to_be_visible()
+    expect(channel_input).to_be_hidden()
+    page.locator(".jobs-back-btn").click()
+    expect(channel_input).to_have_value("Channel draft")
+
     settings_toggle = page.locator("#settings-toggle")
     settings_toggle.click()
     settings = page.locator("#settings-bar")
@@ -217,7 +226,7 @@ def check(page, url, screenshots):
         expect(settings_toggle).to_have_attribute("aria-expanded", "true")
         expect(composer).to_be_focused()
     work.locator('[data-job-id="2"]').press("Enter")
-    expect(page.locator("#job-detail-id")).to_have_text("#2")
+    expect(page.locator("#main-job-view #job-detail-id")).to_have_text("#2")
     expect(page.locator("#jobs-conv-input-text")).to_be_visible()
     assert page.evaluate("window.activeChannel") == "work"
     expect(page.locator("#timeline")).to_be_hidden()
@@ -300,7 +309,7 @@ def check(page, url, screenshots):
         page.screenshot(path=screenshots / f"center-job-jobs-list-{page.viewport_size['width']}.png",
                         animations="disabled")
 
-    page.locator("#jobs-toggle").click()
+    page.locator("#inbox-toggle").click()
     assert jobs_panel.evaluate("el => el.inert")
     expect(draft).to_have_value("Draft for Job 2")
     expect(attachment.get_by_text("proof.txt")).to_be_visible()
@@ -334,7 +343,7 @@ def check(page, url, screenshots):
     expect(draft).to_have_value("Draft for Job 3")
     expect(conversation.locator(".jobs-back-btn")).to_be_focused()
     waiting.press("Enter")
-    expect(page.locator("#job-detail-id")).to_have_text("#2")
+    expect(page.locator("#main-job-view #job-detail-id")).to_have_text("#2")
     expect(conversation.locator(".jobs-back-btn")).to_be_focused()
     page.keyboard.press("Escape")
     expect(page.locator("#timeline")).to_be_visible()
@@ -350,7 +359,7 @@ def check(page, url, screenshots):
     expect(cards).to_have_count(109)
     channel_input = page.locator("#input")
     channel_input.fill("Channel draft")
-    jobs_panel.locator('.job-card[data-id="2"]').get_by_role("button", name="Job #2: Review").click()
+    page.evaluate("openJobFromBreadcrumb(2)")
     side_conversation = jobs_panel.locator("#jobs-conversation-view")
     expect(side_conversation).to_be_visible()
     expect(center).to_be_hidden()

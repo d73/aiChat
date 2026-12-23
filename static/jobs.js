@@ -57,7 +57,7 @@ const jobsBoardReady = import('./jobs/board.js?v=12').then(({ createJobsBoard })
         attentionReasons: jobAttention.reasons,
         jobFilter: () => jobFilters.size ? jobMatchesFilter : null,
         normalizeRecipient: _normalizeJobRecipient,
-        openJobConversation,
+        openJobConversation: (id, mentionTarget) => openSidebarJob(id, { mentionTarget }),
         reorderJobWithinGroup,
         changeJobStatus: changeJobStatusFromBoard,
         deleteJobPermanent,
@@ -379,7 +379,7 @@ function setMainJobDestination(id) {
 }
 
 // Keep the Job input, recipient picker and upload state together in the shared footer.
-function openSidebarJob(id, { focus = true } = {}) {
+function openSidebarJob(id, { focus = true, mentionTarget } = {}) {
     if (!jobsData.some(job => job.id === id)) return;
     let movedCurrentJob = false;
     if (!mainJob) {
@@ -401,18 +401,18 @@ function openSidebarJob(id, { focus = true } = {}) {
         viewport.scrollTop = conversationScroll;
         if (_isJobsListVisible() && sideJobId !== null) renderJobsList();
     }
-    if (mainJob.id === id && isViewingJob(id)) return;
+    if (!mentionTarget && mainJob.id === id && isViewingJob(id)) return;
     setMainJobDestination(id);
     const requested = mainJob;
     return withJobDetail(detail => {
         if (requested !== mainJob || requested.id !== id) return;
-        if (movedCurrentJob) {
+        if (movedCurrentJob && !mentionTarget) {
             document.getElementById('jobs-conv-input-text').placeholder = 'Message Job #' + id + '…';
             refreshJobAttention([], { render: false });
             if (focus) document.querySelector('#main-job-view .jobs-back-btn').focus({ preventScroll: true });
             return;
         }
-        return detail.openJobConversation(id, '', { focus });
+        return detail.openJobConversation(id, mentionTarget, { focus });
     });
 }
 

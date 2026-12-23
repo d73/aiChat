@@ -40,7 +40,7 @@ def check(page, url, screenshots, before):
         Hub.emit('jobs', { data: [{id: 254, status: 'open', title: 'Web app startup feedback'}] });
     }""")
     page.locator("#jobs-toggle").click()
-    page.locator('.job-card[data-id="254"]').click()
+    page.evaluate("openJobFromBreadcrumb(254)")
     panel = page.locator("#jobs-panel")
     table = panel.locator(".job-msg-text table")
     expect(table.get_by_role("cell", name="Verification", exact=True)).to_be_visible()
