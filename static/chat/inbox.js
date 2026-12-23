@@ -130,6 +130,9 @@
                 if (!panel.inert) body.focus({ preventScroll: true });
             };
             row.append(body);
+            row.onclick = event => {
+                if (!event.target.closest('button')) body.click();
+            };
             if (item.choices.length) {
                 const actions = document.createElement('div');
                 actions.className = 'decision-choices';
@@ -159,17 +162,26 @@
                 if (version !== revision) return;
                 const previous = new Map([...list.children].map(row => [row.dataset.key, row]));
                 const visible = items.filter(item => item.choices?.length && !dismissed.has(keyOf(item)));
+                const focused = document.activeElement?.closest('.inbox-body');
+                const focusedKey = focused?.closest('article')?.dataset.key;
                 visible.forEach((item, index) => {
                     const key = keyOf(item);
                     let row = previous.get(key);
                     const signature = JSON.stringify(item);
                     if (row?.signature !== signature) {
+                        const keepSelection = row && row === selected;
                         row?.remove();
                         row = card(item);
                         row.signature = signature;
+                        if (keepSelection) {
+                            selected = row;
+                            row.setAttribute('aria-current', 'true');
+                        }
                     }
                     previous.delete(key);
                     if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+                    if (key === focusedKey && !panel.inert && document.activeElement === document.body)
+                        row.querySelector('.inbox-body').focus({ preventScroll: true });
                 });
                 previous.forEach(row => row.remove());
                 if (selected && !selected.isConnected) clearSelection();

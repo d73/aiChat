@@ -116,7 +116,14 @@ def check(page, termgrid, screenshots):
     ])
     frame.evaluate("Hub.emit('settings', {data:{}})")
     expect(panel.locator("article")).to_have_count(2)
-    panel.locator(".inbox-body").first.click()
+    # The padded edge belongs to the card, even outside its text button.
+    first = panel.locator("article").first
+    first.click(position={"x": 8, "y": 8})
+    expect(first).to_have_attribute("aria-current", "true")
+    rows[0]["summary"] = "Updated while selected"
+    frame.evaluate("Hub.emit('settings', {data:{}})")
+    expect(first).to_contain_text("Updated while selected")
+    expect(first.locator(".inbox-body")).to_be_focused()
     expect(panel).to_have_js_property("inert", False)
     page.keyboard.press("Backspace")
     expect(frame.locator("#inbox-badge")).to_have_text("1")
