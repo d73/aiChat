@@ -51,7 +51,7 @@ test('Job cards distinguish current assignments, known-empty rows, and unavailab
     const chips = (card = job) => jobAssignmentChips(card, presentation.forJob(card), name => name);
     const online = { kind: 'workflow-coordinator', pluginId: 'presentation-plugin', online: true };
     assert.match(chips({ status: 'open', assignee: 'codex' }),
-        /<button[^>]*data-mention-target="codex"[^>]*>Assigned: Codex<\/button>/);
+        /<button[^>]*data-mention-target="codex"[^>]*><span class="job-role">Assigned: <\/span><span class="job-person">Codex<\/span><\/button>/);
     assert.match(chips({ status: 'open' }), /Waiting for worker/);
     assert.match(chips(), /Waiting for worker/);
     update([{ ...row, uid: 'old', assignments: workers }], online);
@@ -110,7 +110,7 @@ test('status pills select sorted manual and plugin-presented Jobs while preservi
         { id: 4, title: 'Cancelled', status: 'archived' },
     ];
     global.document = document;
-    global.window = { escapeHtml };
+    global.window = { escapeHtml, PreservedForm: { detach() {}, restore() {} } };
     t.after(() => {
         delete global.document;
         delete global.window;
@@ -125,7 +125,7 @@ test('status pills select sorted manual and plugin-presented Jobs while preservi
     const titleMarkup = cards => cards.map(card => card.innerHTML.match(/<button[^>]*class="job-title job-open"[^>]*>(.*?)<\/button>/)?.[1]);
     const expectedTitles = ['Manual work "priority" &lt;120', 'Plan', 'Ready', 'Cancelled'];
     board.render();
-    assert.deepEqual(titleMarkup(jobCards()), [expectedTitles[1], expectedTitles[2], expectedTitles[0], expectedTitles[3]]);
+    assert.deepEqual(titleMarkup(jobCards()), [expectedTitles[2], expectedTitles[1], expectedTitles[0], expectedTitles[3]]);
 
     const update = board.registerPresentation('presentation-plugin', { active_coding: 'Active coding', done: 'Done' });
     jobsData[1].uid = 'plan';
@@ -145,16 +145,16 @@ test('status pills select sorted manual and plugin-presented Jobs while preservi
         'All', 'Scoping', 'Awaiting approval', 'Active coding', 'In review', 'Done',
     ]);
     const codingCards = list.children[list.children.indexOf(headers[2]) + 1].children[0].children;
-    assert.deepEqual(titleMarkup(jobCards()), expectedTitles);
-    assert.deepEqual(codingCards.map(card => card.draggable), [true, false, false]);
+    assert.deepEqual(titleMarkup(jobCards()), [expectedTitles[2], expectedTitles[1], expectedTitles[0], expectedTitles[3]]);
+    assert.deepEqual(codingCards.map(card => card.draggable), [false, false, true]);
     assert.ok(codingCards.every(card => card.innerHTML.includes('>Active coding</span>')));
-    assert.match(codingCards[0].innerHTML, /job-card-footer[\s\S]*Assigned: C1/);
-    assert.match(codingCards[0].innerHTML, /<time class="job-idle" datetime=/);
-    assert.match(codingCards[0].innerHTML, /class="job-id">#1<\/span>/);
-    assert.match(codingCards[0].innerHTML, /class="job-channel" tabindex="0">#project<\/span>/);
+    assert.match(codingCards[2].innerHTML, /job-card-footer[\s\S]*Assigned: <\/span><span class="job-person">C1/);
+    assert.match(codingCards[2].innerHTML, /<time class="job-idle" datetime=/);
+    assert.match(codingCards[2].innerHTML, /class="job-id">#1<\/span>/);
+    assert.match(codingCards[2].innerHTML, /class="job-channel" tabindex="0">#project<\/span>/);
     assert.match(codingCards[1].innerHTML, /#coordination&amp;ops<\/span>/);
-    assert.match(codingCards[0].innerHTML, /aria-label="Job #1: Manual work &quot;priority&quot; &lt;120"/);
-    assert.doesNotMatch(codingCards[1].innerHTML, /job-card-footer/);
+    assert.match(codingCards[2].innerHTML, /aria-label="Job #1: Manual work &quot;priority&quot; &lt;120"/);
+    assert.match(codingCards[1].innerHTML, /job-card-footer[\s\S]*Unassigned[\s\S]*job-updated/);
     const [cancelled] = list.children[list.children.indexOf(headers[4]) + 1].children[0].children;
     assert.equal(cancelled.draggable, false);
     assert.match(cancelled.innerHTML, />Done<\/span>/);

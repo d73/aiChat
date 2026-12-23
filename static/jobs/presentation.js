@@ -66,13 +66,14 @@ export function createJobPresentation(renderJobsList) {
     };
 }
 
-function jobMentionChip(label, classes, name, normalizeRecipient) {
+function jobMentionChip(prefix, nameLabel, classes, name, normalizeRecipient) {
     const target = normalizeRecipient(name);
     const escape = window.escapeHtml;
-    if (!target) return `<span class="${classes}">${escape(label)}</span>`;
+    const content = `<span class="job-role">${prefix}: </span><span class="job-person">${escape(nameLabel)}</span>`;
+    if (!target) return `<span class="${classes}">${content}</span>`;
     const id = escape(target).replaceAll('"', '&quot;');
     const hint = `Open Job and mention ${id}`;
-    return `<button type="button" class="${classes} job-mention-chip" data-mention-target="${id}" data-mention-tooltip="${hint}" aria-description="${hint}">${escape(label)}</button>`;
+    return `<button type="button" class="${classes} job-mention-chip" data-mention-target="${id}" data-mention-tooltip="${hint}" aria-description="${hint}">${content}</button>`;
 }
 
 export function jobAssignmentChips(job, presentation, normalizeRecipient) {
@@ -86,7 +87,7 @@ export function jobAssignmentChips(job, presentation, normalizeRecipient) {
     const waiting = () => chip('Waiting for worker', 'No worker assigned', 'waiting');
     if (!presentation.workflow) {
         const assignee = window.agentConfig?.[job.assignee]?.label || job.assignee;
-        return assignee ? jobMentionChip(`Assigned: ${assignee}`, 'job-assignment job-assignment-manual', job.assignee, normalizeRecipient) : waiting();
+        return assignee ? jobMentionChip('Assigned', assignee, 'job-assignment job-assignment-manual', job.assignee, normalizeRecipient) : waiting();
     }
 
     const assignments = presentation.assignments;
@@ -113,8 +114,8 @@ export function jobWaitingOnChip(job, normalizeRecipient, jobs = []) {
     const human = job.waiting_on === 'Derek';
     const name = human ? 'Derek' : window.agentConfig?.[job.waiting_on]?.label || job.waiting_on;
     const classes = 'job-assignment job-waiting-on';
-    if (human) return `<span class="${classes} job-waiting-on-human">Waiting on: Derek</span>`;
-    return jobMentionChip(`Waiting on: ${name}`, `${classes} job-waiting-on-agent`, job.waiting_on, normalizeRecipient);
+    if (human) return `<span class="${classes} job-waiting-on-human"><span class="job-role">Waiting on: </span><span class="job-person">Derek</span></span>`;
+    return jobMentionChip('Waiting on', name, `${classes} job-waiting-on-agent`, job.waiting_on, normalizeRecipient);
 }
 
 export function jobWatchdogBadge(job) {

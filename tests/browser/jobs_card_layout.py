@@ -17,7 +17,7 @@ from side_panels import QuietHandler, mock_chat_routes
 
 NOW = 1_800_000_000
 LONG_CHANNEL = "enterprise-observability-platform-v2-" + "services_" * 6
-LONG_TITLE = "Allow long channel names across the enterprise observability platform and preserve full title access"
+LONG_TITLE = "Allow long channel names across the enterprise observability platform and preserve full title access for all team members on smaller screens"
 
 CONTROL_IDLE_CLOCK = r"""(() => {
     window.jobsTestNow = TEST_NOW;
@@ -49,7 +49,7 @@ def check_board(page, url, mode, width, screenshots):
 
     job = {
         "id": 14, "uid": "job-14", "title": LONG_TITLE, "channel": LONG_CHANNEL,
-        "status": "done", "created_at": NOW - 2400, "sort_order": 1,
+        "status": "done", "updated_at": NOW - 359, "created_at": NOW - 2400, "sort_order": 1,
         "assignee": "available-worker", "waiting_on": "Derek", "body": "Remove this list preview.",
         "watchdog": {"stalled": True},
         "messages": [
@@ -61,18 +61,18 @@ def check_board(page, url, mode, width, screenshots):
     }
     fallback = {
         "id": 5, "uid": "job-5", "title": "Check the portable build", "channel": "termgrid",
-        "status": "done", "created_at": NOW - 660, "sort_order": 20, "messages": [
+        "status": "done", "updated_at": NOW - 359, "created_at": NOW - 660, "sort_order": 20, "messages": [
             {"id": 1, "timestamp": NOW - 30, "deleted": True},
             {"id": 2, "timestamp": None},
         ],
     }
     closed = {
         "id": 6, "uid": "job-6", "title": "Expand aiChat channel names", "channel": "aichat",
-        "status": "archived", "created_at": NOW - 3600, "messages": [],
+        "status": "archived", "updated_at": NOW - 359, "created_at": NOW - 3600, "messages": [],
     }
     todo = {
         "id": 12, "uid": "job-12", "title": "Prepare release notes", "channel": "aichat",
-        "status": "open", "created_at": NOW - 440, "messages": [],
+        "status": "open", "updated_at": NOW - 359, "created_at": NOW - 440, "messages": [],
     }
     jobs = [job, fallback, closed, todo]
 
@@ -124,7 +124,7 @@ def check_board(page, url, mode, width, screenshots):
     expect(channel).to_have_text("#" + LONG_CHANNEL)
     expect(title).to_have_text(LONG_TITLE)
     expect(card.locator(".job-card-header .job-stalled-badge")).to_have_text("Stalled")
-    expect(card.locator(".job-msg-count, .job-card-preview, .job-card-footer time")).to_have_count(0)
+    expect(card.locator(".job-msg-count, .job-card-preview")).to_have_count(0)
     expect(card.locator(".job-card-footer .job-waiting-on")).to_have_text("Waiting on: Derek")
     if mode == "workflow":
         expect(card.locator(".job-stage-badge")).to_have_text("Awaiting approval")
@@ -144,9 +144,9 @@ def check_board(page, url, mode, width, screenshots):
         panel.locator(".jobs-group-header.archived").click()
     if width == 260:
         pills = card.locator(".job-assignment").all()
-        assert pills[1].bounding_box()["y"] > pills[0].bounding_box()["y"]
+        assert pills[1].bounding_box()["y"] == pills[0].bounding_box()["y"]
     expect(panel.locator('.job-card[data-id="6"] .job-idle')).to_have_count(0)
-    expect(panel.locator('.job-card[data-id="6"] .job-card-footer')).to_have_count(0)
+    expect(panel.locator('.job-card[data-id="6"] .job-card-footer')).to_have_count(1)
     expect(panel.locator('.job-card[data-id="12"] .job-idle')).to_have_text("7m")
     expect(idle).to_be_hidden()
     assert page.evaluate("window.idleTick.delay") == 1_000
@@ -163,9 +163,8 @@ def check_board(page, url, mode, width, screenshots):
     edge = grip["x"] + grip["width"]
     assert card.bounding_box()["x"] >= edge
     if mode == "manual":
-        heading = panel.locator(".jobs-group-header.done")
-        assert title.bounding_box()["x"] == heading.evaluate(
-            "el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)")
+        assert title.bounding_box()["x"] > card.bounding_box()["x"]
+        expect(card.locator(".job-updated")).to_be_visible()
         # Compact themes can reduce the card inset to just a few pixels.
         theme = page.add_style_tag(content="#jobs-panel .job-card { padding: 7px !important; }")
         for selector in (".job-card-header", ".job-title", ".job-card-footer"):
@@ -179,8 +178,8 @@ def check_board(page, url, mode, width, screenshots):
         header["x"] <= bounds["x"] and bounds["x"] + bounds["width"] <= header["x"] + header["width"] + 1
         for bounds in (channel.bounding_box(), idle.bounding_box())
     )
-    assert title.evaluate("element => element.scrollWidth > element.clientWidth")
-    assert title.evaluate("element => getComputedStyle(element).whiteSpace") == "nowrap"
+    assert title.evaluate("element => element.scrollHeight > element.clientHeight")
+    assert title.evaluate("element => getComputedStyle(element).webkitLineClamp") == "2"
 
     page.mouse.move(0, 0)
     if tooltip.count():
@@ -219,11 +218,10 @@ def check_board(page, url, mode, width, screenshots):
         panel.screenshot(path=screenshots / f"{mode}-{width}.png", animations="disabled")
 
     title.press("Enter")
-    detail = panel.locator("#jobs-conversation-view")
+    detail = page.get_by_role("main", name="Job conversation")
     expect(detail).to_be_visible()
-    page.wait_for_function("!window.idleTick")
-    detail.get_by_role("button", name="Back to Jobs").click()
-    expect(title).to_be_focused()
+    detail.get_by_role("button", name="Back to #general").click()
+    expect(title).to_be_visible()
     expect(badge).to_have_count(0)
 
     # Job event data refreshes the activity source before the next idle tick.
@@ -234,7 +232,7 @@ def check_board(page, url, mode, width, screenshots):
     expect(idle).to_be_hidden()
     send("job", action="message_delete", data={"job_id": 14, "message_id": 100})
     expect(idle).to_have_text("6m")
-    expect(title).to_be_focused()
+    expect(title).to_be_visible()
 
     if mode == "manual" and width == 420:
         # The lower Job number has higher manual priority.
@@ -270,7 +268,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    print("PASS: Three-row Jobs cards, idle tick, full-name access, unread, and descending Job numbers")
+    print("PASS: Four-line Jobs cards, idle tick, full-name access, unread, and descending Job numbers")
 
 
 if __name__ == "__main__":

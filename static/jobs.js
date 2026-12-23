@@ -50,7 +50,7 @@ const jobAttention = window.createJobAttention({
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
 let jobsBoard;
-const jobsBoardReady = import('./jobs/board.js?v=12').then(({ createJobsBoard }) => {
+const jobsBoardReady = import('./jobs/board.js?v=13').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
         getJobs: () => jobsData,
         getUnread: id => jobUnread[id],
@@ -901,6 +901,7 @@ function renderJobsBadge() {
 function markJobRead(jobId) {
     if (jobId == null) return;
     jobUnread[jobId] = 0;
+    document.querySelector(`#jobs-list .job-card[data-id="${CSS.escape(String(jobId))}"] .job-unread-dot`)?.remove();
     updateJobsBadge();
     jobAttention.markRead(jobId);
     refreshJobAttention(jobAttention.sync(), { render: false });

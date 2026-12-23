@@ -66,8 +66,26 @@
     background: var(--accent-soft);
 }
 
-.job-card.job-pipeline-card {
-    margin: 8px 12px;
+.job-person {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.job-role { flex: none; }
+
+@container (max-width: 320px) {
+    .job-card .job-card-header { gap: 3px; }
+    .job-card .job-stage-badge,
+    .job-card .job-stalled-badge { padding-inline: 3px; }
+    .job-card .job-card-footer .job-assignment { padding-inline: 4px; gap: 2px; }
+    .job-role { font-size: 0; }
+    .job-role::after { content: "→"; font-size: var(--fs-sm); }
+    .job-waiting-on .job-role::after { content: "⌛"; }
+}
+
+.job-card {
+    container-type: inline-size;
+    margin: 6px;
     padding: 10px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
@@ -82,6 +100,8 @@
 .job-pipeline-card .job-title {
     font-size: inherit;
 }
+
+.job-card:not(.job-pipeline-card) .job-stage-badge { flex-shrink: 0; }
 
 .job-stage-badge {
     padding: 1px 7px;
@@ -101,14 +121,26 @@
 .job-card-footer {
     display: flex;
     align-items: baseline;
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 6px;
     margin-top: 5px;
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+    white-space: nowrap;
+}
+
+.job-updated {
+    margin-inline-start: auto;
+    font-variant-numeric: tabular-nums;
+}
+
+.job-assignments > * {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .job-assignments {
     display: inline-flex;
-    flex-wrap: wrap;
     gap: 4px;
     min-width: 0;
     max-width: 100%;
@@ -262,11 +294,8 @@ a.job-wait-badge:hover { text-decoration: underline; }
 
 /* Individual job card */
 .job-card {
-    padding: var(--sb-padding);
-    padding-left: calc(16px - var(--panel-grip-width, 0px));
     cursor: pointer;
     transition: background var(--sb-motion-fast) ease, transform 0.18s ease, box-shadow 0.2s ease, opacity 0.18s ease, filter 0.18s ease;
-    border-bottom: var(--sb-card-border-width) solid var(--sb-card-border-color);
     position: relative;
     will-change: transform;
 }
@@ -453,11 +482,15 @@ a.job-wait-badge:hover { text-decoration: underline; }
     font-size: var(--sb-title-fs);
     font-weight: var(--fw-semibold);
     color: var(--text);
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     overflow: hidden;
-    text-overflow: ellipsis;
     line-height: var(--sb-title-lh);
-    display: block;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    height: 2lh;
+    align-content: start;
     width: 100%;
     min-width: 0;
     -webkit-user-drag: none;

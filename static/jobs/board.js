@@ -1,7 +1,7 @@
 import {
     createJobPresentation, jobAssignmentChips, jobWaitingOnChip, jobWatchdogBadge,
     jobPipelineLabels, manualJobStatuses,
-} from './presentation.js?v=2';
+} from './presentation.js?v=3';
 import { openWaitTarget } from './waiting.js';
 
 // The Jobs panel owns the live records and detail view. The board owns their
@@ -136,7 +136,7 @@ export function createJobsBoard({
     function attachCardTooltip(anchor) {
         window.Hints.register(anchor, () => {
             const hint = anchor.dataset.waitTooltip;
-            if (tooltipAnchor === anchor || (!hint && anchor.scrollWidth <= anchor.clientWidth)) return;
+            if (tooltipAnchor === anchor || (!hint && anchor.scrollWidth <= anchor.clientWidth && anchor.scrollHeight <= anchor.clientHeight)) return;
             hideCardTooltip();
             tooltipAnchor = anchor;
             cardTooltip = document.createElement('div');
@@ -425,8 +425,10 @@ export function createJobsBoard({
         card.classList.toggle('job-card-attention', Boolean(attention));
         const status = attention ? '<span class="job-attention-dot" data-hint="Workflow attention"></span>'
             : pipelineMode ? '' : `<span class="job-status-dot ${a.status}"></span>`;
-        const stage = pipelineMode
-            ? `<span class="job-stage-badge" data-stage="${group.filter}">${escape(group.label)}</span>`
+        const stage = `<span class="job-stage-badge" data-stage="${group.filter ?? group.key}">${escape(group.label)}</span>`;
+        const updated = a.updated_at ? new Date(a.updated_at * 1000) : null;
+        const time = updated && Number.isFinite(updated.getTime())
+            ? `<time class="job-updated" datetime="${updated.toISOString()}" data-hint="Updated ${updated.toLocaleString()}">${updated.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>`
             : '';
         card.innerHTML = `
             <div class="job-card-header">
@@ -441,8 +443,10 @@ export function createJobsBoard({
                     data-hint="Delete job #${id}" aria-label="Delete job #${id}" ${window.SESSION_TOKEN ? '' : 'disabled'}>×</button>` : ''}
             </div>
             <button type="button" class="job-title job-open" aria-label="${openLabel}">${title}</button>
-            ${assignmentChips ? `<div class="job-card-footer"><span class="job-assignments">${assignmentChips}</span></div>` : ''}
-            ${reasons.length ? `<div class="job-attention-reasons">${escape(reasons.join(' · '))}</div>` : ''}
+            <div class="job-card-footer">
+                <span class="job-assignments">${assignmentChips || escape(a.assignee ? 'Assigned: ' + a.assignee : 'Unassigned')}</span>
+                ${time}
+            </div>
         `;
 
         for (const [selector, sender] of [

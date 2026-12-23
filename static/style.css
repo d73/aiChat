@@ -775,8 +775,7 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
     min-height: 0;
 }
 
-.rules-group-items .rule-card:last-child,
-.jobs-group-items .job-card:last-child { border-bottom: none; }
+.rules-group-items .rule-card:last-child { border-bottom: none; }
 
 .rule-status-dot,
 .job-status-dot {
