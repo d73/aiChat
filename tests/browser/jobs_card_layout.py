@@ -49,7 +49,7 @@ def check_board(page, url, mode, width, screenshots):
 
     job = {
         "id": 14, "uid": "job-14", "title": LONG_TITLE, "channel": LONG_CHANNEL,
-        "status": "done", "created_at": NOW - 2400, "sort_order": 10,
+        "status": "done", "created_at": NOW - 2400, "sort_order": 1,
         "assignee": "available-worker", "waiting_on": "Derek", "body": "Remove this list preview.",
         "watchdog": {"stalled": True},
         "messages": [
@@ -61,7 +61,7 @@ def check_board(page, url, mode, width, screenshots):
     }
     fallback = {
         "id": 5, "uid": "job-5", "title": "Check the portable build", "channel": "termgrid",
-        "status": "done", "created_at": NOW - 660, "sort_order": 8, "messages": [
+        "status": "done", "created_at": NOW - 660, "sort_order": 20, "messages": [
             {"id": 1, "timestamp": NOW - 30, "deleted": True},
             {"id": 2, "timestamp": None},
         ],
@@ -237,13 +237,9 @@ def check_board(page, url, mode, width, screenshots):
     expect(title).to_be_focused()
 
     if mode == "manual" and width == 420:
-        # Job order still persists through the existing drag/drop path.
-        fallback_card = panel.locator('.job-card[data-id="5"]')
-        data_transfer = page.evaluate_handle("new DataTransfer()")
-        fallback_card.dispatch_event("dragstart", {"dataTransfer": data_transfer})
-        with page.expect_request("**/api/jobs/reorder") as reorder:
-            card.dispatch_event("drop", {"dataTransfer": data_transfer, "clientY": card.bounding_box()["y"] + 1})
-        assert reorder.value.post_data_json == {"status": "done", "ordered_ids": [5, 14]}
+        # The lower Job number has higher manual priority.
+        cards = panel.locator('.job-card[data-id="14"], .job-card[data-id="5"]')
+        assert cards.evaluate_all("els => els.map(el => el.dataset.id)") == ["14", "5"]
 
     page.locator("#inbox-toggle").click()
     page.wait_for_function("!window.idleTick")
@@ -274,7 +270,7 @@ def main():
     finally:
         server.shutdown()
         server.server_close()
-    print("PASS: Three-row Jobs cards, idle tick, full-name access, unread, and drag/drop in manual and workflow modes")
+    print("PASS: Three-row Jobs cards, idle tick, full-name access, unread, and descending Job numbers")
 
 
 if __name__ == "__main__":

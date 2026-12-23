@@ -8,7 +8,7 @@ import { openWaitTarget } from './waiting.js';
 // list presentation, filters, selection, drag state and focus restoration.
 export function createJobsBoard({
     getJobs, getUnread, attentionReasons = () => [], normalizeRecipient, openJobConversation,
-    reorderJobWithinGroup, changeJobStatus, deleteJobPermanent, jobFilter = () => null,
+    changeJobStatus, deleteJobPermanent, jobFilter = () => null,
 }) {
     let _draggedJobId = null;
     let _draggedJobStatus = null;
@@ -149,22 +149,8 @@ export function createJobsBoard({
         });
     }
 
-    function _jobSortValue(a) {
-        const raw = Number(a?.sort_order);
-        return Number.isFinite(raw) ? raw : 0;
-    }
-
     function _compareJobsForList(a, b) {
-        const byOrder = _jobSortValue(b) - _jobSortValue(a);
-        if (byOrder !== 0) return byOrder;
-        return (b.updated_at || 0) - (a.updated_at || 0);
-    }
-
-    function _clearJobReorderTargets(container) {
-        if (!container) return;
-        container.querySelectorAll('.reorder-target-before, .reorder-target-after').forEach((el) => {
-            el.classList.remove('reorder-target-before', 'reorder-target-after');
-        });
+        return b.id - a.id;
     }
 
     function _orderedIdsForJobGroup(status) {
@@ -297,7 +283,6 @@ export function createJobsBoard({
 
         for (const group of visibleGroups) {
             if (pipelineMode && !channelJobs.length) continue;
-            // Sort by explicit manual order first; fallback to recency.
             group.items.sort(_compareJobsForList);
 
             if (filtered && !group.items.length) continue;
@@ -358,24 +343,6 @@ export function createJobsBoard({
                 itemsInner.appendChild(card);
             }
 
-            itemsContainer.addEventListener('dragover', (e) => {
-                if (_draggedJobStatus !== group.key || !_draggedJobId) return;
-                e.preventDefault();
-            });
-            itemsContainer.addEventListener('drop', async (e) => {
-                if (e.target.closest('.job-card')) return;
-                const draggedStatus = _draggedJobStatus;
-                const draggedId = _draggedJobId;
-                _clearJobReorderTargets(itemsContainer);
-                if (!draggedStatus || draggedStatus !== group.key || !draggedId) return;
-                e.preventDefault();
-                const cards = [...itemsContainer.querySelectorAll('.job-card[draggable="true"]')];
-                const lastCard = cards[cards.length - 1];
-                if (!lastCard) return;
-                if (String(lastCard.dataset.id) === String(draggedId)) return;
-                await reorderJobWithinGroup(group.key, draggedId, lastCard.dataset.id, true);
-            });
-
             itemsContainer.appendChild(itemsInner);
             list.appendChild(itemsContainer);
         }
@@ -435,7 +402,7 @@ export function createJobsBoard({
         const attention = presentation.attention || a.lifecycle?.flags?.includes('attention');
         const assignmentChips = jobAssignmentChips(a, presentation, normalizeRecipient)
             + jobWaitingOnChip(a, normalizeRecipient, getJobs());
-        const editableOrder = !group.readOnly && (!pipelineMode || !workflow);
+        const canChangeStatus = !group.readOnly && (!pipelineMode || !workflow);
         card.dataset.id = a.id;
         card.onclick = () => openJobConversation(a.id);
         card.addEventListener('selectstart', (e) => e.preventDefault());
@@ -499,9 +466,9 @@ export function createJobsBoard({
         }
         const waitLink = card.querySelector('[data-wait-job]');
         if (waitLink) waitLink.onclick = event => openWaitTarget(event, openJobConversation);
-        card.draggable = editableOrder;
+        card.draggable = canChangeStatus;
         card.addEventListener('dragstart', (e) => {
-            if (!editableOrder) return;
+            if (!canChangeStatus) return;
             hideCardTooltip();
             _draggedJobId = card.dataset.id;
             _draggedJobStatus = group.key;
@@ -513,36 +480,11 @@ export function createJobsBoard({
             card.classList.add('reorder-dragging');
             itemsContainer.classList.add('job-reorder-active');
         });
-        card.addEventListener('dragover', (e) => {
-            if (!editableOrder) return;
-            if (_draggedJobStatus !== group.key || !_draggedJobId || _draggedJobId === card.dataset.id) return;
-            e.preventDefault();
-            // Clear all other indicators first, then set this one
-            _clearJobReorderTargets(itemsContainer);
-            const rect = card.getBoundingClientRect();
-            const before = e.clientY < rect.top + rect.height / 2;
-            card.classList.toggle('reorder-target-before', before);
-            card.classList.toggle('reorder-target-after', !before);
-        });
-        card.addEventListener('drop', async (e) => {
-            if (!editableOrder) return;
-            const draggedId = _draggedJobId;
-            const draggedStatus = _draggedJobStatus;
-            _clearJobReorderTargets(itemsContainer);
-            if (!draggedStatus || draggedStatus !== group.key || !draggedId) return;
-            if (draggedId === card.dataset.id) return;
-            e.preventDefault();
-            e.stopPropagation();
-            const rect = card.getBoundingClientRect();
-            const insertAfter = e.clientY >= rect.top + rect.height / 2;
-            await reorderJobWithinGroup(group.key, draggedId, card.dataset.id, insertAfter);
-        });
         card.addEventListener('dragend', () => {
             _draggedJobId = null;
             _draggedJobStatus = null;
             card.classList.remove('reorder-dragging');
             itemsContainer.classList.remove('job-reorder-active');
-            _clearJobReorderTargets(itemsContainer);
             if (_pendingJobReflowTimer) {
                 clearTimeout(_pendingJobReflowTimer);
                 _pendingJobReflowTimer = null;
