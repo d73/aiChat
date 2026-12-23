@@ -97,10 +97,6 @@
     background: var(--bg-msg-hover);
 }
 
-.job-pipeline-card .job-title {
-    font-size: inherit;
-}
-
 .job-card:not(.job-pipeline-card) .job-stage-badge { flex-shrink: 0; }
 
 .job-stage-badge {
@@ -479,13 +475,13 @@ a.job-wait-badge:hover { text-decoration: underline; }
 /* .job-status-dot â€” shared in style.css */
 
 .job-title {
-    font-size: var(--sb-title-fs);
-    font-weight: var(--fw-semibold);
+    font-size: var(--chat-font-size);
+    font-weight: normal;
     color: var(--text);
     white-space: normal;
     overflow-wrap: anywhere;
     overflow: hidden;
-    line-height: var(--sb-title-lh);
+    line-height: 1.5;
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
