@@ -72,6 +72,12 @@ def verify(page, url, marked):
     input_box.fill("/summary @")
     expect(mention_menu).to_be_visible()
     input_box.press("Escape")
+    expect(input_box).to_have_value("")
+    input_box.fill("@c2 first line\nsecond line")
+    input_box.press("Escape")
+    expect(input_box).to_have_value("")
+    expect(input_box).to_be_focused()
+    expect(page.locator("#send")).to_be_disabled()
     expect(mention_menu).to_be_hidden()
     assert input_box.get_attribute("aria-activedescendant") is None
     print("PASS: cold load with Sessions, mention autocomplete, keyboard focus, and slash selection")
@@ -195,7 +201,8 @@ def verify(page, url, marked):
 
     for text in ("/ping @c2", "/summary please @all"):
         input_box.fill(text)
-        input_box.press("Escape")
+        input_box.press("End")
+        input_box.press("Space")
         input_box.press("Enter")
         assert sent()[-1]["text"] == text, sent()
     for command in ("/continue", "/clear"):
@@ -226,7 +233,7 @@ def verify(page, url, marked):
     assert card.locator(".msg-text").text_content().splitlines() == [
         "c2 · Idle for <1 min", "c10 · Working · details pending",
     ]
-    with page.expect_response(re.compile(r"/composer/index\.js\?v=21$")) as entry, \
+    with page.expect_response(re.compile(r"/composer/index\.js\?v=22$")) as entry, \
             page.expect_response(re.compile(r"/composer/menus\.js\?v=9$")) as menus:
         page.reload()
     assert entry.value.ok and menus.value.ok

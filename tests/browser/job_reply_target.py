@@ -101,6 +101,11 @@ def check_reply_target(page, url, screenshot):
     expect(pill).to_contain_text("none")
     expect(composer.locator("#job-reply-target-btn")).to_be_visible()
     assert page.locator("#job-reply-target-clear").count() == 0
+    draft.fill("@c1 first line\nsecond line")
+    draft.press("Escape")
+    expect(draft).to_have_value("")
+    expect(draft).to_be_focused()
+    expect(page.locator("#job-send")).to_be_disabled()
     draft.fill("Please review the changes.")
     expect(page.locator("#job-send")).to_be_disabled()
     draft.press("Enter")
@@ -225,7 +230,7 @@ def check_escape_shortcut(page):
         };
     }""")
     draft.press("Enter")
-    page.keyboard.press("Escape")
+    back.click()
     other_row.click()
     expect(draft).to_have_value("Draft for Job #43")
     page.evaluate("window.finishJobTestSend()")

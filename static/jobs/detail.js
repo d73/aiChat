@@ -158,6 +158,17 @@ export function createJobDetail({
         if (!input) return;
         input.addEventListener('keydown', (e) => {
             if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Escape' && input.value && !e.defaultPrevented && !e.repeat) {
+                e.preventDefault();
+                e.stopPropagation();
+                stopVoice();
+                closeJobMentionMenu();
+                input.classList.remove('job-starter-prefill');
+                input.placeholder = 'Message...';
+                input.value = '';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                return;
+            }
             if (e.key === 'Enter' && !jobMentionVisible) {
                 window.ComposerSettings.enter(e, input, sendJobMessage);
                 return;

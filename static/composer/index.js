@@ -20,6 +20,14 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
 
         input.addEventListener('keydown', (e) => {
             if (e.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Escape' && input.value && !e.defaultPrevented && !e.repeat) {
+                e.preventDefault();
+                e.stopPropagation();
+                voice.stopVoice(false);
+                input.value = '';
+                input.dispatchEvent(new Event('input', { bubbles: true }));
+                return;
+            }
             if (e.key !== 'Enter') {
                 menus.handleMenuKey(e);
                 return;
