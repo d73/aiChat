@@ -166,7 +166,13 @@ def main():
         # Leave byte zero locked. Diagnostics can read the rest before ports exist.
         lock.seek(1)
         lock.truncate()
-        lock.write(json.dumps({"pid": os.getpid()}).encode())
+        import ctypes
+
+        owner = {"pid": os.getpid(), "profile": os.environ["DTU_CHAT_ID"]}
+        times = [ctypes.c_ulonglong() for _ in range(4)]
+        if ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(-1), *map(ctypes.byref, times)):
+            owner["created"] = times[0].value
+        lock.write(json.dumps(owner).encode())
         lock.flush()
         host = "127.0.0.1"
         server_config.update(host=host, allow_lan=False)
