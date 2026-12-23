@@ -386,7 +386,7 @@ function openSidebarJob(id, { focus = true, mentionTarget, reveal } = {}) {
         const host = document.getElementById('main-job-view');
         const conversation = document.getElementById('jobs-conversation-view');
         mainJob = { scroll: timeline.scrollTop };
-        document.getElementById('input').before(conversation.querySelector('.jobs-conv-input'));
+        document.querySelector('#input-row .message-field').before(conversation.querySelector('.jobs-conv-input'));
         host.append(conversation);
         host.hidden = host.inert = false;
         timeline.inert = true;
