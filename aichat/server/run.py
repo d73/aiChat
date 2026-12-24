@@ -172,8 +172,9 @@ def main():
         times = [ctypes.c_ulonglong() for _ in range(4)]
         if ctypes.windll.kernel32.GetProcessTimes(ctypes.c_void_p(-1), *map(ctypes.byref, times)):
             owner["created"] = times[0].value
-        lock.write(json.dumps(owner).encode())
-        lock.flush()
+        # A recovering launcher can prove this process still has this exact file open.
+        owner["lockHandle"] = msvcrt.get_osfhandle(lock.fileno())
+        args.recovery_owner = owner
         host = "127.0.0.1"
         server_config.update(host=host, allow_lan=False)
         # Let Windows assign both ports and keep ownership until uvicorn takes over.
@@ -183,6 +184,9 @@ def main():
             listener.bind((host, 0))
         port = server_config["port"] = args.web_socket.getsockname()[1]
         mcp_port = config["mcp"]["http_port"] = args.mcp_socket.getsockname()[1]
+        owner.update(port=port, mcp_port=mcp_port)
+        lock.write(json.dumps(owner).encode())
+        lock.flush()
         os.environ.update(AICHAT_PORT=str(port), AICHAT_MCP_HTTP_PORT=str(mcp_port))
         locked_by = "env"
     browser_url = web_ui_url(host, port)
@@ -453,6 +457,21 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     if args.interactive_start and startup is not None:
         run_web_server(server, context.set_shutdown_hook, plugins, sockets=[startup.detach()])
     elif args.dtu:
+        import _winapi
+        import threading
+
+        owner = args.recovery_owner
+        name = f"Local\\DTU-chat-{owner['pid']}-{owner.get('created', 0)}"
+        stop = _winapi.CreateEventW(0, True, False, name)
+
+        def watch_recovery():
+            try:
+                _winapi.WaitForSingleObject(stop, _winapi.INFINITE)
+                server.should_exit = True
+            finally:
+                _winapi.CloseHandle(stop)
+
+        threading.Thread(target=watch_recovery, daemon=True).start()
         run_web_server(server, context.set_shutdown_hook, plugins, sockets=[args.web_socket])
     else:
         run_web_server(server, context.set_shutdown_hook, plugins)
