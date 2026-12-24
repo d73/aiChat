@@ -64,6 +64,14 @@ class HistoryDeliveryTests(unittest.TestCase):
         self.assertFalse(app.ws_clients)
         return frames
 
+    def test_invalid_saved_limit_still_completes_history(self):
+        from aichat.server.room_settings import normalize_loaded
+
+        self.settings['history_limit'] = 'oops'
+        normalize_loaded(self.settings)
+        frames = self.read_connection()
+        self.assertIn('history_complete', [frame['type'] for frame in frames])
+
     def test_live_message_and_status_do_not_change_history_boundary(self):
         saved = [self.messages.add('Ben', f'Message {i}', channel='work' if i % 2 else 'general',
                                   timestamp=100 + i, _bulk=True) for i in range(205)]

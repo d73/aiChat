@@ -33,6 +33,28 @@ class SettingsLoadTests(unittest.TestCase):
         app.room_settings.update(self._saved)
         self._tmp.cleanup()
 
+    def test_saved_limits_use_live_bounds_and_fallbacks(self):
+        for raw, expected in [
+            (["oops", None, {}], [50, None, None]),
+            ([" 3 ", "4", "0"], [3, 4, 0]),
+            ([10001, 100, 101], [10000, 50, 100]),
+            ([-1, 0, -1], [1, 1, 0]),
+            (["all", 4, 10], ["all", 4, 10]),
+        ]:
+            with self.subTest(raw=raw):
+                keys = ("history_limit", "max_agent_hops", "rules_refresh_interval")
+                saved = dict(zip(keys, raw), history_default_v2=True)
+                self.path.write_text(json.dumps(saved), "utf-8")
+                app._load_settings()
+                self.assertEqual([app.room_settings.get(k) for k in keys], expected)
+
+    def test_legacy_all_history_still_migrates(self):
+        app.room_settings.pop("history_default_v2", None)
+        self.path.write_text('{"history_limit":"all"}', "utf-8")
+        app._load_settings()
+        self.assertEqual(app.room_settings["history_limit"], 50)
+        self.assertTrue(app.room_settings["history_default_v2"])
+
     def corrupt_copies(self):
         return sorted(p.name for p in Path(self._tmp.name).glob("settings.json.corrupt-*"))
 

@@ -174,9 +174,30 @@ def valid_sidebar_width(value: object) -> bool:
     return type(value) is int and 140 <= value <= 400
 
 
+def _validated_limits(values: dict) -> dict:
+    """Return valid overrides only, so invalid edits leave current settings intact."""
+    result = {}
+    for key, minimum, maximum in (("max_agent_hops", 1, 50), ("rules_refresh_interval", 0, 100)):
+        if key in values:
+            try:
+                result[key] = max(minimum, min(int(values[key]), maximum))
+            except (ValueError, TypeError, OverflowError):
+                pass
+    if "history_limit" in values:
+        history = str(values["history_limit"]).strip().lower()
+        if history == "all":
+            result["history_limit"] = "all"
+        else:
+            try:
+                result["history_limit"] = max(1, min(int(history), 10000))
+            except ValueError:
+                pass
+    return result
+
+
 def updated_settings(current: dict, new: dict) -> dict:
     """Return a patch of validated edits without mutating current."""
-    result = {}
+    result = _validated_limits(new)
     preferences = new.get("ui_prefs")
     width = new.get("channel_sidebar_width")
     if "channel_sidebar_width" not in current and "channel_sidebar_width" not in new:
@@ -202,13 +223,6 @@ def updated_settings(current: dict, new: dict) -> dict:
     pill_order = clean_agent_pill_order(new.get("agent_pill_order"))
     if pill_order is not None:
         result["agent_pill_order"] = pill_order
-    if "max_agent_hops" in new:
-        try:
-            hops = int(new["max_agent_hops"])
-            hops = max(1, min(hops, 50))
-            result["max_agent_hops"] = hops
-        except (ValueError, TypeError, OverflowError):
-            pass
     if "contrast" in new and new["contrast"] in ("normal", "high"):
         result["contrast"] = new["contrast"]
     toolbar_order = normalize_toolbar_order(new.get("toolbar_order"))
@@ -232,22 +246,6 @@ def updated_settings(current: dict, new: dict) -> dict:
     if "agent_colors" not in current and isinstance(new.get("agent_colors"), dict):
         result["agent_colors"] = clean_agent_colors(new["agent_colors"])
         result["agent_colors_revision"] = current.get("agent_colors_revision", 0) + 1
-    if "rules_refresh_interval" in new:
-        try:
-            ri = int(new["rules_refresh_interval"])
-            result["rules_refresh_interval"] = max(0, min(ri, 100))
-        except (ValueError, TypeError, OverflowError):
-            pass
-    if "history_limit" in new:
-        val = str(new["history_limit"]).strip().lower()
-        if val == "all":
-            result["history_limit"] = "all"
-        else:
-            try:
-                val_int = int(val)
-                result["history_limit"] = max(1, min(val_int, 10000))
-            except (ValueError, TypeError, OverflowError):
-                pass
     if "inactive_hours" in new:
         hours = clean_inactive_hours(new["inactive_hours"])
         if hours is not None:
@@ -264,6 +262,12 @@ def normalize_loaded(values: dict):
     """Normalize hand-edited settings in place and return saved agent ordering."""
     if not valid_sidebar_width(values.get("channel_sidebar_width")):
         values.pop("channel_sidebar_width", None)
+    limits = _validated_limits(values)
+    # Invalid saved overrides must fall back to the router and rules defaults.
+    values.pop("max_agent_hops", None)
+    values.pop("rules_refresh_interval", None)
+    values["history_limit"] = 50
+    values.update(limits)
     # One-time move off the old default ("all"): loading every message per channel on
     # connect grows without bound. Users can still pick All in Settings afterwards.
     if not values.get("history_default_v2"):
