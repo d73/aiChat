@@ -1,0 +1,49 @@
+#job-customization {
+    width: min(540px, 94vw);
+    max-height: 90dvh;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    color: var(--text);
+    background: var(--bg-msg, #162030);
+    overflow-wrap: anywhere;
+}
+#job-customization::backdrop { background: rgb(0 0 0 / 55%); }
+#job-customization :is(header, footer, section > div) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-block: 8px;
+}
+#job-customization :is(header, section) { padding: 14px 20px; }
+#job-customization header {
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+    font-weight: 600;
+}
+#job-customization section { max-height: calc(90dvh - 84px); overflow: auto; }
+#job-customization span { text-align: right; }
+#job-customization :is(h3, small) {
+    color: var(--accent);
+    font-size: var(--fs-base);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+#job-customization :is(h3, footer) {
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+}
+#job-customization p { line-height: 1.5; margin: 10px 0 16px; }
+#job-customization button {
+    font: inherit;
+    font-weight: 600;
+    color: inherit;
+    background: transparent;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    padding: 7px 12px;
+    cursor: pointer;
+}
+#job-customization button:hover { background: var(--accent-soft); }
+#job-customization button:disabled { opacity: .6; cursor: default; }

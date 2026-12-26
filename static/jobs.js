@@ -102,6 +102,7 @@ function setJobsEnabled(enabled) {
     if (enabled === jobsEnabled) return;
     jobsEnabled = enabled;
     if (!enabled) jobDetail?.closeInspector();
+    if (!enabled) document.getElementById('job-customization')?.close();
     document.body.classList.toggle('jobs-off', !enabled);
     if (!enabled) {
         if (jobFilterPanel.matches(':popover-open')) closeJobFilter(false);
@@ -1109,6 +1110,7 @@ window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
     get enabled() { return jobsEnabled; },
+    customize: async () => (await import('./jobs/customization.js')).openCustomization(activeChannel),
     fetchJob, renderUnavailableJob,
     canSend: text => jobsEnabled && !!mainJob && mainJob.id === activeJobId && !!jobDetail?.canSendJob(text),
     applyFilters: applyJobFilters,
