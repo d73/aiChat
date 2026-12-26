@@ -8,7 +8,7 @@ from time import perf_counter
 from unittest.mock import Mock, patch
 
 from aichat.jobs.jobs import JobStore
-from aichat.jobs.read_gateway import JobReadGateway
+from aichat.jobs.gateway import JobGateway
 from aichat.jobs.job_service import JobService
 from aichat.server import mcp_bridge as bridge
 from aichat.server.registry import RuntimeRegistry
@@ -32,7 +32,7 @@ class JobBaseline(unittest.TestCase):
         service = JobService(jobs, router, registry, wake)
         ctx = Mock()
         ctx.request_context.request.headers = {"authorization": f"Bearer {writer['token']}"}
-        self.enterContext(patch.multiple(bridge, jobs=jobs, job_service=service, job_gateway=JobReadGateway(service),
+        self.enterContext(patch.multiple(bridge, jobs=jobs, job_service=service, job_gateway=JobGateway(service, jobs),
                                          registry=registry, store=MessageStore(root / "chat.jsonl")))
         self.enterContext(patch.multiple(bridge.reads, _last_job={}, _last_channel={}))
         self.enterContext(patch.object(bridge.presence, "_last_seen", {}))

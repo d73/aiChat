@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from aichat.jobs.jobs import JobStore
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from aichat.server.operator_auth import verify_operator
 from aichat.server.store import MessageStore
 from aichat.server.web_routes.jobs import JobWriteHandlers, build_router
@@ -51,6 +53,8 @@ class JobMessagePinTests(TestCase):
             broadcast=Mock(),
         )
         app = FastAPI()
+        app.state.job_service = JobService(self.jobs, None, None, None)
+        app.state.job_gateway = JobGateway(app.state.job_service, self.jobs)
         app.include_router(build_router(self.handlers, missing_job=missing_job))
         self.app = app
         self.client = self.enterContext(TestClient(app, client=("127.0.0.1", 50000)))
@@ -65,9 +69,7 @@ class JobMessagePinTests(TestCase):
         )
 
     def test_reply_link_is_local_durable_and_validated_before_delivery(self):
-        from aichat.jobs.job_service import JobService
-        service = JobService(self.jobs, None, None, None)
-        self.app.state.job_service = service
+        service = self.app.state.job_service
         service._deliver_mentions = Mock()
         job_id = self.job["id"]
         url = f"/api/jobs/{job_id}/messages"
