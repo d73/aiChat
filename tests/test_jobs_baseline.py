@@ -32,13 +32,13 @@ class JobBaseline(unittest.TestCase):
         service = JobService(jobs, router, registry, wake)
         ctx = Mock()
         ctx.request_context.request.headers = {"authorization": f"Bearer {writer['token']}"}
-        self.enterContext(patch.multiple(bridge, jobs=jobs, job_service=service, job_reads=JobReadGateway(service),
+        self.enterContext(patch.multiple(bridge, jobs=jobs, job_service=service, job_gateway=JobReadGateway(service),
                                          registry=registry, store=MessageStore(root / "chat.jsonl")))
         self.enterContext(patch.multiple(bridge.reads, _last_job={}, _last_channel={}))
         self.enterContext(patch.object(bridge.presence, "_last_seen", {}))
         header, = json.loads(bridge.chat_read(sender="writer", job_id=key, ctx=ctx))
         self.assertEqual((header["job_id"], header["lifecycle"]["core_id"]), (key, "core.active"))
-        with patch.object(bridge.job_reads, "get_job") as select:
+        with patch.object(bridge.job_gateway, "get_job") as select:
             rejected = bridge.chat_read(sender="codex", job_id=1)
             self.assertTrue(rejected.startswith("Error:"))
             select.assert_not_called()
