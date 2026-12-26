@@ -7,6 +7,8 @@ from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 
+from functools import partial
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from aichat.server.job_capability import DISABLED, job_payload
 from fastapi.responses import JSONResponse
@@ -456,7 +458,8 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
         if not getattr(request.app.state, "jobs_enabled", True):
             raise HTTPException(status_code=403, detail=DISABLED)
 
-    router = APIRouter(dependencies=[Depends(require_enabled)])
+    router = APIRouter()
+    add_job_route = partial(router.add_api_route, dependencies=[Depends(require_enabled)])
 
     async def get_jobs(request: Request, channel: str = "", status: str = ""):
         """List jobs, optionally filtered."""
@@ -475,33 +478,31 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
             return missing_job(job_id, "not found")
         return messages
 
-    router.add_api_route("/api/jobs", get_jobs, methods=["GET"])
-    router.add_api_route("/api/jobs/{job_id}", get_job, methods=["GET"])
-    router.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
-    router.add_api_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
-    router.add_api_route("/api/jobs/{job_id}/quota-handoff", handlers.quota_handoff_action, methods=["POST"])
-    router.add_api_route("/api/jobs/{job_id}/watchdog/actions", handlers.apply_job_watchdog_action, methods=["POST"])
-    router.add_api_route("/api/jobs/{job_id}/reopen-requests", handlers.create_job_reopen_request, methods=["POST"])
-    router.add_api_route(
+    add_job_route("/api/jobs", get_jobs, methods=["GET"])
+    add_job_route("/api/jobs/{job_id}", get_job, methods=["GET"])
+    add_job_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
+    add_job_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
+    add_job_route("/api/jobs/{job_id}/quota-handoff", handlers.quota_handoff_action, methods=["POST"])
+    add_job_route("/api/jobs/{job_id}/watchdog/actions", handlers.apply_job_watchdog_action, methods=["POST"])
+    add_job_route("/api/jobs/{job_id}/reopen-requests", handlers.create_job_reopen_request, methods=["POST"])
+    add_job_route(
         "/api/jobs/{job_id}/reopen-requests/{request_id}/decision",
         handlers.decide_job_reopen_request,
         methods=["POST"],
     )
-    router.add_api_route("/api/jobs/reorder", handlers.reorder_jobs, methods=["POST"])
-    router.add_api_route("/api/jobs/{job_id}/messages", get_job_messages, methods=["GET"])
-    router.add_api_route("/api/jobs/{job_id}/messages", handlers.post_job_message, methods=["POST"])
-    router.add_api_route(
+    add_job_route("/api/jobs/reorder", handlers.reorder_jobs, methods=["POST"])
+    add_job_route("/api/jobs/{job_id}/messages", get_job_messages, methods=["GET"])
+    add_job_route("/api/jobs/{job_id}/messages", handlers.post_job_message, methods=["POST"])
+    add_job_route(
         "/api/jobs/{job_id}/messages/{msg_id}/pin", handlers.set_job_message_pin, methods=["PUT"],
     )
-    router.add_api_route("/api/jobs/{job_id}/messages/{msg_id}", handlers.delete_job_message, methods=["DELETE"])
-    router.add_api_route(
+    add_job_route("/api/jobs/{job_id}/messages/{msg_id}", handlers.delete_job_message, methods=["DELETE"])
+    add_job_route(
         "/api/jobs/{job_id}/messages/{msg_index}/resolve",
         handlers.resolve_job_message,
         methods=["POST"],
     )
-    router.add_api_route("/api/jobs/{job_id}", handlers.delete_job, methods=["DELETE"])
-    combined = APIRouter()
-    combined.include_router(router)
-    combined.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
-    combined.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
-    return combined
+    add_job_route("/api/jobs/{job_id}", handlers.delete_job, methods=["DELETE"])
+    router.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
+    router.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
+    return router

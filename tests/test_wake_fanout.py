@@ -28,7 +28,7 @@ class WakeFanoutTests(unittest.IsolatedAsyncioTestCase):
             })
         self.assertEqual(
             agents.trigger.await_args_list,
-            [call(target, message="human: @first @second", channel="ops", prompt="")
+            [call(target, message="human: @first @second", channel="ops", prompt="", human_message_id=7)
              for target in ("first", "second")],
         )
         store.add.assert_called_once_with(

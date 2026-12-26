@@ -10,6 +10,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -325,6 +327,8 @@ class ArchiveRoundTripTests(unittest.TestCase):
             for resolution in resolved:
                 message = self.source_jobs.add_message(job["id"], "codex", resolution, msg_type="suggestion")
                 request = Mock(json=AsyncMock(return_value={"resolution": resolution}))
+                request.app.state.job_gateway = JobGateway(
+                    JobService(self.source_jobs, None, None, None), self.source_jobs)
                 self.assertEqual(asyncio.run(app.job_write_handlers.resolve_job_message(job["id"], message["id"], request)),
                                  {"ok": True, "resolution": resolution})
         self.source_jobs.add_message(job["id"], "codex", "Pending", msg_type="suggestion")
