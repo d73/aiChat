@@ -60,3 +60,26 @@ class JobQueryTests(unittest.TestCase):
         self.assertIn("authenticated", bridge.job_inspect(1, ctx=self.ctx))
         self.assertFalse(self.registry.active_peer_for_token(self.peer["token"]))
         self.assertFalse(self.gateway.mock_calls)
+
+    def test_real_gateway_browser_and_peer(self):
+        from pathlib import Path
+        from test_jobs_disabled import client, configure
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        room = configure(root, {})
+        job = room.jobs.create("Package", "private body", "general", "operator")
+        path = root / "jobs.json"
+        with client(room) as http, patch.object(bridge, "job_gateway", room.app.state.job_gateway):
+            before = (path.stat().st_mtime_ns, path.read_bytes())
+            browser = http.get(f"/api/jobs/{job['id']}/inspect").json()
+            rows = json.loads(bridge.job_discover("general", ctx=self.ctx))
+            self.assertEqual(rows, [browser["summary"]])
+            for _ in range(2):
+                raw = bridge.job_inspect(job["id"], ctx=self.ctx)
+                self.assertNotIn("private body", raw)
+                self.assertNotIn(job["uid"], raw)
+                peer = json.loads(raw)
+                for field in ("summary", "assignment", "wait", "history", "next_cursor"):
+                    self.assertEqual(peer[field], browser[field])
+                self.assertNotIn("Start Job", peer["actions"])
+            self.assertEqual(before, (path.stat().st_mtime_ns, path.read_bytes()))
