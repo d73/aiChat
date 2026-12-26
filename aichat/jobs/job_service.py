@@ -16,6 +16,10 @@ class JobRepository(Protocol):
 
     def get(self, job_id: int) -> dict | None: ...
 
+    def discovery_summaries(self, channel, status, can_read) -> list[dict]: ...
+
+    def inspection_snapshot(self, job_id, can_read) -> tuple[dict, dict | None] | None: ...
+
     def get_messages(self, job_id: int) -> list[dict] | None: ...
 
     def add_message(
@@ -83,6 +87,12 @@ class JobService:
 
     def get_job(self, job_id: int) -> dict | None:
         return self._repository.get(job_id)
+
+    def discovery_summaries(self, channel, status, can_read):
+        return self._repository.discovery_summaries(channel, status, can_read)
+
+    def inspection_snapshot(self, job_id, can_read):
+        return self._repository.inspection_snapshot(job_id, can_read)
 
     def get_messages(self, job_id: int) -> list[dict] | None:
         return self._repository.get_messages(job_id)

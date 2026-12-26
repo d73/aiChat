@@ -282,6 +282,31 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 and (can_read is None or can_read(job))
             ]
 
+    def discovery_summaries(self, channel, status, can_read):
+        from .inspector import summary
+
+        # Legacy list_all may persist missing sort orders. Inspection never repairs data.
+        core = core_status(status) if status else None
+        with self._lock:
+            return [summary(job) for job in self._jobs
+                    if (not channel or job["channel"] == channel)
+                    and (not status or job["lifecycle"]["core_id"] == core)
+                    and can_read(job)]
+
+    def inspection_snapshot(self, job_id, can_read):
+        from .inspector import summary
+
+        with self._lock:
+            job = next((j for j in self._jobs if j["id"] == job_id), None)
+            if job is None or not can_read(job):
+                return None
+            snapshot = self._snapshot(job, can_read)
+            # Policy input only. Never returned in the inspector projection.
+            snapshot["_quota_fenced"] = list(job.get("_quota_fenced", ()))
+            target_id = snapshot.get("wait_target", {}).get("job_id")
+            target = next((summary(j) for j in self._jobs if j["id"] == target_id), None) if target_id else None
+            return snapshot, target
+
     def _find_snapshot(self, matches: Callable[[dict], bool], can_read=None) -> dict | None:
         with self._lock:
             job = next((item for item in self._jobs if matches(item)), None)
