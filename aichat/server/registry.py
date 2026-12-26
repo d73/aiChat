@@ -796,14 +796,18 @@ class RuntimeRegistry:
 
     def active_peer_for_token(self, token: str) -> bool:
         """Check an active peer without extending or recovering a registration."""
+        return self.active_instance_for_token(token) is not None
+
+    def active_instance_for_token(self, token: str) -> dict | None:
+        """Read the current peer without renewing presence or reviving retired tokens."""
         if not token:
-            return False
+            return None
         supplied = token.encode("utf-8")
         with self._lock:
-            return any(
-                instance.state == "active" and hmac.compare_digest(supplied, instance.token.encode("utf-8"))
-                for instance in self._instances.values()
-            )
+            for instance in self._instances.values():
+                if instance.state == "active" and hmac.compare_digest(supplied, instance.token.encode("utf-8")):
+                    return _inst_dict(instance)
+        return None
 
     def is_pending(self, name: str) -> bool:
         with self._lock:

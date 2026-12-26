@@ -1199,6 +1199,46 @@ def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict]
     return json.dumps({**_job_reference(job), "decision_cards": job.get("decision_cards", [])})
 
 
+def _job_query(ctx, query):
+    from aichat.jobs.inspector import InspectionViewer
+
+    if _jobs_disabled():
+        return _JOBS_DISABLED
+    actor = registry.active_instance_for_token(_extract_agent_token(ctx)) if registry else None
+    if not actor:
+        return "Error: an authenticated Job peer is required."
+    if job_gateway is None:
+        return "Error: the Job store is unavailable."
+    # Registered MCP peers have room-wide Job access, as in chat_read.
+    viewer = InspectionViewer(key="peer:" + actor["identity_id"], agent=actor,
+                              is_operator=False, is_peer=True, can_read=lambda job: True)
+    result = query(job_gateway, viewer)
+    if result is None:
+        return "Error: Job unavailable."
+    return json.dumps(result, ensure_ascii=False)
+
+
+def job_discover(channel: str | None = None, status: str | None = None,
+                 ctx: Context | None = None) -> str:
+    """List visible Job summaries for the active peer without marking any Job read.
+
+    Optional channel and status filters. Example [{"id":1,"title":"Check","channel":"dev","status":"open"}].
+    """
+    return _job_query(ctx, lambda gateway, viewer: gateway.discover_jobs(channel, status, viewer=viewer))
+
+
+def job_inspect(job_id: int, cursor: str | None = None, ctx: Context | None = None) -> str:
+    """Read a Job snapshot and recorded history as the active peer without marking it read.
+
+    Pass next_cursor for older events. Omit cursor to refresh after a stale cursor error.
+    Missing and inaccessible Jobs both return Job unavailable.
+    """
+    try:
+        return _job_query(ctx, lambda gateway, viewer: gateway.inspect_job(job_id, viewer=viewer, cursor=cursor))
+    except ValueError:
+        return "Error: invalid or stale cursor. Refresh without a cursor."
+
+
 def job_close(job_id: int, expected_version: int, note: str | None = None,
               channel: str | None = None, ctx: Context | None = None, *, quota_episode: str | None = None) -> str:
     """Complete an Active Job in any channel with an active peer registration.
@@ -1370,6 +1410,7 @@ async def decision_mail_report(claim_id: str, kind: ReportKind, payload: dict, c
 _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary,
+    job_discover, job_inspect,
     job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
     job_set_decision_cards, job_set_handoff_policy, job_quota_handoff,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,
