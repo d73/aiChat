@@ -504,6 +504,7 @@ export function createJobDetail({
     function renderHeader() {
         const job = getJob(activeJobId);
         if (!job) return;
+        window.JobsPanel?.showDetail(job);
         const state = jobStates.find(option => option.value === job.status);
         const dot = document.getElementById('job-detail-status');
         const stateButton = document.getElementById('job-detail-state');

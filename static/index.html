@@ -32,6 +32,7 @@
     <link rel="stylesheet" href="/static/visible-controls.css?v=2">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=2">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
+    <link rel="stylesheet" href="/static/jobs/panel.css">
     <link rel="stylesheet" href="/static/jobs.css?v=267">
     <link rel="stylesheet" href="/static/inbox.css?v=3">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
@@ -326,6 +327,7 @@
                         <span class="side-panel-title">Jobs</span>
                         <button type="button" class="job-filter-trigger" popovertarget="jobs-view-filter" aria-controls="jobs-view-filter" aria-expanded="false">Filter: All</button>
                     </div>
+                    <div id="jobs-panel-tools"></div>
                     <div id="jobs-list" tabindex="-1" role="region" aria-label="Job list"></div>
                 </div>
                 <div id="jobs-conversation-view" class="hidden">
@@ -356,6 +358,7 @@
                             <div class="job-detail-dropdown" id="job-detail-assignee-options" role="listbox" aria-label="Assigned To" hidden></div>
                             <div class="job-detail-dropdown" id="job-waiting-picker" role="listbox" aria-label="Waiting On" hidden></div>
                         </div>
+                        <div id="jobs-detail-tools"></div>
                         <p id="job-detail-update-error" role="alert"></p>
                     </div>
                     <div id="jobs-attention-notice" class="job-attention-strip" hidden>

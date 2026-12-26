@@ -2,6 +2,7 @@ import {
     createJobPresentation, jobAssignmentChips, jobWaitingOnChip, jobWatchdogBadge,
     jobPipelineLabels, manualJobStatuses,
 } from './presentation.js?v=3';
+import { createPanel } from './panel.js';
 import { openWaitTarget } from './waiting.js';
 
 // The Jobs panel owns the live records and detail view. The board owns their
@@ -20,6 +21,7 @@ export function createJobsBoard({
     const idleMinute = 60_000;
     const idleMinimum = 6;
     let listView;
+    let panel;
     let jobsPanel;
     let idleTimer;
     let cardTooltip;
@@ -30,6 +32,7 @@ export function createJobsBoard({
         listView = document.getElementById('jobs-list-view');
         if (!jobsPanel || !listView) return;
 
+        panel = createPanel(renderJobsList);
         const syncView = () => {
             if (!isListVisible()) hideCardTooltip();
             refreshIdleLabels();
@@ -211,11 +214,14 @@ export function createJobsBoard({
         list.innerHTML = '';
 
         // Jobs are global — show all regardless of channel
-        const filtered = jobFilter();
-        const channelJobs = filtered ? getJobs().filter(filtered) : getJobs();
+        const filter = jobFilter();
+        const source = filter ? getJobs().filter(filter) : getJobs();
+        const view = panel?.project(source);
+        const filtered = filter || view?.filtered;
+        const channelJobs = view?.items ?? source;
 
-        const pipelineMode = jobPresentation.hasPlugins();
-        const groups = pipelineMode ? Array.from(jobPipelineLabels, ([filter, label]) => {
+        const pipelineMode = !view?.queue && jobPresentation.hasPlugins();
+        const groups = view?.queue ? [view.queue] : pipelineMode ? Array.from(jobPipelineLabels, ([filter, label]) => {
             const status = manualJobStatuses.get(filter);
             return { key: status ?? filter, label, filter, items: [], readOnly: !status };
         }) : [
@@ -227,7 +233,7 @@ export function createJobsBoard({
         for (const a of channelJobs) {
             const presentation = jobPresentation.forJob(a);
             presentations.set(a.id, presentation);
-            const g = groups.find(g => pipelineMode ? g.filter === presentation.filter : g.key === a.status);
+            const g = view?.queue || groups.find(g => pipelineMode ? g.filter === presentation.filter : g.key === a.status);
             if (g) g.items.push(a);
         }
 
@@ -274,6 +280,11 @@ export function createJobsBoard({
             empty.className = 'jobs-empty';
             empty.textContent = visibleGroups.length ? 'No Jobs in the selected statuses.' : 'Select a status to see Jobs.';
             list.appendChild(empty);
+        } else if (view?.filtered && !channelJobs.length) {
+            const empty = document.createElement('div');
+            empty.className = 'jobs-empty';
+            empty.textContent = 'No matching Jobs.';
+            list.append(empty);
         } else if (!filtered && channelJobs.length === 0) {
             const empty = document.createElement('div');
             empty.className = 'jobs-empty';
@@ -283,7 +294,7 @@ export function createJobsBoard({
 
         for (const group of visibleGroups) {
             if (pipelineMode && !channelJobs.length) continue;
-            group.items.sort(_compareJobsForList);
+            group.items.sort(view?.queue?.compare ?? _compareJobsForList);
 
             if (filtered && !group.items.length) continue;
             if (filtered) group.readOnly = true;
@@ -340,6 +351,7 @@ export function createJobsBoard({
 
             for (const a of group.items) {
                 const card = createJobCard(a, group, presentations.get(a.id), pipelineMode, itemsContainer);
+                panel?.decorate(card, a);
                 itemsInner.appendChild(card);
             }
 
