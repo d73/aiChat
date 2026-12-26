@@ -37,6 +37,14 @@ class JobBaseline(unittest.TestCase):
         self.enterContext(patch.object(bridge.presence, "_last_seen", {}))
         header, = json.loads(bridge.chat_read(sender="writer", job_id=key, ctx=ctx))
         self.assertEqual((header["job_id"], header["lifecycle"]["core_id"]), (key, "core.active"))
+        with patch.object(bridge.read_gateway, "gateway") as select:
+            rejected = bridge.chat_read(sender="codex", job_id=1)
+            self.assertTrue(rejected.startswith("Error:"))
+            select.assert_not_called()
+        self.assertNotIn("codex", bridge.reads._last_job)
+        failed = bridge.chat_read(sender="writer", job_id=9999, ctx=ctx)
+        self.assertTrue(failed.startswith("Error:"), failed)
+        self.assertEqual(bridge.reads._last_job["writer"], key)
         body = "@a2 @a2 @a3 @unknown @writer"
         reply = bridge.chat_send("writer", body, ctx=ctx)
         self.assertTrue(reply.startswith("Sent"), reply)

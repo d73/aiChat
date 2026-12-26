@@ -2,6 +2,7 @@
 import json
 import unittest
 
+from aichat.jobs.read_gateway import gateway, legacy
 from jobs_fixture import Profile, synthetic_profile
 
 
@@ -59,6 +60,10 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(snapshot(root), final)
             recovered = Profile(root, p.clock)
             store = recovered.store
+            reads = gateway(legacy(store))
+            self.assertEqual(reads.list_jobs("", ""), expected)
+            for row in expected:
+                self.assertEqual(reads.get_job(row["id"]), p.store.get(row["id"]))
             self.assertEqual(store.list_all(), expected)
             ordered = sorted(store.list_all(status="done"), key=lambda j: -j["sort_order"])
             self.assertEqual([j["id"] for j in ordered], ids)

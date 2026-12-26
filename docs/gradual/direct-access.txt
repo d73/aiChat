@@ -32,6 +32,7 @@ aiChat/aichat/jobs/job_watchdog.py jobs.watchdog_action 1
 aiChat/aichat/jobs/jobs.py JobRepository 2
 aiChat/aichat/jobs/jobs.py JobStore 2
 aiChat/aichat/jobs/jobs.py jobs.json 1
+aiChat/aichat/jobs/read_gateway.py JobRepository 2
 aiChat/aichat/jobs/repository.py JobRepository 1
 aiChat/aichat/jobs/repository.py _jobs.append 1
 aiChat/aichat/jobs/repository.py _jobs.insert 1
@@ -81,7 +82,7 @@ aiChat/aichat/server/context.py aichat.jobs.jobs 1
 aiChat/aichat/server/mcp_bridge.py JobStore 2
 aiChat/aichat/server/mcp_bridge.py aichat.jobs.jobs 2
 aiChat/aichat/server/mcp_bridge.py jobs.close_as_peer 1
-aiChat/aichat/server/mcp_bridge.py jobs.get 3
+aiChat/aichat/server/mcp_bridge.py jobs.get 2
 aiChat/aichat/server/mcp_bridge.py jobs.quota_handoff_action 1
 aiChat/aichat/server/mcp_bridge.py jobs.set_decision_cards 1
 aiChat/aichat/server/mcp_bridge.py jobs.set_wait_target 1
@@ -118,7 +119,6 @@ aiChat/aichat/server/web_routes/messaging.py JobStore 2
 aiChat/aichat/server/web_routes/messaging.py aichat.jobs.jobs 1
 aiChat/aichat/server/web_socket.py JobStore 2
 aiChat/aichat/server/web_socket.py aichat.jobs.jobs 1
-aiChat/aichat/server/web_socket.py jobs.list_all 1
 aiChat/aichat/sessions/session_engine.py _store.list_all 3
 aiChat/tools/build_release.py jobs.css 1
 aiChat/tools/build_release.py jobs.js 1

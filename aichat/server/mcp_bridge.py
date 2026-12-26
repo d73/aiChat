@@ -3,6 +3,7 @@
 Serves Streamable HTTP at /mcp.
 """
 
+from aichat.jobs import read_gateway
 import asyncio
 import json
 import time
@@ -563,7 +564,7 @@ def chat_read(
     if job_id and jobs is None:
         return "Error: the Job store is unavailable."
     if job_id and jobs is not None:
-        job = jobs.get(job_id)
+        job = read_gateway.gateway(read_gateway.legacy(jobs)).get_job(job_id)
         if job is None:
             return f"Error: {_missing_job_message(job_id)}"
         msgs = list(job["messages"])

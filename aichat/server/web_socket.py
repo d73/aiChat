@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from aichat.jobs import read_gateway
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
@@ -171,8 +172,8 @@ class WebSocketTransport:
         # Send hats
         await self.send_frame(websocket, json.dumps({"type": "hats", "data": agent_hats}))
 
-        # Send jobs
-        await self.send_frame(websocket, json.dumps({"type": "jobs", "data": jobs.list_all()}))
+        job_reads = read_gateway.gateway(read_gateway.legacy(jobs))
+        await self.send_frame(websocket, json.dumps({"type": "jobs", "data": job_reads.list_jobs("", "")}))
 
         # Send schedules
         await self.send_frame(websocket, json.dumps({"type": "schedules", "data": schedules.list_all()}))

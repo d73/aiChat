@@ -44,3 +44,27 @@ Dynamic paths, aliases, same-count substitutions and runtime authorization requi
 manual review. Browser projections are covered by the matrix, not inferred from
 array accesses. Disabled mode, replay after re-enable and cross-transport parity
 remain future gates. No live delivery or browser flows were exercised here.
+
+## G1.1 list and detail reads
+
+The preceding matrix describes the G0 baseline. HTTP list/detail, messaging list
+and the active-list callback now pass their existing JobService to
+read_gateway.gateway. MCP chat_read and the initial WS jobs frame use
+read_gateway.legacy to adapt their existing repository through JobService.
+The gateway returns the legacy reader by default. An isolated test can pass
+an override and then omit it to revert without state transfer or event replay.
+Errors propagate once. Sender resolution, destination updates, missing-record
+responses and message reads remain in the original handlers.
+
+Remaining direct reads include MCP post validation, app event and rename
+handling, mention receipts, archive export, run.py callbacks, mail coordination,
+watchdog and external tooling. See direct-access.txt for the lexical inventory,
+which also includes types and unrelated matches. This change introduces no
+live selector, write routing, wake producer or storage layer.
+
+From aiChat with the project interpreter and a disposable temporary directory,
+run `python -B -m unittest discover -s tests -p "test_job*.py"` for contracts.
+Run python -B -c "import sys,runpy; sys.path.insert(0,'tests'); runpy.run_module('test_job_gateway',run_name='__main__')"
+for median microseconds per call across seven batches of 50 on the synthetic
+fixture. Direct calls use the same repository as the adapter. These figures
+include adapter construction and exclude network and rendering time.

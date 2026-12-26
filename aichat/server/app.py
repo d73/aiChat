@@ -1,5 +1,6 @@
 """aiChat — FastAPI web UI + agent auto-trigger."""
 
+from aichat.jobs import read_gateway
 import asyncio
 from datetime import datetime, timezone
 import json
@@ -178,7 +179,7 @@ class Application(AppContext):
             get_registry=lambda: self.registry,
             get_agents=lambda: self.agents,
             get_agent_config=lambda: self.config.get("agents", {}),
-            list_active_jobs=lambda: self.app.state.job_service.list_jobs("", ACTIVE),
+            list_active_jobs=lambda: read_gateway.gateway(self.app.state.job_service).list_jobs("", ACTIVE),
             allowed_wake_target=lambda channel: self.session_engine.get_allowed_wake_target(channel) if self.session_engine else None,
             broadcast=lambda msg: self.broadcast(msg),
             broadcast_clear=lambda channel: self.broadcast_clear(channel=channel),
