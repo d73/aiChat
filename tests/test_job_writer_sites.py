@@ -13,7 +13,7 @@ quota_handoff_action reconcile_quota_pauses configure_quota_handoffs save_quota_
 resolve_restart_waits bind_wait_wake finish_wait_wake tick_watchdog watchdog_action
 deliver_watchdog_wake set_decision_cards decision_answer_guard reconcile_decision_cards
 set_message_pin delete_message resolve_message add_message rename_channel expire_archives
-record_guard_review post_message_sync
+record_guard_review post_message_sync restore_job restore_message restore_updated_at
 """.split())
 GENERIC = set("create delete assign accept decline reorder rotate _save _jobs post_message".split())
 FILES = set("write_text write_bytes rename replace unlink open save copyfile move atomic_write_text".split())
@@ -27,7 +27,10 @@ def sites(source):
     tree = ast.parse(source)
     parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
     aliases = {"jobs", "_jobs", "job_store", "jobs_store", "_repository", "job_repo",
-               "job_service", "JobStore", "JobRepository", "require_jobs", "get_jobs"}
+               "job_service", "JobStore", "JobRepository", "require_jobs", "get_jobs",
+               "job_gateway", "gateway", "_store", "_job_store", "_posts", "commands",
+               "maintenance", "JobGateway", "LegacyWriterCommands", "LegacyWaitCommands",
+               "LegacyLifecycleCommands"}
     paths = set()
     bindings = []
     for node in ast.walk(tree):
@@ -122,6 +125,14 @@ def write(path):
         for token in ("Backend(path)", "second.delete", "item.rotate(limits, now)",
                       "second._jobs", "getattr(second, action)", "dst.write_text(payload)"):
             self.assertIn("write " + token, found)
+
+    def test_generic_writer_receivers(self):
+        for receiver in ("app.state.job_gateway", "self._store", "self._job_store",
+                         "self._posts", "maintenance", "LegacyWriterCommands(source)"):
+            for operation in ("create", "delete", "reorder", "rotate", "post_message"):
+                with self.subTest(receiver=receiver, operation=operation):
+                    source = f"def apply(): lazy = {receiver}; callback = lazy.{operation}"
+                    self.assertIn(f"apply lazy.{operation}", list(sites(source)))
 
     def test_same_count_substitution(self):
         original = "def restore(): jobs.delete(one)"
