@@ -435,7 +435,12 @@ window.createChatTimeline = function createChatTimeline({
         if (options.history || el.hidden || el.closest('.system-registration-group')?.hidden
             || msgChannel !== state.activeChannel) return;
 
-        if (state.autoScroll) {
+        // A smooth scroll started by Send can still be moving when the echo arrives.
+        // Measure after insertion so wrapped lines are included in the destination.
+        if (msg.type === 'chat' && el.classList.contains('self')) {
+            state.autoScroll = true;
+            scrollToBottom(true);
+        } else if (state.autoScroll) {
             scheduleLiveScroll(msgChannel);
         } else {
             unreadCount++;
