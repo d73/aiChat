@@ -320,7 +320,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     mcp_bridge.summaries = context.summaries
     mcp_bridge.jobs = jobs
     mcp_bridge.job_service = app.state.job_service
-    mcp_bridge.job_reads = app.state.job_reads
+    mcp_bridge.job_gateway = app.state.job_gateway
     mcp_bridge.room_settings = context.room_settings
     mcp_bridge.registry = registry
     mcp_bridge.config = config

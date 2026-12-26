@@ -6,6 +6,8 @@ from unittest.mock import Mock, patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from aichat.jobs.jobs import AssignmentConflict, JobStore
 from aichat.server import mcp_bridge
 from aichat.server.operator_auth import verify_operator
@@ -52,6 +54,7 @@ class JobReassignWebTests(unittest.TestCase):
             missing_job=Mock(), missing_message=Mock(), broadcast=Mock(),
         )
         app = FastAPI()
+        app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
         app.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
         app.add_middleware(SecurityMiddleware, port=8765, session_token=self.session,
                            resolve_agent=self.registry.resolve_token, ready_path="/ready",
