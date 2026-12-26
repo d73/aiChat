@@ -183,10 +183,10 @@ class JobWatchdog:
         identity = alert["identity"]
         instance = self.registry.get_active_instance_by_identity(identity) if identity else None
         if instance is None:
-            return
+            return False
         binding = alert["metadata"]["job_watchdog"]
         job_id = binding["job_id"] if alert["stage"] in ("worker", "reping") else None
-        self.agents.trigger_sync(instance["name"], message=f"system: {alert['text']}",
+        return self.agents.trigger_sync(instance["name"], message=f"system: {alert['text']}",
                                  channel=alert["channel"], job_id=job_id, identity_id=identity,
                                  alert_uid=alert["uid"])
 

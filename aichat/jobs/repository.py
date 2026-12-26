@@ -19,6 +19,7 @@ from aichat.common.rotation import (
     archived_id,
     recover_rotation,
 )
+from aichat.jobs.delivery import Deliveries, acknowledge, journal_changes
 from aichat.jobs.job_archive import job_lines, plan_archive
 from aichat.jobs.job_lifecycle import (
     ACTIVE,
@@ -78,7 +79,7 @@ class DecisionReconciliationPending(OSError):
     """A closed Job's decision cards still need to be written before deletion."""
 
 
-class JobRepository(Waiting, MessagePins, GuardHistory):
+class JobRepository(Deliveries, Waiting, MessagePins, GuardHistory):
     @staticmethod
     @abstractmethod
     def _write_text(path: Path, text: str | Iterable[str]) -> None:
@@ -520,6 +521,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         }
 
     def _save_new_job_locked(self, job):
+        job.update(journal_changes({}, job))
         self._next_id += 1
         self._jobs.append(job)
         try:
@@ -542,7 +544,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         try:
             for job, changes in updates:
                 previous.append((job, dict(job)))
-                job.update(changes)
+                job.update(journal_changes(job, changes))
             self._save()
         except Exception:
             for job, original in reversed(previous):
@@ -994,6 +996,8 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                     updated["wake"] = alert
                 updated.update(stage=alert["stage"], sent_at=now)
             changes: dict = {"_watchdog": updated}
+            if alert and not alert["identity"]:
+                changes.update(acknowledge(job, alert["uid"]))
             if message is not None:
                 changes["messages"] = [*job["messages"], message]
             self._save_job_update_locked(job, changes)
@@ -1017,10 +1021,11 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             alert = state.get("wake")
             if alert is None:
                 return
-            wake(dict(alert, channel=job["channel"]))
+            if wake(dict(alert, channel=job["channel"])) is False:
+                return
             updated = dict(state)
             del updated["wake"]
-            self._save_job_update_locked(job, {"_watchdog": updated})
+            self._save_job_update_locked(job, {"_watchdog": updated, **acknowledge(job, alert["uid"])})
 
     def pending_watchdog_wake_uids(self):
         with self._lock:
@@ -1029,6 +1034,8 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 if (wake := (job.get("_watchdog") or {}).get("wake"))
             } | {wake["uid"] for job in self._jobs for wake in job.get(_WAIT_WAKES, ())} | {
                 offer["assignment_id"] for job in self._jobs if (offer := job.get("_quota_offer"))
+            } | {
+                job["assignment"]["assignment_id"] for job in self._jobs if self._assignment_is_pending(job)
             }
 
     def watchdog_action(self, job_id, now, operator, action, minutes, reping):

@@ -455,6 +455,20 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
     router = APIRouter()
     add_job_route = partial(router.add_api_route, dependencies=[Depends(require_enabled)])
 
+    async def delivery_events(request: Request, kind: str = "", state: str = "", cursor: str | None = None):
+        # Browser access is room-wide, as for get_jobs. Never accept a caller-supplied viewer.
+        try:
+            return request.app.state.job_gateway.delivery_events(
+                can_read=lambda job: True, kind=kind, state=state, cursor=cursor)
+        except ValueError:
+            raise HTTPException(status_code=409, detail="Refresh events") from None
+
+    async def delivery_event(event_id: str, request: Request):
+        event = request.app.state.job_gateway.delivery_events(can_read=lambda job: True, event_id=event_id)
+        if event is None:
+            raise HTTPException(status_code=404, detail="Event unavailable")
+        return event
+
     async def get_jobs(request: Request, channel: str = "", status: str = ""):
         """List jobs, optionally filtered."""
         return request.app.state.job_gateway.list_jobs(channel, status)
@@ -490,6 +504,8 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
 
     add_job_route("/api/jobs/{job_id}/inspect", inspect_job, methods=["GET"])
     add_job_route("/api/jobs", get_jobs, methods=["GET"])
+    add_job_route("/api/jobs/events", delivery_events, methods=["GET"])
+    add_job_route("/api/jobs/events/{event_id}", delivery_event, methods=["GET"])
     add_job_route("/api/jobs/{job_id}", get_job, methods=["GET"])
     add_job_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
     add_job_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])

@@ -69,6 +69,12 @@ class LegacyLifecycleCommands(_StoreCommands):
         """AssignmentRepository lookup for implicit channel resolution."""
         return self._job_store.get(job_id)
 
+    def deliver_invitation(self, entry, send):
+        return self._job_store.deliver_invitation(entry, send)
+
+    def delivery_events(self, **filters):
+        return self._job_store.delivery_events(**filters)
+
     def pending_assignment_deliveries(self) -> list[dict]:
         return self._job_store.pending_assignment_deliveries()
 

@@ -154,9 +154,12 @@ class AgentTrigger:
                     continue
                 try:
                     binding = ({"quota_assignment_id": entry["quota_assignment_id"], "alert_uid": entry["uid"]}
-                               if "quota_assignment_id" in entry else {"invitation_id": entry["uid"]})
-                    self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
-                                      job_version=entry["job_version"], **binding)
+                               if "quota_assignment_id" in entry else {"invitation_id": entry["uid"], "alert_uid": entry["uid"]})
+                    if not jobs.deliver_invitation(entry, lambda: self.trigger_sync(
+                        name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
+                        job_version=entry["job_version"], **binding,
+                    )):
+                        continue
                 except OSError:
                     log.exception("Could not queue Job #%s invitation; will retry", entry["job_id"])
                     continue
@@ -303,7 +306,7 @@ class AgentTrigger:
                 if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
                     if receipt:
                         self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
-                    return
+                    return False
             except OSError:
                 if receipt:
                     self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
