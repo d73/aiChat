@@ -222,6 +222,29 @@ class ChannelWorkFolders:
         else:
             settings.pop(SETTING, None)
 
+    @staticmethod
+    def matching_repo(channel):
+        try:
+            root = Path.home() / "Documents" / "Github"
+            matches = [p for p in root.iterdir() if p.name.lower() == channel]
+            if len(matches) != 1:
+                return None
+            candidate = matches[0]
+            if _redirected(candidate) or not (candidate / ".git").exists():
+                return None
+            result = inspect_folder(str(candidate))
+            if result["status"] == "git":
+                return result["path"]
+        except (OSError, RuntimeError):
+            pass
+        return None
+
+    def link_new_channel(self, channel, path):
+        # ChannelEditor persists the folder and channel together.
+        folders = saved_folders(self.get_settings())
+        if channel not in folders:
+            self._replace({**folders, channel: path})
+
     def rename(self, old_channel, new_channel):
         self.revisions.pop(old_channel, None)
         self.revisions.pop(new_channel, None)

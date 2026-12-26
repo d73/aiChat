@@ -41,6 +41,21 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
             base_url="http://127.0.0.1:8338",
         ))
 
+    async def test_creation_links_only_matching_git_roots(self):
+        root = self.root / "Documents" / "Github"
+        repo = root / "LoL"
+        repo.mkdir(parents=True)
+        run_hidden(["git", "init", "-q", str(repo)], check=True, timeout=10)
+        (root / "plain").mkdir()
+        (root / "broken" / ".git").mkdir(parents=True)
+        self.settings["work_folder"] = {"ops": str(self.root)}
+        with patch.object(Path, "home", return_value=self.root):
+            for name in ("lol", "plain", "broken", "lo", "ops"):
+                await app._handle_channel_event({"type": "channel_create", "name": name})
+                self.assertIn(name, self.settings["channels"])
+        saved = json.loads(self.settings_file.read_text(encoding="utf-8"))
+        self.assertEqual(saved["work_folder"], {"ops": str(self.root), "lol": str(repo.resolve())})
+
     async def entries(self):
         response = await self.client.get("/api/channel-work-folders", headers=self.headers)
         self.assertEqual(response.status_code, 200)
@@ -297,7 +312,9 @@ class ChannelWorkFolderTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(save=save, change=change):
                 entered, completed = asyncio.Event(), asyncio.Event()
                 body = await self.payload(str(self.root))
-                async def inspect_in_flight(*_):
+                async def inspect_in_flight(func, *args):
+                    if func is not folders.inspect_folder:
+                        return func(*args)
                     entered.set()
                     await completed.wait()
                     return {"status": "local", "path": str(self.root)}

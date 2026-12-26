@@ -1,5 +1,6 @@
 """Apply room channel changes before publishing the resulting settings."""
 
+import asyncio
 import logging
 from dataclasses import dataclass
 
@@ -28,7 +29,7 @@ class ChannelEditor:
         self._rename_references = rename_references
         self._save = save
 
-    def apply(self, event: dict) -> ChannelChange | None:
+    async def apply(self, event: dict) -> ChannelChange | None:
         kind = event["type"]
         channels = self._settings["channels"]
         if kind == "channel_rename":
@@ -40,7 +41,14 @@ class ChannelEditor:
                 raise ReservedChannel("Built-in channel names are reserved.")
             if name is None or name in channels:
                 return None
+            repo = await asyncio.to_thread(self._folders.matching_repo, name)
+            # Another creation may have completed during the Git probe.
+            channels = self._settings["channels"]
+            if name in channels:
+                return None
             channels.append(name)
+            if repo:
+                self._folders.link_new_channel(name, repo)
             self._save()
             return ChannelChange()
         if kind not in ("channel_delete", "channel_archive"):

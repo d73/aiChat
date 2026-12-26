@@ -1265,7 +1265,7 @@ class Application(AppContext):
             save=self._save_settings,
         )
         try:
-            change = editor.apply(event)
+            change = await editor.apply(event)
         except ReservedChannel as exc:
             return str(exc)
         if change is None:
