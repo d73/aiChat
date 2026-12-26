@@ -192,9 +192,11 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         router = Router([reviewer["name"]])
         agents = Mock()
         service = JobService(self.jobs, router, self.registry, agents)
+        gateway = JobGateway(service, self.jobs)
         with (
-            patch.object(app.app.state, "job_service", service, create=True),
-            patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service, router=router, agents=agents),
+            patch.multiple(app.app.state, job_service=service, job_gateway=gateway, create=True),
+            patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service, job_gateway=gateway,
+                           router=router, agents=agents),
         ):
             response = asyncio.run(app.job_write_handlers.post_job_message(job["id"], BrowserRequest({
                 "sender": "Derek", "text": "@reviewer HTTP check",
