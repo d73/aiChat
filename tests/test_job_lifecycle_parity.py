@@ -1,17 +1,29 @@
 """G1.3 baseline at the persistence boundary, without live delivery."""
+import asyncio
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
+from unittest.mock import AsyncMock, Mock, patch
 
+from aichat.server import mcp_bridge as bridge
+from aichat.server.app import Application
+
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from aichat.jobs.jobs import AssignmentConflict, JobStore
 
 
 class LifecycleParity(unittest.TestCase):
+    def commands(self, store):
+        return store
+
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "jobs.json"
-        self.jobs = JobStore(self.path)
+        store = JobStore(self.path)
+        self.jobs = self.commands(store)
         self.job = self.jobs.assign(
             None, channel="team", assigned_by="leader", assigned_by_identity_id="leader-id",
             assignee_name="worker", assignee_identity_id="worker-id",
@@ -19,7 +31,7 @@ class LifecycleParity(unittest.TestCase):
         )
         self.key = self.job["id"]
         self.events = []
-        self.jobs.on_change(lambda action, data: self.events.append((action, data)))
+        store.on_change(lambda action, data: self.events.append((action, data)))
 
     def close(self, name, version, peer=True):
         return self.jobs.close_as_peer(
@@ -93,3 +105,36 @@ class LifecycleParity(unittest.TestCase):
         self.assertEqual(self.events, [])
         self.assertEqual(self.path.read_bytes(), saved)
         self.assertEqual(JobStore(self.path).get(self.key)["lifecycle"]["core_id"], "core.active")
+
+
+class GatewayLifecycleParity(LifecycleParity):
+    def commands(self, store):
+        return JobGateway(JobService(store, None, None, None), store)
+
+    def test_handoff_revision_shared_by_mcp_and_browser(self):
+        store = JobStore(self.path, known_handoff_identity=lambda identity: identity == "reviewer-id")
+        gateway = self.commands(store)
+        server = Application()
+        server.jobs = store
+        server.app.state.job_gateway = gateway
+        handlers = server.job_write_handlers
+        actor = {"identity_id": "leader-id", "name": "leader"}
+        policy = {"worker_subtype": "builder", "review_revision": None,
+                  "lead": "reviewer-id", "security": None, "qa": None, "excluded": []}
+        assignment = self.job["assignment"]["assignment_id"]
+        body = {"job_uid": self.job["uid"], "expected_assignment_id": assignment,
+                "expected_version": 0, "handoff_policy": policy}
+        request = Mock(app=server.app, json=AsyncMock(return_value=body))
+        with (patch.multiple(bridge, jobs=store, job_gateway=gateway, room_settings={}),
+              patch.object(bridge, "_assignment_actor", return_value=actor),
+              patch.object(bridge, "_active_job_peer", return_value=True)):
+            result = bridge.job_set_handoff_policy(self.key, self.job["uid"], 0, assignment, policy)
+        self.assertEqual(json.loads(result)["handoff_policy"]["version"], 1)
+        saved = self.path.read_bytes()
+        with patch.object(handlers, "operator_for", return_value="operator"):
+            response = asyncio.run(handlers.update_handoff_policy(self.key, request))
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(saved, self.path.read_bytes())
+            body["expected_version"] = 1
+            updated = asyncio.run(handlers.update_handoff_policy(self.key, request))
+        self.assertEqual(updated["handoff_policy"]["version"], 2)

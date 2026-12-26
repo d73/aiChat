@@ -4,6 +4,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
+
 import aichat.server.mcp_bridge as bridge
 from aichat.server.agents import AgentTrigger, dispatch_managed, take_trigger
 from aichat.jobs.jobs import JobStore
@@ -130,7 +133,18 @@ class JobAssignmentMcpTests(unittest.TestCase):
             self.assertEqual(closed["status"], "core.closed")
             self.assertNotIn("closed_by_job", messages.get_by_id(card["id"])["metadata"])
 
+    def test_disabled_lifecycle_never_dispatches(self):
+        with patch.multiple(bridge, room_settings={"jobs_enabled": False}, jobs=None, job_gateway=None):
+            with patch.object(self.agents, "dispatch_job_invitations") as dispatch:
+                self.assertEqual(bridge.job_assign("worker", "Work", title="Example", ctx=self.context(self.leader)),
+                                 "Error: the Job store is unavailable.")
+                self.assertEqual(bridge.job_accept(1, "id", ctx=self.context(self.worker)),
+                                 "Error: the Job store is unavailable.")
+                dispatch.assert_not_called()
+
     def test_bound_invitation_and_retry_after_committed_acceptance(self):
+        gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
+        self.enterContext(patch.object(bridge, "job_gateway", gateway))
         worker_ctx = self.context(self.worker)
         bridge.presence.touch_presence("worker")
         invited = self.assign(title="Example", channel="dev")
@@ -148,7 +162,8 @@ class JobAssignmentMcpTests(unittest.TestCase):
 
         committed = bridge.job_accept(job_id, assignment_id, ctx=worker_ctx)
         reloaded = JobStore(str(self.path))
-        with patch.object(bridge, "jobs", reloaded):
+        restored = JobGateway(JobService(reloaded, None, None, None), reloaded)
+        with patch.multiple(bridge, jobs=reloaded, job_gateway=restored):
             retried = bridge.job_accept(job_id, assignment_id, ctx=worker_ctx)
         self.assertEqual(committed, retried)
         accepted = json.loads(retried)
