@@ -128,8 +128,15 @@ class ArchiveRoundTripTests(unittest.TestCase):
         before = path.read_bytes()
         blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules,
                                     self.source_summaries, app_version="test")
-        report = archive.import_archive(blob, self.target_store, None, self.target_rules,
-                                        self.target_summaries, ["general"], can_restore_jobs=lambda: True)
+        with self.assertRaisesRegex(archive.ArchiveImportDenied, "Jobs are disabled"):
+            archive.import_archive(blob, self.target_store, None, self.target_rules,
+                                   self.target_summaries, ["general"], can_restore_jobs=lambda: True)
+        self.assertEqual(self.target_store.get_recent(10), [])
+        self.assertEqual(path.read_bytes(), before)
+        chat_only = archive.build_export(self.source_store, None, self.source_rules,
+                                         self.source_summaries, app_version="test")
+        report = archive.import_archive(chat_only, self.target_store, None, self.target_rules,
+                                        self.target_summaries, ["general"])
         self.assertTrue(report["ok"])
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(self.target_store.get_recent(10)[0]["text"], "Chat survives")
