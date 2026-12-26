@@ -1,7 +1,7 @@
 import { draftRecipients } from '../composer/mentions.js?v=8';
 import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=9';
+import { createJobThread } from './thread.js?v=10';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [
@@ -499,6 +499,7 @@ export function createJobDetail({
         const assignee = document.getElementById('job-detail-assignee');
         const waiting = document.getElementById('job-waiting-toggle');
 
+        document.getElementById('job-detail-id').dataset.jobId = job.id;
         document.getElementById('job-detail-id').textContent = `#${job.id}`;
         if (!title.querySelector('input')) title.textContent = job.title;
         channel.textContent = job.channel ? `#${job.channel}` : '';

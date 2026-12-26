@@ -197,6 +197,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         const canAct = msg.id != null && Number.isSafeInteger(msgId) && msgId >= 0;
         const activeJobId = getActiveJobId();
         const job = getJob(msg.job_id ?? activeJobId);
+        div.dataset.jobId = String(msg.job_id ?? activeJobId ?? '');
         div.dataset.jobUid = job?.uid || '';
         div.dataset.rawText = msg.text || '';
         div.dataset.sender = msg.sender;
