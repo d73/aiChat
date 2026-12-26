@@ -125,7 +125,7 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         base = f"/api/jobs/{job['id']}"
         browser = TestClient(app.app)
         service = JobService(self.jobs, None, None, None)
-        with patch.multiple(app.app.state, job_service=service, job_reads=JobReadGateway(service), create=True):
+        with patch.multiple(app.app.state, job_service=service, job_gateway=JobReadGateway(service), create=True):
             self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
             self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
         requested = browser.post(f"{base}/reopen-requests", json={
