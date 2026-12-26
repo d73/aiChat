@@ -220,6 +220,13 @@ def _resolve_tool_actor(
     return provided, None, None
 
 
+_JOBS_DISABLED = "Error: Jobs are disabled."
+
+
+def _jobs_disabled():
+    return (room_settings or {}).get("jobs_enabled") is False
+
+
 def _missing_job_message(job_id: int, fallback: str | None = None) -> str:
     if fallback is None:
         fallback = f"job #{job_id} not found."
@@ -257,7 +264,6 @@ def chat_send(
     registered session. Pass clickable choices for decisions or [] for
     ordinary messages.
     """
-    job = jobs.get(job_id) if jobs and job_id and (job_uid or job_channel) else None
     sender, authenticated, err = _resolve_tool_actor(sender, ctx, field_name="sender", required=True)
     if err:
         return err
@@ -273,6 +279,8 @@ def chat_send(
             job_id = fallback_job
         elif fallback_channel:
             channel = fallback_channel
+    if (job_id or job_uid or job_channel or recipient or recipient_identity) and _jobs_disabled():
+        return _JOBS_DISABLED
     # Final fallback if still nothing: original 'general' behavior.
     if not channel and not job_id:
         channel = "general"
@@ -292,6 +300,7 @@ def chat_send(
     if not message.strip() and not image_path:
         return "Empty message, not sent."
 
+    job = jobs.get(job_id) if jobs and job_id and (job_uid or job_channel) else None
     job_scope = None
     if job_uid or job_channel:
         scope_error = (
@@ -562,6 +571,8 @@ def chat_read(
         return err
 
     # Job-scoped read: return job metadata plus the thread messages
+    if job_id and _jobs_disabled():
+        return _JOBS_DISABLED
     if job_id and jobs is None:
         return "Error: the Job store is unavailable."
     if job_id and jobs is not None:
@@ -1025,6 +1036,8 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     Active peers may link ordinary decision cards when creating a Job.
     Each card needs its message_id and message_uid and must be in the Job's channel.
     """
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx, require_active=job_id is not None)
     if not actor:
         return "Error: an authenticated registered agent is required to assign a Job."
@@ -1062,6 +1075,8 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
 
 
 def _decide_assignment(job_id, assignment_id, channel, ctx, *, accept, reason=None):
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor:
         return "Error: an authenticated Job assignee is required."
@@ -1096,6 +1111,8 @@ def job_decline(job_id: int, assignment_id: str, reason: str | None = None,
 
 def job_quota_handoff(job_id: int, episode: str, choice: str, ctx: Context | None = None) -> str:
     """Keep waiting or offer a handoff for the current quota pause episode."""
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor or jobs is None:
         return "Error: a verified registration is required."
@@ -1118,6 +1135,8 @@ def job_set_handoff_policy(job_id: int, job_uid: str, expected_version: int, exp
                            handoff_policy: dict,
                            ctx: Context | None = None) -> str:
     """Set Job handoff eligibility as the assigner or current lifecycle delegate."""
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor or jobs is None:
         return "Error: an authenticated Job peer is required."
@@ -1142,6 +1161,8 @@ def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict]
     Each card must be in the Job's channel. Pass its message_id and message_uid
     from chat_read. Pass an empty list to clear the links before closing the Job.
     """
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor or not _active_job_peer(actor):
         return "Error: an active peer registration is required."
@@ -1166,6 +1187,8 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
     The Job must have no pending assignment. Use the Job header's lifecycle.version
     as expected_version and pass the Job's actual channel if specifying one.
     """
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor:
         return "Error: an authenticated Job peer is required."
@@ -1192,6 +1215,8 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
 def job_set_waiting_on(job_id: int, waiting_on: str | None, ctx: Context | None = None, *,
                        quota_episode: str | None = None, expected_version: int | None = None) -> str:
     """Set or clear an Active Job's Waiting on field as the assignee, assigner, or current waiting-on recipient."""
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor:
         return "Error: an authenticated Job assignee, assigner, or current waiting-on recipient is required."
@@ -1216,6 +1241,8 @@ def job_set_wait_target(job_id: int, wait_target: dict, ctx: Context | None = No
     Use {"kind": "job", "job_id": N} or {"kind": "server_restart"}.
     Use job_set_waiting_on to replace a wait with a person or clear it.
     """
+    if _jobs_disabled():
+        return _JOBS_DISABLED
     actor = _assignment_actor(ctx)
     if not actor:
         return "Error: an authenticated Job assignee or assigner is required."
