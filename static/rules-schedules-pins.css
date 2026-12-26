@@ -276,6 +276,11 @@
 }
 
 /* Rule card — mirrors .job-card */
+#rules-list .job-create-form input::placeholder {
+    color: var(--text-dim);
+    opacity: 1;
+}
+
 .rule-card {
     padding: var(--sb-padding);
     border-bottom: var(--sb-card-border-width) solid var(--sb-card-border-color);

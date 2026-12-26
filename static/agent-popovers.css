@@ -60,6 +60,18 @@
     font-size: var(--fs-xs);
     padding: 4px 10px;
 }
+.pill-role-chip.role-clear {
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--text-dim);
+    font: inherit;
+    padding: 4px 10px;
+    cursor: pointer;
+}
+.pill-role-chip.role-clear:hover {
+    color: var(--text);
+}
 .configured-role-note,
 .configured-role-error {
     flex-basis: 100%;
