@@ -19,10 +19,10 @@ Compare with jobs.md and direct-access.txt after each upstream batch.
 
 * #79 owns assignment service assign/accept/decline, web reassignment, ordinary status, handoff, peer close and reopen votes. Coordinate shared PATCH and cancel with that owner.
 * #80 owns explicit waiting_on and wait_target changes on web and MCP.
-* #82 owns watchdog tick/action/delivery, wake binding/finish, scheduled dispatch and background quota recovery. Confirm server/run.py:342 plugin update_job_status callback and :454 bound resolve_restart_waits before counting either migrated. No production caller of record_guard_review found in the Python scan.
-* Bootstrap server/app.py:621–626 renames activities.json only if jobs.json is absent before JobStore construction. Treat as a separate filesystem migration requiring review. Store load, saves, markers and archive recovery remain storage internals.
-* TermGrid/backend/migrate_chat.py:50–59 writes filtered destination jobs.json and copies next-ID data. TermGrid/tooling/managed_team_check.py:57–117 configures quota, reconciles pauses, assigns and accepts on a harness store. Require explicit scope approval for offline and harness exceptions.
-* aiChat/tools/migrate_install_layout.py copies archive members. migrate_upload_layout.py scans Job references for upload migration. jobs/wake_queue.py reads disk for fencing. The daemon uses a different jobs.json. Do not count these names alone as live Job mutations.
+* #82 owns watchdog tick/action/delivery, wake binding/finish, scheduled dispatch and background quota recovery. Ownership confirmed for server/run.py:342 plugin update_job_status and :454 bound resolve_restart_waits. No production caller of record_guard_review found in the Python scan.
+* Bootstrap server/app.py:621–626 renames activities.json only if jobs.json is absent before JobStore construction. Require a storage helper before construction, only while enabled and with no existing destination. Store load, saves, markers and archive recovery remain storage internals.
+* TermGrid/backend/migrate_chat.py:50–59 writes filtered destination jobs.json and copies next-ID data. TermGrid/tooling/managed_team_check.py:57–117 configures quota, reconciles pauses, assigns and accepts on a harness store. Only the staged new destination with both teams stopped and synthetic harness roots are approved. Stopping teams is an operational prerequisite, not enforced by the split script.
+* aiChat/tools/migrate_install_layout.py copies archive members under the offline layout exception. migrate_upload_layout.py scans Job references for upload migration. jobs/wake_queue.py reads disk for fencing. The daemon uses a different jobs.json. Do not count these names alone as live Job mutations.
 
 ## Verification still required
 
@@ -32,3 +32,20 @@ substitution and scripts writing via path variables. Compare call sites by enclo
 and operation, review dynamic dispatch manually and reconcile the inventory after #79–82.
 For each batch compare success, denied, stale and retry outcomes with pre-migration
 storage and effect counts. Approval of this map alone does not clear production edits.
+
+## Writer guard at 2d6e27e
+
+Run python -B -m unittest discover -s aiChat/tests -p test_job_writer_sites.py
+alongside test_job_direct_access.py from the repository root. Compare writer-sites.txt
+by path, enclosing function and normalized expression. Repeated rows count separately.
+Review the old and new callers before changing any rows. This is a regression snapshot,
+not permission for existing runtime bypasses. Remove migrated sites batch by batch.
+No runtime exception applies to the rotation loop, restore internals or bound callbacks.
+
+The scan follows common Python aliases conservatively across a file. It includes
+some unrelated receivers, reads and copy operations for review. Computed paths,
+dynamic dispatch, changes to arguments upstream of a call and aliases forwarded
+between functions can escape detection. Keep the cross-language lexical check.
+The offline tests inspect syntax without running migrations. They check staging,
+temporary roots and the installation lock with its offline check. They cannot
+establish that teams are stopped on a real machine.
