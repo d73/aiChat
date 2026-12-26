@@ -24,6 +24,8 @@ def reason_for(agents, instance):
 
 def live_source(room, row):
     if row["job"]:
+        if room.jobs is None:
+            return False
         job = room.jobs.get(row["job_id"])
         if not job or job["uid"] != row["job"] or job["channel"] != row["channel"]:
             return False

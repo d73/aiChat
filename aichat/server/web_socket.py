@@ -7,6 +7,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 import json
+from aichat.server.job_capability import visible, job_payload
 import logging
 from typing import TYPE_CHECKING
 
@@ -135,7 +136,7 @@ class WebSocketTransport:
         config: dict,
         rules: RuleStore,
         agent_hats: dict,
-        job_reads: JobReads,
+        job_reads: JobReads | None,
         schedules: ScheduleStore,
         room_settings: dict,
         broadcast_status: Callable[[], Awaitable[None]],
@@ -157,12 +158,19 @@ class WebSocketTransport:
             base_colors[name] = {"color": cfg.get("color", "#888"), "label": cfg.get("label", name)}
         await self.send_frame(websocket, json.dumps({"type": "base_colors", "data": base_colors}))
 
+        enabled = room_settings.get("jobs_enabled", True)
+        todos = store.get_todos()
+        summaries = store.get_todo_summaries()
+        if not enabled:
+            todos = {i: state for i, state in todos.items() if not job_payload(store.get_by_id(i))}
+            summaries = {i: row for i, row in summaries.items() if i in todos}
+
         # Send todos {msg_id: status}
         # "data" keeps the {id: status} shape older clients expect; "messages" carries the
         # pinned messages' text/sender/time/channel so the panel doesn't depend on the DOM
         # (messages outside the loaded history window aren't rendered there).
         await self.send_frame(websocket, json.dumps({
-            "type": "todos", "data": store.get_todos(), "messages": store.get_todo_summaries(),
+            "type": "todos", "data": todos, "messages": summaries,
         }))
 
         # Send rules
@@ -171,7 +179,8 @@ class WebSocketTransport:
         # Send hats
         await self.send_frame(websocket, json.dumps({"type": "hats", "data": agent_hats}))
 
-        await self.send_frame(websocket, json.dumps({"type": "jobs", "data": job_reads.list_jobs("", "")}))
+        if enabled and job_reads is not None:
+            await self.send_frame(websocket, json.dumps({"type": "jobs", "data": job_reads.list_jobs("", "")}))
 
         # Send schedules
         await self.send_frame(websocket, json.dumps({"type": "schedules", "data": schedules.list_all()}))
@@ -196,7 +205,7 @@ class WebSocketTransport:
         has_more = {}
         for ch in room_settings["channels"]:
             recent = store.get_recent(count, channel=ch)
-            history.extend(recent)
+            history.extend(visible(recent, enabled))
             # More exists if the channel holds more messages than were just sent.
             has_more[ch] = store.count_channel(ch) > len(recent)
 
@@ -229,7 +238,7 @@ class WebSocketTransport:
             return
         older, more = store.get_before(before_id, limit, channel=channel)
         await self.send_frame(websocket, json.dumps({
-            "type": "history_earlier", "channel": channel, "messages": older, "has_more": more,
+            "type": "history_earlier", "channel": channel, "messages": visible(older, room_settings.get("jobs_enabled", True)), "has_more": more,
         }))
 
     async def broadcast_status(self, agents: AgentTrigger, router: Router, room_settings: dict) -> None:

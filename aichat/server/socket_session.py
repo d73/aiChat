@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from aichat.server.job_capability import DISABLED, job_payload
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -115,6 +116,9 @@ class SocketSession:
                 await self._dispatch(event)
 
     async def _dispatch(self, event: dict) -> None:
+        if not self.room.room_settings.get("jobs_enabled", True) and job_payload(event):
+            await self._error(event["type"], DISABLED)
+            return
         event_type = event["type"]
         if event_type in (
             "delete", "todo_add", "todo_toggle", "todo_remove", "rename_agent",
@@ -207,6 +211,10 @@ class SocketSession:
             log.exception("Could not save rule")
             await self._send_error("rule_error", "Could not save the rule.")
 
+    def _hidden_job_message(self, msg_id):
+        return (not self.room.room_settings.get("jobs_enabled", True)
+                and job_payload(self.room.require_store().get_by_id(msg_id)))
+
     async def _message(self, event: dict) -> None:
         verified_operator = self._is_operator()
         agent = None if verified_operator else self.identity.resolve_agent(self.websocket)
@@ -234,6 +242,9 @@ class SocketSession:
                 reply_to = parse_message_id(reply_to)
             except ValueError:
                 await self._error("message", "Invalid message ID.")
+                return
+            if self._hidden_job_message(reply_to):
+                await self._error("message", DISABLED)
                 return
             if self.room.require_store().is_system_message(reply_to):
                 await self._send_error("channel_error", SYSTEM_READ_ONLY)
@@ -263,6 +274,9 @@ class SocketSession:
         except ValueError:
             await self._error(event_type, "Invalid message ID.")
             return
+        if any(self._hidden_job_message(i) for i in message_ids):
+            await self._error(event_type, DISABLED)
+            return
         if message_ids:
             deleted = self.room.require_store().delete(message_ids)
             if deleted:
@@ -276,6 +290,9 @@ class SocketSession:
             await self._error(event_type, "Invalid message ID.")
             return
 
+        if self._hidden_job_message(msg_id):
+            await self._error(event_type, DISABLED)
+            return
         if event_type == "todo_add":
             if self.room.require_store().add_todo(msg_id):
                 await self.broadcast_todo_update(msg_id, "todo")

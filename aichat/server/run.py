@@ -311,7 +311,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
 
     # Share stores with the MCP bridge
     store = context.require_store()
-    jobs = context.require_jobs()
+    jobs = context.require_jobs() if app.state.jobs_enabled else None
     registry = context.require_registry()
     app_agents = context.require_agents()
     from aichat.server import mcp_bridge
@@ -337,9 +337,9 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
 
         plugins = PluginHost(data_dir)
         services = Services(
-            list_jobs=lambda **filters: deepcopy(jobs.list_all(**filters)),
-            get_job=lambda job_id: deepcopy(jobs.get(job_id)),
-            update_job_status=lambda *args, **kwargs: deepcopy(jobs.update_status(*args, **kwargs)),
+            list_jobs=lambda **filters: deepcopy(context.require_jobs().list_all(**filters)),
+            get_job=lambda job_id: deepcopy(context.require_jobs().get(job_id)),
+            update_job_status=lambda *args, **kwargs: deepcopy(context.require_jobs().update_status(*args, **kwargs)),
             registered_agents=lambda: deepcopy(registry.get_all()),
             agent_status=lambda: deepcopy(app_agents.get_status()),
             online_agents=mcp_bridge.presence.get_online,

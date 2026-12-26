@@ -49,6 +49,8 @@ class DecisionRequestCleanup:
         return replace(request, archive_at=now)
 
     def _job(self, request):
+        if self.jobs is None:
+            return None
         job = self.jobs.get(request.job_id)
         if job and job.get("uid") == request.job_uid and request.msg_id in (
             job.get("source_msg_id"), job.get("anchor_msg_id"),

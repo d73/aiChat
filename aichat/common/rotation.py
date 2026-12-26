@@ -526,6 +526,8 @@ def maintain(data_dir, messages, jobs, limits):
     if history_maintenance_lock.acquire(blocking=False):
         try:
             for store in (messages, jobs):
+                if store is None:
+                    continue
                 try:
                     store.rotate(limits, now)
                 except RotationJournalError as error:
@@ -533,7 +535,7 @@ def maintain(data_dir, messages, jobs, limits):
                                 type(store).__name__, error)
                 except (OSError, ValueError, zipfile.BadZipFile) as error:
                     log.warning("Could not rotate %s (%s)", type(store).__name__, type(error).__name__)
-            if limits.job_zip_retention_days:
+            if jobs is not None and limits.job_zip_retention_days:
                 try:
                     jobs.expire_archives(now)
                 except ARCHIVE_READ_ERRORS:
