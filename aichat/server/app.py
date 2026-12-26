@@ -197,8 +197,7 @@ class Application(AppContext):
         self._handle_new_message = self.message_dispatcher.dispatch
         self.job_write_handlers = job_routes.JobWriteHandlers(
             get_store=self.require_store,
-            get_jobs=lambda: self.jobs,
-            get_decisions=lambda: self.app.state.job_gateway,
+            get_jobs=lambda: self.app.state.job_gateway,
             get_registry=lambda: self.registry,
             get_agents=self.require_agents,
             get_watchdog=self.require_job_watchdog,
