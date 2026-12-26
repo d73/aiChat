@@ -23,7 +23,8 @@ from pydantic import Field
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
-from aichat.jobs.gateway import JobGateway, LegacyWaitCommands, PeerActor, SetWaitingOn, SetWaitTarget
+from aichat.jobs.gateway import (JobGateway, LegacyLifecycleCommands, LegacyWaitCommands,
+                                 PeerActor, SetWaitingOn, SetWaitTarget)
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from aichat.common.rotation import missing_record
 from aichat.mail.leader_relay import (
@@ -979,11 +980,19 @@ def _active_job_peer(actor):
     return current is not None and current["name"] == actor["name"]
 
 
-def _assignment_service() -> JobAssignmentService:
-    if jobs is None:
+def _lifecycle_available() -> bool:
+    return jobs is not None and (room_settings or {}).get("jobs_enabled", True)
+
+
+def _lifecycle_commands() -> LegacyLifecycleCommands:
+    if not _lifecycle_available():
         raise RuntimeError("Job store is unavailable")
+    return job_gateway if job_gateway is not None else LegacyLifecycleCommands(jobs)
+
+
+def _assignment_service() -> JobAssignmentService:
     return JobAssignmentService(
-        jobs, lambda: (room_settings or {}).get("channels", ["general"]), _missing_job_message,
+        _lifecycle_commands(), lambda: (room_settings or {}).get("channels", ["general"]), _missing_job_message,
         _active_job_peer,
     )
 
@@ -1028,7 +1037,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
     actor = _assignment_actor(ctx, require_active=job_id is not None)
     if not actor:
         return "Error: an authenticated registered agent is required to assign a Job."
-    if jobs is None:
+    if not _lifecycle_available():
         return "Error: the Job store is unavailable."
     if (job_id is None) == (title is None) or (title is not None and not title.strip()):
         return "Error: supply exactly one job_id or non-empty title."
@@ -1057,7 +1066,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
         log.exception("Could not persist Job assignment")
         return "Error: the Job assignment could not be saved."
     if job is not None and agents is not None:
-        agents.dispatch_job_invitations(jobs)
+        agents.dispatch_job_invitations(job_gateway if job_gateway is not None else jobs)
     return _assignment_result(job)
 
 
@@ -1065,7 +1074,7 @@ def _decide_assignment(job_id, assignment_id, channel, ctx, *, accept, reason=No
     actor = _assignment_actor(ctx)
     if not actor:
         return "Error: an authenticated Job assignee is required."
-    if jobs is None:
+    if not _lifecycle_available():
         return "Error: the Job store is unavailable."
     try:
         job = _assignment_service().decide(
@@ -1097,11 +1106,13 @@ def job_decline(job_id: int, assignment_id: str, reason: str | None = None,
 def job_quota_handoff(job_id: int, episode: str, choice: str, ctx: Context | None = None) -> str:
     """Keep waiting or offer a handoff for the current quota pause episode."""
     actor = _assignment_actor(ctx)
-    if not actor or jobs is None:
+    if not actor or not _lifecycle_available():
         return "Error: a verified registration is required."
     try:
-        job = jobs.quota_handoff_action(job_id, episode, choice, time.time(),
-                                       actor=actor, is_peer=_active_job_peer)
+        job = _lifecycle_commands().quota_handoff_action(
+            job_id, episode, choice, time.time(),
+            actor=actor, is_peer=_active_job_peer,
+        )
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1110,7 +1121,7 @@ def job_quota_handoff(job_id: int, episode: str, choice: str, ctx: Context | Non
     if job is None:
         return "Error: Job not found."
     if agents is not None:
-        agents.dispatch_job_invitations(jobs)
+        agents.dispatch_job_invitations(job_gateway if job_gateway is not None else jobs)
     return json.dumps({**_job_reference(job), "quota_pause_card": job.get("quota_pause_card")})
 
 
@@ -1119,12 +1130,14 @@ def job_set_handoff_policy(job_id: int, job_uid: str, expected_version: int, exp
                            ctx: Context | None = None) -> str:
     """Set Job handoff eligibility as the assigner or current lifecycle delegate."""
     actor = _assignment_actor(ctx)
-    if not actor or jobs is None:
+    if not actor or not _lifecycle_available():
         return "Error: an authenticated Job peer is required."
     try:
-        job = jobs.update_handoff_policy(job_id, job_uid, expected_version, handoff_policy,
-                                        expected_assignment_id=expected_assignment_id,
-                                        actor=actor, is_peer=_active_job_peer)
+        job = _lifecycle_commands().update_handoff_policy(
+            job_id, job_uid, expected_version, handoff_policy,
+            expected_assignment_id=expected_assignment_id,
+            actor=actor, is_peer=_active_job_peer,
+        )
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
@@ -1169,11 +1182,13 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
     actor = _assignment_actor(ctx)
     if not actor:
         return "Error: an authenticated Job peer is required."
-    if jobs is None:
+    if not _lifecycle_available():
         return "Error: the Job store is unavailable."
     try:
-        job = jobs.close_as_peer(job_id, channel=channel, actor=actor, is_peer=_active_job_peer(actor),
-                                   expected_version=expected_version, note=note, quota_episode=quota_episode)
+        job = _lifecycle_commands().close_as_peer(
+            job_id, channel=channel, actor=actor, is_peer=_active_job_peer(actor),
+            expected_version=expected_version, note=note, quota_episode=quota_episode,
+        )
         if job is None and channel is None:
             return f"Error: {_missing_job_message(job_id, 'Job not found.')}"
     except ValueError as exc:

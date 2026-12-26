@@ -34,32 +34,102 @@ class SetWaitTarget:
     can_read: Callable[[dict], bool]
 
 
-class LegacyWaitCommands:
+class _StoreCommands:
     """Also supports a standalone MCP bridge with only a store installed."""
 
     def __init__(self, store: JobStore) -> None:
-        self._store = store
+        self._job_store = store
 
+
+class LegacyWaitCommands(_StoreCommands):
     def set_waiting_on(self, command: SetWaitingOn) -> dict | None:
         actor = command.actor
         if isinstance(actor, BrowserActor):
-            return self._store.update_waiting_on(
+            return self._job_store.update_waiting_on(
                 command.job_id, command.waiting_on, is_operator=actor.is_operator)
-        return self._store.update_waiting_on(
+        return self._job_store.update_waiting_on(
             command.job_id, command.waiting_on, agent=actor.agent, is_peer=actor.is_peer,
             quota_episode=command.quota_episode, expected_version=command.expected_version)
 
     def set_wait_target(self, command: SetWaitTarget) -> dict | None:
         actor = command.actor
         if isinstance(actor, BrowserActor):
-            return self._store.set_wait_target(
+            return self._job_store.set_wait_target(
                 command.job_id, command.wait_target, is_operator=actor.is_operator, can_read=command.can_read)
-        return self._store.set_wait_target(
+        return self._job_store.set_wait_target(
             command.job_id, command.wait_target, agent=actor.agent, is_peer=actor.is_peer,
             can_read=command.can_read)
 
 
-class JobGateway(JobReadGateway, LegacyWaitCommands):
+class LegacyLifecycleCommands(_StoreCommands):
+    """Forward validated commands without replaying store callbacks or dispatch."""
+
+    def get(self, job_id: int) -> dict | None:
+        """AssignmentRepository lookup for implicit channel resolution."""
+        return self._job_store.get(job_id)
+
+    def pending_assignment_deliveries(self) -> list[dict]:
+        return self._job_store.pending_assignment_deliveries()
+
+    def assign(self, job_id: int | None, *, channel: str, assigned_by: str,
+               assigned_by_identity_id: str, assignee_identity_id: str, assignee_name: str,
+               instructions: str, title: str | None = None, spec: str | None = None,
+               decision_cards: list[dict] | None = None, handoff_policy: dict | None = None,
+               authorize_policy: Callable[[], bool] = lambda: False, quota_episode: str | None = None,
+               expected_version: int | None = None) -> dict | None:
+        return self._job_store.assign(
+            job_id, channel=channel, assigned_by=assigned_by, assigned_by_identity_id=assigned_by_identity_id,
+            assignee_identity_id=assignee_identity_id, assignee_name=assignee_name, instructions=instructions,
+            title=title, spec=spec, decision_cards=decision_cards, handoff_policy=handoff_policy,
+            authorize_policy=authorize_policy, quota_episode=quota_episode, expected_version=expected_version,
+        )
+
+    def accept(self, job_id: int, assignment_id: str, *, assignee_identity_id: str, channel: str) -> dict | None:
+        return self._job_store.accept(job_id, assignment_id, assignee_identity_id=assignee_identity_id, channel=channel)
+
+    def decline(self, job_id: int, assignment_id: str, *, assignee_identity_id: str,
+                channel: str, reason: str | None = None) -> dict | None:
+        return self._job_store.decline(job_id, assignment_id, assignee_identity_id=assignee_identity_id,
+                                   channel=channel, reason=reason)
+
+    def update_status(self, job_id: int, status: str, *, expected_status: str | None = None,
+                      expected_scope: dict | None = None, cancel: bool = False) -> dict | None:
+        return self._job_store.update_status(job_id, status, expected_status=expected_status,
+                                         expected_scope=expected_scope, cancel=cancel)
+
+    def update_assignee(self, job_id: int, assignee: str) -> dict | None:
+        return self._job_store.update_assignee(job_id, assignee)
+
+    def update_handoff_policy(self, job_id, job_uid, expected_version, policy, *,
+                              expected_assignment_id, actor=None, is_operator=False, is_peer=lambda _: False):
+        return self._job_store.update_handoff_policy(
+            job_id, job_uid, expected_version, policy, expected_assignment_id=expected_assignment_id,
+            actor=actor, is_operator=is_operator, is_peer=is_peer)
+
+    def quota_handoff_action(self, job_id, episode, choice, now, *, actor=None,
+                             is_operator=False, is_peer=lambda _: False):
+        return self._job_store.quota_handoff_action(job_id, episode, choice, now, actor=actor,
+                                                is_operator=is_operator, is_peer=is_peer)
+
+    def close_as_peer(self, job_id: int, *, channel: str | None, actor: dict, is_peer: bool,
+                      expected_version: int, note: str | None = None, quota_episode=None) -> dict | None:
+        return self._job_store.close_as_peer(job_id, channel=channel, actor=actor, is_peer=is_peer,
+                                         expected_version=expected_version, note=note, quota_episode=quota_episode)
+
+    def request_reopen(self, job_id, *, expected_uid, expected_version, requester, reason):
+        return self._job_store.request_reopen(job_id, expected_uid=expected_uid, expected_version=expected_version,
+                                          requester=requester, reason=reason)
+
+    def decide_reopen(self, job_id, request_id, *, expected_uid, expected_version, actor, role, decision, source=None):
+        return self._job_store.decide_reopen(job_id, request_id, expected_uid=expected_uid,
+                                         expected_version=expected_version, actor=actor, role=role,
+                                         decision=decision, source=source)
+
+
+class JobGateway(JobReadGateway, LegacyWaitCommands, LegacyLifecycleCommands):
+    def get(self, job_id: int) -> dict | None:
+        return self.get_job(job_id)
+
     def __init__(self, reader: JobReads, store: JobStore) -> None:
         JobReadGateway.__init__(self, reader)
-        LegacyWaitCommands.__init__(self, store)
+        _StoreCommands.__init__(self, store)

@@ -98,3 +98,23 @@ frames. It checks one save and update per change, none on denial, stale quota
 version or unchanged retry. The stale quota test substitutes eligibility only.
 Reply-driven clearing, resolution on close or restart, wake processing and all
 other writers remain outside these two commands.
+
+## G1.3 assignment and lifecycle
+
+HTTP uses request.app.state.job_gateway. MCP uses the same object when configured.
+The standalone MCP adapter requires a store and an enabled room. AssignmentService
+retains actor checks and resolves implicit channels through the gateway. Assignment,
+acceptance, decline, reassignment, ordinary status, handoff policy, manual quota
+actions, peer close and browser reopen requests and votes commit through JobStore.
+The service owns no retry or broadcast. Invitation dispatch still runs after a
+successful return and reads pending deliveries through the configured gateway.
+The browser creates the existing once-only reopen card after the request succeeds.
+
+The operator archive branch belongs to G1.4. The plugin status callback and
+background quota recovery are separate. Both status callers can use
+job_gateway.update_status with the existing expected_status, expected_scope
+and cancel keywords. Guard the call when the room disables Jobs.
+
+test_job_lifecycle_parity runs the same rejection and close race against both
+boundaries. test_job_assignment_mcp checks invitation delivery and restart retry.
+test_job_reopen and test_job_reassign_web cover browser authority and response codes.

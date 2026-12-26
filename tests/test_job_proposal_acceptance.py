@@ -14,7 +14,7 @@ from aichat.server import app
 from aichat.server import archive
 from aichat.server import mcp_bridge
 from aichat.jobs.job_service import JobService
-from aichat.jobs.read_gateway import JobReadGateway
+from aichat.jobs.gateway import JobGateway
 from aichat.jobs.jobs import JobStore
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.router import Router
@@ -125,9 +125,10 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         base = f"/api/jobs/{job['id']}"
         browser = TestClient(app.app)
         service = JobService(self.jobs, None, None, None)
-        with patch.multiple(app.app.state, job_service=service, job_gateway=JobReadGateway(service), create=True):
-            self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
-            self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
+        self.enterContext(patch.multiple(app.app.state, job_service=service,
+                                         job_gateway=JobGateway(service, self.jobs), create=True))
+        self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
+        self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
         requested = browser.post(f"{base}/reopen-requests", json={
             "job_uid": job["uid"], "expected_version": closed["lifecycle"]["version"], "reason": "Recheck",
         })
