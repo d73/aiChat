@@ -157,6 +157,7 @@ class JobReopenIntegrationTests(unittest.TestCase):
             request = Mock(headers=headers, client=SimpleNamespace(host="127.0.0.1"),
                            json=AsyncMock(return_value=body))
             request.app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
+            self.enterContext(patch.object(app.app.state, "job_gateway", request.app.state.job_gateway, create=True))
             created = asyncio.run(app.job_write_handlers.create_job_reopen_request(self.closed["id"], request))
             self.assertEqual(asyncio.run(app.job_write_handlers.create_job_reopen_request(self.closed["id"], request)), created)
             msg = messages.get_by_id(created["card_msg_id"])
