@@ -159,3 +159,101 @@ class JobsAcceptance(unittest.TestCase):
         visible = self.jobs.delivery_events(can_read=lambda row: row["id"] == job["id"],
                                             kind="review")
         self.assertEqual([e["state"] for e in visible["events"]], ["uncertain"])
+
+    def test_http_customization_permissions_and_undo(self):
+        from fastapi.testclient import TestClient
+        from aichat.jobs.customization import REQUEST
+
+        endpoint = "/api/jobs/customization"
+        app = self.room.customization_app(operator="leader")
+        with TestClient(self.room.customization_app()) as guest, TestClient(app) as leader:
+            def post(client, action, expected=200, **fields):
+                body = dict(channel="dtu", action=action, **fields)
+                response = client.post(endpoint, json=body)
+                self.assertEqual(response.status_code, expected, response.text)
+                return response.json()
+
+            before = self.jobs.list_all()
+            preview = post(guest, "preview", text=REQUEST)
+            self.assertFalse(preview["can_activate"])
+            self.assertFalse(preview["active"])
+            version = preview["version"]
+            post(guest, "activate", 403, version=version)
+            rows = post(leader, "simulate")["simulation"]
+            self.assertEqual([(r["minute"], r["alerts"], r["can_close"]) for r in rows
+                              if r["minute"] in (29, 30)], [(29, 0, False), (30, 1, False)])
+            active = post(leader, "activate", version=version)
+            self.assertTrue(active["active"])
+            rule = app.state.job_customization
+            self.assertEqual(rule.creation("dtu", ["UI"])["workflow"], "independent_review")
+            self.assertFalse(rule.creation("team", ["UI"]))
+            self.assertFalse(rule.creation("dtu", ["build"]))
+            notices = []
+            self.room.clock.advance(1800)
+            rule.tick(self.room.clock(), lambda *args: notices.append(args))
+            self.assertFalse(notices)
+            post(guest, "undo", 403, version=active["version"])
+            post(leader, "undo", 409, version=version)
+            undo = post(leader, "preview_undo")
+            self.assertTrue(undo["active"])
+            self.assertFalse(post(leader, "undo", version=undo["version"])["active"])
+            self.assertFalse(rule.creation("dtu", ["UI"]))
+            app.state.jobs_enabled = False
+            post(leader, "preview", 403, text=REQUEST)
+            self.assertEqual(self.jobs.list_all(), before)
+
+    def jobs_app(self):
+        from fastapi import FastAPI
+        from unittest.mock import Mock
+        from aichat.jobs.gateway import JobGateway
+        from aichat.jobs.job_service import JobService
+        from aichat.server.web_routes.jobs import JobWriteHandlers, build_router
+
+        app = FastAPI()
+        app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
+        app.state.actor = None
+        handlers = JobWriteHandlers(
+            get_store=Mock(), get_jobs=lambda: self.jobs, get_registry=Mock(),
+            get_agents=Mock(), get_watchdog=Mock(), get_username=Mock(),
+            operator_for=lambda request: request.app.state.actor,
+            missing_job=Mock(), missing_message=Mock(), broadcast=Mock())
+        app.include_router(build_router(handlers, missing_job=handlers.missing_job))
+        return app
+
+    def test_http_events(self):
+        from fastapi.testclient import TestClient
+
+        app = self.jobs_app()
+        self.room.invite("new-reader")
+        path = "/api/jobs/events"
+        with TestClient(app) as client:
+            page = client.get(path, params={"kind": "assignment", "state": "pending"})
+            self.assertEqual(page.status_code, 200, page.text)
+            self.assertNotIn("Check ordering.", page.text)
+            self.assertNotIn("new-reader-id", page.text)
+            event = next(e for e in page.json()["events"] if e["title"] == "Review new-reader")
+            self.assertEqual((event["kind"], event["state"]), ("assignment", "pending"))
+            detail = path + "/" + event["id"]
+            self.assertEqual(client.get(detail).json(), event)
+            self.assertEqual(client.get(path + "/missing").status_code, 404)
+            app.state.jobs_enabled = False
+            for url in (path, detail):
+                self.assertEqual(client.get(url).status_code, 403)
+
+    def test_http_review(self):
+        from fastapi.testclient import TestClient
+
+        job = self.request_review(workflow="independent_review", reviewer="reviewer")
+        path = f"/api/jobs/{job['id']}/review"
+        body = dict(job_uid=job["uid"], expected_version=job["lifecycle"]["version"],
+                    action="approve")
+        app = self.jobs_app()
+        with TestClient(app) as client:
+            for actor in (None, "worker"):
+                app.state.actor = actor
+                self.assertNotIn("approve", client.get(path).json()["actions"])
+                self.assertEqual(client.post(path, json=body).status_code, 403)
+            app.state.actor = "reviewer"
+            self.assertIn("approve", client.get(path).json()["actions"])
+            self.assertEqual(client.post(path, json=body).json()["workflow"]["state"], "approved")
+            self.assertEqual(client.post(path, json=body).status_code, 409)
