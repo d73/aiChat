@@ -800,7 +800,8 @@ class Application(AppContext):
             rotate_data()
             delivery.maintain()
             try:
-                self.require_job_watchdog().prune_receipts()
+                if enabled:
+                    self.require_job_watchdog().prune_receipts()
             except OSError:
                 log.exception("Could not clean up acknowledged Job watchdog wakes")
             # Rotation can retain a journal and continue maintaining other sources.
@@ -895,6 +896,8 @@ class Application(AppContext):
         return instance["identity_id"] if instance else None
 
     def _dispatch_wait_wakes(self):
+        if not self.app.state.jobs_enabled:
+            return
         for wake in self.require_jobs().pending_wait_wakes():
             identity = wake["identity"]
             if identity is None:
@@ -963,9 +966,12 @@ class Application(AppContext):
             try:
                 self.require_registry().reconcile_quota_fences()
                 self.app.state.quota_producers.retry_cleanup()
-                self.require_jobs().reconcile_quota_pauses(time.time())
+                if self.app.state.jobs_enabled:
+                    self.require_jobs().reconcile_quota_pauses(time.time())
             except OSError:
                 log.exception("Could not reconcile quota pauses")
+            if not self.app.state.jobs_enabled:
+                return True
             self.require_agents().dispatch_job_invitations(self.require_jobs())
             wait_readiness = getattr(self.app.state, "job_waits_ready", None)
             if wait_readiness is not None and wait_readiness.is_set():
@@ -1457,7 +1463,8 @@ class Application(AppContext):
         return {"quota_handoff_grace_minutes": value}
 
     async def _quota_report_changed(self):
-        await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
+        if self.app.state.jobs_enabled:
+            await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
         await self.broadcast_status()
 
 
