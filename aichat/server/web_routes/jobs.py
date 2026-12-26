@@ -43,6 +43,7 @@ class JobWriteHandlers:
     missing_job: Callable[..., JSONResponse]
     missing_message: Callable[..., JSONResponse]
     broadcast: Callable[[str], Awaitable[None]]
+    get_decisions: Callable | None = None
     on_operator_activity: Callable[[Request], Awaitable[None]] | None = None
 
 
@@ -131,7 +132,7 @@ class JobWriteHandlers:
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
-        jobs = self.get_jobs()
+        jobs = self.get_decisions() if self.get_decisions else self.get_jobs()
         if jobs is None and job_payload(store.get_by_id(msg_id)):
             return error_response(DISABLED, 403)
         if not chosen:

@@ -25,7 +25,7 @@ from aichat.server.rules import RuleStore
 from aichat.server.summaries import SummaryStore
 from aichat.jobs.jobs import JobStore
 from aichat.jobs.job_service import JobService
-from aichat.jobs.gateway import JobGateway
+from aichat.jobs.gateway import JobGateway, LegacyWriterCommands
 from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
@@ -198,6 +198,7 @@ class Application(AppContext):
         self.job_write_handlers = job_routes.JobWriteHandlers(
             get_store=self.require_store,
             get_jobs=lambda: self.jobs,
+            get_decisions=lambda: self.app.state.job_gateway,
             get_registry=lambda: self.registry,
             get_agents=self.require_agents,
             get_watchdog=self.require_job_watchdog,
@@ -645,9 +646,12 @@ class Application(AppContext):
         data_path = Path(data_dir).resolve()
         self.app.state.decision_template_path = config_dir(data_path) / DECISION_TEMPLATE_FILENAME
 
+        # First recovery precedes registry and JobService construction.
+        maintenance = LegacyWriterCommands(job_store)
+
         def rotate_data():
             if job_store is not None:
-                job_store.reconcile_decision_cards()
+                maintenance.reconcile_decision_cards()
             maintain(data_path, message_store, job_store, limits)
 
         rotate_data()
@@ -713,6 +717,7 @@ class Application(AppContext):
             self.app.state.job_service = JobService(self.jobs, self.router, self.registry, self.agents)
 
             self.app.state.job_gateway = JobGateway(self.app.state.job_service, self.jobs)
+        maintenance = self.app.state.job_gateway
 
         # Sessions
         self.session_store = SessionStore(

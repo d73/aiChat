@@ -128,6 +128,24 @@ class LegacyLifecycleCommands(_StoreCommands):
 
 
 class LegacyWriterCommands(_StoreCommands):
+    def set_decision_cards(self, job_id, job_uid, links, *, is_peer):
+        return self._job_store.set_decision_cards(job_id, job_uid, links, is_peer=is_peer)
+
+    def decision_answer_guard(self, message_id):
+        return self._job_store.decision_answer_guard(message_id)
+
+    def reconcile_decision_cards(self):
+        return self._job_store.reconcile_decision_cards()
+
+    def is_decision_closed_by_job(self, message_id, message_uid):
+        return self._job_store.is_decision_closed_by_job(message_id, message_uid)
+
+    def get_messages(self, job_id):
+        return self._job_store.get_messages(job_id)
+
+    def list_all(self, **filters):
+        return self._job_store.list_all(**filters)
+
     def set_message_pin(self, job_id, job_uid, msg_id, state):
         return self._job_store.set_message_pin(job_id, job_uid, msg_id, state)
 

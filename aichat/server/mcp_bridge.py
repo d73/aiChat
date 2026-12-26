@@ -23,7 +23,7 @@ from pydantic import Field
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
-from aichat.jobs.gateway import (JobGateway, LegacyLifecycleCommands, LegacyWaitCommands,
+from aichat.jobs.gateway import (JobGateway, LegacyLifecycleCommands, LegacyWaitCommands, LegacyWriterCommands,
                                  PeerActor, SetWaitingOn, SetWaitTarget)
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from aichat.common.rotation import missing_record
@@ -1182,7 +1182,8 @@ def job_set_decision_cards(job_id: int, job_uid: str, decision_cards: list[dict]
     if jobs is None:
         return "Error: the Job store is unavailable."
     try:
-        job = jobs.set_decision_cards(job_id, job_uid, decision_cards, is_peer=True)
+        commands = job_gateway if job_gateway is not None else LegacyWriterCommands(jobs)
+        job = commands.set_decision_cards(job_id, job_uid, decision_cards, is_peer=True)
     except ValueError as exc:
         return f"Error: {exc}"
     except OSError:
