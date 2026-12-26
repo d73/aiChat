@@ -12,7 +12,27 @@ from playwright.sync_api import expect, sync_playwright
 from side_panels import QuietHandler, mock_chat_routes
 
 
-def check(page, url, screenshots):
+def check_selection(page, side, work, screenshots):
+    parent = side.locator('.channel-sidebar-row[data-channel="work"]')
+    first = work.locator('[data-job-id="2"]')
+    second = work.locator('[data-job-id="3"]')
+    clear = "rgba(0, 0, 0, 0)"
+    first.press("Enter")
+    expect(first).to_have_attribute("aria-current", "true")
+    expect(parent).to_have_css("background-color", clear)
+    expect(parent).to_have_css("box-shadow", re.compile("inset"))
+    expect(first).not_to_have_css("background-color", clear)
+    if screenshots:
+        side.screenshot(path=screenshots / f"selection-{page.viewport_size['width']}.png", animations="disabled")
+    second.press("Enter")
+    expect(second).to_have_attribute("aria-current", "true")
+    expect(first).not_to_have_attribute("aria-current", "true")
+    page.locator(".jobs-back-btn").click()
+    expect(work.locator(".sidebar-job-open[aria-current]")).to_have_count(0)
+    expect(parent).not_to_have_css("background-color", clear)
+
+
+def check(page, url, screenshots, *, selection_only=False):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.add_init_script("if (!sessionStorage.getItem('guest')) window.__SESSION_TOKEN__='fixture-token'")
@@ -46,6 +66,10 @@ def check(page, url, screenshots):
     sockets[-1].send(json.dumps({"type": "jobs", "data": jobs}))
     work = side.get_by_role("group", name="Jobs in #work")
     expect(work.locator(".sidebar-job-open")).to_have_count(2)
+    if selection_only:
+        check_selection(page, side, work, screenshots)
+        assert not errors, errors
+        return
     expect(page.locator("#job-filter-count")).to_have_text("(2)")
     waiting = work.locator('[data-job-id="2"]')
     highlighted = side.locator(".sidebar-job-open.needs-you")
@@ -421,6 +445,7 @@ def check(page, url, screenshots):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--selection-only", action="store_true")
     args = parser.parse_args()
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
@@ -433,9 +458,11 @@ if __name__ == "__main__":
                 for width in (1440, 650):
                     page = browser.new_page(viewport={"width": width, "height": 740})
                     page.set_default_timeout(5000)
-                    check(page, f"http://127.0.0.1:{server.server_port}/static/index.html", args.screenshots)
+                    check(page, f"http://127.0.0.1:{server.server_port}/static/index.html", args.screenshots,
+                          selection_only=args.selection_only)
                     page.close()
                 browser.close()
         finally:
             server.shutdown()
-    print("PASS: sidebar navigation, attention, closed groups and keyboard in both layouts")
+    print("PASS: sidebar selection in both layouts" if args.selection_only else
+          "PASS: sidebar navigation, attention, closed groups and keyboard in both layouts")

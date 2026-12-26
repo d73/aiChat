@@ -926,10 +926,31 @@ body.channels-in-sidebar #channel-bar {
     text-align: left;
 }
 #jobs-list-view .job-filter-trigger:is(:hover, [aria-expanded="true"]),
-.sidebar-job-open:is(:hover, [aria-current]), .sidebar-jobs-closed:hover {
+.sidebar-job-open:hover, .sidebar-jobs-closed:hover {
     color: var(--text);
     background: var(--bg-msg-hover);
 }
+/* Keep the channel context while moving the fill onto its selected child.
+   Theme packs apply important colors to the active channel. */
+#channel-sidebar .channel-sidebar-row.active:has(+ .sidebar-jobs .sidebar-job-open[aria-current]) {
+    --parent-ring: color-mix(in srgb, var(--ui-link, var(--accent)) 70%, var(--ui-ink, var(--text)));
+    background: transparent !important;
+    color: var(--ui-ink, var(--text)) !important;
+    border-color: var(--parent-ring) !important;
+    box-shadow: inset 0 0 0 1px var(--parent-ring) !important;
+}
+.sidebar-job-open[aria-current] {
+    background: var(--ui-link, var(--accent));
+    color: var(--ui-paper, var(--text-on-accent));
+    box-shadow: inset 0 0 0 1px var(--ui-ink, var(--text));
+}
+.sidebar-job-open[aria-current] .sidebar-job-badge { color: inherit; }
+.sidebar-job-open[aria-current] .sidebar-job-people > span:not(.sidebar-job-operator) {
+    /* Keep inline agent colors readable against the selection fill. */
+    color: color-mix(in srgb, var(--ui-paper, var(--text-on-accent)) 80%, var(--success)) !important;
+}
+.sidebar-job-open[aria-current] .sidebar-job-people .unavailable { opacity: .78; }
+.sidebar-job-open[aria-current] .job-status-dot { outline: 1px solid currentColor; }
 .sidebar-jobs { margin: 0 0 6px 14px; padding-left: 5px; border-left: 1px solid var(--border); }
 .sidebar-job, .sidebar-job-open { display: flex; align-items: center; min-width: 0; gap: 6px; }
 .sidebar-job-open { flex: 1; min-height: 30px; }
