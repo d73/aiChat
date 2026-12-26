@@ -15,6 +15,8 @@ from aichat.mail.replies import ReplyHandler
 from aichat.mail.request_cleanup import DecisionRequestCleanup
 from aichat.mail.store import CleanupRequest, DecisionMailStore
 from aichat.mail.transport import InboundMessage
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from aichat.server import mcp_bridge
 from aichat.server.store import MessageStore
 from aichat.server.web_routes.jobs import JobWriteHandlers, build_router
@@ -24,6 +26,7 @@ class JobDecisionCardTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.events = Mock()
+        app = self.app = FastAPI()
         self.load_stores()
         missing = lambda *_: JSONResponse({}, status_code=404)
         handlers = JobWriteHandlers(
@@ -32,7 +35,6 @@ class JobDecisionCardTests(unittest.TestCase):
             operator_for=lambda request: request.headers.get("x-fixture-operator"),
             missing_job=missing, missing_message=missing, broadcast=AsyncMock(),
         )
-        app = FastAPI()
         app.include_router(build_router(handlers, missing_job=missing))
         self.browser = self.enterContext(TestClient(app))
         self.operator = {"x-fixture-operator": "Derek"}
@@ -41,6 +43,7 @@ class JobDecisionCardTests(unittest.TestCase):
     def load_stores(self):
         self.messages = MessageStore(self.root / "messages.jsonl")
         self.jobs = JobStore(self.root / "jobs.json", message_store=self.messages, notify_decision_closed=self.events)
+        self.app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
 
     def card(self, channel="general", **metadata):
         return self.messages.add("asker", "Choose", msg_type="decision", channel=channel,
