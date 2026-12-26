@@ -118,6 +118,13 @@ class SecurityMiddleware(BaseHTTPMiddleware):
         self.plugin_asset_prefix = plugin_asset_prefix
 
     async def dispatch(self, request: Request, call_next):
+        response = await self._dispatch(request, call_next)
+        path = request.url.path.rstrip("/")
+        if path == "/api/jobs" or (path.startswith("/api/jobs/") and path.endswith("/inspect")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def _dispatch(self, request: Request, call_next):
         # Readiness is loopback-only. Reject other peers before host validation
         # can trigger synchronous hostname resolution on a cold interface cache.
         if request.method == "GET" and request.scope["path"] == self.ready_path:

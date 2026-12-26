@@ -17,6 +17,7 @@ from aichat.common.decision_cards import DecisionRejected
 
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
+from aichat.jobs.inspector import InspectionViewer
 from aichat.jobs.gateway import BrowserActor, JobGateway, SetWaitingOn, SetWaitTarget
 from aichat.jobs.jobs import (
     AssignmentConflict, DecisionReconciliationPending, JobPinConflict, InvalidJobReply, UnavailableJobReply, JobStore, WaitPermissionError,
@@ -464,6 +465,22 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
             return missing_job(job_id, "Job not found")
         return job
 
+    async def inspect_job(job_id: int, request: Request, cursor: str | None = None):
+        # SecurityMiddleware authenticates the room session for all Jobs reads.
+        # As with list_jobs, every Job in this room is visible to that session.
+        operator = handlers.operator_for(request)
+        viewer = InspectionViewer(
+            key=f"browser:operator:{operator}" if operator is not None else "browser:reader",
+            can_read=lambda job: True, is_operator=operator is not None, agent=None, is_peer=False,
+        )
+        try:
+            snapshot = request.app.state.job_gateway.inspect_job(job_id, viewer=viewer, cursor=cursor)
+        except ValueError:
+            return error_response("Refresh the Job inspector", 409)
+        if snapshot is None:
+            return error_response("Job unavailable", 404)
+        return snapshot
+
     async def get_job_messages(job_id: int, request: Request):
         """Get all messages in a job."""
         messages = request.app.state.job_service.get_messages(job_id)
@@ -471,6 +488,7 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
             return missing_job(job_id, "not found")
         return messages
 
+    add_job_route("/api/jobs/{job_id}/inspect", inspect_job, methods=["GET"])
     add_job_route("/api/jobs", get_jobs, methods=["GET"])
     add_job_route("/api/jobs/{job_id}", get_job, methods=["GET"])
     add_job_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
