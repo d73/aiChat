@@ -423,7 +423,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
                     proposal_writer=job.get("proposal_writer"),
                     proposal_author=job.get("proposal_author"),
                     proposal_author_identity=job.get("proposal_author_identity"),
-                    archived_workflow=job.get("workflow"),
+                    tags=job.get("tags"), archived_workflow=job.get("workflow"),
                     archived_lifecycle=job.get("lifecycle"),
                     archived_lifecycle_events=history,
                 )

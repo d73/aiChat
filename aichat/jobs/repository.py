@@ -342,6 +342,7 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
                proposal_writer: str | None = None,
                proposal_author: str | None = None,
                proposal_author_identity: str | None = None,
+               tags: list[str] | None = None,
                archived_workflow: dict | None = None,
                archived_lifecycle: dict | None = None,
                archived_lifecycle_events: list[dict] | None = None,
@@ -382,6 +383,11 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
             a = self._new_job_locked(title, job_type, channel, created_by, lifecycle, uid=uid, body=body,
                                      assignee=assignee, anchor_msg_id=anchor_msg_id,
                                      created_at=created_at, updated_at=updated_at)
+            if tags is not None:
+                if not isinstance(tags, list) or not all(isinstance(tag, str) and tag.strip() for tag in tags):
+                    raise ValueError("Expected a list of nonempty tags")
+                if tags:
+                    a["tags"] = list(dict.fromkeys(tag.strip() for tag in tags))
             if archived_workflow is not None:
                 a["workflow"] = restored_workflow(a["assignee"], archived_workflow)
             else:

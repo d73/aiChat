@@ -119,7 +119,11 @@ def test_web_contract(tmp_path):
         workflow="independent_review", reviewer="reviewer", workflow_scope="UI", workflow_policy_version=2)
     response = client.post("/api/jobs", json=dict(title="Demo", assignee="worker", channel="general", tags=["UI"]))
     job = response.json()
+    app.state.job_customization.creation.assert_called_once_with("general", ["UI"])
     assert job["workflow"]["policy_version"] == 2
+    restored = JobStore(tmp_path / "jobs.json").get(job["id"])
+    assert restored["tags"] == job["tags"] == ["UI"]
+    assert restored["workflow"]["policy_version"] == 2
     url = "/api/jobs/" + str(job["id"])
     assert client.patch(url, json={"status": "done"}).status_code == 200
     assert client.patch(url, json={"status": "archived"}).status_code == 409
@@ -142,3 +146,18 @@ def test_archived_approval_is_history_only(tmp_path):
     assert restored["workflow"]["history"] == approved["workflow"]["history"]
     with pytest.raises(ValueError):
         store.update_status(restored["id"], "archived")
+
+
+def test_tags_are_detached_and_validated_before_save(tmp_path):
+    path = tmp_path / "jobs.json"
+    store = JobStore(path)
+    tags = [" UI ", "bug", "bug"]
+    job = store.create("Tagged", "job", "general", "lead", tags=tags)
+    tags.clear()
+    job["tags"].clear()
+    assert store.get(job["id"])["tags"] == ["UI", "bug"]
+    before = path.read_bytes()
+    for invalid in ("UI", [None], ["  "], [1]):
+        with pytest.raises(ValueError):
+            store.create("Invalid", "job", "general", "lead", tags=invalid)
+    assert path.read_bytes() == before

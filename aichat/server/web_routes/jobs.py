@@ -60,11 +60,14 @@ class JobWriteHandlers:
         assignee = body.get("assignee", "")
         if not isinstance(assignee, str):
             return error_response("Invalid assignee", 400)
-        options = dict(workflow=body.get("workflow", "standard"), reviewer=body.get("reviewer"))
+        tags = body.get("tags", [])
+        if not isinstance(tags, list):
+            return error_response("Expected a list of tags", 400)
+        options = dict(workflow=body.get("workflow", "standard"), reviewer=body.get("reviewer"), tags=tags)
         try:
             policy = getattr(request.app.state, "job_customization", None)
             if policy is not None:
-                options.update(policy.creation(channel, body.get("tags", [])) or {})
+                options.update(policy.creation(channel, tags) or {})
             return request.app.state.job_gateway.create_job(
                 title=body["title"], job_type="job", channel=channel, created_by=actor,
                 assignee=assignee.strip(), **options)

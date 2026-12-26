@@ -8,7 +8,7 @@ from .job_watchdog import public_state
 from .waiting import _WAIT_TARGET
 
 _PUBLIC_JOB_FIELDS = frozenset({
-    "id", "uid", "type", "title", "body", "status", "lifecycle", "channel",
+    "id", "uid", "type", "title", "tags", "body", "status", "lifecycle", "channel",
     "created_by", "assignee", "waiting_on", "anchor_msg_id", "source_msg_id", "messages",
     "created_at", "updated_at", "sort_order", "proposal_writer", "proposal_author",
     "proposal_author_identity", "lifecycle_events", "imported_lifecycle_events", "reopen_requests", "assignment",
