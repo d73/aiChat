@@ -1,0 +1,46 @@
+# G0.1 Jobs caller review
+
+Base 57037f9, including #68. Paths below are relative to aiChat/aichat unless qualified.
+Read alongside direct-access.txt (repository path, matched spelling, occurrence count).
+Test names are anchors under aiChat/tests, not claims of execution. A dash means no
+separate persistent write or scheduled effect identified on that leg.
+
+| Caller and authority | Check and storage | Result, broadcast or delayed effect | Recovery and existing coverage / gap |
+|---|---|---|---|
+| static/jobs.js sidebar and jobs/attention.js, browser user | Filter projected Jobs, select by ID, reorder via web handlers | List and attention state, opens detail, order saved by server | Refresh from jobs frame. test_job_filter_pref, gap for reconnect during reorder |
+| static/jobs/detail.js panel and static/composer/index.js, browser user | #68 shares input, menus and uploads. main-job checks Jobs.canSend then sendJobMessage. Server validates reply target and attachments | Thread post via service, message persisted, change notification and possible mention wake | Reload thread before retry. browser/main_job and job_scroll. Check draft, pending upload and reply target across channel switches |
+| static/timeline.js and chat/message-actions.js, browser user | Linked Job identity and channel, navigation reads only | Main panel opens, composer switches with it. In static/chat/panels.js, revealLinkedJobPanel preserves scroll and yields to an explicit panel choice. Startup restoreSidePanel skips Jobs even if remembered | Refresh missing target. browser/chat_timeline, gap for deleted links |
+| static/chat/inbox.js and chat/decisions.js, browser user | web_routes/messaging merges unanswered candidates with service list. Resolve by Job and message, reopen choice binds metadata | Resolution or decision changes thread, refresh Inbox and timeline | Requery stale cards. test_inbox, test_job_decision_cards, browser/termgrid_inbox. Check simultaneous mail answer |
+| G1.1 web user, server/web_routes/jobs.py lines 448–462 | JobService.list_jobs forwards channel and status to repository.list_all with empty filters mapped to None. get_job and get_messages call repository.get and get_messages by ID | List, Job or message array. Only None triggers missing_job with fallback "Job not found" for detail or "not found" for messages | No write or broadcast. test_job_read_projections. Preserve empty message arrays |
+| G1.1 MCP chat_read, server/mcp_bridge.py lines 566–572 | Direct jobs.get(job_id) bypasses JobService. Missing Job returns Error with _missing_job_message before destination changes | Copies messages and returns header and thread. When sender is supplied, reads.read_job(sender, job_id) sets the default destination for later chat_send | No Job write. Check sender isolation and destination after a failed read separately from scoped sends |
+| server/web_routes/jobs.py, web user | Configured store, operator checks vary by action. Status/title/assignee/wait, delete, reorder and pins use store directly. Web line 242 and MCP mcp_bridge.py line 1225 both pass can_read=lambda job: True for wait targets | Updated object or errors, on_change feeds clients. Handoff can dispatch invitations | Refresh conflict before resubmit. test_job_reassign_web, test_job_wait_targets, test_job_message_pin. Audit route permissions separately |
+| Same routes, decision and reopen | decision_answer_guard, expected UID and lifecycle checks on reopen | Resolve message or request/decide reopening, update status and cards | Conflict or reconciliation pending, reload. test_job_reopen, test_job_decision_cards |
+| server/web_socket.py, connected client | Snapshot via list_all, no mutation | jobs frame, server/app wires on_change | Reconnect for fresh list. test_job_read_projections, gap for missed notifications |
+| server/mcp_bridge.py, registered peer | Scoped post checks UID/channel when supplied and recipient identity. jobs/job_service validates reply and assignment | Repository add_message, assign/accept/decline. Tool result or error, invitations and mention delivery | Recheck assignment ID and pending deliveries. test_job_assignment_mcp and integration |
+| MCP peer lifecycle tools | close_as_peer checks version and actor. Waiting, decision cards, quota and handoff policy use direct methods | Store changes, tool response, possible invitation | Re-read header on conflict. test_job_close_mcp, test_job_wait_targets. Check quota retry |
+| server/agents, mention_receipts, mention_recovery, wrappers/wrapper and wrapper_api | Pending assignments and receipt lookup. jobs/wake_queue reads jobs.json outside store and checks identity, version and fencing depending on trigger | Spool, take_trigger and managed dispatch can wake a process | Revalidate queued entry after restart. test_job_assignment_integration. Gap between dequeue and acknowledgement |
+| jobs/job_watchdog automatic tick | Inspect list and pending wake UIDs, tick_watchdog then deliver_watchdog_wake | Timer changes state, sends eligible wake and tracks receipt | Reconcile pending UID, preserve snooze. test_job_watchdog |
+| Web watchdog operator | Route delegates watchdog_action, conflict checks | Action response, persisted snooze or other watchdog state affects next tick | Reload on conflict. test_job_watchdog, gap for race with tick |
+| mail/coordinator, replies and request_cleanup, relay and inbound respondent | Look up thread and closed decision, decision_answer_guard before answer | Mail request state, external send and reply processing, cleanup | Recheck closure before late reply. test_decision_mail_replies and test_decision_mail_cleanup. Check send before receipt crash |
+| server/context, app, run and quota_policy, trusted host | Configure store, legacy activities migration, rotation check, quota grace, channel rename, restart waits and wake leases | Startup reconciliation, bind/finish queued wakes, app notifications | Reconcile cards, pauses and restart waits. test_job_persistence. Gap for partial startup |
+| jobs/jobs and repository plus assignment, waiting, pins and guard | Lock and domain checks, active records and next-ID marker | Save jobs.json and notify observers, retain allocation floor | Load records and reconcile. test_job_store, test_job_store_golden, test_job_guard_history |
+| common/rotation, jobs/job_archive and retention, maintenance | Jobs ZIP member and retention selection | Rotate history and expire archives, no client response | Check pending rotation before startup. Verify interrupted expiry separately |
+| server/archive via web_routes/messaging, export user and restore operator | Export list to ZIP. Validate array and restore permission. Import uses create/add_message and private _lock, _jobs, _save | Download or import result with warnings, durable changes | Malformed member can be skipped. Check partial replay and duplicate IDs before retry |
+| aiChat/tools/migrate_install_layout and migrate_upload_layout, local operator | Filename and layout selection, ZIP member or active JSON references | Filesystem migration, no server broadcast | Compare source and destination before rerun. Gap for interrupted migration |
+| TermGrid/backend/migrate_chat and tooling/managed_team_check, local tooling | Filter source Jobs, copy next-ID marker, inspect output. Check harness constructs store under test root | Destination JSON or harness result, no web response | Verify copied records and ID floor. Gap for mixed legacy layouts |
+
+## Guard and limits
+
+Run from DTU root with Git metadata using
+`python -B -m unittest discover -s aiChat/tests -p test_job_direct_access.py`.
+Inspect every changed count against the caller rows before editing the baseline.
+Remove entries as callers migrate. No blanket exemptions for existing callers.
+
+The scanner includes tracked and nonignored untracked source files outside tests.
+It counts lexical evidence, including imports, comments, packaging names, session
+store matches and the unrelated daemon jobs.json configuration. These are review
+noise, not additional aiChat writers. Python receiver names are heuristic.
+Dynamic paths, aliases, same-count substitutions and runtime authorization require
+manual review. Browser projections are covered by the matrix, not inferred from
+array accesses. Disabled mode, replay after re-enable and cross-transport parity
+remain future gates. No live delivery or browser flows were exercised here.
