@@ -75,3 +75,19 @@ def test_socket_has_no_job_snapshot_or_chat_fallback(tmp_path):
             reply = ws.receive_json()
         assert "disabled" in reply["error"]
         assert not any(m["text"] == "do not post" for m in room.store.get_recent(20))
+
+
+def test_off_background_and_rest_do_not_dispatch_jobs(tmp_path):
+    room = configure(tmp_path, {"jobs_enabled": False})
+    with patch.object(room, "require_jobs", side_effect=AssertionError("Job access")):
+        assert room._make_background_check(tmp_path, None, None)()
+        room._dispatch_wait_wakes()
+    agent = {"name": "peer", "identity_id": "fixture", "base": "peer"}
+    auth = {"Authorization": "Bearer synthetic"}
+    with patch.object(room.registry, "resolve_token", return_value=agent), client(room) as http:
+        for target in ({"job_id": 1}, {"job_uid": "test"}, {"metadata": {"job_id": 2}}):
+            result = http.post("/api/send", json={"text": "reject", **target}, headers=auth)
+            assert result.status_code == 403 and "disabled" in result.text, result.text
+        result = http.post("/api/send", json={"text": "ordinary"}, headers=auth)
+        assert result.status_code == 200, result.text
+        assert [m["text"] for m in room.store.get_recent(10) if m["sender"] == "peer"] == ["ordinary"]

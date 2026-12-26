@@ -103,7 +103,7 @@ def decision_context(room_title, entry, message, jobs, *, fallback_channel="gene
         return context
     context.update(channel=message.get("channel", fallback_channel), question=message["text"])
     if jobs is not None and entry.job_id is not None and entry.job_uid:
-        job = jobs.get(entry.job_id) if jobs is not None else None
+        job = jobs.get(entry.job_id)
         if (job and job.get("uid") == entry.job_uid
                 and entry.msg_id in (job.get("source_msg_id"), job.get("anchor_msg_id"))):
             context.update(job_id=entry.job_id, job_title=job.get("title"))

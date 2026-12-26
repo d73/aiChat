@@ -451,7 +451,8 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
         revision = ""
     revision = revision if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) else None
     install_web_startup(app, context.set_event_loop, context.session_engine, web_started=lambda: server.started,
-                        resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
+                        resolve_restart_waits=jobs.resolve_restart_waits if jobs is not None else lambda: None,
+                        on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
     from aichat.server.server_controls import ServerControls
