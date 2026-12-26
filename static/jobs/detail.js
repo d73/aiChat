@@ -1,7 +1,7 @@
 import { draftRecipients } from '../composer/mentions.js?v=6';
 import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=7';
+import { createJobThread } from './thread.js?v=8';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [
@@ -207,8 +207,16 @@ export function createJobDetail({
         return getJobRecipientOptions().map(o => o.name).filter(name => targets.has(name.toLowerCase()));
     }
 
+    function draftPreview(id) {
+        const input = document.getElementById('input');
+        const text = activeJobId === id
+            ? (input.classList.contains('job-starter-prefill') ? '' : input.value)
+            : jobDrafts.get(id) ?? '';
+        return { text, files: jobAttachmentDrafts.get(id) ?? [] };
+    }
+
     function canSendJob(text) {
-        return activeJobId && !jobUploads.has(activeJobId) &&
+        return window.Jobs.enabled && activeJobId && !jobUploads.has(activeJobId) &&
             window.chatComposer.mentions.addressed(text);
     }
 
@@ -311,7 +319,7 @@ export function createJobDetail({
         document.getElementById('jobs-conv-message-content').replaceChildren();
         convView.classList.remove('hidden');
         const messages = await thread.load(jobId);
-        if (activeJobId !== jobId || request !== jobOpenRequest) return;
+        if (!window.Jobs.enabled || activeJobId !== jobId || request !== jobOpenRequest) return;
         if (reveal) {
             if (!messages || !reveal()) {
                 window.Jobs.closeMainJob();
@@ -355,7 +363,7 @@ export function createJobDetail({
         if (first) jobReplyTargets[activeJobId] = first;
 
         try {
-            const resp = await fetch(`/api/jobs/${jobId}/messages`, {
+            const resp = await window.Jobs.fetchJob(`/api/jobs/${jobId}/messages`, {
                 method: 'POST',
                 headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({
@@ -397,7 +405,7 @@ export function createJobDetail({
     }
 
     async function uploadJobImage(file, jobId = activeJobId) {
-        if (!activeJobId) return;
+        if (!window.Jobs.enabled || !activeJobId) return;
         if (jobId !== activeJobId) return `${file.name}: job changed. Please attach the file again.`;
         const status = document.getElementById('job-attachment-status');
         const uid = getJob(jobId)?.uid;
@@ -431,6 +439,7 @@ export function createJobDetail({
     function renderJobAttachments() {
         const container = document.getElementById('job-attachments');
         if (!container) return;
+        window.Jobs.renderUnavailableJob();
         container.innerHTML = '';
         (jobAttachmentDrafts.get(activeJobId) ?? []).forEach((att, i) => {
             container.appendChild(createAttachmentPreview(att, () => removeJobAttachment(i)));
@@ -465,7 +474,7 @@ export function createJobDetail({
             const newTitle = input.value.trim();
             if (newTitle && newTitle !== job.title) {
                 try {
-                    const response = await fetch(`/api/jobs/${job.id}`, {
+                    const response = await window.Jobs.fetchJob(`/api/jobs/${job.id}`, {
                         method: 'PATCH',
                         headers: window.jsonSessionHeaders(),
                         body: JSON.stringify({ title: newTitle }),
@@ -557,7 +566,7 @@ export function createJobDetail({
         showHeaderError();
         pendingHeaderUpdates.add(job.id);
         try {
-            const response = await fetch(`/api/jobs/${job.id}`, {
+            const response = await window.Jobs.fetchJob(`/api/jobs/${job.id}`, {
                 method: 'PATCH',
                 headers: window.jsonSessionHeaders(),
                 body: JSON.stringify(body),
@@ -832,7 +841,7 @@ export function createJobDetail({
     return {
         init, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
         saveJobScroll: () => scroll.save(activeJobId),
-        canSendJob, toggleJobStatus,
+        draftPreview, canSendJob, toggleJobStatus,
         sendJobMessage, uploadJobImage, removeJobAttachment,
         receiveJobMessage, appendLiveMessage, removeLiveMessage,
         updateJobRecord, forgetJobScroll, forgetDeletedJob, reconcileJobs,

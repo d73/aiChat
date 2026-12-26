@@ -7,6 +7,7 @@ const SIDE_PANEL_KEY = 'aichat-open-side-panel';
 let sidePanelChosen = false;
 // Select exactly one view in the permanent right pane.
 function setSidePanelOpen(name, { remember = false } = {}) {
+    if (name === 'jobs' && window.Jobs?.enabled === false) return;
     if (!Object.hasOwn(SIDE_PANELS, name)) return;
     for (const [key, id] of Object.entries(SIDE_PANELS)) {
         const panel = document.getElementById(id);

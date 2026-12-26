@@ -77,7 +77,12 @@
             return response.json();
         }
 
+        function available(item) {
+            return window.Jobs?.enabled !== false || !(item.job || item.reopen);
+        }
+
         async function answer(item, choice, row) {
+            if (!available(item)) return;
             if (busy.has(row.dataset.key)) return;
             busy.add(row.dataset.key);
             const buttons = row.querySelectorAll('.decision-choice');
@@ -159,11 +164,11 @@
                 let items = await request('/api/inbox');
                 if (version !== revision) return;
                 // Import matching dismissals saved by older clients.
-                const legacy = items.filter(item => dismissed.has(keyOf(item)));
+                const legacy = items.filter(item => available(item) && dismissed.has(keyOf(item)));
                 if (legacy.length) items = await request('/api/inbox', legacy.map(identity));
                 if (version !== revision) return;
                 const previous = new Map([...list.children].map(row => [row.dataset.key, row]));
-                const visible = items.filter(item => item.choices?.length && !dismissed.has(keyOf(item)));
+                const visible = items.filter(item => available(item) && item.choices?.length && !dismissed.has(keyOf(item)));
                 const focused = document.activeElement?.closest('.inbox-body');
                 const focusedKey = focused?.closest('article')?.dataset.key;
                 visible.forEach((item, index) => {

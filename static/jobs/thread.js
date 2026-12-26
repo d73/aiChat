@@ -25,7 +25,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         const isCurrent = () => getActiveJobId() === jobId && pendingJobMessages === pending;
 
         try {
-            const resp = await fetch(`/api/jobs/${jobId}/messages`, {
+            const resp = await window.Jobs.fetchJob(`/api/jobs/${jobId}/messages`, {
                 headers: window.sessionHeaders()
             });
             if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -141,7 +141,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         current.sending = true;
         clearTimeout(current.timer);
         try {
-            const response = await fetch('/api/jobs/' + jobId + '/messages/' + messageId, {
+            const response = await window.Jobs.fetchJob('/api/jobs/' + jobId + '/messages/' + messageId, {
                 method: 'DELETE',
                 headers: window.sessionHeaders(),
             });
@@ -272,7 +272,7 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
 
     async function resolveSuggestion(jobId, msgIndex, resolution) {
         try {
-            const response = await fetch(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
+            const response = await window.Jobs.fetchJob(`/api/jobs/${jobId}/messages/${msgIndex}/resolve`, {
                 method: 'POST',
                 headers: window.jsonSessionHeaders(),
                 body: JSON.stringify({ resolution }),
