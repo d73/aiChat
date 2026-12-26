@@ -69,7 +69,7 @@
     50% { opacity: 1; }
 }
 
-/* Working state â€” rotating border in agent color */
+/* Working state - rotating border in agent color */
 @property --border-angle {
     syntax: "<angle>";
     initial-value: 0deg;
@@ -258,7 +258,7 @@
 .channel-tab-actions .ch-archive-btn:hover { color: var(--text); }
 .channel-tab-actions .ch-delete-btn:hover { color: var(--error-color); }
 
-/* Add button â€” sits after tabs */
+/* Add button - sits after tabs */
 .channel-add {
     background: none;
     border: none;
@@ -903,7 +903,7 @@ body.channels-in-sidebar #channel-bar {
     font-size: 11px;
     line-height: 1;
 }
-.status-pill.quota-paused .status-dot::before { content: 'âš '; }
+.status-pill.quota-paused .status-dot::before { content: '\26a0'; }
 .status-pill .status-quota-retry { font-size: var(--fs-xs); }
 .status-pill .pill-detail {
     max-width: min(8rem, 25vw);
@@ -963,8 +963,8 @@ body[data-chat-font="mono"] .sidebar-job-people { grid-template-columns: 6ch aut
 }
 .sidebar-job-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .sidebar-job-badge { margin-left: auto; color: var(--accent-ink); font-weight: 700; }
-.sidebar-jobs-closed::before { content: 'â–¸ '; }
-.sidebar-jobs-closed[aria-expanded="true"]::before { content: 'â–¾ '; }
+.sidebar-jobs-closed::before { content: '\25b8  '; }
+.sidebar-jobs-closed[aria-expanded="true"]::before { content: '\25be  '; }
 
 #jobs-list-view .job-filter-trigger::after { content: ' \25BE'; }
 #jobs-view-filter {
