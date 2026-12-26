@@ -65,8 +65,10 @@ aiChat/aichat/jobs/job_service.py _repository.accept 1
 aiChat/aichat/jobs/job_service.py _repository.add_message 1
 aiChat/aichat/jobs/job_service.py _repository.assign 1
 aiChat/aichat/jobs/job_service.py _repository.decline 1
+aiChat/aichat/jobs/job_service.py _repository.discovery_summaries 1
 aiChat/aichat/jobs/job_service.py _repository.get 3
 aiChat/aichat/jobs/job_service.py _repository.get_messages 1
+aiChat/aichat/jobs/job_service.py _repository.inspection_snapshot 1
 aiChat/aichat/jobs/job_service.py _repository.list_all 1
 aiChat/aichat/jobs/job_watchdog.py jobs.deliver_watchdog_wake 1
 aiChat/aichat/jobs/job_watchdog.py jobs.list_all 1
