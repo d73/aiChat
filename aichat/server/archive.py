@@ -128,7 +128,8 @@ def build_export(store, jobs_store, rules_store, summary_store,
     buf = io.BytesIO()
 
     # Collect data
-    messages = store.get_recent(count=999_999_999)
+    from aichat.server.job_capability import visible
+    messages = visible(store.get_recent(count=999_999_999), jobs_store is not None)
     jobs_list = jobs_store.list_all() if jobs_store else []
     rules_list = rules_store.list_all() if rules_store else []
     summaries = summary_store.get_all() if summary_store else {}
@@ -229,6 +230,8 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
     # Admit the entire archive before any mutation, including channel creation
     # and UID deduplication. A successful check admits this serialized import.
     if imported_jobs:
+        if jobs_store is None:
+            raise ArchiveImportDenied("Jobs are disabled for this room.")
         if can_restore_jobs is None or not can_restore_jobs():
             raise ArchiveImportDenied("Local operator session required to restore Jobs.")
         if any(not isinstance(job, dict) for job in imported_jobs):

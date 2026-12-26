@@ -7,7 +7,8 @@ from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
+from aichat.server.job_capability import DISABLED, job_payload
 from fastapi.responses import JSONResponse
 
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
@@ -62,6 +63,8 @@ class JobWriteHandlers:
         meta = msg.get("metadata", {})
         updated_fields = {"type": "chat", "metadata": {}}
 
+        if msg_type == "job_proposal" and self.get_jobs() is None:
+            return error_response(DISABLED, 403)
         if msg_type == "job_proposal":
             body_text = meta.get("body", "")
             title = meta.get("title", "")
@@ -115,6 +118,8 @@ class JobWriteHandlers:
         body = await request.json()
         if self.operator_for(request) is None:
             return error_response("Local operator session required", 403)
+        if not getattr(request.app.state, "jobs_enabled", True) and job_payload(body):
+            return error_response(DISABLED, 403)
         return await self.resolve_decision_choice(msg_id, body.get("choice", ""), operator_request=request)
 
     async def resolve_decision_choice(
@@ -124,6 +129,8 @@ class JobWriteHandlers:
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
         jobs = self.get_jobs()
+        if jobs is None and job_payload(store.get_by_id(msg_id)):
+            return error_response(DISABLED, 403)
         if not chosen:
             return error_response("choice is required", 400)
         guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
@@ -443,7 +450,11 @@ class JobWriteHandlers:
 
 
 def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str], JSONResponse]) -> APIRouter:
-    router = APIRouter()
+    def require_enabled(request: Request):
+        if not getattr(request.app.state, "jobs_enabled", True):
+            raise HTTPException(status_code=403, detail=DISABLED)
+
+    router = APIRouter(dependencies=[Depends(require_enabled)])
 
     async def get_jobs(request: Request, channel: str = "", status: str = ""):
         """List jobs, optionally filtered."""
@@ -463,8 +474,6 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
         return messages
 
     router.add_api_route("/api/jobs", get_jobs, methods=["GET"])
-    router.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
-    router.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
     router.add_api_route("/api/jobs/{job_id}", get_job, methods=["GET"])
     router.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
     router.add_api_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
@@ -489,4 +498,8 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
         methods=["POST"],
     )
     router.add_api_route("/api/jobs/{job_id}", handlers.delete_job, methods=["DELETE"])
-    return router
+    combined = APIRouter()
+    combined.include_router(router)
+    combined.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
+    combined.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
+    return combined

@@ -13,6 +13,7 @@ import threading
 import time
 from urllib.parse import urlencode
 
+from aichat.server.job_capability import job_payload
 from aichat.jobs.job_lifecycle import CLOSED, core_status
 from aichat.mail.attachments import AttachmentHold, read_verified_pngs, resolve_decision_pngs
 from aichat.mail.store import DecisionMailEntry, RETENTION_SECONDS, hash_choices
@@ -102,7 +103,7 @@ def decision_context(room_title, entry, message, jobs, *, fallback_channel="gene
         return context
     context.update(channel=message.get("channel", fallback_channel), question=message["text"])
     if jobs is not None and entry.job_id is not None and entry.job_uid:
-        job = jobs.get(entry.job_id)
+        job = jobs.get(entry.job_id) if jobs is not None else None
         if (job and job.get("uid") == entry.job_uid
                 and entry.msg_id in (job.get("source_msg_id"), job.get("anchor_msg_id"))):
             context.update(job_id=entry.job_id, job_title=job.get("title"))
@@ -167,6 +168,8 @@ class DecisionMailCoordinator:
             return False
         if entry.job_id is None:
             return True
+        if self.jobs is None:
+            return False
         job = self.jobs.get(entry.job_id)
         return bool(
             job and job.get("uid") == entry.job_uid and not _job_closed(job)
@@ -211,7 +214,7 @@ class DecisionMailCoordinator:
         now = self.clock() if now is None else now
         card = self.messages.get_by_id(entry.msg_id)
         if card and _choices(card):
-            self._observe_chat_answer(card, self.jobs.list_all())
+            self._observe_chat_answer(card, self.jobs.list_all() if self.jobs is not None else [])
         card = self.messages.get_by_id(entry.msg_id)
         return not (card and card.get("decision_mail_suppression")) and self.scope_is_current(entry, now)
 
@@ -233,6 +236,8 @@ class DecisionMailCoordinator:
         # the receipt intact for the next pass or restart.
         repair_verified_questions(self.store, self.messages, self.notify_message)
         for entry in self.store.entries():
+            if self.jobs is None and entry.job_id is not None:
+                continue
             message = self.messages.get_by_id(entry.msg_id)
             job = self.jobs.get(entry.job_id) if entry.job_id is not None else None
             unavailable_job = entry.job_id is not None and (
@@ -336,10 +341,12 @@ class DecisionMailCoordinator:
         messages = self.messages.decision_messages_since(cutoff)
         if not messages:
             return
-        jobs = self.jobs.list_all()
+        jobs = self.jobs.list_all() if self.jobs is not None else []
         links = _links(jobs)
         retired = self.store.retired_ids()
         for message in messages:
+            if self.jobs is None and job_payload(message):
+                continue
             if should_stop():
                 return
             choices = _choices(message)
