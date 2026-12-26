@@ -1,6 +1,5 @@
 """aiChat — FastAPI web UI + agent auto-trigger."""
 
-from aichat.jobs import read_gateway
 import asyncio
 from datetime import datetime, timezone
 import json
@@ -26,6 +25,7 @@ from aichat.server.rules import RuleStore
 from aichat.server.summaries import SummaryStore
 from aichat.jobs.jobs import JobStore
 from aichat.jobs.job_service import JobService
+from aichat.jobs.read_gateway import JobReadGateway
 from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
@@ -179,7 +179,7 @@ class Application(AppContext):
             get_registry=lambda: self.registry,
             get_agents=lambda: self.agents,
             get_agent_config=lambda: self.config.get("agents", {}),
-            list_active_jobs=lambda: read_gateway.gateway(self.app.state.job_service).list_jobs("", ACTIVE),
+            list_active_jobs=lambda: self.app.state.job_reads.list_jobs("", ACTIVE),
             allowed_wake_target=lambda channel: self.session_engine.get_allowed_wake_target(channel) if self.session_engine else None,
             broadcast=lambda msg: self.broadcast(msg),
             broadcast_clear=lambda channel: self.broadcast_clear(channel=channel),
@@ -694,6 +694,8 @@ class Application(AppContext):
         self.agents = AgentTrigger(self.registry, data_dir=data_dir, quota_pause=producers.pause)
         self.agents.mentions.history.changed = self._notify_receipts
         self.app.state.job_service = JobService(self.jobs, self.router, self.registry, self.agents)
+
+        self.app.state.job_reads = JobReadGateway(self.app.state.job_service)
 
         # Sessions
         self.session_store = SessionStore(
@@ -1251,7 +1253,7 @@ class Application(AppContext):
             config=self.config,
             rules=self.require_rules(),
             agent_hats=self.agent_hats,
-            jobs=self.require_jobs(),
+            job_reads=self.app.state.job_reads,
             schedules=self.require_schedules(),
             room_settings=self.room_settings,
             broadcast_status=self.broadcast_status,

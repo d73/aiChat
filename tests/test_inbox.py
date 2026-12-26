@@ -17,8 +17,8 @@ class InboxTests(unittest.TestCase):
         self.chat = MessageStore(root / "messages.jsonl")
         self.jobs = JobStore(root / "jobs.json", message_store=self.chat)
         app = FastAPI()
-        app.state.job_service = Mock()
-        app.state.job_service.list_jobs.side_effect = lambda *_: self.jobs.list_all()
+        app.state.job_reads = Mock()
+        app.state.job_reads.list_jobs.side_effect = lambda *_: self.jobs.list_all()
         app.include_router(build_router(
             lambda: None, get_config=dict, get_store=lambda: self.chat, get_archive_stores=Mock(),
             get_room_settings=lambda: {"username": "Derek"}, resolve_agent_token=Mock(),

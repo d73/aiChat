@@ -3,7 +3,6 @@
 Serves Streamable HTTP at /mcp.
 """
 
-from aichat.jobs import read_gateway
 import asyncio
 import json
 import time
@@ -24,6 +23,7 @@ from pydantic import Field
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
+from aichat.jobs.read_gateway import JobReads
 from aichat.jobs.job_service import JobAssignmentService, JobPostContext, JobService
 from aichat.common.rotation import missing_record
 from aichat.mail.leader_relay import (
@@ -48,6 +48,7 @@ rules: "RuleStore | None" = None
 summaries: "SummaryStore | None" = None
 jobs: "JobStore | None" = None
 job_service: JobService | None = None
+job_reads: JobReads | None = None
 _decision_mail_relay: "tuple[DecisionMailRelayCoordinator, LeaderRelay] | None" = None
 room_settings = None  # set by run.py — dict with "channels" list etc.
 registry: "RuntimeRegistry | None" = None
@@ -564,7 +565,7 @@ def chat_read(
     if job_id and jobs is None:
         return "Error: the Job store is unavailable."
     if job_id and jobs is not None:
-        job = read_gateway.gateway(read_gateway.legacy(jobs)).get_job(job_id)
+        job = job_reads.get_job(job_id) if job_reads is not None else jobs.get(job_id)
         if job is None:
             return f"Error: {_missing_job_message(job_id)}"
         msgs = list(job["messages"])

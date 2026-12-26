@@ -47,14 +47,18 @@ remain future gates. No live delivery or browser flows were exercised here.
 
 ## G1.1 list and detail reads
 
-The preceding matrix describes the G0 baseline. HTTP list/detail, messaging list
-and the active-list callback now pass their existing JobService to
-read_gateway.gateway. MCP chat_read and the initial WS jobs frame use
-read_gateway.legacy to adapt their existing repository through JobService.
-The gateway returns the legacy reader by default. An isolated test can pass
-an override and then omit it to revert without state transfer or event replay.
+The preceding matrix describes the G0 baseline. Application.configure creates
+one JobReadGateway around the existing JobService. HTTP list/detail, inbox and
+the active Jobs callback use app.state.job_reads. The application passes the
+same object into WS initialization and run.py binds it to MCP at startup.
+A standalone MCP bridge with only a store retains its legacy direct lookup.
 Errors propagate once. Sender resolution, destination updates, missing-record
 responses and message reads remain in the original handlers.
+
+The synthetic transport test replaces only the isolated gateway's reader.
+It checks all five consumers, then accepts an assignment and records delivery.
+After restoration, HTTP and MCP see the new state without replay or migration.
+There is no runtime selector or new write path.
 
 Remaining direct reads include MCP post validation, app event and rename
 handling, mention receipts, archive export, run.py callbacks, mail coordination,
@@ -67,4 +71,4 @@ run `python -B -m unittest discover -s tests -p "test_job*.py"` for contracts.
 Run python -B -c "import sys,runpy; sys.path.insert(0,'tests'); runpy.run_module('test_job_gateway',run_name='__main__')"
 for median microseconds per call across seven batches of 50 on the synthetic
 fixture. Direct calls use the same repository as the adapter. These figures
-include adapter construction and exclude network and rendering time.
+reuse the app-scoped gateway and exclude startup, network and rendering time.

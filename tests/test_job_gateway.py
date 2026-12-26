@@ -5,7 +5,11 @@ from statistics import median
 from timeit import repeat
 from unittest.mock import AsyncMock, Mock, patch
 
-from aichat.jobs import read_gateway as reads
+from aichat.jobs.job_service import JobService
+from aichat.jobs.read_gateway import JobReadGateway
+from aichat.server import mcp_bridge as bridge
+from aichat.server.app import Application
+from aichat.server.web_routes import messaging
 from aichat.server.web_routes.jobs import build_router, JobWriteHandlers
 from aichat.server.web_socket import WebSocketTransport
 from jobs_fixture import synthetic_profile
@@ -14,14 +18,29 @@ from jobs_fixture import synthetic_profile
 class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_transports(self):
         with synthetic_profile() as p:
-            source = reads.legacy(p.store)
-            request = Mock()
+            source = JobService(p.store, None, None, None)
+            gateway = JobReadGateway(source)
+            server = Application()
+            request = Mock(app=server.app)
+            request.app.state.job_reads = gateway
             request.app.state.job_service = source
             router = build_router(Mock(spec=JobWriteHandlers), missing_job=lambda key, msg: (404, msg))
             routes = {r.name: r.endpoint for r in router.routes if "GET" in r.methods}
             spy = Mock(wraps=source)
-            select = reads.gateway
-            with patch.object(reads, "gateway", side_effect=lambda original: select(original, override=spy)):
+            chat = Mock()
+            chat.inbox_candidates.return_value = []
+            chat.filter_inbox.return_value = []
+            inbox_router = messaging.build_router(
+                lambda: None, get_config=dict, get_store=lambda: chat, get_archive_stores=Mock(),
+                get_room_settings=dict, resolve_agent_token=Mock(), missing_message=Mock(),
+                archive_imported=Mock(), operator_for=lambda r: True, broadcast_clear=Mock())
+            inbox = next(r.endpoint for r in inbox_router.routes if r.name == "inbox")
+            self.enterContext(patch.multiple(bridge, jobs=p.store, job_reads=gateway))
+            with patch.object(gateway, "_reader", spy):
+                self.assertEqual(inbox(request).status_code, 200)
+                self.assertEqual(server.message_dispatcher._list_active_jobs(), p.store.list_all(status="done"))
+                header = json.loads(bridge.chat_read(job_id=p.active_id))[0]
+                self.assertEqual(header["job_id"], p.active_id)
                 for channel, status in [("", ""), ("team", "done"), ("team", "core.active"),
                                         ("absent", ""), ("", "invalid")]:
                     result = await routes["get_jobs"](request, channel, status)
@@ -40,43 +59,41 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 store.get_todo_summaries.return_value = []
                 await WebSocketTransport.initialize(
                     transport, None, store=store, settings_payload=dict, delivery_events=list,
-                    registry=None, config={}, rules=empty, agent_hats={}, jobs=p.store,
+                    registry=None, config={}, rules=empty, agent_hats={}, job_reads=gateway,
                     schedules=empty, room_settings={"channels": []}, broadcast_status=AsyncMock())
                 frames = [json.loads(c.args[1]) for c in transport.send_frame.call_args_list]
                 self.assertEqual([f for f in frames if f["type"] == "jobs"],
                                  [{"type": "jobs", "data": p.store.list_all()}])
-                self.assertEqual(spy.list_jobs.call_count, 6)
-                self.assertEqual(spy.get_job.call_count, 2)
-            self.assertEqual(p.effects.events, [])
+                self.assertEqual(spy.list_jobs.call_count, 8)
+                self.assertEqual(spy.get_job.call_count, 3)
+                self.assertEqual(p.effects.events, [])
 
-    def test_revert_after_change(self):
-        with synthetic_profile() as p:
-            source = reads.legacy(p.store)
-            alternate = Mock(wraps=source)
-            selected = reads.gateway(source, override=alternate)
-            self.assertEqual(selected.get_job(p.pending["id"])["status"], "open")
-            p.accept(p.pending, "reviewer")
-            receipt = p.pending["assignment"]["assignment_id"]
-            self.assertTrue(p.deliver(receipt))
+                key = p.pending["id"]
+                self.assertEqual((await routes["get_job"](key, request))["status"], "open")
+                p.accept(p.pending, "reviewer")
+                receipt = p.pending["assignment"]["assignment_id"]
+                self.assertTrue(p.deliver(receipt))
             before = list(p.effects.events)
-            rollback = reads.gateway(source)
-            self.assertIs(rollback, source)
-            self.assertEqual(rollback.get_job(p.pending["id"])["status"], "done")
-            self.assertEqual(rollback.list_jobs("", ""), p.store.list_all())
+            spy.reset_mock()
+            self.assertEqual((await routes["get_job"](key, request))["status"], "done")
+            self.assertEqual(await routes["get_jobs"](request), p.store.list_all())
+            self.assertEqual(json.loads(bridge.chat_read(job_id=key))[0]["lifecycle"]["core_id"],
+                             "core.active")
             self.assertFalse(p.deliver(receipt))
             self.assertEqual(p.effects.events, before)
-            alternate.get_job.assert_called_once()
+            self.assertEqual(spy.mock_calls, [])
 
 
 if __name__ == "__main__":
     with synthetic_profile() as p:
+        gateway = JobReadGateway(JobService(p.store, None, None, None))
         for size in (10, 100):
             while len(p.store.list_all()) < size:
                 p.store.create("sample", "job", "team", "leader")
             for name, fn in {
                 "direct list": p.store.list_all,
-                "gateway list": lambda: reads.gateway(reads.legacy(p.store)).list_jobs("", ""),
+                "gateway list": lambda: gateway.list_jobs("", ""),
                 "direct get": lambda: p.store.get(p.active_id),
-                "gateway get": lambda: reads.gateway(reads.legacy(p.store)).get_job(p.active_id),
+                "gateway get": lambda: gateway.get_job(p.active_id),
             }.items():
                 print(size, name, round(median(repeat(fn, number=50, repeat=7))*20000, 2), "us")

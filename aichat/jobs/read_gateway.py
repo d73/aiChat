@@ -1,7 +1,5 @@
-"""G1.1 read boundary. Selection is local to each caller, with no live switch."""
+"""One read boundary per application. JobService is the legacy adapter."""
 from typing import Protocol
-
-from aichat.jobs.job_service import JobRepository, JobService
 
 
 class JobReads(Protocol):
@@ -9,11 +7,12 @@ class JobReads(Protocol):
     def get_job(self, job_id: int) -> dict | None: ...
 
 
-def legacy(source: JobRepository) -> JobReads:
-    """Adapt repository-only transports without installing any effect handlers."""
-    return JobService(source, None, None, None)
+class JobReadGateway:
+    def __init__(self, reader: JobReads) -> None:
+        self._reader = reader
 
+    def list_jobs(self, channel: str, status: str) -> list[dict]:
+        return self._reader.list_jobs(channel, status)
 
-def gateway(legacy: JobReads, *, override: JobReads | None = None) -> JobReads:
-    """JobService already satisfies JobReads. Never retry a failed read."""
-    return legacy if override is None else override
+    def get_job(self, job_id: int) -> dict | None:
+        return self._reader.get_job(job_id)

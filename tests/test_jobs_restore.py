@@ -2,7 +2,8 @@
 import json
 import unittest
 
-from aichat.jobs.read_gateway import gateway, legacy
+from aichat.jobs.read_gateway import JobReadGateway
+from aichat.jobs.job_service import JobService
 from jobs_fixture import Profile, synthetic_profile
 
 
@@ -60,7 +61,7 @@ class RestoreTests(unittest.TestCase):
             self.assertEqual(snapshot(root), final)
             recovered = Profile(root, p.clock)
             store = recovered.store
-            reads = gateway(legacy(store))
+            reads = JobReadGateway(JobService(store, None, None, None))
             self.assertEqual(reads.list_jobs("", ""), expected)
             for row in expected:
                 self.assertEqual(reads.get_job(row["id"]), p.store.get(row["id"]))

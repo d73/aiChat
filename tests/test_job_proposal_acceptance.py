@@ -14,6 +14,7 @@ from aichat.server import app
 from aichat.server import archive
 from aichat.server import mcp_bridge
 from aichat.jobs.job_service import JobService
+from aichat.jobs.read_gateway import JobReadGateway
 from aichat.jobs.jobs import JobStore
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.router import Router
@@ -123,7 +124,8 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         closed = self.jobs.update_status(job["id"], "archived")
         base = f"/api/jobs/{job['id']}"
         browser = TestClient(app.app)
-        with patch.object(app.app.state, "job_service", JobService(self.jobs, None, None, None), create=True):
+        service = JobService(self.jobs, None, None, None)
+        with patch.multiple(app.app.state, job_service=service, job_reads=JobReadGateway(service), create=True):
             self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
             self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
         requested = browser.post(f"{base}/reopen-requests", json={

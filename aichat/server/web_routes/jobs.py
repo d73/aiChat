@@ -1,6 +1,5 @@
 """Jobs and related message HTTP routes."""
 
-from aichat.jobs import read_gateway
 import json
 import time
 import traceback
@@ -448,10 +447,10 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
 
     async def get_jobs(request: Request, channel: str = "", status: str = ""):
         """List jobs, optionally filtered."""
-        return read_gateway.gateway(request.app.state.job_service).list_jobs(channel, status)
+        return request.app.state.job_reads.list_jobs(channel, status)
 
     async def get_job(job_id: int, request: Request):
-        job = read_gateway.gateway(request.app.state.job_service).get_job(job_id)
+        job = request.app.state.job_reads.get_job(job_id)
         if job is None:
             return missing_job(job_id, "Job not found")
         return job

@@ -1,6 +1,5 @@
 """Messaging, WebSocket, history, and attachment routes."""
 
-from aichat.jobs import read_gateway
 import mimetypes
 import re as _re
 import time
@@ -140,7 +139,7 @@ def build_router(
         if not operator_for(request):
             return JSONResponse({"error": "Local operator session required"}, status_code=403, headers=headers)
         username = get_room_settings().get("username") or "user"
-        jobs = read_gateway.gateway(request.app.state.job_service).list_jobs("", "")
+        jobs = request.app.state.job_reads.list_jobs("", "")
         store = get_store()
         items = unanswered(store.inbox_candidates(username), jobs, username)
         return JSONResponse(store.filter_inbox(items, dismiss), headers=headers)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from aichat.jobs import read_gateway
 import asyncio
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
@@ -17,7 +16,7 @@ from aichat.common.channel_names import match_channel_name
 from aichat.server.security import is_local_client, origin_allowed, request_host_allowed, token_matches
 
 if TYPE_CHECKING:
-    from aichat.jobs.jobs import JobStore
+    from aichat.jobs.read_gateway import JobReads
     from aichat.server.agents import AgentTrigger
     from aichat.server.registry import RuntimeRegistry
     from aichat.server.router import Router
@@ -136,7 +135,7 @@ class WebSocketTransport:
         config: dict,
         rules: RuleStore,
         agent_hats: dict,
-        jobs: JobStore,
+        job_reads: JobReads,
         schedules: ScheduleStore,
         room_settings: dict,
         broadcast_status: Callable[[], Awaitable[None]],
@@ -172,7 +171,6 @@ class WebSocketTransport:
         # Send hats
         await self.send_frame(websocket, json.dumps({"type": "hats", "data": agent_hats}))
 
-        job_reads = read_gateway.gateway(read_gateway.legacy(jobs))
         await self.send_frame(websocket, json.dumps({"type": "jobs", "data": job_reads.list_jobs("", "")}))
 
         # Send schedules
