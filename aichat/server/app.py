@@ -25,7 +25,7 @@ from aichat.server.rules import RuleStore
 from aichat.server.summaries import SummaryStore
 from aichat.jobs.jobs import JobStore
 from aichat.jobs.job_service import JobService
-from aichat.jobs.read_gateway import JobReadGateway
+from aichat.jobs.gateway import JobGateway
 from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
@@ -179,7 +179,7 @@ class Application(AppContext):
             get_registry=lambda: self.registry,
             get_agents=lambda: self.agents,
             get_agent_config=lambda: self.config.get("agents", {}),
-            list_active_jobs=lambda: self.app.state.job_reads.list_jobs("", ACTIVE),
+            list_active_jobs=lambda: self.app.state.job_gateway.list_jobs("", ACTIVE),
             allowed_wake_target=lambda channel: self.session_engine.get_allowed_wake_target(channel) if self.session_engine else None,
             broadcast=lambda msg: self.broadcast(msg),
             broadcast_clear=lambda channel: self.broadcast_clear(channel=channel),
@@ -695,7 +695,7 @@ class Application(AppContext):
         self.agents.mentions.history.changed = self._notify_receipts
         self.app.state.job_service = JobService(self.jobs, self.router, self.registry, self.agents)
 
-        self.app.state.job_reads = JobReadGateway(self.app.state.job_service)
+        self.app.state.job_gateway = JobGateway(self.app.state.job_service, self.jobs)
 
         # Sessions
         self.session_store = SessionStore(
@@ -1253,7 +1253,7 @@ class Application(AppContext):
             config=self.config,
             rules=self.require_rules(),
             agent_hats=self.agent_hats,
-            job_reads=self.app.state.job_reads,
+            job_reads=self.app.state.job_gateway,
             schedules=self.require_schedules(),
             room_settings=self.room_settings,
             broadcast_status=self.broadcast_status,

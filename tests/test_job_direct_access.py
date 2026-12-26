@@ -11,7 +11,7 @@ ACCESS = re.compile(
     r"jobs\.json|\b(?:JobStore|JobRepository|aichat\.jobs\.(?:jobs|repository))\b"
     r"|\b(?:require_jobs|get_jobs|_jobs)\s*\(\s*\)(?:\.\w+)?"
     r"|\b(?:(?<!aichat\.)_?jobs|_?repository|_?jobs?_store|_?job_repo(?:sitory)?|jobsStore|jobStore)\s*\.\s*\w+"
-    r"|\b(?:_?store|_?repo|_?repository)\.(?:list_all|get_messages|add_message|update_status|close_as_peer|set_wait_target|assign|create_job|tick_watchdog)\b",
+    r"|\b(?:_?store|_?repo|_?repository)\.(?:list_all|get_messages|add_message|update_status|close_as_peer|update_waiting_on|set_wait_target|assign|create_job|tick_watchdog)\b",
     re.I,
 )
 

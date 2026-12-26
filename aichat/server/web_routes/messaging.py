@@ -139,7 +139,7 @@ def build_router(
         if not operator_for(request):
             return JSONResponse({"error": "Local operator session required"}, status_code=403, headers=headers)
         username = get_room_settings().get("username") or "user"
-        jobs = request.app.state.job_reads.list_jobs("", "")
+        jobs = request.app.state.job_gateway.list_jobs("", "")
         store = get_store()
         items = unanswered(store.inbox_candidates(username), jobs, username)
         return JSONResponse(store.filter_inbox(items, dismiss), headers=headers)

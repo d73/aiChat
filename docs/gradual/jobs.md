@@ -48,8 +48,8 @@ remain future gates. No live delivery or browser flows were exercised here.
 ## G1.1 list and detail reads
 
 The preceding matrix describes the G0 baseline. Application.configure creates
-one JobReadGateway around the existing JobService. HTTP list/detail, inbox and
-the active Jobs callback use app.state.job_reads. The application passes the
+one JobGateway extending JobReadGateway around the existing JobService. HTTP list/detail, inbox and
+the active Jobs callback use app.state.job_gateway. The application passes the
 same object into WS initialization and run.py binds it to MCP at startup.
 A standalone MCP bridge with only a store retains its legacy direct lookup.
 Errors propagate once. Sender resolution, destination updates, missing-record
@@ -63,7 +63,7 @@ There is no runtime selector or new write path.
 Remaining direct reads include MCP post validation, app event and rename
 handling, mention receipts, archive export, run.py callbacks, mail coordination,
 watchdog and external tooling. See direct-access.txt for the lexical inventory,
-which also includes types and unrelated matches. This change introduces no
+which also includes types and unrelated matches. G1.1 introduced no
 live selector, write routing, wake producer or storage layer.
 
 From aiChat with the project interpreter and a disposable temporary directory,
@@ -72,3 +72,29 @@ Run python -B -c "import sys,runpy; sys.path.insert(0,'tests'); runpy.run_module
 for median microseconds per call across seven batches of 50 on the synthetic
 fixture. Direct calls use the same repository as the adapter. These figures
 reuse the app-scoped gateway and exclude startup, network and rendering time.
+
+## G1.2 waiting commands
+
+Application.configure constructs JobGateway(reader, store) in aichat/jobs/gateway.py.
+The reader is the existing JobService. The store is the same JobStore used by
+legacy handlers. run.py shares app.state.job_gateway with the MCP bridge.
+An isolated bridge with only a store uses LegacyWaitCommands for compatibility.
+
+| Gateway method | Command inputs | Existing behavior |
+| --- | --- | --- |
+| set_waiting_on | SetWaitingOn(job_id, waiting_on, actor, quota_episode, expected_version) | Normalize or clear a recipient. Only delegated quota changes check and advance the lifecycle version. |
+| set_wait_target | SetWaitTarget(job_id, wait_target, actor, can_read) | Set a Job dependency or restart wait. Preserve the caller's visibility check and store projections. |
+
+BrowserActor carries the verified operator flag. HTTP still rejects a mixed
+wait_target request and requires an operator for that target. Plain person
+updates retain the previous permission rules, including the store check when
+replacing a typed wait. PeerActor carries the authenticated registration and
+active peer flag. The store checks assignee, assigner, recipient and delegation
+eligibility under its existing locks. Transport handlers translate errors.
+
+JobStore alone saves and notifies. The gateway never broadcasts or retries.
+test_job_wait_gateway exercises the application callback and records outgoing
+frames. It checks one save and update per change, none on denial, stale quota
+version or unchanged retry. The stale quota test substitutes eligibility only.
+Reply-driven clearing, resolution on close or restart, wake processing and all
+other writers remain outside these two commands.

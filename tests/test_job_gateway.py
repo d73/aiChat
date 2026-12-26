@@ -6,7 +6,7 @@ from timeit import repeat
 from unittest.mock import AsyncMock, Mock, patch
 
 from aichat.jobs.job_service import JobService
-from aichat.jobs.read_gateway import JobReadGateway
+from aichat.jobs.gateway import JobGateway
 from aichat.server import mcp_bridge as bridge
 from aichat.server.app import Application
 from aichat.server.web_routes import messaging
@@ -19,10 +19,10 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
     async def test_transports(self):
         with synthetic_profile() as p:
             source = JobService(p.store, None, None, None)
-            gateway = JobReadGateway(source)
+            gateway = JobGateway(source, p.store)
             server = Application()
             request = Mock(app=server.app)
-            request.app.state.job_reads = gateway
+            request.app.state.job_gateway = gateway
             request.app.state.job_service = source
             router = build_router(Mock(spec=JobWriteHandlers), missing_job=lambda key, msg: (404, msg))
             routes = {r.name: r.endpoint for r in router.routes if "GET" in r.methods}
@@ -35,7 +35,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
                 get_room_settings=dict, resolve_agent_token=Mock(), missing_message=Mock(),
                 archive_imported=Mock(), operator_for=lambda r: True, broadcast_clear=Mock())
             inbox = next(r.endpoint for r in inbox_router.routes if r.name == "inbox")
-            self.enterContext(patch.multiple(bridge, jobs=p.store, job_reads=gateway))
+            self.enterContext(patch.multiple(bridge, jobs=p.store, job_gateway=gateway))
             with patch.object(gateway, "_reader", spy):
                 self.assertEqual(inbox(request).status_code, 200)
                 self.assertEqual(server.message_dispatcher._list_active_jobs(), p.store.list_all(status="done"))
@@ -86,7 +86,7 @@ class GatewayTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     with synthetic_profile() as p:
-        gateway = JobReadGateway(JobService(p.store, None, None, None))
+        gateway = JobGateway(JobService(p.store, None, None, None), p.store)
         for size in (10, 100):
             while len(p.store.list_all()) < size:
                 p.store.create("sample", "job", "team", "leader")

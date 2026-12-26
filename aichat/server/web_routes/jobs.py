@@ -15,6 +15,7 @@ from aichat.common.decision_cards import DecisionRejected
 
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
+from aichat.jobs.gateway import BrowserActor, SetWaitingOn, SetWaitTarget
 from aichat.jobs.jobs import (
     AssignmentConflict, DecisionReconciliationPending, JobPinConflict, InvalidJobReply, UnavailableJobReply, JobStore, WaitPermissionError,
     normalize_waiting_on,
@@ -239,8 +240,8 @@ class JobWriteHandlers:
             if self.operator_for(request) is None:
                 return operator_required()
             try:
-                result = jobs.set_wait_target(job_id, body["wait_target"], can_read=lambda job: True,
-                                              is_operator=True)
+                result = request.app.state.job_gateway.set_wait_target(SetWaitTarget(
+                    job_id, body["wait_target"], BrowserActor(is_operator=True), can_read=lambda job: True))
             except AssignmentConflict as exc:
                 return error_response(str(exc), 409)
             except ValueError as exc:
@@ -268,7 +269,8 @@ class JobWriteHandlers:
                 return error_response(str(exc), 409)
         if "waiting_on" in body:
             try:
-                result = jobs.update_waiting_on(job_id, waiting_on, is_operator=self.operator_for(request) is not None)
+                result = request.app.state.job_gateway.set_waiting_on(SetWaitingOn(
+                    job_id, waiting_on, BrowserActor(is_operator=self.operator_for(request) is not None)))
             except WaitPermissionError as exc:
                 return error_response(str(exc), 403)
         if result is None:
@@ -447,10 +449,10 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
 
     async def get_jobs(request: Request, channel: str = "", status: str = ""):
         """List jobs, optionally filtered."""
-        return request.app.state.job_reads.list_jobs(channel, status)
+        return request.app.state.job_gateway.list_jobs(channel, status)
 
     async def get_job(job_id: int, request: Request):
-        job = request.app.state.job_reads.get_job(job_id)
+        job = request.app.state.job_gateway.get_job(job_id)
         if job is None:
             return missing_job(job_id, "Job not found")
         return job
