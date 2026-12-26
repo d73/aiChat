@@ -145,9 +145,13 @@ def check_browser(page, directory, screenshot, picker_only=False):
         leaders.press("Space")
         expect(grid.locator(".mention-toggle")).to_have_count(5)
         grid.locator('[data-agent="rev-a"]').click()
+        selected = grid.locator('[data-agent="rev-a"]')
+        assert selected.evaluate("el => getComputedStyle(el, '::before').content") == "none"
         if screenshot:
             page.screenshot(path=str(screenshot))
-        page.keyboard.press("Escape")
+        selected.click(delay=600)
+        expect(draft).to_have_value("@rev-a Review this")
+        expect(draft).to_be_focused()
         expect(grid).to_be_hidden()
         draft.fill("Review this")
         trigger = page.locator("#recipient-trigger")

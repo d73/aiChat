@@ -1085,9 +1085,4 @@ body.hide-clear-chat .ch-clear-btn { display: none; }
     overflow-wrap: anywhere;
     min-height: 32px;
 }
-.recipient-grid .mention-toggle.active {
-    background: color-mix(in srgb, var(--accent) 20%, transparent);
-    border-color: var(--accent);
-    color: var(--accent-ink);
-}
-.recipient-grid .active::before { content: "✓ "; }
+.recipient-grid .mention-all-toggle.active::before { content: "✓ "; }

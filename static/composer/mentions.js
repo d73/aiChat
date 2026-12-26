@@ -18,7 +18,7 @@ export function hasRecipient(text, members, groups = new Map()) {
 
 export function editRecipients(text, changes) {
     const present = new Set();
-    const body = text.replace(/(`+)[\s\S]*?\1|@([\p{L}\p{N}_-]+) ?/gu, (token, code, name) => {
+    const body = text.replace(/(`+)[\s\S]*?\1|(?<![\p{L}\p{N}_])@([\p{L}\p{N}_-]+) ?/gu, (token, code, name) => {
         if (code) return token;
         const key = name.toLowerCase();
         if (changes.get(key) === false || (changes.get(key) && present.has(key))) return '';
@@ -138,6 +138,27 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
         change(new Map(group.members.map(name => [name, select])));
     }
 
+    function bindPress(button, hold, click) {
+        let holdTimer;
+        let held = false;
+        button.onpointerdown = event => {
+            if (!event.isPrimary || event.button !== 0) return;
+            held = false;
+            clearTimeout(holdTimer);
+            holdTimer = setTimeout(() => {
+                if (!button.isConnected || button.closest('[hidden]')) return;
+                held = true;
+                hold();
+                input().focus();
+            }, 500);
+        };
+        button.onpointerup = button.onpointercancel = button.onpointerleave = () => clearTimeout(holdTimer);
+        button.onclick = event => {
+            if (held && event.detail) return;
+            click();
+        };
+    }
+
     function show(group, source = group.button) {
         close();
         open = group;
@@ -156,7 +177,9 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
             pill.setAttribute('aria-label', pill.textContent);
             pill.title = '@' + name;
             pill.style.setProperty('--agent-color', state.colorOverrides[name] || cfg.color);
-            pill.onclick = () => change(new Map([[name, !draftRecipients(input().value).targets.has(name)]]));
+            bindPress(pill, () => selectReplyTarget(name), () => {
+                change(new Map([[name, !draftRecipients(input().value).targets.has(name)]]));
+            });
             grid.append(pill);
         }
         function addGroup(item) {
@@ -247,26 +270,13 @@ export function createMentions({ state, orderedAgentEntries, updateSendButton })
             button.setAttribute('aria-expanded', 'false');
             button.setAttribute('aria-controls', picker.id);
             button.dataset.hint = group.label + ': ' + group.members.map(name => '@' + name).join(', ');
-            let holdTimer;
-            let held = false;
-            button.onpointerdown = event => {
-                if (!event.isPrimary || event.button !== 0) return;
-                held = false;
-                clearTimeout(holdTimer);
-                holdTimer = setTimeout(() => {
-                    if (!button.isConnected) return;
-                    held = true;
-                    close();
-                    toggleGroup(group);
-                    input().focus();
-                }, 500);
-            };
-            button.onpointerup = button.onpointercancel = button.onpointerleave = () => clearTimeout(holdTimer);
-            button.onclick = event => {
-                if (held && event.detail) return;
+            bindPress(button, () => {
+                close();
+                toggleGroup(group);
+            }, () => {
                 if (open === group) close();
                 else show(group);
-            };
+            });
             row().append(button);
             if (focus?.id === button.id && (button.id || focus.dataset.role === alias)) button.focus();
         }

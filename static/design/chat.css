@@ -24,6 +24,7 @@
 #channel-sidebar, #jobs-panel, #inbox-panel { background-color: var(--ui-paper); }
 .channel-sidebar-row, .channel-tab, .settings-btn, #input, .chat-bubble,
 .msg-actions button, .settings-section, .job-card { border-radius: var(--ui-corner); }
+.recipient-grid .mention-toggle.active,
 .channel-sidebar-row.active, .channel-tab.active, .channel-tab.active:hover {
   background: var(--text);
   color: var(--surface);
