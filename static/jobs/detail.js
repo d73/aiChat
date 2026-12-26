@@ -1,7 +1,7 @@
-import { draftRecipients } from '../composer/mentions.js?v=6';
+import { draftRecipients } from '../composer/mentions.js?v=8';
 import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=7';
+import { createJobThread } from './thread.js?v=9';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [
@@ -123,7 +123,7 @@ function createHeaderListbox(trigger, getOptions, selectOption, onOpen) {
 export function createJobDetail({
     getJob, onActiveJobChange, markJobRead, renderJobsList, restoreBoardFocus,
     getJobRecipientOptions, normalizeRecipient: _normalizeJobRecipient,
-    uploadAttachment, createAttachmentPreview, attachmentMarkup,
+    attachmentMarkup,
     updateJobWatchdogHeader, postJobAction, getJobs, applyJobUpdate,
 }) {
     let activeJobId = null; // currently viewing job in conversation view
@@ -346,10 +346,10 @@ export function createJobDetail({
         const jobId = activeJobId;
         if (!jobId) return;
         const input = document.getElementById('input');
-        const draft = input.value;
         const reply = messageReply;
-        const text = draft.trim();
-        const attachments = jobAttachmentDrafts.get(jobId) ?? [];
+        const { draft, payload } = window.chatComposer.captureDraft(jobAttachmentDrafts.get(jobId) ?? [], reply);
+        const { text, attachments } = payload;
+        if (reply) payload.reply_job_uid = reply.jobUid;
         if (!canSendJob(text)) return;
         const [first] = _extractJobMentionTargets(text);
         if (first) jobReplyTargets[activeJobId] = first;
@@ -358,12 +358,7 @@ export function createJobDetail({
             const resp = await fetch(`/api/jobs/${jobId}/messages`, {
                 method: 'POST',
                 headers: window.jsonSessionHeaders(),
-                body: JSON.stringify({
-                    text,
-                    sender: window.username,
-                    attachments,
-                    ...(reply ? { reply_to: reply.messageId, reply_job_uid: reply.jobUid } : {}),
-                }),
+                body: JSON.stringify(payload),
             });
             if (resp.status === 409 && reply) {
                 if (messageReply === reply) {
@@ -402,24 +397,15 @@ export function createJobDetail({
         const status = document.getElementById('job-attachment-status');
         const uid = getJob(jobId)?.uid;
         jobUploads.set(jobId, (jobUploads.get(jobId) || 0) + 1);
-        updateJobSend();
-        status.textContent = `Uploading ${file.name}…`;
+        const current = () => activeJobId === jobId && getJob(jobId)?.uid === uid;
         try {
-            const data = await uploadAttachment(file);
-            const job = getJob(jobId);
-            if (!job || job.uid !== uid) return;
-            // An upload can finish after the operator has left this thread.
-            // Keep it with the initiating draft, never the next composer.
-            const attachments = jobAttachmentDrafts.get(jobId) ?? [];
-            jobAttachmentDrafts.set(jobId, [...attachments, data]);
-            if (activeJobId === jobId) {
-                renderJobAttachments();
-                status.textContent = '';
-            }
-        } catch (error) {
-            if (activeJobId !== jobId) return;
-            status.textContent = file.name + ': ' + error.message;
-            return status.textContent;
+            return await window.chatComposer.uploads.uploadToDraft(file, status, current, data => {
+                const job = getJob(jobId);
+                if (!job || job.uid !== uid) return;
+                const attachments = jobAttachmentDrafts.get(jobId) ?? [];
+                jobAttachmentDrafts.set(jobId, [...attachments, data]);
+                if (current()) renderJobAttachments();
+            });
         } finally {
             const pending = jobUploads.get(jobId) - 1;
             if (pending) jobUploads.set(jobId, pending);
@@ -431,10 +417,7 @@ export function createJobDetail({
     function renderJobAttachments() {
         const container = document.getElementById('job-attachments');
         if (!container) return;
-        container.innerHTML = '';
-        (jobAttachmentDrafts.get(activeJobId) ?? []).forEach((att, i) => {
-            container.appendChild(createAttachmentPreview(att, () => removeJobAttachment(i)));
-        });
+        window.chatComposer.uploads.renderPreviews(container, jobAttachmentDrafts.get(activeJobId) ?? [], removeJobAttachment);
     }
 
     function removeJobAttachment(index) {
@@ -755,7 +738,7 @@ export function createJobDetail({
     }
 
     function removeLiveMessage(jobId, messageId) {
-        if (activeJobId === jobId && messageReply?.messageId === messageId) clearMessageReply();
+        if (activeJobId === jobId && messageReply?.id === messageId) clearMessageReply();
         if (!isViewingJob(jobId)) return;
         const viewport = document.getElementById('jobs-conv-messages');
         thread.remove(viewport.querySelector(`.job-msg[data-msg-id="${messageId}"]`));
@@ -805,9 +788,9 @@ export function createJobDetail({
     function startMessageReply(jobId, message, renderedText) {
         if (activeJobId !== jobId) return;
         const text = (renderedText ?? message.text ?? '').replace(/\s+/g, ' ').trim();
-        messageReply = { jobUid: getJob(jobId)?.uid, messageId: message.id, sender: message.sender, text };
+        messageReply = { jobUid: getJob(jobId)?.uid, id: message.id, sender: message.sender, text };
         renderMessageReply();
-        document.getElementById('input').focus();
+        window.chatComposer.replies.focusReply(message, message.text ?? '');
     }
 
     function clearMessageReply() {

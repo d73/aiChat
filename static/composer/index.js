@@ -1,7 +1,7 @@
 import { createMenus, SLASH_COMMANDS } from './menus.js?v=10';
 import { createMentions } from './mentions.js?v=8';
-import { createReplies } from './replies.js?v=2';
-import { createUploads } from './uploads.js?v=6';
+import { createReplies } from './replies.js?v=3';
+import { createUploads } from './uploads.js?v=7';
 import { createVoiceInput } from './voice.js?v=4';
 
 // The existing classic chat script creates the controller before its DOM-ready setup.
@@ -91,6 +91,14 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         return !!text && !uploads.channelUploads && !mentions.addressed(text);
     }
 
+    // Capture text, files and reply together before either transport can yield.
+    function captureDraft(attachments, reply) {
+        const draft = document.getElementById('input').value;
+        const payload = { text: draft.trim(), sender: state.username, attachments: [...attachments] };
+        if (reply) payload.reply_to = reply.id;
+        return { draft, payload };
+    }
+
     let reminder;
     function sendMessage() {
         const job = document.body?.classList.contains('main-job');
@@ -122,22 +130,10 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
             document.getElementById('attachment-status').textContent = `Return to #${replyingTo.channel} to send this Job reply.`;
             return;
         }
-        const payload = {
-            type: 'message',
-            text: text,
-            sender: state.username,
-            channel: state.activeChannel,
-            attachments: uploads.pendingAttachments,
-        };
-        if (replyingTo) {
-            payload.reply_to = replyingTo.id;
-        }
-
-        if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-            state.ws.send(JSON.stringify(payload));
-            state.autoScroll = true;
-            scrollToBottom();
-        }
+        const { payload } = captureDraft(uploads.pendingAttachments, replyingTo);
+        state.ws.send(JSON.stringify({ ...payload, type: 'message', channel: state.activeChannel }));
+        state.autoScroll = true;
+        scrollToBottom();
 
         mentions.afterSend(text);
         voice.restartVoiceAfterEdit();
@@ -148,7 +144,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
         input.focus();
     }
 
-    return { setupInput, sendMessage, updateSendButton, menus, mentions, replies, uploads, voice };
+    return { setupInput, captureDraft, sendMessage, updateSendButton, menus, mentions, replies, uploads, voice };
 }
 
 if (typeof window !== "undefined") window.createChatComposer = createChatComposer;

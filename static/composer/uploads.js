@@ -70,30 +70,38 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
         const status = document.getElementById('attachment-status');
         if (channel !== state.activeChannel) return `${file.name}: channel changed. Please attach the file again.`;
         channelUploads++;
-        updateSendButton();
-        status.textContent = `Uploading ${file.name}…`;
         try {
-            const data = await uploadAttachment(file);
-            if (channel !== state.activeChannel) throw new Error('Channel changed. Please attach the file again.');
-            pendingAttachments.push(data);
-            renderAttachments();
-            status.textContent = '';
-        } catch (error) {
-            status.textContent = `${file.name}: ${error.message}`;
-            return status.textContent;
+            return await uploadToDraft(file, status, () => true, data => {
+                if (channel !== state.activeChannel) throw new Error('Channel changed. Please attach the file again.');
+                pendingAttachments.push(data);
+                renderAttachments();
+            });
         } finally {
             channelUploads--;
             updateSendButton();
         }
     }
 
-    function renderAttachments() {
-        const container = document.getElementById('attachments');
-        container.innerHTML = '';
+    // The destination owns storage. A delayed upload must never update another Job's status.
+    async function uploadToDraft(file, status, isCurrent, store) {
+        updateSendButton();
+        status.textContent = `Uploading ${file.name}…`;
+        try {
+            store(await uploadAttachment(file));
+            if (isCurrent()) status.textContent = '';
+        } catch (error) {
+            if (!isCurrent()) return;
+            status.textContent = `${file.name}: ${error.message}`;
+            return status.textContent;
+        }
+    }
 
-        pendingAttachments.forEach((att, i) => {
-            container.appendChild(createAttachmentPreview(att, () => removeAttachment(i)));
-        });
+    function renderPreviews(container, files, remove) {
+        container.replaceChildren(...files.map((file, i) => createAttachmentPreview(file, () => remove(i))));
+    }
+
+    function renderAttachments() {
+        renderPreviews(document.getElementById('attachments'), pendingAttachments, removeAttachment);
         repositionScrollAnchor();
         updateSendButton();
     }
@@ -110,5 +118,5 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
     }
 
     return { get pendingAttachments() { return pendingAttachments; },
-        get channelUploads() { return channelUploads; }, setupPaste, setupDragDrop, uploadImage, clearAttachments };
+        get channelUploads() { return channelUploads; }, uploadToDraft, renderPreviews, setupPaste, setupDragDrop, uploadImage, clearAttachments };
 }

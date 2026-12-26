@@ -211,12 +211,10 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
         bubble.style.setProperty('--bubble-color', senderColor);
         div.append(bubble);
         const headers = window.MessageHeaders;
-        const { recipients, body } = headers.split(msg.text || '', jobMessageRecipient(msg, job?.assignment));
-        const content = window.renderMarkdown(body);
-        const headerContent = `
-            <span class="job-msg-sender msg-sender message-header-name message-header-speaker">${window.escapeHtml(name)}</span>
-            ${headers.recipientsMarkup(recipients, window.escapeHtml)}
-            ${rolePillHtml}${headers.metadataMarkup(msg, window.escapeHtml, 'job-msg-time msg-time')}`;
+        const { recipients, content, headerContent, attachmentsHtml } = headers.renderMessage(msg, {
+            name, rolePillHtml, escapeHtml: window.escapeHtml, renderMarkdown: window.renderMarkdown, attachmentMarkup,
+            recipient: jobMessageRecipient(msg, job?.assignment), job: true,
+        });
         if (msg.type === 'suggestion') {
             const resolved = msg.resolved;
             bubble.innerHTML = `
@@ -231,20 +229,12 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
                 }</div>
             `;
         } else {
-            let attHtml = '';
-            if (msg.attachments && msg.attachments.length > 0) {
-                attHtml = '<div class="job-msg-attachments msg-attachments">';
-                for (const att of msg.attachments) {
-                    attHtml += attachmentMarkup(att);
-                }
-                attHtml += '</div>';
-            }
             bubble.innerHTML = `
                 <div class="job-msg-header bubble-header message-header">
                     ${headerContent}
                 </div>
                 ${content.hasChildNodes() ? '<div class="job-msg-text msg-text"></div>' : ''}
-                ${attHtml}
+                ${attachmentsHtml}
             `;
         }
         headers.attach(div.querySelector('.job-msg-header'), msg, recipients);

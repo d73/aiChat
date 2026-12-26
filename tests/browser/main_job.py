@@ -38,7 +38,8 @@ def check(page, url):
             delayed.append(route)
         else:
             job_id = route.request.url.split("/")[-2]
-            route.fulfill(json=[{"id": 7, "sender": "claude", "text": f"Thread {job_id} message", "time": "12:00"}])
+            route.fulfill(json=[{"id": 7, "sender": "old-name", "sender_identity": "claude-id",
+                                 "text": f"Thread {job_id} message", "time": "12:00"}])
 
     page.route("**/api/jobs/*/messages", messages)
     page.route("**/api/upload", lambda route: uploads.append(route))
@@ -48,7 +49,7 @@ def check(page, url):
     page.evaluate("""async jobs => {
         await jobDetailReady;
         await jobsBoardReady;
-        applyAgentConfig({claude: {label: 'Claude', color: '#60a5fa'}, codex: {label: 'Codex', color: '#ffaabb'}});
+        applyAgentConfig({claude: {identity_id: 'claude-id', label: 'Claude', color: '#60a5fa'}, codex: {label: 'Codex', color: '#ffaabb'}});
         for (let id = 1; id < 50; id++) {
             appendMessage({id, sender: 'claude', text: 'Channel text ' + id, channel: 'general'});
         }
@@ -86,9 +87,10 @@ def check(page, url):
     uploads.pop().fulfill(json={"name": "draft.txt", "url": "/uploads/draft.txt", "kind": "file", "size": 6})
     expect(page.locator("#send")).to_be_disabled()
     expect(page.locator("#job-attachments")).to_be_empty()
-    composer.fill("@claude Job B draft")
+    composer.fill("@codex Job B draft")
     row.hover()
     row.get_by_role("button", name="Reply", exact=True).click()
+    expect(composer).to_have_value("@claude Job B draft")
     expect(page.locator(".job-message-reply")).to_contain_text("Thread 42 message")
     page.keyboard.press("Escape")
     expect(composer).to_have_value("")
@@ -106,7 +108,7 @@ def check(page, url):
     assert len(posts) == 1 and posts[0][0].endswith("/api/jobs/42/messages")
     body = posts[0][1]
     assert body["reply_to"] == 7 and body["reply_job_uid"] == "job-42"
-    assert body["attachments"] == [] and body["text"].endswith("@claude Job B draft")
+    assert body["attachments"] == [] and body["text"] == "@claude Job B draft"
     expect(composer).to_have_value("Job A draft")
     expect(page.locator("#job-attachments")).to_contain_text("draft.txt")
     expect(page.locator(".job-message-reply")).to_be_hidden()
@@ -178,6 +180,12 @@ def check(page, url):
     page.locator("#sidebar-show-jobs").click()
     page.locator('#jobs-list .job-card[data-id="42"]').get_by_role("button", name="Job #42: Thread 42").click()
     expect(page.locator("#job-destination")).to_have_text("Replying in Job #42")
+    expect(row).to_contain_text("Thread 42 message")
+    row.hover()
+    row.get_by_role("button", name="Reply", exact=True).click()
+    expect(composer).to_have_value("@claude ")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
     expect(page.locator("#recipient-trigger")).to_be_visible()
     page.locator("#recipient-trigger").click()
     page.locator('#recipient-picker [data-agent="claude"]').click()
