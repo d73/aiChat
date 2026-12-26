@@ -37,7 +37,7 @@ async function appendConfiguredRoleChips(container, agentName, close) {
     input.disabled = true;
     const clear = document.createElement('button');
     clear.type = 'button';
-    clear.className = 'pill-role-chip';
+    clear.className = 'pill-role-chip role-clear';
     clear.textContent = 'None';
     clear.disabled = true;
     const error = document.createElement('div');

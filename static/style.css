@@ -874,6 +874,15 @@ header:has(.ai-usage-popover:not([hidden])) { z-index: 30; }
     border-color: transparent;
 }
 
+/* Theme packs can change the action fill independently of light/dark mode.
+   Keep the existing foreground as a fallback for older WebViews. */
+@supports (color: contrast-color(white)) {
+    .role-preset-chip.active,
+    #rules-list .job-create-actions .create-btn {
+        color: contrast-color(var(--accent-action));
+    }
+}
+
 .agent-role-input {
     width: 100%;
     padding: 8px 12px;
