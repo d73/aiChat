@@ -187,8 +187,21 @@ def check(page, url, screenshots):
     expect(trigger).to_have_accessible_name("Filter Jobs: Closed")
     closed.press("Enter")
     expect(work.locator(".job-trash-btn")).to_have_count(105)
+    expected_ids = list(range(114, 9, -1))
+
+    def check_closed_order():
+        assert work.locator(".sidebar-job-open").evaluate_all(
+            "rows => rows.map(row => Number(row.dataset.jobId))") == expected_ids
+        assert cards.evaluate_all("rows => rows.map(row => Number(row.dataset.id))") == expected_ids
+
+    check_closed_order()
+    refreshed = [dict(job, title="Updated") if job["id"] == 50 else job for job in jobs]
+    sockets[-1].send(json.dumps({"type": "jobs", "data": refreshed[::2] + refreshed[1::2]}))
+    expect(work.locator('[data-job-id="50"]')).to_contain_text("Updated")
+    expect(page.locator('#jobs-list .job-card[data-id="50"]')).to_contain_text("Updated")
+    check_closed_order()
     work.locator(".job-trash-btn").first.press("Enter")
-    expect(page.locator("#delete-job-target")).to_contain_text("#10 · Closed")
+    expect(page.locator("#delete-job-target")).to_contain_text("#114 · Closed")
     page.locator(".delete-job-cancel").click()
     expect(cards).to_have_count(105)
     closed.press("Enter")

@@ -318,7 +318,10 @@ function renderSidebarJobs() {
                 renderSidebarJobs();
             };
             group.append(button);
-            if (expanded) for (const job of closed) group.append(sidebarJobRow(job));
+            if (expanded) {
+                closed.sort((a, b) => b.id - a.id);
+                for (const job of closed) group.append(sidebarJobRow(job));
+            }
         }
         const focused = old?.contains(document.activeElement) ? document.activeElement : null;
         if (old) old.replaceWith(group);
