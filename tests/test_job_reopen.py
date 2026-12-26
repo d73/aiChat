@@ -164,7 +164,9 @@ class JobReopenIntegrationTests(unittest.TestCase):
             self.assertEqual(json.loads(mcp_bridge._serialize_messages([msg]))[0]["job_reopen"],
                              msg["metadata"]["job_reopen"])
             generic_click = Mock(headers=headers, client=request.client, json=AsyncMock(return_value={"choice": "Approve"}))
-            self.assertEqual(asyncio.run(app.job_write_handlers.resolve_decision(msg["id"], generic_click)).status_code, 409)
+            with patch.object(app.app.state, "job_gateway", request.app.state.job_gateway, create=True):
+                response = asyncio.run(app.job_write_handlers.resolve_decision(msg["id"], generic_click))
+                self.assertEqual(response.status_code, 409)
             request.json.return_value = {**body, "decision": "approve"}
             rid = created["request"]["id"]
             rejected = [

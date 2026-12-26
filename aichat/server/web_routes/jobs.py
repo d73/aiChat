@@ -15,7 +15,7 @@ from aichat.common.decision_cards import DecisionRejected
 
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
-from aichat.jobs.gateway import BrowserActor, SetWaitingOn, SetWaitTarget
+from aichat.jobs.gateway import BrowserActor, JobGateway, SetWaitingOn, SetWaitTarget
 from aichat.jobs.jobs import (
     AssignmentConflict, DecisionReconciliationPending, JobPinConflict, InvalidJobReply, UnavailableJobReply, JobStore, WaitPermissionError,
     normalize_waiting_on,
@@ -31,7 +31,7 @@ class JobWriteHandlers:
     """Jobs endpoints with runtime dependencies supplied by the composition root."""
 
     get_store: Callable[[], MessageStore]
-    get_jobs: Callable[[], JobStore | None]
+    get_jobs: Callable[[], JobGateway | JobStore | None]
     get_registry: Callable[[], RuntimeRegistry | None]
     get_agents: Callable[[], AgentTrigger]
     get_watchdog: Callable[[], JobWatchdog]
@@ -40,15 +40,8 @@ class JobWriteHandlers:
     missing_job: Callable[..., JSONResponse]
     missing_message: Callable[..., JSONResponse]
     broadcast: Callable[[str], Awaitable[None]]
-    get_decisions: Callable | None = None
     on_operator_activity: Callable[[Request], Awaitable[None]] | None = None
 
-
-    def _jobs(self) -> JobStore:
-        jobs = self.get_jobs()
-        if jobs is None:
-            raise RuntimeError("JobStore is unavailable before configuration")
-        return jobs
 
     async def demote_proposal(self, msg_id: int):
         """Demote a proposal-style message back to a regular chat message."""
@@ -125,7 +118,7 @@ class JobWriteHandlers:
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
-        jobs = self.get_decisions() if self.get_decisions else self.get_jobs()
+        jobs = self.get_jobs()
         if not chosen:
             return error_response("choice is required", 400)
         guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
@@ -225,7 +218,7 @@ class JobWriteHandlers:
 
     async def update_job(self, job_id: int, request: Request):
         """Update a job's status, title, assignee, or waiting-on recipient."""
-        jobs = self._jobs()
+        gateway = request.app.state.job_gateway
         body = await request.json()
         if not isinstance(body, dict):
             return error_response("Expected a Job update object", 400)
@@ -262,7 +255,7 @@ class JobWriteHandlers:
             if result is None:
                 return self.missing_job(job_id, "not found or invalid transition")
         if "title" in body:
-            result = jobs.update_title(job_id, body["title"])
+            result = gateway.update_title(job_id, body["title"])
         if "assignee" in body:
             try:
                 result = request.app.state.job_gateway.update_assignee(job_id, body["assignee"])
@@ -349,7 +342,7 @@ class JobWriteHandlers:
         ordered_ids = body.get("ordered_ids", [])
         if not isinstance(ordered_ids, list) or len(ordered_ids) == 0:
             return error_response("ordered_ids required", 400)
-        updated = self._jobs().reorder(status=status, ordered_ids=ordered_ids)
+        updated = request.app.state.job_gateway.reorder(status=status, ordered_ids=ordered_ids)
         return {"ok": True, "updated": len(updated)}
 
     async def post_job_message(self, job_id: int, request: Request):
@@ -431,15 +424,15 @@ class JobWriteHandlers:
         """Delete or archive a job. ?permanent=true for real delete."""
         if self.operator_for(request) is None:
             return error_response("operator access required", 403)
-        jobs = self._jobs()
+        gateway = request.app.state.job_gateway
         permanent = request.query_params.get("permanent", "").lower() == "true"
         if permanent:
             try:
-                result = jobs.delete(job_id)
+                result = gateway.delete(job_id)
             except DecisionReconciliationPending as exc:
                 return error_response(str(exc), 503)
         else:
-            result = jobs.update_status(job_id, "archived", cancel=True)
+            result = gateway.update_status(job_id, "archived", cancel=True)
         if result is None:
             return self.missing_job(job_id)
         return result

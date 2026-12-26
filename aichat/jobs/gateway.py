@@ -128,6 +128,15 @@ class LegacyLifecycleCommands(_StoreCommands):
 
 
 class LegacyWriterCommands(_StoreCommands):
+    def update_title(self, job_id: int, title: str) -> dict | None:
+        return self._job_store.update_title(job_id, title)
+
+    def reorder(self, status: str, ordered_ids: list[int]) -> list[dict]:
+        return self._job_store.reorder(status=status, ordered_ids=ordered_ids)
+
+    def delete(self, job_id: int) -> dict | None:
+        return self._job_store.delete(job_id)
+
     def set_decision_cards(self, job_id, job_uid, links, *, is_peer):
         return self._job_store.set_decision_cards(job_id, job_uid, links, is_peer=is_peer)
 
