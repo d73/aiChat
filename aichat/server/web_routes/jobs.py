@@ -6,7 +6,6 @@ import traceback
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
-
 from functools import partial
 
 from fastapi import APIRouter, Depends, HTTPException, Request

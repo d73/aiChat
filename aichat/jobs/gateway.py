@@ -170,9 +170,6 @@ class LegacyWriterCommands(_StoreCommands):
     def get_messages(self, job_id):
         return self._job_store.get_messages(job_id)
 
-    def list_all(self, **filters):
-        return self._job_store.list_all(**filters)
-
     def set_message_pin(self, job_id, job_uid, msg_id, state):
         return self._job_store.set_message_pin(job_id, job_uid, msg_id, state)
 

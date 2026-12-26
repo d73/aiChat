@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 from mcp.server.fastmcp import Context, FastMCP
 from pydantic import Field
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+from aichat.server.job_capability import job_payload, timeline
 from aichat.jobs.job_lifecycle import TODO
 from aichat.jobs.jobs import AssignmentConflict, InvalidJobReply, UnavailableJobReply
 from aichat.jobs.gateway import (JobGateway, LegacyLifecycleCommands, LegacyWaitCommands, LegacyWriterCommands,
@@ -354,6 +355,8 @@ def chat_send(
             parent = channel_store.get_by_id(reply_to)
             if parent is None:
                 return missing_record(store, "Message", reply_to)
+            if _jobs_disabled() and job_payload(parent):
+                return _JOBS_DISABLED
             if is_system_channel(parent.get("channel")):
                 return f"Error: {SYSTEM_READ_ONLY}"
             reply_id = reply_to
@@ -677,8 +680,10 @@ def chat_read(
         has_more = len(unread) > limit
         msgs = unread[:limit]
 
-    serialized = _serialize_messages(msgs, has_more=has_more)
-    _record_mention_delivery(authenticated, msgs)
+    # Keep the cursor on the source page even if some Job cards are hidden.
+    shown = timeline(msgs, not _jobs_disabled())
+    serialized = _serialize_messages(shown, has_more=has_more)
+    _record_mention_delivery(authenticated, shown)
     if not since_id:
         _update_cursor(sender, msgs, ch, authenticated)
 

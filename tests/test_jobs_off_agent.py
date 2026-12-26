@@ -90,6 +90,12 @@ def test_authenticated_channel_and_decision_survive_disabled_jobs(tmp_path):
                         reads=Mock()), patch.object(bridge.presence, "_last_seen", {}):
         bridge.reads.reply_target.return_value = (42, None)
         assert "disabled" in bridge.chat_send("worker", "private", ctx=ctx)
+        link = store.add("owner", "Private title", msg_type="job_created", metadata={"job_id": 42})
+        assert "disabled" in bridge.chat_send("worker", "private", channel="general", reply_to=link["id"], ctx=ctx)
+        bridge.reads.cursor.return_value = None
+        bridge.reads.record_read.return_value = 0
+        result = bridge.chat_read(sender="worker", channel="general", ctx=ctx)
+        assert "Private title" not in result and "Job #42" in result
         for choices, kind in (([], "chat"), (["Yes", "No"], "decision")):
             result = bridge.chat_send("worker", "public", choices=choices, channel="general", ctx=ctx)
             assert result.startswith("Sent")
