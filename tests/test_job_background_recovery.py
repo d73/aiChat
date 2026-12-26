@@ -1,6 +1,6 @@
 """G1.4 recovery contracts using the existing isolated store fixtures."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests import test_job_watchdog as watchdog
 from tests import test_quota_handoff as quota
@@ -86,3 +86,49 @@ class BackgroundRecoveryTests(unittest.TestCase):
             self.assertEqual(job["assignee"], "owner")
             self.assertNotIn("quota_offer", job)
             self.assertFalse(job.get("quota_pause_card"))
+
+    def test_deferred_restart_preserves_current_boot_and_retries_same_uid(self):
+        f = self.fixture(waits.JobWaitTargetTests)
+        restart = {"kind": "server_restart"}
+        f.jobs.set_wait_target(f.job["id"], restart, can_read=f.reader, is_operator=True)
+        room = waits.Application()
+        room.jobs = waits.JobStore(f.path, boot_id="boot-b")
+        room.registry = Mock()
+        room.registry.get_instance.return_value = {"identity_id": "worker-id"}
+        room.agents = Mock()
+        queue = room.agents.queue_job_wait_wake
+        queue.side_effect = [False, True]
+        room.jobs.set_wait_target(f.target["id"], restart, can_read=f.reader, is_operator=True)
+        self.assertEqual(room.jobs.get(f.job["id"])["wait_target"], restart)
+        self.assertEqual(room.jobs.pending_wait_wakes(), [])
+
+        # Resume after readiness. The first enqueue refuses delivery during a toggle.
+        room.jobs.resolve_restart_waits()
+        wake, = room.jobs.pending_wait_wakes()
+        self.assertEqual(wake["job_id"], f.job["id"])
+        room._dispatch_wait_wakes()
+        room.jobs = waits.JobStore(f.path, boot_id="boot-b")
+        room.jobs.resolve_restart_waits()
+        pending, = room.jobs.pending_wait_wakes()
+        self.assertEqual(pending["uid"], wake["uid"])
+        room._dispatch_wait_wakes()
+        room._dispatch_wait_wakes()
+        self.assertEqual([call.kwargs["wake_uid"] for call in queue.call_args_list],
+                         [wake["uid"], wake["uid"]])
+        self.assertEqual(room.jobs.pending_wait_wakes(), [])
+        self.assertEqual(room.jobs.get(f.target["id"])["wait_target"], restart)
+
+    def test_general_schedule_dispatches_with_jobs_disabled(self):
+        f = self.fixture(schedules.OneShotDeliveryTests)
+        self.addCleanup(f.messages._db.close)
+        room = waits.Application()
+        room.app.state.jobs_enabled = False
+        room.schedules = f.schedules
+        room.store = f.messages
+        with (patch("aichat.server.schedules.time.time", return_value=201),
+              patch.object(room, "_system_event") as event):
+            room._dispatch_due_schedules()
+            room._dispatch_due_schedules()
+            event.assert_called_once()
+        f.delivered.assert_called_once()
+        self.assertEqual(f.messages.get_recent()[0]["text"], "@codex ping")
