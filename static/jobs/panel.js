@@ -77,8 +77,9 @@ export function createPanel(render) {
     overdue.setAttribute('aria-pressed', 'false');
     controls.append(...tabs, overdue, search);
     if (typeof window.Jobs?.customize === 'function') {
-        document.getElementById('jobs-panel-tools').append(
-            button('Customize Jobs', () => window.Jobs.customize(), 'jobs-customize'));
+        const customize = button('Customize Jobs', () => window.Jobs.customize(), 'jobs-customize');
+        customize.hidden = !window.Jobs.customizationEnabled;
+        document.getElementById('jobs-panel-tools').append(customize);
     }
     list.before(controls);
 

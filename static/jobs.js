@@ -30,6 +30,7 @@ const linkedJobId = /^\d+$/.test(jobLinkParam ?? '') ? Number(jobLinkParam) : nu
 let openInitialJob = null;
 let mainJob = null;
 let jobsEnabled = true;
+let jobCustomizationEnabled = false;
 
 // All Job requests, including callbacks left over from a previous view, check
 // the current setting immediately before dispatch.
@@ -126,7 +127,14 @@ function setJobsEnabled(enabled) {
     window.chatComposer?.updateSendButton();
 }
 
-Hub.on('settings', event => setJobsEnabled(event.data?.jobs_enabled !== false));
+Hub.on('settings', event => {
+    setJobsEnabled(event.data?.jobs_enabled !== false);
+    // Only the isolated room mounts the customization API.
+    jobCustomizationEnabled = event.data?.job_customization_enabled === true;
+    const button = document.getElementById('jobs-customize');
+    if (button) button.hidden = !jobCustomizationEnabled;
+    if (!jobCustomizationEnabled) document.getElementById('job-customization')?.close();
+});
 
 function isViewingJob(id) {
     return activeJobId === id && !document.body.classList.contains('inspecting-job')
@@ -1138,7 +1146,12 @@ window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
     get enabled() { return jobsEnabled; },
-    customize: async () => (await import('./jobs/customization.js')).openCustomization(activeChannel),
+    get customizationEnabled() { return jobCustomizationEnabled; },
+    async customize() {
+        if (!jobsEnabled || !jobCustomizationEnabled) return;
+        const { openCustomization } = await import('./jobs/customization.js');
+        if (jobCustomizationEnabled) openCustomization(activeChannel);
+    },
     fetchJob, renderUnavailableJob,
     newJob: async () => jobsEnabled && (await toolsReady).newJob(),
     events: async () => jobsEnabled && (await toolsReady).events(),

@@ -41,6 +41,11 @@ def check(page, url):
     page.route("**/api/jobs/customization", command)
     page.goto(url)
     page.evaluate("async () => { await jobsBoardReady; activeChannel = 'dtu' }")
+    expect(page.locator("#jobs-customize")).to_have_count(1)
+    assert page.locator("#jobs-customize").evaluate("el => el.hidden")
+    page.evaluate("window.Jobs.customize()")
+    assert not requests
+    page.evaluate("Hub.emit('settings', {data:{job_customization_enabled:true}})")
     if page.evaluate("!!window.JobsPanel"):
         page.evaluate("""() => {
             Hub.emit('jobs', {data:[41,42].map(id => ({
