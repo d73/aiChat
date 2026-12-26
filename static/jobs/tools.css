@@ -1,0 +1,39 @@
+.job-tools {
+    width: min(36rem, 92vw);
+    max-height: 88dvh;
+    padding: 0;
+    background: var(--bg-msg);
+    color: inherit;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    overflow-wrap: anywhere;
+}
+.job-tools::backdrop { background: rgb(0 0 0 / 48%); }
+.job-tools :is(header, footer) { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.job-tools header { padding: .8rem 1rem; border-bottom: 1px solid var(--border); }
+.job-tools section { padding: 1.2rem; }
+.job-tools :is(form, section, fieldset) { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
+.job-tools :is(button, input, select, textarea), #job-review, .job-tool-trigger {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: inherit;
+    font: inherit;
+    padding: .55rem;
+    border-radius: .45rem;
+}
+#job-review, .job-tool-trigger { padding: .2rem .45rem; }
+.job-tools button, #job-review, .job-tool-trigger { cursor: pointer; }
+.job-tools button:hover, .job-tools label:has(:checked), #job-review:hover { border-color: var(--accent); }
+.job-tools :is(input[name=title], textarea, label select, small) { display: block; width: 100%; margin-top: .4rem; }
+.job-tools textarea { min-height: 5rem; }
+.job-tools fieldset { border: 0; min-width: 0; padding: 0; }
+.job-tools fieldset label { padding: .75rem; border: 1px solid var(--border); border-radius: .6rem; }
+.job-tools :is(small, legend, h3) { color: var(--text-muted); }
+.job-tools :is(h3, legend) { font-size: .85em; text-transform: uppercase; letter-spacing: .08em; }
+.job-tools :is(li, p) { padding: .5rem 0; white-space: pre-wrap; }
+.job-tools [role=alert]:not(:empty) { padding: 1rem; }
+.job-tools [role=alert]:empty { display: none; }
+.job-tools .delivery-row { width: 100%; margin-bottom: .4rem; text-align: start; }
+.job-tools .delivery-row b { float: right; }
+.job-tools .delivery-row[data-state=uncertain] b { color: var(--warning, #d99127); }
+.job-tools [hidden] { display: none; }

@@ -105,6 +105,7 @@ function setJobsEnabled(enabled) {
     if (!enabled) document.getElementById('job-customization')?.close();
     document.body.classList.toggle('jobs-off', !enabled);
     if (!enabled) {
+        jobTools?.close();
         if (jobFilterPanel.matches(':popover-open')) closeJobFilter(false);
         closeDeleteJobModal();
         if (!document.getElementById('jobs-panel').inert) window.setSidePanelOpen('inbox');
@@ -147,6 +148,27 @@ const jobAttention = window.createJobAttention({
 });
 // The page loads this file as a classic script. Load the scoped board once
 // while keeping the panel and plugin entry points available at startup.
+let jobTools;
+const toolsReady = import('./jobs/tools.js').then(({ createJobTools, canClose }) => {
+    jobTools = createJobTools({
+        getJobs: () => jobsData,
+        getPeople: getJobRecipientOptions,
+        postJobAction,
+        onUpdate: job => handleJobEvent(jobsData.some(item => item.id === job.id) ? 'update' : 'create', job),
+    });
+    const host = document.getElementById('jobs-panel-tools')
+        || document.querySelector('#jobs-list-view .side-panel-header');
+    for (const [key, label] of [['events', 'Events'], ['newJob', 'New Job']]) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'job-tool-trigger';
+        button.textContent = label;
+        button.onclick = () => window.Jobs[key]();
+        host.append(button);
+    }
+    return { ...jobTools, canClose };
+});
+
 let jobsBoard;
 const jobsBoardReady = import('./jobs/board.js?v=14').then(({ createJobsBoard }) => {
     jobsBoard = createJobsBoard({
@@ -741,6 +763,11 @@ async function reorderJobWithinGroup(status, draggedId, targetId, insertAfter) {
 
 async function changeJobStatusFromBoard(jobId, status) {
     if (!jobsEnabled) return;
+    const target = jobsData.find(job => String(job.id) === String(jobId));
+    if (status === 'archived' && !await window.Jobs.canClose(target)) {
+        jobsBoard.flipRender();
+        return;
+    }
     try {
         const response = await fetchJob(`/api/jobs/${jobId}`, {
             method: 'PATCH',
@@ -837,6 +864,7 @@ function handleJobEvent(action, data) {
         });
         jobDetail?.forgetDeletedJob(data.id);
     }
+    if (['update', 'delete'].includes(action)) jobTools?.changed(action, data.id);
     if (['create', 'update', 'delete'].includes(action)) jobDetail?.renderHeader();
     updateJobsBadge();
     const requests = jobAttention.sync(true);
@@ -1112,6 +1140,10 @@ window.Jobs = {
     get enabled() { return jobsEnabled; },
     customize: async () => (await import('./jobs/customization.js')).openCustomization(activeChannel),
     fetchJob, renderUnavailableJob,
+    newJob: async () => jobsEnabled && (await toolsReady).newJob(),
+    events: async () => jobsEnabled && (await toolsReady).events(),
+    review: async id => jobsEnabled && (await toolsReady).review(id),
+    canClose: async job => jobsEnabled && (await toolsReady).canClose(job),
     canSend: text => jobsEnabled && !!mainJob && mainJob.id === activeJobId && !!jobDetail?.canSendJob(text),
     applyFilters: applyJobFilters,
     openSidebarJob, closeMainJob,

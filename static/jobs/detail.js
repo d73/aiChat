@@ -505,6 +505,16 @@ export function createJobDetail({
         const job = getJob(activeJobId);
         if (!job) return;
         window.JobsPanel?.showDetail(job);
+        let review = document.getElementById('job-review');
+        if (!review) {
+            review = document.createElement('button');
+            review.id = 'job-review';
+            review.type = 'button';
+            review.textContent = 'Review';
+            (document.getElementById('jobs-detail-tools') || document.querySelector('.jobs-detail-actions')).prepend(review);
+        }
+        review.hidden = job.workflow?.id !== 'independent_review';
+        review.onclick = () => window.Jobs.review(job.id);
         const state = jobStates.find(option => option.value === job.status);
         const dot = document.getElementById('job-detail-status');
         const stateButton = document.getElementById('job-detail-state');
@@ -570,8 +580,16 @@ export function createJobDetail({
         }
     }
 
-    function toggleJobStatus(status) {
+    async function toggleJobStatus(status) {
         const job = getJob(activeJobId);
+        if (status === 'archived' && status !== job?.status) {
+            const allowed = await window.Jobs.canClose(job);
+            if (job !== getJob(activeJobId)) return false;
+            if (!allowed) {
+                showHeaderError('Closing requires independent approval and close permission.');
+                return false;
+            }
+        }
         return status === job?.status ? true : updateHeader({ status });
     }
 
@@ -602,6 +620,10 @@ export function createJobDetail({
             const selected = getJob(activeJobId)?.status;
             const options = selected === 'archived' && window.SESSION_TOKEN
                 ? [...jobStates, { value: 'delete', label: 'Delete' }] : jobStates;
+            const workflow = getJob(activeJobId)?.workflow;
+            if (selected !== 'archived' && workflow?.id === 'independent_review' && workflow.state !== 'approved') {
+                return { options: options.filter(option => option.value !== 'archived'), selected };
+            }
             return { options, selected };
         }, option => {
             if (option.value !== 'delete') return toggleJobStatus(option.value);
