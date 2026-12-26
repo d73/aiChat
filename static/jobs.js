@@ -101,6 +101,7 @@ function resumePausedJob() {
 function setJobsEnabled(enabled) {
     if (enabled === jobsEnabled) return;
     jobsEnabled = enabled;
+    if (!enabled) jobDetail?.closeInspector();
     document.body.classList.toggle('jobs-off', !enabled);
     if (!enabled) {
         if (jobFilterPanel.matches(':popover-open')) closeJobFilter(false);
@@ -181,7 +182,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=27').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=28').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => {
@@ -795,7 +796,7 @@ function handleJobEvent(action, data) {
         // If we're viewing this job, append the message. Otherwise count unread.
         if (isViewingThis) {
             jobDetail.appendLiveMessage(data.message);
-            markJobRead(data.job_id);
+            if (!document.body.classList.contains('inspecting-job')) markJobRead(data.job_id);
         } else if (!isSelfMessage) {
             jobUnread[data.job_id] = (jobUnread[data.job_id] || 0) + 1;
             // A mention of you in another job thread plays the normal mention sound

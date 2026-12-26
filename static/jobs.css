@@ -1478,3 +1478,58 @@ a.job-wait-badge:hover { text-decoration: underline; }
 #jobs-off-summary, #jobs-off-resume { margin-block: 12px; }
 #jobs-off-files { list-style-position: inside; margin-top: 10px; }
 #jobs-off-text { margin-top: 6px; }
+
+#jobs-conversation-view.inspecting,
+.main-job.inspecting-job #chat-composer { display: none !important; }
+
+#job-inspect, #job-inspector button {
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 6px;
+    font: inherit;
+    padding: 5px 9px;
+    cursor: pointer;
+}
+#job-inspect:hover, #job-inspector button:hover { background: var(--accent-soft); }
+#job-inspector {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow-wrap: anywhere;
+    background: var(--bg);
+    font-size: var(--fs-base);
+}
+#job-inspector > div { overflow: auto; padding-bottom: 1rem; }
+#job-inspector header, #job-inspector .inspect-row {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+#job-inspector header, #job-inspector section {
+    padding: 16px;
+    border-bottom: 1px solid var(--border);
+}
+#job-inspector header { background: var(--bg-subtle); padding: 9px; }
+#job-inspector header button { border-color: transparent; }
+#job-inspector small, #job-inspector p { color: var(--text-muted); }
+#job-inspector h2 { margin: 12px 0 0; font-size: 1.35em; }
+#job-inspector h3 {
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--accent);
+    font-size: .85em;
+    margin: 0 0 12px;
+}
+#job-inspector section:first-child small {
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 4px 9px;
+    border-radius: 6px;
+}
+#inspect-history .inspect-row + .inspect-row { margin-top: 10px; }
+#job-inspector > div > :is(button,p) { margin: 12px 16px; }

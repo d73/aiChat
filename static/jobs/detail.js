@@ -120,13 +120,16 @@ function createHeaderListbox(trigger, getOptions, selectOption, onOpen) {
 
 // The shell owns the Job records and list. This controller owns the selected
 // Job, conversation, draft state and the transition back to the board.
+import { createInspector } from './inspector.js';
+
 export function createJobDetail({
     getJob, onActiveJobChange, markJobRead, renderJobsList, restoreBoardFocus,
     getJobRecipientOptions, normalizeRecipient: _normalizeJobRecipient,
     attachmentMarkup,
     updateJobWatchdogHeader, postJobAction, getJobs, applyJobUpdate,
 }) {
-    let activeJobId = null; // currently viewing job in conversation view
+    let activeJobId = null;
+    const closeInspector = createInspector(() => activeJobId);
     const jobReplyTargets = {}; // { job_id: default agent recipient }
     const jobDrafts = new Map();
     let messageReply = null;
@@ -267,6 +270,7 @@ export function createJobDetail({
     async function openJobConversation(jobId, mentionTarget = '', { focus = true, reveal } = {}) {
         const job = getJob(jobId);
         if (!job) return;
+        closeInspector();
         const request = ++jobOpenRequest;
         if (jobId !== activeJobId) clearMessageReply();
         stopVoice();
@@ -680,7 +684,7 @@ export function createJobDetail({
     function handleJobEscape() {
         const view = document.getElementById('jobs-conversation-view');
         if (activeJobId === null || view.closest('.hidden, [hidden], [inert]')) return false;
-        if (closeHeaderPicker(true)) return true;
+        if (closeInspector(true) || closeHeaderPicker(true)) return true;
         const reopen = document.getElementById('job-reopen-form');
         if (!reopen.hidden) {
             reopen.querySelector('button[type="button"]').click();
@@ -696,6 +700,7 @@ export function createJobDetail({
     }
 
     function showJobsListView() {
+        closeInspector();
         clearMessageReply();
         if (activeJobId !== null) stopVoice();
         thread.cancelDelete();
@@ -766,6 +771,7 @@ export function createJobDetail({
     }
 
     function forgetDeletedJob(jobId) {
+        if (jobId === activeJobId) closeInspector();
         forgetJobScroll(jobId);
         jobDrafts.delete(jobId);
         jobDraftMentions.delete(jobId);
@@ -773,7 +779,10 @@ export function createJobDetail({
     }
 
     function reconcileJobs(extantIds) {
-        if (activeJobId !== null && !extantIds.has(activeJobId)) forgetJobScroll(activeJobId);
+        if (activeJobId !== null && !extantIds.has(activeJobId)) {
+            closeInspector();
+            forgetJobScroll(activeJobId);
+        }
         scroll.retain(extantIds);
     }
 
@@ -822,7 +831,7 @@ export function createJobDetail({
     }
 
     return {
-        init, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
+        init, closeInspector, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
         saveJobScroll: () => scroll.save(activeJobId),
         draftPreview, canSendJob, toggleJobStatus,
         sendJobMessage, uploadJobImage, removeJobAttachment,
