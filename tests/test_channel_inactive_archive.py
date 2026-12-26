@@ -16,6 +16,8 @@ if str(ROOT) not in sys.path:
 
 from aichat.server import app
 from aichat.jobs.jobs import JobStore
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from aichat.server.schedules import ScheduleStore
 from aichat.server.store import MessageStore
 
@@ -48,6 +50,8 @@ class ChannelRenameTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.jobs = JobStore(str(self.root / "jobs.json"))
+        gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
+        self.enterContext(patch.object(app.app.state, "job_gateway", gateway, create=True))
         self.schedules = ScheduleStore(str(self.root / "schedules.json"))
         self.messages = MessageStore(str(self.root / "messages.jsonl"))
         for name, value in (("jobs", self.jobs), ("schedules", self.schedules),
@@ -95,6 +99,14 @@ class ChannelRenameTests(unittest.TestCase):
         app._on_job_change.assert_called_once_with("update", dict(self.job, channel="release"))
         app._on_schedule_change.assert_called_once_with(
             "update", dict(self.schedule, channel="release"))
+
+    def test_no_gateway_renames_schedules_without_touching_jobs(self):
+        before = (self.root / "jobs.json").read_bytes()
+        with patch.object(app.app.state, "job_gateway", None):
+            app._rename_channel_references("ops", "release")
+        self.assertEqual((self.root / "jobs.json").read_bytes(), before)
+        app._on_job_change.assert_not_called()
+        self.assertEqual(self.schedules.get(self.schedule["id"])["channel"], "release")
 
     def test_retry_after_store_write_failure_finishes_the_rename(self):
         with patch.object(self.jobs, "_save", side_effect=OSError("write failed")):

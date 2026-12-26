@@ -128,6 +128,15 @@ class LegacyLifecycleCommands(_StoreCommands):
 
 
 class LegacyWriterCommands(_StoreCommands):
+    def rename_channel(self, old_name: str, new_name: str):
+        return self._job_store.rename_channel(old_name, new_name)
+
+    def rotate(self, limits, now):
+        return self._job_store.rotate(limits, now)
+
+    def expire_archives(self, now):
+        return self._job_store.expire_archives(now)
+
     def restore_job(self, **fields):
         return self._job_store.create(**fields)
 
