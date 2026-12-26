@@ -505,6 +505,14 @@ export function createJobDetail({
         const job = getJob(activeJobId);
         if (!job) return;
         window.JobsPanel?.showDetail(job);
+        const state = jobStates.find(option => option.value === job.status);
+        const dot = document.getElementById('job-detail-status');
+        const stateButton = document.getElementById('job-detail-state');
+        const title = document.getElementById('jobs-conv-title');
+        const channel = document.getElementById('job-detail-channel');
+        const assignee = document.getElementById('job-detail-assignee');
+        const waiting = document.getElementById('job-waiting-toggle');
+
         let review = document.getElementById('job-review');
         if (!review) {
             review = document.createElement('button');
@@ -515,14 +523,6 @@ export function createJobDetail({
         }
         review.hidden = job.workflow?.id !== 'independent_review';
         review.onclick = () => window.Jobs.review(job.id);
-        const state = jobStates.find(option => option.value === job.status);
-        const dot = document.getElementById('job-detail-status');
-        const stateButton = document.getElementById('job-detail-state');
-        const title = document.getElementById('jobs-conv-title');
-        const channel = document.getElementById('job-detail-channel');
-        const assignee = document.getElementById('job-detail-assignee');
-        const waiting = document.getElementById('job-waiting-toggle');
-
         document.getElementById('job-detail-id').textContent = `#${job.id}`;
         if (!title.querySelector('input')) title.textContent = job.title;
         channel.textContent = job.channel ? `#${job.channel}` : '';

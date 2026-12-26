@@ -14,6 +14,7 @@ TermGrid/tooling/managed_team_check.py jobs.json 1
 TermGrid/tooling/managed_team_check.py jobs.reconcile_quota_pauses 2
 aiChat/aichat/common/rotation.py jobs.expire_archives 1
 aiChat/aichat/common/rotation.py jobs.json 3
+aiChat/aichat/jobs/customization.py JobStore 1
 aiChat/aichat/jobs/gateway.py JobStore 3
 aiChat/aichat/jobs/gateway.py _job_store.accept 1
 aiChat/aichat/jobs/gateway.py _job_store.add_message 1
@@ -26,7 +27,9 @@ aiChat/aichat/jobs/gateway.py _job_store.decision_answer_guard 1
 aiChat/aichat/jobs/gateway.py _job_store.decline 1
 aiChat/aichat/jobs/gateway.py _job_store.delete 1
 aiChat/aichat/jobs/gateway.py _job_store.delete_message 1
+aiChat/aichat/jobs/gateway.py _job_store.deliver_invitation 1
 aiChat/aichat/jobs/gateway.py _job_store.deliver_watchdog_wake 1
+aiChat/aichat/jobs/gateway.py _job_store.delivery_events 1
 aiChat/aichat/jobs/gateway.py _job_store.expire_archives 1
 aiChat/aichat/jobs/gateway.py _job_store.finish_wait_wake 1
 aiChat/aichat/jobs/gateway.py _job_store.get 1
@@ -95,6 +98,7 @@ aiChat/aichat/mail/coordinator.py jobs.list_all 2
 aiChat/aichat/mail/replies.py jobs.is_decision_closed_by_job 1
 aiChat/aichat/mail/request_cleanup.py jobs.get 1
 aiChat/aichat/server/agents.py Jobs.A 1
+aiChat/aichat/server/agents.py jobs.deliver_invitation 1
 aiChat/aichat/server/agents.py jobs.pending_assignment_deliveries 1
 aiChat/aichat/server/app.py JobStore 2
 aiChat/aichat/server/app.py aichat.jobs.jobs 1
