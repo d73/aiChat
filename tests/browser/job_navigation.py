@@ -34,11 +34,11 @@ def check(page, url, screenshots):
     page.goto(url)
     side = page.locator("#channel-sidebar")
     expect(side).to_be_visible()
-    page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; }")
+    page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; applyAgentConfig({claude: {label: 'Claude'}, codex: {label: 'Codex'}}); }")
     jobs = [
         {"id": 4, "channel": "general", "status": "open", "title": "Ordinary To Do", "assignee": "codex", "waiting_on": "agy"},
         {"id": 1, "channel": "general", "status": "done", "title": "Another wait", "assignee": "long-agent-name", "waiting_on": "worker"},
-        {"id": 2, "channel": "work", "status": "open", "title": "Review", "assignee": "claude", "waiting_on": "Derek"},
+        {"id": 2, "uid": "job-2", "channel": "work", "status": "open", "title": "Review", "assignee": "claude", "waiting_on": "Derek"},
         {"id": 3, "channel": "work", "status": "done", "title": "Decision",
          "decision_cards": [{"message_id": 17, "message_uid": "decision"}]},
     ] + [{"id": i, "channel": "work", "status": "archived", "title": "Closed", "waiting_on": "Derek"}
@@ -218,7 +218,7 @@ def check(page, url, screenshots):
     page.locator('.job-card[data-id="2"]').get_by_role("button", name="Job #2: Review").click()
     expect(page.locator("#main-job-view #job-detail-id")).to_have_text("#2")
     expect(list_trigger).to_be_visible()
-    expect(channel_input).to_be_hidden()
+    expect(channel_input).to_have_value("")
     page.locator(".jobs-back-btn").click()
     expect(channel_input).to_have_value("Channel draft")
 
@@ -240,18 +240,18 @@ def check(page, url, screenshots):
         expect(composer).to_be_focused()
     work.locator('[data-job-id="2"]').press("Enter")
     expect(page.locator("#main-job-view #job-detail-id")).to_have_text("#2")
-    expect(page.locator("#jobs-conv-input-text")).to_be_visible()
+    expect(page.locator("#input")).to_be_visible()
     assert page.evaluate("window.activeChannel") == "work"
     expect(page.locator("#timeline")).to_be_hidden()
     expect(footer).to_be_visible()
-    expect(footer.locator("#job-destination")).to_have_text("Replying to Job #2")
-    for control in ("#input", "#clear-chat-btn", "#schedule-btn"):
+    expect(footer.locator("#job-destination")).to_have_text("Replying in Job #2")
+    for control in ("#clear-chat-btn", "#schedule-btn"):
         expect(footer.locator(control)).to_be_hidden()
     expect(page.locator(".jobs-back-btn")).to_have_accessible_name("Back to #work")
     center = page.locator("#main-job-view")
     conversation = center.locator("#jobs-conversation-view")
     jobs_panel = page.locator("#jobs-panel")
-    draft = footer.locator("#jobs-conv-input-text")
+    draft = footer.locator("#input")
     expect(conversation).to_be_visible()
     assert settings.evaluate("el => !el.inert")
     assert jobs_panel.evaluate("el => el.inert")
@@ -280,7 +280,7 @@ def check(page, url, screenshots):
     def messages(route):
         if route.request.method == "POST":
             sent.append((route.request.url.rsplit("/", 2)[-2], route.request.post_data_json))
-            route.fulfill(json={})
+            route.fulfill(json={"ok": True})
         else:
             route.fulfill(json=[])
 
@@ -288,11 +288,12 @@ def check(page, url, screenshots):
     page.route("**/api/jobs/*/messages", messages)
 
     def drop_file(target, name="proof.txt"):
+        target.hover()
         target.evaluate("""(element, name) => {
             const transfer = new DataTransfer();
             transfer.items.add(new File(['fixture'], name, {type: 'text/plain'}));
             const rect = element.getBoundingClientRect();
-            const clientX = rect.x + 4;
+            const clientX = rect.x + rect.width / 2;
             const clientY = rect.y + rect.height / 2;
             if (!element.contains(document.elementFromPoint(clientX, clientY))) {
                 throw new Error('Drop fixture did not hit its intended target');
@@ -333,12 +334,13 @@ def check(page, url, screenshots):
     work.locator('[data-job-id="3"]').press("Enter")
     expect(page.locator("#job-detail-id")).to_have_text("#3")
     expect(attachment).to_be_empty()
-    expect(footer.locator("#job-destination")).to_have_text("Replying to Job #3")
+    expect(footer.locator("#job-destination")).to_have_text("Replying in Job #3")
     draft.fill("Draft for Job 3")
     waiting.press("Enter")
     expect(draft).to_have_value("Draft for Job 2")
     expect(attachment.get_by_text("proof.txt")).to_be_visible()
-    footer.locator("#job-send").click()
+    draft.fill("@claude Draft for Job 2")
+    footer.locator("#send").click()
     expect(draft).to_have_value("")
     assert len(sent) == 1 and sent[0][0] == "2", sent
     assert sent[0][1]["text"].endswith("Draft for Job 2"), sent
@@ -348,7 +350,7 @@ def check(page, url, screenshots):
     conversation.locator(".jobs-back-btn").click()
     expect(footer.locator("#input")).to_have_value("Unsent channel message")
     expect(footer.locator("#job-destination")).to_be_hidden()
-    expect(draft).to_have_count(0)
+    expect(draft).to_be_visible()
     expect(page.locator("#timeline")).to_be_visible()
     assert settings.evaluate("el => !el.inert")
     assert center.evaluate("el => el.hidden && el.inert")
@@ -373,20 +375,16 @@ def check(page, url, screenshots):
     channel_input = page.locator("#input")
     channel_input.fill("Channel draft")
     page.evaluate("openJobFromBreadcrumb(2)")
-    side_conversation = jobs_panel.locator("#jobs-conversation-view")
-    expect(side_conversation).to_be_visible()
-    expect(center).to_be_hidden()
-    expect(channel_input).to_be_visible()
-    expect(jobs_panel).to_have_css("margin-right", "0px")
-
-    drop_file(jobs_panel.get_by_role("separator", name="Resize Jobs"), "separator.txt")
-    drop_file(side_conversation.locator("#jobs-conv-input-text"), "right-job.txt")
-    expect(side_conversation.locator("#job-attachments")).to_contain_text("right-job.txt")
+    expect(center).to_be_visible()
+    expect(jobs_panel.locator("#jobs-conversation-view")).to_have_count(0)
+    expect(footer.locator("#job-destination")).to_have_text("Replying in Job #2")
+    expect(channel_input).to_have_value(re.compile(r"^@claude start this job\s*$"))
+    drop_file(channel_input, "breadcrumb.txt")
+    expect(attachment).to_contain_text("breadcrumb.txt")
     expect(page.locator("#attachments")).to_be_empty()
+    assert len(uploads) == 3
+    conversation.locator(".jobs-back-btn").click()
     expect(channel_input).to_have_value("Channel draft")
-    assert len(uploads) == 3, "Only the right Job composer should upload"
-
-    side_conversation.locator(".jobs-back-btn").click()
     expect(list_trigger).to_be_visible()
     drop_file(list_trigger, "job-list.txt")
     drop_file(channel_input, "channel.txt")
@@ -407,7 +405,7 @@ def check(page, url, screenshots):
     expect(trigger.locator(".sidebar-filter-count")).to_have_count(0)
     assert trigger.get_attribute("data-filtered") is None
     expect(side).to_be_visible()
-    page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; }")
+    page.evaluate("async () => { await jobDetailReady; await jobsBoardReady; applyAgentConfig({claude: {label: 'Claude'}, codex: {label: 'Codex'}}); }")
     sockets[-1].send(json.dumps({"type": "jobs", "data": jobs}))
     trigger.click()
     option("archived").check()
@@ -425,6 +423,7 @@ if __name__ == "__main__":
     if args.screenshots:
         args.screenshots.mkdir(parents=True, exist_ok=True)
     root = Path(__file__).resolve().parents[2]
+    ThreadingHTTPServer.request_queue_size = 64
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
