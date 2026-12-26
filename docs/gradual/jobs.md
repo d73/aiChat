@@ -173,3 +173,40 @@ for drafts, uploads, links, recipient selection, focus and keyboard navigation.
 
 This milestone isolates Jobs inside aiChat. An independently installed workflow,
 a replaceable renderer and durable effect migration are later phases.
+
+## G2 · Inspector query contract
+
+Use the existing Jobs list to find a visible Job by channel and status.
+For example, request `GET /api/jobs?channel=dtu`, then use the selected
+number in `GET /api/jobs/124/inspect`. The session determines the viewer.
+A list entry or a previously displayed action never grants permission.
+
+Example first page for a reader who cannot see the linked Job
+
+```json
+{
+  "summary": {"id": 124, "channel": "dtu", "title": "Verify package", "status": "active"},
+  "assignment": {"assignee": "Morgan", "assigned_by": "Riley", "state": "accepted"},
+  "wait": {"kind": "unavailable"},
+  "actions": [],
+  "history": [
+    {"label": "Accepted assignment", "actor": "Morgan", "time": 1798000000}
+  ],
+  "next_cursor": null
+}
+```
+
+Read history newest first, up to 25 recorded events per page. Times use
+Unix seconds when known. An empty page does not imply that nothing happened.
+For an older page, URL-encode the opaque next_cursor as the cursor query
+parameter. Stop at null. Discard the snapshot on viewer or Job changes.
+
+| HTTP result | Client behavior |
+| --- | --- |
+| 403 Jobs disabled | Clear the inspector and return to disabled mode. |
+| 404 unavailable | Clear details for both missing and unreadable Jobs. |
+| 409 invalid or stale cursor | Discard old pages and offer a fresh read. |
+
+Inspection must leave read positions, assignments, reminders and delivery
+queues unchanged. Return to the thread to perform an action. Refreshing
+the inspector must preserve unsent reply text and attachments.
