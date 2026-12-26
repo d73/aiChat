@@ -58,6 +58,7 @@ def check(page, url, initial_off, screenshots):
             expect(page.locator(selector + ":visible")).to_have_count(0)
 
     mock_chat_routes(page, connect)
+    page.route("**/api/inbox", lambda route: route.fulfill(json=[]))
     page.on("request", record)
     page.route("**/api/upload", lambda route: route.fulfill(json={
         "name": "restore.txt", "url": "/uploads/restore.txt", "kind": "file", "size": 6}))

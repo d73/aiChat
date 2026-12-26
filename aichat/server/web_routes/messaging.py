@@ -15,7 +15,7 @@ from aichat.common.channel_names import SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_sys
 from aichat.common.upload_layout import resolve_upload_root
 from aichat.jobs.jobs import JobStore
 from aichat.server.inbox import unanswered
-from aichat.server.job_capability import DISABLED, job_payload, visible
+from aichat.server.job_capability import DISABLED, job_payload, timeline, visible
 from aichat.server.rules import RuleStore
 from aichat.server.store import MessageStore
 from aichat.server.summaries import SummaryStore
@@ -158,7 +158,7 @@ def build_router(
         ch = SYSTEM_CHANNEL if is_system_channel(channel) else channel or None
         store = get_store()
         rows = store.get_since(since_id, channel=ch) if since_id else store.get_recent(limit, channel=ch)
-        return visible(rows, get_room_settings().get("jobs_enabled", True))
+        return timeline(rows, get_room_settings().get("jobs_enabled", True))
 
 
     async def get_message(msg_id: int):

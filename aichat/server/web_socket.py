@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
 import json
-from aichat.server.job_capability import visible, job_payload
+from aichat.server.job_capability import timeline, job_payload
 import logging
 from typing import TYPE_CHECKING
 
@@ -205,7 +205,7 @@ class WebSocketTransport:
         has_more = {}
         for ch in room_settings["channels"]:
             recent = store.get_recent(count, channel=ch)
-            history.extend(visible(recent, enabled))
+            history.extend(timeline(recent, enabled))
             # More exists if the channel holds more messages than were just sent.
             has_more[ch] = store.count_channel(ch) > len(recent)
 
@@ -238,7 +238,7 @@ class WebSocketTransport:
             return
         older, more = store.get_before(before_id, limit, channel=channel)
         await self.send_frame(websocket, json.dumps({
-            "type": "history_earlier", "channel": channel, "messages": visible(older, room_settings.get("jobs_enabled", True)), "has_more": more,
+            "type": "history_earlier", "channel": channel, "messages": timeline(older, room_settings.get("jobs_enabled", True)), "has_more": more,
         }))
 
     async def broadcast_status(self, agents: AgentTrigger, router: Router, room_settings: dict) -> None:

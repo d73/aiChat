@@ -18,3 +18,26 @@ def job_payload(value):
 
 def visible(messages, enabled):
     return messages if enabled else [msg for msg in messages if not job_payload(msg)]
+
+
+def timeline(messages, enabled):
+    """Retain inert links to historical Jobs without exposing their contents."""
+    if enabled:
+        return messages
+    rows = []
+    for msg in messages:
+        if not job_payload(msg):
+            rows.append(msg)
+            continue
+        meta = msg.get("metadata")
+        if not isinstance(meta, dict):
+            continue
+        key = meta.get("job_id")
+        if type(key) is not int or key <= 0:
+            continue
+        if msg.get("type") == "job_created" or (
+            msg.get("type") == "job_proposal" and meta.get("status") == "accepted"
+        ):
+            row = {k: msg[k] for k in ("id", "uid", "channel", "timestamp", "time", "sender") if k in msg}
+            rows.append(dict(row, type="job_created", text=f"Job #{key}", metadata={"job_id": key}))
+    return rows

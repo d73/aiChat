@@ -45,6 +45,8 @@ def test_disabled_http_and_decisions(tmp_path):
     assert (tmp_path / "activities.json").is_file()
     assert not (tmp_path / "jobs.json").exists()
     card = room.store.add("peer", "@user Choose", msg_type="decision", metadata={"choices": ["Yes", "No"]})
+    room.store.add("peer", "Private title", msg_type="job_proposal",
+                   metadata={"status": "accepted", "job_id": 70, "body": "Private body"})
     hidden = room.store.add("peer", "Hidden", msg_type="job_proposal")
     with client(room) as http:
         for method, path in [("GET", "/api/jobs"), ("PATCH", "/api/jobs/1"),
@@ -52,7 +54,9 @@ def test_disabled_http_and_decisions(tmp_path):
                              ("POST", f"/api/messages/{hidden['id']}/demote")]:
             reply = http.request(method, path, json={})
             assert reply.status_code == 403 and "disabled" in reply.text, reply.text
-        assert "Hidden" not in http.get("/api/messages").text
+        history = http.get("/api/messages")
+        assert "Hidden" not in history.text and "Private" not in history.text
+        assert [row["text"] for row in history.json() if row["type"] == "job_created"] == ["Job #70"]
         assert "Choose" in http.get("/api/inbox").text
         result = http.post(f"/api/messages/{card['id']}/resolve_decision", json={"choice": "Yes"})
         assert result.status_code == 200, result.text

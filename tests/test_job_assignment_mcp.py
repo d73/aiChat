@@ -137,9 +137,9 @@ class JobAssignmentMcpTests(unittest.TestCase):
         with patch.multiple(bridge, room_settings={"jobs_enabled": False}, jobs=None, job_gateway=None):
             with patch.object(self.agents, "dispatch_job_invitations") as dispatch:
                 self.assertEqual(bridge.job_assign("worker", "Work", title="Example", ctx=self.context(self.leader)),
-                                 "Error: the Job store is unavailable.")
+                                 "Error: Jobs are disabled.")
                 self.assertEqual(bridge.job_accept(1, "id", ctx=self.context(self.worker)),
-                                 "Error: the Job store is unavailable.")
+                                 "Error: Jobs are disabled.")
                 dispatch.assert_not_called()
 
     def test_bound_invitation_and_retry_after_committed_acceptance(self):
