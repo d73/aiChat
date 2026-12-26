@@ -454,8 +454,8 @@
 }
 .channel-folder-save {
     border: 1px solid var(--accent);
-    background: var(--accent-action);
-    color: var(--text-on-accent);
+    background: #edf6ff;
+    color: #191970;
     font-weight: 600;
 }
 .channel-folder-add:disabled, .channel-folder-save:disabled { opacity: .45; cursor: default; }
