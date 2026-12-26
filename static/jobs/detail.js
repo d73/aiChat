@@ -786,12 +786,21 @@ export function createJobDetail({
         target.append('Replying to ', name, ': ', reply.text);
     }
 
-    function startMessageReply(jobId, message, renderedText) {
+    function startMessageReply(jobId, message, renderedText, ownRecipient) {
         if (activeJobId !== jobId) return;
         const text = (renderedText ?? message.text ?? '').replace(/\s+/g, ' ').trim();
         messageReply = { jobUid: getJob(jobId)?.uid, id: message.id, sender: message.sender, text };
         renderMessageReply();
-        window.chatComposer.replies.focusReply(message, message.text ?? '');
+        // Directed Job messages can store the address outside the original text.
+        const original = message.text ?? '';
+        const target = _normalizeJobRecipient(ownRecipient);
+        const mentions = draftRecipients(original).targets;
+        if (target && (!mentions.size || (mentions.size === 1 && mentions.has(target.toLowerCase())))) {
+            window.chatComposer.mentions.selectReplyTarget(target);
+            document.getElementById('input').focus();
+        } else {
+            window.chatComposer.replies.focusReply(message, original);
+        }
     }
 
     function clearMessageReply() {

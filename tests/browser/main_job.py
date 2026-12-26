@@ -38,7 +38,9 @@ def check(page, url):
             delayed.append(route)
         else:
             job_id = route.request.url.split("/")[-2]
-            route.fulfill(json=[{"id": 7, "sender": "old-name", "sender_identity": "claude-id",
+            route.fulfill(json=[{"id": 6, "sender": "Reviewer", "recipient": "codex",
+                                 "text": "Directed request", "time": "11:59"},
+                                {"id": 7, "sender": "old-name", "sender_identity": "claude-id",
                                  "text": f"Thread {job_id} message", "time": "12:00"}])
 
     page.route("**/api/jobs/*/messages", messages)
@@ -87,6 +89,12 @@ def check(page, url):
     uploads.pop().fulfill(json={"name": "draft.txt", "url": "/uploads/draft.txt", "kind": "file", "size": 6})
     expect(page.locator("#send")).to_be_disabled()
     expect(page.locator("#job-attachments")).to_be_empty()
+    own = page.locator('.job-msg[data-msg-id="6"]')
+    composer.fill("Keep my draft")
+    own.hover()
+    own.get_by_role("button", name="Reply", exact=True).click()
+    expect(composer).to_have_value("@codex Keep my draft")
+    expect(page.locator(".job-message-reply")).to_contain_text("Replying to Reviewer: Directed request")
     composer.fill("@codex Job B draft")
     row.hover()
     row.get_by_role("button", name="Reply", exact=True).click()

@@ -253,7 +253,9 @@ export function createJobThread({ getActiveJobId, getJob, scroll, attachmentMark
             bubble.append(actions);
             window.MessageToolbar.bind(actions, {
                 copy: () => window.copyMessageContent(div, '.job-msg-text'),
-                reply: () => startReply(activeJobId, msg, div.querySelector('.job-msg-text')?.textContent),
+                reply: () => startReply(activeJobId, msg,
+                    div.querySelector('.job-msg-text')?.textContent,
+                    div.classList.contains('self') && recipients.length === 1 ? recipients[0] : null),
                 delete: () => startDeleteJobMessage(activeJobId, msgId),
             });
         }
