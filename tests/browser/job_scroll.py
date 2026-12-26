@@ -99,7 +99,7 @@ def check(page, url):
     }""")
     expect(page.locator('.job-card[data-id="45"]')).to_be_visible()
     viewport = page.locator("#jobs-conv-messages")
-    composer = page.locator("#jobs-conv-input-text")
+    composer = page.locator("#input")
 
     def open_job(job_id, first_id):
         opened = page.evaluate("(id) => openJobConversation(id)", job_id)
@@ -136,7 +136,6 @@ def check(page, url):
             return el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
         }""")
 
-    open_job(45, 401)
     jump = page.locator("#job-scroll-anchor")
     badge = jump.locator(".unread-badge")
     status = page.locator("#job-unread-message-status[role=status]")
@@ -157,7 +156,7 @@ def check(page, url):
 
     def timeline_state():
         return page.evaluate("""() => ({
-            top: document.getElementById('timeline').scrollTop,
+            top: mainJob?.scroll ?? document.getElementById('timeline').scrollTop,
             badge: document.querySelector('#scroll-anchor .unread-badge').textContent,
             status: document.getElementById('unread-message-status').textContent,
         })""")
@@ -189,6 +188,7 @@ def check(page, url):
     page.evaluate("message => window.appendMessage(message)", main_message(1080, "Main unread message"))
     expect(page.locator("#unread-message-status")).to_have_text("1 unread message")
     main_state = timeline_state()
+    open_job(45, 401)
     assert main_state["badge"] == "1", main_state
 
     expect(jump).to_have_accessible_name("Jump to latest")
@@ -206,7 +206,7 @@ def check(page, url):
     expect(jump).to_have_css("outline-style", "solid")
     geometry = jump.evaluate("""button => {
         const anchor = button.getBoundingClientRect();
-        const composer = document.querySelector('.jobs-conv-input').getBoundingClientRect();
+        const composer = document.querySelector('#chat-composer').getBoundingClientRect();
         return [anchor.width, anchor.height, composer.top - anchor.bottom,
             (anchor.left + anchor.right - composer.left - composer.right) / 2];
     }""")
@@ -278,6 +278,8 @@ def check(page, url):
         expect(status).to_be_empty()
         assert timeline_state() == main_state, (main_state, timeline_state())
     capture("job236-pinned.png")
+    page.locator(".jobs-back-btn").click()
+    assert timeline_state() == main_state
 
     open_job(41, 1)
     assert viewport.evaluate("(el) => el.scrollTop") == 0
@@ -319,16 +321,18 @@ def check(page, url):
     expect(viewport.locator("[data-msg-id='61']")).to_be_visible()
     expect_anchor(20, -8)
 
-    page.get_by_role("button", name="Back to Jobs").click()
+    page.locator(".jobs-back-btn").click()
     page.locator('.job-card[data-id="41"] .job-mention-chip[data-mention-target="c2"]').click()
     expect(composer).to_have_value("@c2 ")
     expect(composer).to_be_focused()
     expect_anchor(20, -8)
+    page.locator(".jobs-back-btn").click()
     page.locator("#inbox-toggle").click()
     page.locator("#jobs-toggle").click()
     open_job(41, 1)
     expect_anchor(20, -8)
 
+    open_job(42, 101)
     hold_loads.update([41, 43])
     for job_id in [41, 43, 41]:
         with page.expect_request(f"**/api/jobs/{job_id}/messages"):
@@ -374,7 +378,7 @@ def check(page, url):
     emit("update", {"id": 41, "title": "Long", "status": "archived"})
     open_job(44, 301)
     set_anchor(320, -8)
-    page.get_by_role("button", name="Back to Jobs").click()
+    page.locator(".jobs-back-btn").click()
     open_job(44, 301)
     expect_anchor(320, -8)
     open_job(41, 1)

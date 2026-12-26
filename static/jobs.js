@@ -86,7 +86,7 @@ function registerJobPresentation(id, stages) {
 // Keep the classic entry points for inline handlers, attachments and chat.js.
 // Board rendering and WebSocket record updates can run while the detail loads.
 let jobDetail;
-const jobDetailReady = import('./jobs/detail.js?v=23').then(({ createJobDetail }) => {
+const jobDetailReady = import('./jobs/detail.js?v=24').then(({ createJobDetail }) => {
     jobDetail = createJobDetail({
         getJob: id => jobsData.find(job => job.id === id),
         onActiveJobChange: id => {
@@ -121,10 +121,6 @@ const jobDetailReady = import('./jobs/detail.js?v=23').then(({ createJobDetail }
 function withJobDetail(action) {
     if (jobDetail) return action(jobDetail);
     return jobDetailReady.then(detail => detail && action(detail));
-}
-
-function updateJobReplyTargetUI() {
-    jobDetail?.updateJobReplyTargetUI();
 }
 
 function openJobConversation(jobId, mentionTarget, options) {
@@ -375,18 +371,22 @@ refreshJobFilter();
 
 function setMainJobDestination(id) {
     mainJob.id = id;
-    document.getElementById('job-destination').textContent = 'Replying to Job #' + id;
+    document.getElementById('job-destination').textContent = 'Replying in Job #' + id;
 }
 
-// Keep the Job input, recipient picker and upload state together in the shared footer.
+// Keep the channel draft outside the shared field while a Job owns it.
 function openSidebarJob(id, { focus = true, mentionTarget, reveal } = {}) {
     if (!jobsData.some(job => job.id === id)) return;
     if (!mainJob) {
         const timeline = document.getElementById('timeline');
         const host = document.getElementById('main-job-view');
         const conversation = document.getElementById('jobs-conversation-view');
-        mainJob = { scroll: timeline.scrollTop };
-        document.querySelector('#input-row .message-field').before(conversation.querySelector('.jobs-conv-input'));
+        const input = document.getElementById('input');
+        window.chatComposer.voice.stopVoice(false);
+        window.chatComposer.mentions.switchChannel();
+        mainJob = { scroll: timeline.scrollTop, draft: input.value, placeholder: input.placeholder };
+        input.value = '';
+        document.getElementById('input-row').before(conversation.querySelector('.jobs-conv-input'));
         host.append(conversation);
         host.hidden = host.inert = false;
         timeline.inert = true;
@@ -395,6 +395,7 @@ function openSidebarJob(id, { focus = true, mentionTarget, reveal } = {}) {
     }
     if (!mentionTarget && mainJob.id === id && isViewingJob(id)) return;
     setMainJobDestination(id);
+    window.chatComposer.updateSendButton();
     const requested = mainJob;
     return withJobDetail(detail => {
         if (requested !== mainJob || requested.id !== id) return;
@@ -410,12 +411,17 @@ function closeMainJob() {
     const timeline = document.getElementById('timeline');
     jobDetail?.showJobsListView();
     const conversation = document.getElementById('jobs-conversation-view');
-    conversation.append(document.querySelector('#input-row .jobs-conv-input'));
+    conversation.append(document.querySelector('#chat-composer .jobs-conv-input'));
     document.getElementById('job-destination').textContent = '';
     panel.append(conversation);
     host.hidden = host.inert = true;
+    const input = document.getElementById('input');
+    input.value = mainJob.draft;
+    input.placeholder = mainJob.placeholder;
+    input.classList.remove('job-starter-prefill');
     mainJob = null;
     document.body.classList.remove('main-job');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
     document.getElementById('main-job-return').textContent = '';
     timeline.inert = false;
     timeline.scrollTop = scroll;
@@ -971,7 +977,7 @@ window.appendJobMessage = (...args) => withJobDetail(detail => detail.appendJobM
 window.openJobFromBreadcrumb = openJobFromBreadcrumb;
 window.appendJobWatchdogAlert = appendJobWatchdogAlert;
 window.sendJobMessage = (...args) => withJobDetail(detail => detail.sendJobMessage(...args));
-window.cycleJobReplyTarget = (...args) => withJobDetail(detail => detail.cycleJobReplyTarget(...args));
+
 window.startDeleteJobMessage = (...args) => withJobDetail(detail => detail.startDeleteJobMessage(...args));
 window.confirmDeleteJobMessage = (...args) => withJobDetail(detail => detail.confirmDeleteJobMessage(...args));
 window.cancelDeleteJobMessage = (...args) => withJobDetail(detail => detail.cancelDeleteJobMessage(...args));
@@ -991,13 +997,13 @@ window.markJobRead = markJobRead;
 window.handleJobEvent = handleJobEvent;
 
 window.Jobs = {
+    canSend: text => !!mainJob && mainJob.id === activeJobId && !!jobDetail?.canSendJob(text),
     applyFilters: applyJobFilters,
     openSidebarJob, closeMainJob,
     onSidePanelLeave() {
         if (mainJob) return;
         jobDetail?.stopVoice();
         jobDetail?.saveJobScroll();
-        window.closeJobMentionMenu?.();
     },
     sidebarItems: () => jobsData.filter(jobMatchesFilter).map(job => ({
         id: job.id, channel: job.channel || 'general', title: job.title,
@@ -1013,5 +1019,4 @@ window.Jobs = {
     },
     saveScroll: () => jobDetail?.saveJobScroll(),
     stopVoice: () => jobDetail?.stopVoice(),
-    refreshAgentOrder: rosterChanged => jobDetail?.refreshMentionOrder(rosterChanged),
 };

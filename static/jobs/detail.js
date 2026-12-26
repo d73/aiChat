@@ -1,6 +1,5 @@
-import { draftRecipients, hasRecipient } from '../composer/mentions.js?v=6';
-import { comparePersonOptions, mentionQueryStart } from '../composer/menus.js';
-import { createVoiceInput } from '../composer/voice.js?v=4';
+import { draftRecipients } from '../composer/mentions.js?v=6';
+import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
 import { createJobThread } from './thread.js?v=7';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
@@ -140,54 +139,22 @@ export function createJobDetail({
     const jobAttachmentDrafts = new Map();
     let jobOpenRequest = 0;
     const jobUploads = new Map();
-    let jobMentionVisible = false;
-    let jobMentionIndex = 0;
-    let jobMentionStart = -1;
-    let jobRecipientOffset = null;
     const headerPickers = [];
     const pendingHeaderUpdates = new Set();
-    const voice = createVoiceInput({ inputId: 'jobs-conv-input-text', buttonId: 'job-mic' });
-    const stopVoice = () => voice.stopVoice(false);
+    const stopVoice = () => window.chatComposer.voice.stopVoice(false);
     const scroll = createJobScroll();
     const thread = createJobThread({
         getActiveJobId: () => activeJobId, getJob, scroll, attachmentMarkup, startReply: startMessageReply,
     });
 
     function setupJobsInput() {
-        const input = document.getElementById('jobs-conv-input-text');
-        if (!input) return;
-        input.addEventListener('keydown', (e) => {
-            if (e.isComposing || e.keyCode === 229) return;
-            if (e.key === 'Escape' && input.value && !e.defaultPrevented && !e.repeat) {
-                e.preventDefault();
-                e.stopPropagation();
-                stopVoice();
-                closeJobMentionMenu();
-                input.classList.remove('job-starter-prefill');
-                input.placeholder = 'Message...';
-                input.value = '';
-                input.dispatchEvent(new Event('input', { bubbles: true }));
-                return;
-            }
-            if (e.key === 'Enter' && !jobMentionVisible) {
-                window.ComposerSettings.enter(e, input, sendJobMessage);
-                return;
-            }
-            if (e.key === 'Tab' && !jobMentionVisible && activeJobId) {
-                e.preventDefault();
-                cycleJobReplyTarget(e.shiftKey ? -1 : 1);
-            }
-        });
-        const mic = document.getElementById('job-mic');
-        mic.addEventListener('mousedown', event => event.preventDefault());
-        mic.addEventListener('click', voice.toggleVoice);
+        const input = document.getElementById('input');
         let beforeEdit;
         input.addEventListener('beforeinput', () => { beforeEdit = input.value; });
         input.addEventListener('input', () => {
             trackJobDraftMention(beforeEdit, input.value);
             beforeEdit = undefined;
-            voice.restartVoiceAfterEdit();
-            resizeJobInput(input);
+            input.classList.remove('job-starter-prefill');
         });
         const clearStarter = () => {
             if (input.classList.contains('job-starter-prefill')) setJobInput(input, '');
@@ -217,6 +184,8 @@ export function createJobDetail({
 
     function setJobInput(input, text, starter = false) {
         input.value = text;
+        window.chatComposer.menus.updateSlashMenu('');
+        window.chatComposer.menus.hideMentionMenu();
         input.placeholder = starter ? 'Send to assign · click to edit' : 'Message...';
         input.classList.toggle('job-starter-prefill', starter);
         resizeJobInput(input);
@@ -224,7 +193,7 @@ export function createJobDetail({
 
     function saveJobDraft() {
         if (activeJobId === null) return;
-        const input = document.getElementById('jobs-conv-input-text');
+        const input = document.getElementById('input');
         if (input.value && !input.classList.contains('job-starter-prefill')) {
             jobDrafts.set(activeJobId, input.value);
         } else {
@@ -240,13 +209,10 @@ export function createJobDetail({
 
     function canSendJob(text) {
         return activeJobId && !jobUploads.has(activeJobId) &&
-            hasRecipient(text, getJobRecipientOptions().map(o => o.name));
+            window.chatComposer.mentions.addressed(text);
     }
 
-    function updateJobSend() {
-        const input = document.getElementById('jobs-conv-input-text');
-        document.getElementById('job-send').disabled = !canSendJob(input.value);
-    }
+    function updateJobSend() { window.chatComposer.updateSendButton(); }
 
     function resolveJobDefaultRecipient(job, messages = []) {
         const opts = getJobRecipientOptions();
@@ -276,46 +242,6 @@ export function createJobDetail({
         return '';
     }
 
-    function updateJobReplyTargetUI() {
-        const btn = document.getElementById('job-reply-target-btn');
-        const dot = document.getElementById('job-reply-target-dot');
-        const nameEl = document.getElementById('job-reply-target-name');
-        if (!btn || !dot || !nameEl) return;
-        const opts = activeJobId ? getJobRecipientOptions() : [];
-        if (opts.length === 0) {
-            btn.style.removeProperty('--agent-color');
-            btn.classList.add('hidden');
-            if (jobRecipientOffset !== null) closeJobMentionMenu();
-            return;
-        }
-        const hasStored = Object.prototype.hasOwnProperty.call(jobReplyTargets, activeJobId);
-        let selected = null;
-        if (hasStored) {
-            const stored = jobReplyTargets[activeJobId];
-            if (stored !== null) {
-                const normalized = _normalizeJobRecipient(stored, opts);
-                selected = opts.find(o => o.name === normalized) || null;
-            }
-        }
-        if (!selected && hasStored && jobReplyTargets[activeJobId] !== null) {
-            jobReplyTargets[activeJobId] = null;
-        }
-        if (selected?.color && selected.color !== 'var(--accent)') {
-            btn.style.setProperty('--agent-color', selected.color);
-        } else {
-            btn.style.removeProperty('--agent-color');
-        }
-        if (selected) {
-            nameEl.textContent = selected.label || selected.name;
-            btn.dataset.hint = `Choose reply target (currently ${selected.label || selected.name})`;
-        } else {
-            nameEl.textContent = 'none';
-            btn.dataset.hint = 'Choose reply target';
-        }
-        btn.classList.toggle('no-target', !selected);
-        btn.classList.remove('hidden');
-    }
-
     function addressDraft(jobId, draft, mentionTarget) {
         const previous = jobDraftMentions.get(jobId);
         if (previous && draft.startsWith(previous.text, previous.start)) {
@@ -330,28 +256,6 @@ export function createJobDetail({
         return draft;
     }
 
-    function selectRecipient(name) {
-        const input = document.getElementById('jobs-conv-input-text');
-        jobReplyTargets[activeJobId] = name;
-        setJobInput(input, addressDraft(activeJobId, input.value, name));
-        updateJobReplyTargetUI();
-    }
-
-    function cycleJobReplyTarget(step = 1) {
-        if (!activeJobId) return;
-        const opts = getJobRecipientOptions();
-        if (opts.length === 0) return;
-        const current = _normalizeJobRecipient(jobReplyTargets[activeJobId], opts);
-        let idx = opts.findIndex(o => o.name === current);
-        if (idx < 0) {
-            idx = step < 0 ? opts.length - 1 : 0;
-        } else {
-            idx = (idx + step + opts.length) % opts.length;
-        }
-        selectRecipient(opts[idx].name);
-        document.getElementById('jobs-conv-input-text')?.focus();
-    }
-
     async function openJobConversation(jobId, mentionTarget = '', { focus = true, reveal } = {}) {
         const job = getJob(jobId);
         if (!job) return;
@@ -361,7 +265,6 @@ export function createJobDetail({
         thread.cancelDelete();
         saveJobDraft();
         scroll.save(activeJobId);
-        closeJobMentionMenu();
         closeHeaderPicker();
         showHeaderError();
         activeJobId = jobId;
@@ -369,7 +272,7 @@ export function createJobDetail({
         markJobRead(jobId);
 
         const convView = document.getElementById('jobs-conversation-view');
-        const jobInput = document.getElementById('jobs-conv-input-text');
+        const jobInput = document.getElementById('input');
         let draft = jobDrafts.get(jobId) ?? '';
         if (mentionTarget) {
             draft = addressDraft(jobId, draft, mentionTarget);
@@ -407,7 +310,6 @@ export function createJobDetail({
 
         document.getElementById('jobs-conv-message-content').replaceChildren();
         convView.classList.remove('hidden');
-        jobInput.placeholder = 'Message Job #' + jobId + '�';
         const messages = await thread.load(jobId);
         if (activeJobId !== jobId || request !== jobOpenRequest) return;
         if (reveal) {
@@ -421,10 +323,10 @@ export function createJobDetail({
         const target = mentionTarget || resolveJobDefaultRecipient(job, messages ?? []);
         if (target) jobReplyTargets[jobId] = target;
         markJobRead(jobId);
-        updateJobReplyTargetUI();
+        updateJobSend();
 
         // Pre-fill starter text for empty jobs
-        const msgCount = (job.messages || []).filter(m => !m?.deleted).length;
+        const msgCount = (messages ?? job.messages ?? []).filter(m => !m?.deleted).length;
         if (!mentionTarget && msgCount === 0 && target && !jobInput.value) {
             setJobInput(jobInput, `@${target} start this job`, true);
         } else {
@@ -443,13 +345,12 @@ export function createJobDetail({
     async function sendJobMessage() {
         const jobId = activeJobId;
         if (!jobId) return;
-        const input = document.getElementById('jobs-conv-input-text');
+        const input = document.getElementById('input');
         const draft = input.value;
         const reply = messageReply;
         const text = draft.trim();
         const attachments = jobAttachmentDrafts.get(jobId) ?? [];
         if (!canSendJob(text)) return;
-        closeJobMentionMenu();
         const [first] = _extractJobMentionTargets(text);
         if (first) jobReplyTargets[activeJobId] = first;
 
@@ -479,7 +380,7 @@ export function createJobDetail({
                     jobDraftMentions.delete(jobId);
                     if (activeJobId === jobId) {
                         setJobInput(input, '');
-                        voice.restartVoiceAfterEdit();
+                        window.chatComposer.voice.restartVoiceAfterEdit();
                     }
                 }
                 const remaining = jobAttachmentDrafts.get(jobId)?.filter(att => !attachments.includes(att));
@@ -487,7 +388,7 @@ export function createJobDetail({
                 else jobAttachmentDrafts.delete(jobId);
                 if (activeJobId === jobId) {
                     renderJobAttachments();
-                    updateJobReplyTargetUI();
+                    updateJobSend();
                 }
             }
         } catch (e) {
@@ -501,7 +402,7 @@ export function createJobDetail({
         const status = document.getElementById('job-attachment-status');
         const uid = getJob(jobId)?.uid;
         jobUploads.set(jobId, (jobUploads.get(jobId) || 0) + 1);
-        document.getElementById('job-send').disabled = true;
+        updateJobSend();
         status.textContent = `Uploading ${file.name}…`;
         try {
             const data = await uploadAttachment(file);
@@ -788,12 +689,6 @@ export function createJobDetail({
         const view = document.getElementById('jobs-conversation-view');
         if (activeJobId === null || view.closest('.hidden, [hidden], [inert]')) return false;
         if (closeHeaderPicker(true)) return true;
-        if (jobMentionVisible) {
-            const focusId = jobRecipientOffset === null ? 'jobs-conv-input-text' : 'job-reply-target-btn';
-            closeJobMentionMenu();
-            document.getElementById(focusId).focus();
-            return true;
-        }
         const reopen = document.getElementById('job-reopen-form');
         if (!reopen.hidden) {
             reopen.querySelector('button[type="button"]').click();
@@ -801,233 +696,16 @@ export function createJobDetail({
         }
         if (thread.cancelDelete()) return true;
         if (clearMessageReply()) {
-            document.getElementById('jobs-conv-input-text').focus();
+            document.getElementById('input').focus();
             return true;
         }
         jobsBack();
         return true;
     }
 
-    function setupJobMentions() {
-        const input = document.getElementById('jobs-conv-input-text');
-        const menu = document.getElementById('job-mention-menu');
-        const button = document.getElementById('job-reply-target-btn');
-        if (!input || !menu || !button) return;
-
-        input.addEventListener('input', updateJobMentionMenu);
-        button.addEventListener('click', (e) => {
-            if (jobRecipientOffset !== null) {
-                closeJobMentionMenu();
-                button.focus();
-                return;
-            }
-            const offset = e.detail ? e.clientX - button.getBoundingClientRect().left : 0;
-            openJobRecipientMenu(offset);
-        });
-        button.addEventListener('keydown', (e) => {
-            if (e.key !== 'ArrowDown') return;
-            e.preventDefault();
-            openJobRecipientMenu(0);
-        });
-        const handlePickerKeys = (e) => {
-            if (!jobMentionVisible || e.isComposing || e.keyCode === 229) return;
-            const items = menu.children;
-            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-                e.preventDefault();
-                const step = e.key === 'ArrowUp' ? -1 : 1;
-                highlightJobMention(menu, (jobMentionIndex + step + items.length) % items.length);
-                items[jobMentionIndex]?.scrollIntoView({ block: 'nearest' });
-            } else if (e.key === 'Enter' && e.target === input) {
-                window.ComposerSettings.enter(e, input, () => {
-                    if (items[jobMentionIndex]) chooseJobMention(items[jobMentionIndex].dataset.name);
-                });
-            } else if (e.key === 'Tab' || e.key === 'Enter') {
-                e.preventDefault();
-                if (items[jobMentionIndex]) chooseJobMention(items[jobMentionIndex].dataset.name);
-            }
-        };
-        input.addEventListener('keydown', handlePickerKeys);
-        menu.addEventListener('keydown', handlePickerKeys);
-        document.addEventListener('pointerdown', (e) => {
-            if (!jobMentionVisible || menu.contains(e.target) || button.contains(e.target)) return;
-            if (jobRecipientOffset === null && input.contains(e.target)) return;
-            closeJobMentionMenu();
-        });
-        window.addEventListener('resize', positionJobRecipientMenu);
-    }
-
-    function closeJobMentionMenu() {
-        const menu = document.getElementById('job-mention-menu');
-        menu.classList.add('hidden');
-        menu.removeAttribute('aria-activedescendant');
-        document.getElementById('jobs-conv-input-text').removeAttribute('aria-activedescendant');
-        document.getElementById('job-reply-target-btn').setAttribute('aria-expanded', 'false');
-        jobMentionVisible = false;
-        jobRecipientOffset = null;
-    }
-
-    function positionJobRecipientMenu() {
-        if (jobRecipientOffset === null) return;
-        const menu = document.getElementById('job-mention-menu');
-        const composer = menu.parentElement.getBoundingClientRect();
-        const conversation = document.getElementById('jobs-conversation-view').getBoundingClientRect();
-        const button = document.getElementById('job-reply-target-btn').getBoundingClientRect();
-        const gap = 4;
-        const inset = 8;
-        const width = Math.min(224, composer.width - 2 * inset);
-        const anchor = button.left - composer.left + jobRecipientOffset;
-        menu.style.width = `${width}px`;
-        menu.style.left = `${Math.max(inset, Math.min(anchor, composer.width - width - inset))}px`;
-        menu.style.bottom = `${composer.bottom - button.top + gap}px`;
-        menu.style.maxHeight = `${Math.max(0, Math.min(200, button.top - conversation.top - gap - inset))}px`;
-    }
-
-    function highlightJobMention(menu, index) {
-        jobMentionIndex = index;
-        Array.from(menu.children).forEach((row, i) => {
-            row.classList.toggle('active', i === index);
-        });
-        const control = jobRecipientOffset === null ? document.getElementById('jobs-conv-input-text') : menu;
-        control.setAttribute('aria-activedescendant', menu.children[index].id);
-    }
-
-    function openJobRecipientMenu(offset) {
-        const options = [...getJobRecipientOptions()].sort(comparePersonOptions);
-        if (!activeJobId || options.length === 0) return;
-        const selected = _normalizeJobRecipient(jobReplyTargets[activeJobId], options);
-        closeJobMentionMenu();
-        jobRecipientOffset = offset;
-        showJobMentionMenu(options, 0, selected);
-        positionJobRecipientMenu();
-        document.getElementById('job-reply-target-btn').setAttribute('aria-expanded', 'true');
-        document.getElementById('job-mention-menu').focus({ preventScroll: true });
-    }
-
-    function updateJobMentionMenu(activeName) {
-        const input = document.getElementById('jobs-conv-input-text');
-        const text = input.value;
-        const cursor = input.selectionStart;
-
-        const atPos = mentionQueryStart(text, cursor);
-        if (atPos < 0) {
-            closeJobMentionMenu();
-            return;
-        }
-
-        const query = text.slice(atPos + 1, cursor).toLowerCase();
-        jobMentionStart = atPos;
-
-        const candidates = window.getMentionCandidates();
-        const matches = candidates.filter(c =>
-            c.name.toLowerCase().includes(query) || c.label.toLowerCase().includes(query)
-        );
-
-        if (matches.length === 0) {
-            closeJobMentionMenu();
-            return;
-        }
-
-        const activeIndex = matches.findIndex(item => item.name === activeName);
-        const index = activeIndex >= 0 ? activeIndex
-            : jobRecipientOffset === null ? Math.min(jobMentionIndex, matches.length - 1) : 0;
-        if (jobRecipientOffset !== null) closeJobMentionMenu();
-        showJobMentionMenu(matches, index);
-    }
-
-    function refreshMentionOrder(rosterChanged) {
-        if (!jobMentionVisible || !rosterChanged) return;
-        const menu = document.getElementById('job-mention-menu');
-        const activeName = menu.children[jobMentionIndex]?.dataset.name;
-        if (jobRecipientOffset === null) {
-            updateJobMentionMenu(activeName);
-            return;
-        }
-        const options = [...getJobRecipientOptions()].sort(comparePersonOptions);
-        if (!options.length) {
-            closeJobMentionMenu();
-            document.getElementById('jobs-conv-input-text').focus({ preventScroll: true });
-            return;
-        }
-        const index = Math.max(0, options.findIndex(item => item.name === activeName));
-        showJobMentionMenu(options, index, _normalizeJobRecipient(jobReplyTargets[activeJobId], options));
-        positionJobRecipientMenu();
-    }
-
-    function showJobMentionMenu(matches, index, selectedRecipient) {
-        const menu = document.getElementById('job-mention-menu');
-        const isRecipient = jobRecipientOffset !== null;
-        menu.classList.toggle('job-recipient-menu', isRecipient);
-        menu.setAttribute('aria-label', isRecipient ? 'Reply target' : 'Agents');
-        if (!isRecipient) {
-            for (const property of ['width', 'left', 'bottom', 'max-height']) menu.style.removeProperty(property);
-        }
-        menu.replaceChildren();
-        matches.forEach((item, i) => {
-            const row = document.createElement('div');
-            row.id = `job-mention-option-${i}`;
-            row.className = 'mention-item';
-            row.setAttribute('role', 'option');
-            const selected = item.name === selectedRecipient;
-            row.setAttribute('aria-selected', String(selected));
-            row.dataset.name = item.name;
-            const dot = document.createElement('span');
-            dot.className = 'mention-dot';
-            dot.style.background = item.color || 'var(--accent)';
-            const label = document.createElement('span');
-            label.className = 'mention-name';
-            label.textContent = item.label;
-            row.append(dot, label);
-            if (selected) {
-                const check = document.createElement('span');
-                check.className = 'job-recipient-check';
-                check.setAttribute('aria-hidden', 'true');
-                check.textContent = '✓';
-                row.appendChild(check);
-            }
-            row.addEventListener('mousedown', (e) => e.preventDefault());
-            row.addEventListener('click', () => chooseJobMention(item.name));
-            row.addEventListener('mouseenter', () => highlightJobMention(menu, [...menu.children].indexOf(row)));
-            menu.appendChild(row);
-        });
-
-        highlightJobMention(menu, index);
-        menu.classList.remove('hidden');
-        jobMentionVisible = true;
-    }
-
-    function chooseJobMention(name) {
-        if (jobRecipientOffset === null) {
-            selectJobMention(name);
-            return;
-        }
-        const recipient = _normalizeJobRecipient(name);
-        if (activeJobId && recipient) {
-            selectRecipient(recipient);
-        }
-        closeJobMentionMenu();
-        document.getElementById('jobs-conv-input-text').focus();
-    }
-
-    function selectJobMention(name) {
-        const input = document.getElementById('jobs-conv-input-text');
-        const text = input.value;
-        const cursor = input.selectionStart;
-        const before = text.slice(0, jobMentionStart);
-        const after = text.slice(cursor);
-        const mention = `@${name} `;
-        input.value = before + mention + after;
-        trackJobDraftMention(text, input.value);
-        updateJobSend();
-        const newPos = jobMentionStart + mention.length;
-        input.setSelectionRange(newPos, newPos);
-        input.focus();
-        closeJobMentionMenu();
-    }
-
     function showJobsListView() {
-        document.getElementById('jobs-conv-input-text').placeholder = 'Message...';
         clearMessageReply();
-        stopVoice();
+        if (activeJobId !== null) stopVoice();
         thread.cancelDelete();
         saveJobDraft();
         scroll.save(activeJobId);
@@ -1035,8 +713,7 @@ export function createJobDetail({
         onActiveJobChange(null);
         closeHeaderPicker();
         showHeaderError();
-        closeJobMentionMenu();
-        updateJobReplyTargetUI();
+        updateJobSend();
         document.getElementById('jobs-conversation-view').classList.add('hidden');
     }
 
@@ -1060,7 +737,7 @@ export function createJobDetail({
             const hasStoredTarget = Object.prototype.hasOwnProperty.call(jobReplyTargets, data.job_id);
             if (normalized && hasStoredTarget && jobReplyTargets[data.job_id] !== null) {
                 jobReplyTargets[data.job_id] = normalized;
-                if (viewing) updateJobReplyTargetUI();
+                if (viewing) updateJobSend();
             }
         }
         return viewing;
@@ -1130,7 +807,7 @@ export function createJobDetail({
         const text = (renderedText ?? message.text ?? '').replace(/\s+/g, ' ').trim();
         messageReply = { jobUid: getJob(jobId)?.uid, messageId: message.id, sender: message.sender, text };
         renderMessageReply();
-        document.getElementById('jobs-conv-input-text').focus();
+        document.getElementById('input').focus();
     }
 
     function clearMessageReply() {
@@ -1141,13 +818,12 @@ export function createJobDetail({
     }
 
     function init() {
-        document.querySelector('.job-input-row').before(replyPreview, replyError);
+        document.querySelector('.jobs-conv-input').append(replyPreview, replyError);
         replyPreview.querySelector('button').addEventListener('click', () => {
             clearMessageReply();
-            document.getElementById('jobs-conv-input-text').focus();
+            document.getElementById('input').focus();
         });
         setupJobsInput();
-        setupJobMentions();
         setupJobReopen();
         setupHeader();
         scroll.init();
@@ -1156,7 +832,7 @@ export function createJobDetail({
     return {
         init, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
         saveJobScroll: () => scroll.save(activeJobId),
-        updateJobReplyTargetUI, refreshMentionOrder, cycleJobReplyTarget, toggleJobStatus,
+        canSendJob, toggleJobStatus,
         sendJobMessage, uploadJobImage, removeJobAttachment,
         receiveJobMessage, appendLiveMessage, removeLiveMessage,
         updateJobRecord, forgetJobScroll, forgetDeletedJob, reconcileJobs,

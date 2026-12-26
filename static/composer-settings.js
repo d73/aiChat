@@ -37,11 +37,9 @@ window.ComposerSettings = (() => {
             field.add(new Option('Custom…', 'custom'));
             field.value = pair[i];
         });
-        for (const id of ['send', 'job-send']) {
-            const button = document.getElementById(id);
-            button.dataset.hint = 'Send (' + pair[0] + ')';
-            button.setAttribute('aria-keyshortcuts', pair[0].replace('Ctrl+', 'Control+'));
-        }
+        const button = document.getElementById('send');
+        button.dataset.hint = 'Send (' + pair[0] + ')';
+        button.setAttribute('aria-keyshortcuts', pair[0].replace('Ctrl+', 'Control+'));
         document.getElementById('shortcut-hints').textContent =
             pair[0] + ' to send · ' + pair[1] + ' for newline';
     }

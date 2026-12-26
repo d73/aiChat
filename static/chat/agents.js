@@ -36,7 +36,6 @@ function applyAgentConfig(data) {
     refreshAgentOrderLists(true);
     // Re-color any messages already rendered (e.g. from a reconnect)
     recolorMessages();
-    updateJobReplyTargetUI();
     if (document.querySelector('#jobs-panel:not(.hidden) #jobs-list-view:not(.hidden)')) renderJobsList();
 }
 
@@ -267,7 +266,7 @@ function refreshAgentOrderLists(rosterChanged = false) {
     const sounds = document.getElementById('sound-settings');
     if (sounds) presenceUi.reorderAgentChildren(sounds, row => row.querySelector('.sound-select').dataset.agent);
     composer?.menus.refreshMentionOrder(rosterChanged);
-    window.Jobs.refreshAgentOrder(rosterChanged);
+    composer?.updateSendButton();
     for (const select of document.querySelectorAll('#session-design-agent, .session-cast-select')) {
         const selected = select.value;
         presenceUi.reorderAgentChildren(select, option => option.value);

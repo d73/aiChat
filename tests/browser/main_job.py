@@ -48,6 +48,7 @@ def check(page, url):
     page.evaluate("""async jobs => {
         await jobDetailReady;
         await jobsBoardReady;
+        applyAgentConfig({claude: {label: 'Claude', color: '#60a5fa'}, codex: {label: 'Codex', color: '#ffaabb'}});
         for (let id = 1; id < 50; id++) {
             appendMessage({id, sender: 'claude', text: 'Channel text ' + id, channel: 'general'});
         }
@@ -66,10 +67,14 @@ def check(page, url):
     expect(page.locator("#jobs-panel #jobs-conversation-view")).to_have_count(0)
     back = page.locator(".jobs-back-btn")
     expect(back).to_have_accessible_name("Back to #general")
-    composer = page.locator("#jobs-conv-input-text")
+    composer = channel
     expect(composer).to_be_visible()
-    expect(channel).to_be_hidden()
-    expect(page.locator("#chat-composer #input-row #job-send")).to_be_visible()
+    expect(page.locator("#job-destination")).to_have_text("Replying in Job #41")
+    page.locator("#recipient-trigger").click()
+    expect(page.locator("#recipient-picker")).to_be_visible()
+    page.locator('#recipient-picker [data-agent="codex"]').click()
+    expect(composer).to_have_value("@codex ")
+    page.locator("#recipient-trigger").click()
     expect(page.locator("#chat-composer #job-waiting-toggle")).to_have_count(0)
     expect(page.locator("#reply-preview")).to_be_hidden()
     composer.fill("Job A draft")
@@ -79,26 +84,29 @@ def check(page, url):
     row = page.locator('.job-msg[data-msg-id="7"]')
     expect(row).to_contain_text("Thread 42 message")
     uploads.pop().fulfill(json={"name": "draft.txt", "url": "/uploads/draft.txt", "kind": "file", "size": 6})
-    expect(page.locator("#job-send")).to_be_enabled()
+    expect(page.locator("#send")).to_be_disabled()
     expect(page.locator("#job-attachments")).to_be_empty()
-    composer.fill("Job B draft")
+    composer.fill("@claude Job B draft")
     row.hover()
     row.get_by_role("button", name="Reply", exact=True).click()
     expect(page.locator(".job-message-reply")).to_contain_text("Thread 42 message")
     page.keyboard.press("Escape")
+    expect(composer).to_have_value("")
+    page.keyboard.press("Escape")
+    composer.fill("@claude Job B draft")
     expect(page.locator(".job-message-reply")).to_be_hidden()
     expect(composer).to_be_visible()
     row.hover()
     row.get_by_role("button", name="Reply", exact=True).click()
     with page.expect_request("**/api/jobs/42/messages"):
-        page.locator("#job-send").click()
+        page.locator("#send").click()
     first.click()
     expect(row).to_contain_text("Thread 41 message")
     delayed.pop().fulfill(json={"ok": True})
     assert len(posts) == 1 and posts[0][0].endswith("/api/jobs/42/messages")
     body = posts[0][1]
     assert body["reply_to"] == 7 and body["reply_job_uid"] == "job-42"
-    assert body["attachments"] == [] and body["text"].endswith("Job B draft")
+    assert body["attachments"] == [] and body["text"].endswith("@claude Job B draft")
     expect(composer).to_have_value("Job A draft")
     expect(page.locator("#job-attachments")).to_contain_text("draft.txt")
     expect(page.locator(".job-message-reply")).to_be_hidden()
@@ -130,8 +138,7 @@ def check(page, url):
     send_key.select_option("custom")
     page.keyboard.press("Control+Alt+Enter")
     expect(send_key).to_have_value("Ctrl+Alt+Enter")
-    for button in ("#send", "#job-send"):
-        expect(page.locator(button)).to_have_attribute("data-hint", "Send (Ctrl+Alt+Enter)")
+    expect(page.locator("#send")).to_have_attribute("data-hint", "Send (Ctrl+Alt+Enter)")
     page.locator('[data-section="alerts"] summary').click()
     color = page.locator("#setting-attention-color")
     color.fill("#000033")
@@ -147,8 +154,9 @@ def check(page, url):
     expect(channel).to_have_value("a\nc")
     channel.press("Control+Enter")
     expect(channel).to_have_value("a\nc")
+    channel.fill("@claude abc")
     channel.press("Control+Alt+Enter")
-    expect(channel).to_have_value("")
+    expect(channel).to_have_value("@claude ")
     page.wait_for_function("!_dirtyUiPrefs.size")
     saved = [frame["data"]["ui_prefs"] for frame in frames
              if frame.get("type") == "update_settings" and "ui_prefs" in frame["data"]]
@@ -164,12 +172,21 @@ def check(page, url):
     expect(channel).to_have_value("line\n")
     channel.dispatch_event("keydown", {"key": "Enter", "altKey": True, "isComposing": True})
     expect(channel).to_have_value("line\n")
+    channel.fill("@claude line")
     channel.press("Alt+Enter")
-    expect(channel).to_have_value("")
-    second.click()
-    composer.fill("Job")
+    expect(channel).to_have_value("@claude ")
+    page.locator("#sidebar-show-jobs").click()
+    page.locator('#jobs-list .job-card[data-id="42"]').get_by_role("button", name="Job #42: Thread 42").click()
+    expect(page.locator("#job-destination")).to_have_text("Replying in Job #42")
+    expect(page.locator("#recipient-trigger")).to_be_visible()
+    page.locator("#recipient-trigger").click()
+    page.locator('#recipient-picker [data-agent="claude"]').click()
+    page.locator("#recipient-trigger").click()
+    expect(composer).to_have_value("@claude ")
+    composer.press("End")
+    composer.press_sequentially("Job")
     composer.press("Control+Shift+Enter")
-    expect(composer).to_have_value("Job\n")
+    expect(composer).to_have_value("@claude Job\n")
     assert len(posts) == 1
     with page.expect_request("**/api/jobs/42/messages"):
         composer.press("Alt+Enter")

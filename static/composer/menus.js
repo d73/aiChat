@@ -250,5 +250,5 @@ export function createMenus({ state, orderedAgentEntries, escapeHtml, restartVoi
         return false;
     }
 
-    return { updateSlashMenu, updateMentionMenu, refreshMentionOrder, getMentionCandidates, handleMenuKey };
+    return { updateSlashMenu, hideMentionMenu, updateMentionMenu, refreshMentionOrder, getMentionCandidates, handleMenuKey };
 }

@@ -15,6 +15,7 @@ function initComposer() {
         uploadFiles, uploadAttachment, createAttachmentPreview, repositionScrollAnchor, scrollToBottom,
     });
     Object.assign(window, {
+        chatComposer: composer,
         _onChannelSwitchMentions: composer.mentions.switchChannel,
         getMentionCandidates: composer.menus.getMentionCandidates,
         startReply(id, event) {

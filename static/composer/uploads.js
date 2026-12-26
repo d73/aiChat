@@ -10,7 +10,7 @@ export function createUploads({ state, uploadFiles, uploadAttachment, createAtta
             if (!items) return;
 
             // Route to job upload if job input is focused
-            const jobInput = document.getElementById('jobs-conv-input-text');
+            const jobInput = document.body.classList.contains('main-job') && document.getElementById('input');
             const isJobFocused = jobInput && document.activeElement === jobInput;
 
             const files = Array.from(items).filter(item => item.kind === 'file')

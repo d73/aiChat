@@ -1,7 +1,7 @@
-import { createMenus, SLASH_COMMANDS } from './menus.js?v=9';
+import { createMenus, SLASH_COMMANDS } from './menus.js?v=10';
 import { createMentions } from './mentions.js?v=8';
 import { createReplies } from './replies.js?v=2';
-import { createUploads } from './uploads.js?v=5';
+import { createUploads } from './uploads.js?v=6';
 import { createVoiceInput } from './voice.js?v=4';
 
 // The existing classic chat script creates the controller before its DOM-ready setup.
@@ -42,7 +42,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
             voice.restartVoiceAfterEdit();
             input.style.height = 'auto';
             input.style.height = Math.min(input.scrollHeight, 120) + 'px';
-            menus.updateSlashMenu(input.value);
+            menus.updateSlashMenu(document.body.classList.contains('main-job') ? '' : input.value);
             menus.updateMentionMenu();
             updateSendButton();
             // Targets come from the composer, so the schedule popover's state goes
@@ -78,6 +78,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
     }
 
     function canSend(text) {
+        if (document.body?.classList.contains('main-job')) return window.Jobs.canSend(text);
         if (uploads.channelUploads || !text) return false;
         if (!uploads.pendingAttachments.length) {
             if (mentions.isRetained()) return false;
@@ -92,8 +93,8 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
 
     let reminder;
     function sendMessage() {
-        if (document.body?.classList.contains('main-job')) return;
-        if (state.activeChannel === 'system') return;
+        const job = document.body?.classList.contains('main-job');
+        if (!job && state.activeChannel === 'system') return;
         const input = document.getElementById('input');
         const text = input.value.trim();
         const { replyingTo } = replies;
@@ -111,6 +112,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
             return;
         }
         reminder?.cancel();
+        if (job) return window.sendJobMessage();
         if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
             document.getElementById('attachment-status').textContent = 'Reconnecting. Your message has not been sent.';
             return;
