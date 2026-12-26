@@ -118,3 +118,58 @@ and cancel keywords. Guard the call when the room disables Jobs.
 test_job_lifecycle_parity runs the same rejection and close race against both
 boundaries. test_job_assignment_mcp checks invitation delivery and restart retry.
 test_job_reopen and test_job_reassign_web cover browser authority and response codes.
+
+## G1.4 · Remaining writes
+
+The configured room owns a single JobGateway. Browser and MCP handlers validate
+their callers and translate errors. JobStore remains the only live record writer.
+The gateway reuses the existing store lock, callbacks and receipt handling.
+
+- Thread posts use JobService for delivery. Pins, resolution, deletion, ordering,
+  title changes and operator archive requests use the same gateway as lifecycle actions.
+- General decisions remain in chat. Linked decisions take the existing Job guard.
+  The mail relay stays independent of the browser and skips Job work while disabled.
+- Watchdog ticks, operator actions, restart waits, quota reconciliation, plugin status
+  requests and wake receipts share the room gateway. General schedules still run.
+- Restore is admitted before importing any records. Only the local operator can
+  restore Jobs. Timestamp repair lives inside storage. Rename, rotation and retention
+  use the gateway. Startup recovery before service construction uses the legacy
+  writer adapter, as does isolated restore with a bare store.
+
+See remaining-writers.md for the original call sites and named offline exceptions.
+The current inventories include reads, adapter calls and unrelated lexical matches.
+Review the caller and receiver of each change. A passing snapshot alone cannot
+rule out dynamic access.
+
+## G1.5 · Optional Jobs in an isolated room
+
+Jobs defaults to enabled. With the test room stopped, set the top-level
+`jobs_enabled` field in its `config/settings.json` to the JSON boolean `false`.
+Start the room again. To restore Jobs, stop the room, remove the field or set
+it to `true`, and start it again. Keep the data directory intact.
+This setting is for startup. It is not a browser toggle.
+
+While disabled, the room does not open the Job store or migrate legacy records.
+Job routes reject requests, the WebSocket omits the Jobs snapshot, and agent
+commands cannot redirect a Job reply to a channel. Ordinary chat, authenticated
+agent replies, Inbox and general decisions continue. A mixed archive containing
+Jobs is rejected in full. Export and import of plain chat remain available.
+
+Job links show an unavailable notice. An open browser keeps an unsent Job draft
+and its attachments separate from the channel draft. Returning to the channel
+does not send the reply. Draft retention here covers a connected page or its
+reconnection, not clearing browser state. On restore, queued work still goes
+through identity, quota and receipt checks.
+
+### Verification
+
+Use synthetic data and a disposable scratch directory. Run the two inventory
+tests and the Jobs, archive, quota, schedule, wake and decision suites. The
+opt-in HTTP and WebSocket tests under tests/parity use AICHAT_PARITY_TEMP.
+test_jobs_room_restart.py starts the real server in a temporary room three
+times and checks the enabled, disabled and restored states. Run the headless
+jobs_switch.py, main_job.py and job_navigation.py checks under tests/browser
+for drafts, uploads, links, recipient selection, focus and keyboard navigation.
+
+This milestone isolates Jobs inside aiChat. An independently installed workflow,
+a replaceable renderer and durable effect migration are later phases.
