@@ -10,7 +10,7 @@ function boundJobDecisionRequest(msg, choice) {
 }
 
 async function resolveBoundJobDecision(msg, choice, button) {
-    if (button.disabled || window.Jobs?.enabled === false) return;
+    if (button.disabled) return;
     const container = button.closest('.decision-choices');
     const buttons = [...container.querySelectorAll('.decision-choice')];
     buttons.forEach(item => { item.disabled = true; });

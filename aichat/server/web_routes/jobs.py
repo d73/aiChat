@@ -6,20 +6,15 @@ import traceback
 from collections.abc import Awaitable, Callable
 from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import partial
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from aichat.server.job_capability import DISABLED, job_payload
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.common.decision_cards import DecisionRejected
 
-from aichat.jobs.workflow import actions
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
-from aichat.jobs.inspector import InspectionViewer
-from aichat.jobs.gateway import BrowserActor, JobGateway, SetWaitingOn, SetWaitTarget
 from aichat.jobs.jobs import (
     AssignmentConflict, DecisionReconciliationPending, JobPinConflict, InvalidJobReply, UnavailableJobReply, JobStore, WaitPermissionError,
     normalize_waiting_on,
@@ -35,7 +30,7 @@ class JobWriteHandlers:
     """Jobs endpoints with runtime dependencies supplied by the composition root."""
 
     get_store: Callable[[], MessageStore]
-    get_jobs: Callable[[], JobGateway | JobStore | None]
+    get_jobs: Callable[[], JobStore | None]
     get_registry: Callable[[], RuntimeRegistry | None]
     get_agents: Callable[[], AgentTrigger]
     get_watchdog: Callable[[], JobWatchdog]
@@ -47,55 +42,11 @@ class JobWriteHandlers:
     on_operator_activity: Callable[[Request], Awaitable[None]] | None = None
 
 
-    async def create_workflow_job(self, request: Request):
-        body = await json_object(request)
-        if body and ("channel" not in body or {"created_by", "anchor_msg_id", "source_msg_id"} & body.keys()):
-            return error_response("Legacy direct creation is unavailable", 405)
-        actor = self.operator_for(request)
-        if not actor:
-            return operator_required()
-        if not body or not all(isinstance(body.get(k), str) and body[k].strip() for k in ("title", "channel")):
-            return error_response("Title and channel required", 400)
-        channel = body["channel"].strip()
-        assignee = body.get("assignee", "")
-        if not isinstance(assignee, str):
-            return error_response("Invalid assignee", 400)
-        tags = body.get("tags", [])
-        if not isinstance(tags, list):
-            return error_response("Expected a list of tags", 400)
-        options = dict(workflow=body.get("workflow", "standard"), reviewer=body.get("reviewer"), tags=tags)
-        try:
-            policy = getattr(request.app.state, "job_customization", None)
-            if policy is not None:
-                options.update(policy.creation(channel, tags) or {})
-            return request.app.state.job_gateway.create_job(
-                title=body["title"], job_type="job", channel=channel, created_by=actor,
-                assignee=assignee.strip(), **options)
-        except ValueError as exc:
-            return error_response(str(exc), 400)
-
-    async def review_job(self, job_id: int, request: Request):
-        actor = self.operator_for(request)
-        gateway = request.app.state.job_gateway
-        if request.method == "GET":
-            job = gateway.get_job(job_id)
-            if not job:
-                return self.missing_job(job_id)
-            return {**job["workflow"], "actions": actions(job, actor, can_close=bool(actor))}
-        if not actor:
-            return operator_required()
-        body = await json_object(request)
-        if not body:
-            return error_response("Review action required", 400)
-        try:
-            result = gateway.review(job_id, job_uid=body.get("job_uid"), actor=actor,
-                                    expected_version=body.get("expected_version"),
-                                    action=body.get("action"), note=body.get("note", ""))
-        except PermissionError as exc:
-            return error_response(str(exc), 403)
-        except ValueError as exc:
-            return error_response(str(exc), 409)
-        return result or self.missing_job(job_id)
+    def _jobs(self) -> JobStore:
+        jobs = self.get_jobs()
+        if jobs is None:
+            raise RuntimeError("JobStore is unavailable before configuration")
+        return jobs
 
     async def demote_proposal(self, msg_id: int):
         """Demote a proposal-style message back to a regular chat message."""
@@ -111,8 +62,6 @@ class JobWriteHandlers:
         meta = msg.get("metadata", {})
         updated_fields = {"type": "chat", "metadata": {}}
 
-        if msg_type == "job_proposal" and self.get_jobs() is None:
-            return error_response(DISABLED, 403)
         if msg_type == "job_proposal":
             body_text = meta.get("body", "")
             title = meta.get("title", "")
@@ -166,8 +115,6 @@ class JobWriteHandlers:
         body = await request.json()
         if self.operator_for(request) is None:
             return error_response("Local operator session required", 403)
-        if not getattr(request.app.state, "jobs_enabled", True) and job_payload(body):
-            return error_response(DISABLED, 403)
         return await self.resolve_decision_choice(msg_id, body.get("choice", ""), operator_request=request)
 
     async def resolve_decision_choice(
@@ -177,8 +124,6 @@ class JobWriteHandlers:
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
         jobs = self.get_jobs()
-        if jobs is None and job_payload(store.get_by_id(msg_id)):
-            return error_response(DISABLED, 403)
         if not chosen:
             return error_response("choice is required", 400)
         guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
@@ -232,7 +177,7 @@ class JobWriteHandlers:
             body = await request.json()
             if not isinstance(body, dict) or body.keys() != {"episode", "choice"}:
                 raise ValueError("Supply the quota episode and choice.")
-            job = request.app.state.job_gateway.quota_handoff_action(
+            job = self._jobs().quota_handoff_action(
                 job_id, body["episode"], body["choice"], time.time(), is_operator=True,
             )
         except WaitPermissionError as exc:
@@ -243,7 +188,7 @@ class JobWriteHandlers:
             return error_response(str(exc), 400)
         if job is None:
             return self.missing_job(job_id)
-        self.get_agents().dispatch_job_invitations(request.app.state.job_gateway)
+        self.get_agents().dispatch_job_invitations(self._jobs())
         return job
 
     async def update_handoff_policy(self, job_id: int, request: Request):
@@ -255,7 +200,7 @@ class JobWriteHandlers:
                 "job_uid", "expected_version", "expected_assignment_id", "handoff_policy",
             }:
                 raise ValueError("Supply the Job UID, policy revision, assignment ID and handoff policy.")
-            job = request.app.state.job_gateway.update_handoff_policy(
+            job = self._jobs().update_handoff_policy(
                 job_id, body["job_uid"], body["expected_version"], body["handoff_policy"],
                 expected_assignment_id=body["expected_assignment_id"], is_operator=True,
             )
@@ -278,12 +223,10 @@ class JobWriteHandlers:
 
     async def update_job(self, job_id: int, request: Request):
         """Update a job's status, title, assignee, or waiting-on recipient."""
-        gateway = request.app.state.job_gateway
+        jobs = self._jobs()
         body = await request.json()
         if not isinstance(body, dict):
             return error_response("Expected a Job update object", 400)
-        if "workflow" in body or "reviewer" in body:
-            return error_response("Existing Jobs keep their workflow", 409)
         if "assignee" in body:
             if not self.can_reassign(request):
                 return JSONResponse({"error": "Only the operator or an active peer can reassign a Job."},
@@ -296,8 +239,8 @@ class JobWriteHandlers:
             if self.operator_for(request) is None:
                 return operator_required()
             try:
-                result = request.app.state.job_gateway.set_wait_target(SetWaitTarget(
-                    job_id, body["wait_target"], BrowserActor(is_operator=True), can_read=lambda job: True))
+                result = jobs.set_wait_target(job_id, body["wait_target"], can_read=lambda job: True,
+                                              is_operator=True)
             except AssignmentConflict as exc:
                 return error_response(str(exc), 409)
             except ValueError as exc:
@@ -313,23 +256,19 @@ class JobWriteHandlers:
         if "status" in body:
             if self.operator_for(request) is None:
                 return error_response("Local operator session required", 403)
-            try:
-                result = request.app.state.job_gateway.update_status(job_id, body["status"])
-            except ValueError as exc:
-                return error_response(str(exc), 409)
+            result = jobs.update_status(job_id, body["status"])
             if result is None:
                 return self.missing_job(job_id, "not found or invalid transition")
         if "title" in body:
-            result = gateway.update_title(job_id, body["title"])
+            result = jobs.update_title(job_id, body["title"])
         if "assignee" in body:
             try:
-                result = request.app.state.job_gateway.update_assignee(job_id, body["assignee"])
-            except ValueError as exc:
+                result = jobs.update_assignee(job_id, body["assignee"])
+            except AssignmentConflict as exc:
                 return error_response(str(exc), 409)
         if "waiting_on" in body:
             try:
-                result = request.app.state.job_gateway.set_waiting_on(SetWaitingOn(
-                    job_id, waiting_on, BrowserActor(is_operator=self.operator_for(request) is not None)))
+                result = jobs.update_waiting_on(job_id, waiting_on, is_operator=self.operator_for(request) is not None)
             except WaitPermissionError as exc:
                 return error_response(str(exc), 403)
         if result is None:
@@ -357,13 +296,13 @@ class JobWriteHandlers:
         return result
 
     async def create_job_reopen_request(self, job_id: int, request: Request):
-        gateway = request.app.state.job_gateway
+        jobs = self._jobs()
         store = self.get_store()
         body = await json_object(request)
         if body is None:
             return error_response("Expected JSON for the reopen request", 400)
         try:
-            result = gateway.request_reopen(job_id, expected_uid=body.get("job_uid"),
+            result = jobs.request_reopen(job_id, expected_uid=body.get("job_uid"),
                                          expected_version=body.get("expected_version"),
                                          requester="local-browser", reason=body.get("reason"))
         except ReopenConflict as exc:
@@ -383,7 +322,7 @@ class JobWriteHandlers:
         return {**result, "card_msg_id": card["id"]}
 
     async def decide_job_reopen_request(self, job_id: int, request_id: str, request: Request):
-        gateway = request.app.state.job_gateway
+        jobs = self._jobs()
         actor = self.operator_for(request)
         if actor is None:
             return operator_required()
@@ -393,7 +332,7 @@ class JobWriteHandlers:
         if body.get("decision") not in ("approve", "decline", "clarify"):
             return error_response("Invalid reopen decision", 400)
         try:
-            result = gateway.decide_reopen(job_id, request_id, expected_uid=body.get("job_uid"),
+            result = jobs.decide_reopen(job_id, request_id, expected_uid=body.get("job_uid"),
                                         expected_version=body.get("expected_version"), actor=actor,
                                         role="owner", decision=body["decision"], source="local-browser")
         except ReopenConflict as exc:
@@ -407,7 +346,7 @@ class JobWriteHandlers:
         ordered_ids = body.get("ordered_ids", [])
         if not isinstance(ordered_ids, list) or len(ordered_ids) == 0:
             return error_response("ordered_ids required", 400)
-        updated = request.app.state.job_gateway.reorder(status=status, ordered_ids=ordered_ids)
+        updated = self._jobs().reorder(status=status, ordered_ids=ordered_ids)
         return {"ok": True, "updated": len(updated)}
 
     async def post_job_message(self, job_id: int, request: Request):
@@ -421,7 +360,7 @@ class JobWriteHandlers:
         msg_type = body.get("type", "chat")
         reply = {key: body[key] for key in ("reply_to", "reply_job_uid") if key in body}
         try:
-            msg = await request.app.state.job_gateway.post_message(
+            msg = await request.app.state.job_service.post_message(
                 job_id, sender, text, attachments=attachments, msg_type=msg_type,
                 verified_operator=msg_type == "chat" and self.operator_for(request) is not None,
                 **({"reply": reply} if reply else {}),
@@ -453,7 +392,7 @@ class JobWriteHandlers:
             return error_response("state must be todo, done, or null", 400)
 
         try:
-            target = request.app.state.job_gateway.set_message_pin(job_id, body["job_uid"], msg_id, body["state"])
+            target = self._jobs().set_message_pin(job_id, body["job_uid"], msg_id, body["state"])
         except JobPinConflict as exc:
             return error_response(str(exc), 409)
         if target is None:
@@ -464,7 +403,7 @@ class JobWriteHandlers:
         """Soft-delete a message in a job thread."""
         if self.operator_for(request) is None:
             return error_response("operator access required", 403)
-        result = request.app.state.job_gateway.delete_message(job_id, msg_id)
+        result = self._jobs().delete_message(job_id, msg_id)
         if result is None:
             return self.missing_job(job_id)
         return {"ok": True, **result}
@@ -474,7 +413,7 @@ class JobWriteHandlers:
         body = await request.json()
         resolution = body.get("resolution", "dismissed")
         try:
-            result = request.app.state.job_gateway.resolve_message(job_id, msg_index, resolution)
+            result = self._jobs().resolve_message(job_id, msg_index, resolution)
         except IndexError:
             return error_response("invalid message index", 400)
         if result is None:
@@ -489,70 +428,32 @@ class JobWriteHandlers:
         """Delete or archive a job. ?permanent=true for real delete."""
         if self.operator_for(request) is None:
             return error_response("operator access required", 403)
-        gateway = request.app.state.job_gateway
+        jobs = self._jobs()
         permanent = request.query_params.get("permanent", "").lower() == "true"
         if permanent:
             try:
-                result = gateway.delete(job_id)
+                result = jobs.delete(job_id)
             except DecisionReconciliationPending as exc:
                 return error_response(str(exc), 503)
         else:
-            try:
-                result = gateway.update_status(job_id, "archived", cancel=True)
-            except ValueError as exc:
-                return error_response(str(exc), 409)
+            result = jobs.update_status(job_id, "archived", cancel=True)
         if result is None:
             return self.missing_job(job_id)
         return result
 
 
 def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str], JSONResponse]) -> APIRouter:
-    def require_enabled(request: Request):
-        if not getattr(request.app.state, "jobs_enabled", True):
-            raise HTTPException(status_code=403, detail=DISABLED)
-
     router = APIRouter()
-    add_job_route = partial(router.add_api_route, dependencies=[Depends(require_enabled)])
-
-    async def delivery_events(request: Request, kind: str = "", state: str = "", cursor: str | None = None):
-        # Browser access is room-wide, as for get_jobs. Never accept a caller-supplied viewer.
-        try:
-            return request.app.state.job_gateway.delivery_events(
-                can_read=lambda job: True, kind=kind, state=state, cursor=cursor)
-        except ValueError:
-            raise HTTPException(status_code=409, detail="Refresh events") from None
-
-    async def delivery_event(event_id: str, request: Request):
-        event = request.app.state.job_gateway.delivery_events(can_read=lambda job: True, event_id=event_id)
-        if event is None:
-            raise HTTPException(status_code=404, detail="Event unavailable")
-        return event
 
     async def get_jobs(request: Request, channel: str = "", status: str = ""):
         """List jobs, optionally filtered."""
-        return request.app.state.job_gateway.list_jobs(channel, status)
+        return request.app.state.job_service.list_jobs(channel, status)
 
     async def get_job(job_id: int, request: Request):
-        job = request.app.state.job_gateway.get_job(job_id)
+        job = request.app.state.job_service.get_job(job_id)
         if job is None:
             return missing_job(job_id, "Job not found")
         return job
-
-    async def inspect_job(job_id: int, request: Request, cursor: str | None = None):
-        # SecurityMiddleware authenticates the room session for all Jobs reads.
-        # As with list_jobs, every Job in this room is visible to that session.
-        operator = handlers.operator_for(request)
-        viewer = InspectionViewer(
-            key=f"browser:operator:{operator}" if operator is not None else "browser:reader",
-            can_read=lambda job: True, is_operator=operator is not None, agent=None, is_peer=False,
-        )
-        try:
-            snapshot = request.app.state.job_gateway.inspect_job(job_id, viewer=viewer, cursor=cursor)
-        except ValueError:
-            return error_response("Refresh the Job inspector", 409)
-        if snapshot is None:
-            return error_response("Job unavailable", 404)
-        return snapshot
 
     async def get_job_messages(job_id: int, request: Request):
         """Get all messages in a job."""
@@ -561,36 +462,31 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
             return missing_job(job_id, "not found")
         return messages
 
-    add_job_route("/api/jobs/{job_id}/inspect", inspect_job, methods=["GET"])
-    add_job_route("/api/jobs", handlers.create_workflow_job, methods=["POST"])
-    add_job_route("/api/jobs/{job_id}/review", handlers.review_job, methods=["GET", "POST"])
-    add_job_route("/api/jobs", get_jobs, methods=["GET"])
-    add_job_route("/api/jobs/events", delivery_events, methods=["GET"])
-    add_job_route("/api/jobs/events/{event_id}", delivery_event, methods=["GET"])
-    add_job_route("/api/jobs/{job_id}", get_job, methods=["GET"])
-    add_job_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
-    add_job_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
-    add_job_route("/api/jobs/{job_id}/quota-handoff", handlers.quota_handoff_action, methods=["POST"])
-    add_job_route("/api/jobs/{job_id}/watchdog/actions", handlers.apply_job_watchdog_action, methods=["POST"])
-    add_job_route("/api/jobs/{job_id}/reopen-requests", handlers.create_job_reopen_request, methods=["POST"])
-    add_job_route(
+    router.add_api_route("/api/jobs", get_jobs, methods=["GET"])
+    router.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
+    router.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
+    router.add_api_route("/api/jobs/{job_id}", get_job, methods=["GET"])
+    router.add_api_route("/api/jobs/{job_id}", handlers.update_job, methods=["PATCH"])
+    router.add_api_route("/api/jobs/{job_id}/handoff-policy", handlers.update_handoff_policy, methods=["PUT"])
+    router.add_api_route("/api/jobs/{job_id}/quota-handoff", handlers.quota_handoff_action, methods=["POST"])
+    router.add_api_route("/api/jobs/{job_id}/watchdog/actions", handlers.apply_job_watchdog_action, methods=["POST"])
+    router.add_api_route("/api/jobs/{job_id}/reopen-requests", handlers.create_job_reopen_request, methods=["POST"])
+    router.add_api_route(
         "/api/jobs/{job_id}/reopen-requests/{request_id}/decision",
         handlers.decide_job_reopen_request,
         methods=["POST"],
     )
-    add_job_route("/api/jobs/reorder", handlers.reorder_jobs, methods=["POST"])
-    add_job_route("/api/jobs/{job_id}/messages", get_job_messages, methods=["GET"])
-    add_job_route("/api/jobs/{job_id}/messages", handlers.post_job_message, methods=["POST"])
-    add_job_route(
+    router.add_api_route("/api/jobs/reorder", handlers.reorder_jobs, methods=["POST"])
+    router.add_api_route("/api/jobs/{job_id}/messages", get_job_messages, methods=["GET"])
+    router.add_api_route("/api/jobs/{job_id}/messages", handlers.post_job_message, methods=["POST"])
+    router.add_api_route(
         "/api/jobs/{job_id}/messages/{msg_id}/pin", handlers.set_job_message_pin, methods=["PUT"],
     )
-    add_job_route("/api/jobs/{job_id}/messages/{msg_id}", handlers.delete_job_message, methods=["DELETE"])
-    add_job_route(
+    router.add_api_route("/api/jobs/{job_id}/messages/{msg_id}", handlers.delete_job_message, methods=["DELETE"])
+    router.add_api_route(
         "/api/jobs/{job_id}/messages/{msg_index}/resolve",
         handlers.resolve_job_message,
         methods=["POST"],
     )
-    add_job_route("/api/jobs/{job_id}", handlers.delete_job, methods=["DELETE"])
-    router.add_api_route("/api/messages/{msg_id}/demote", handlers.demote_proposal, methods=["POST"])
-    router.add_api_route("/api/messages/{msg_id}/resolve_decision", handlers.resolve_decision, methods=["POST"])
+    router.add_api_route("/api/jobs/{job_id}", handlers.delete_job, methods=["DELETE"])
     return router

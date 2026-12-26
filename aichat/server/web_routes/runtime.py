@@ -73,8 +73,7 @@ class RuntimeHandlers:
         return {"count": len(self.get_ws_clients())}
 
     async def get_settings(self, request: Request):
-        settings = dict(self.get_room_settings())
-        settings["quota_handoff_editable"] = settings.get("jobs_enabled", True) and self.is_operator(request)
+        settings = {**self.get_room_settings(), "quota_handoff_editable": self.is_operator(request)}
         ports = self.get_web_ports()
         if ports is not None:
             settings = {**settings, "web_port": ports.payload(operator=self.is_operator(request))}

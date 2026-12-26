@@ -1,13 +1,11 @@
 """Byte compatibility with the Job log from 329924d."""
 import hashlib
-import json
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
 from unittest.mock import patch
 
-from aichat.jobs.job_archive import job_lines
 from aichat.jobs.jobs import JobStore
 
 
@@ -19,22 +17,11 @@ class JobPersistenceTests(unittest.TestCase):
         self.enterContext(patch("uuid.uuid4", side_effect=ids))
         self.enterContext(patch("time.time", return_value=1700000000.0))
         self.enterContext(patch("time.strftime", return_value="12:34:56"))
-        # Journal IDs must not consume the legacy deterministic Job ID sequence.
-        journal_uuid = self.enterContext(patch("aichat.jobs.delivery.uuid"))
-        journal_uuid.uuid4.return_value = uuid.UUID(int=100)
         store = JobStore(path)
         hashes = []
 
         def checkpoint():
-            raw = path.read_bytes()
-            records = json.loads(raw)
-            self.assertEqual(raw, "".join(job_lines(records)).encode())
-            # G3 adds a journal. Keep all seven original hashes for every other field.
-            event, = records[0].pop("_delivery_events")
-            self.assertEqual(event["kind"], "assignment")
-            self.assertEqual(event["key"], job["assignment"]["assignment_id"])
-            self.assertEqual(event["state"], "cancelled" if hashes else "pending")
-            hashes.append(hashlib.sha256("".join(job_lines(records)).encode()).hexdigest())
+            hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
 
         leader = {"name": "leader", "identity_id": "leader-id"}
         job = store.assign(None, channel="team", assigned_by="leader", assigned_by_identity_id="leader-id",

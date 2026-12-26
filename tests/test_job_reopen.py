@@ -10,8 +10,6 @@ from aichat.server import app
 from aichat.server import mcp_bridge
 from aichat.common.config_loader import load_config
 from aichat.jobs.job_reopen import ReopenConflict, REOPEN_WAIT_SECONDS, create_request, delegate_role, record_decision
-from aichat.jobs.gateway import JobGateway
-from aichat.jobs.job_service import JobService
 from aichat.jobs.jobs import JobStore
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.store import MessageStore
@@ -156,7 +154,6 @@ class JobReopenIntegrationTests(unittest.TestCase):
         with patch.multiple(app, jobs=self.jobs, store=messages, config=config, session_token="browser-session"):
             request = Mock(headers=headers, client=SimpleNamespace(host="127.0.0.1"),
                            json=AsyncMock(return_value=body))
-            request.app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
             created = asyncio.run(app.job_write_handlers.create_job_reopen_request(self.closed["id"], request))
             self.assertEqual(asyncio.run(app.job_write_handlers.create_job_reopen_request(self.closed["id"], request)), created)
             msg = messages.get_by_id(created["card_msg_id"])
@@ -164,9 +161,7 @@ class JobReopenIntegrationTests(unittest.TestCase):
             self.assertEqual(json.loads(mcp_bridge._serialize_messages([msg]))[0]["job_reopen"],
                              msg["metadata"]["job_reopen"])
             generic_click = Mock(headers=headers, client=request.client, json=AsyncMock(return_value={"choice": "Approve"}))
-            with patch.object(app.app.state, "job_gateway", request.app.state.job_gateway, create=True):
-                response = asyncio.run(app.job_write_handlers.resolve_decision(msg["id"], generic_click))
-                self.assertEqual(response.status_code, 409)
+            self.assertEqual(asyncio.run(app.job_write_handlers.resolve_decision(msg["id"], generic_click)).status_code, 409)
             request.json.return_value = {**body, "decision": "approve"}
             rid = created["request"]["id"]
             rejected = [
@@ -201,7 +196,6 @@ class JobReopenIntegrationTests(unittest.TestCase):
                        json=AsyncMock(return_value=body))
         with patch.multiple(app, jobs=self.jobs, config={}, session_token="fixture-session",
                             room_settings={"username": "room-owner"}):
-            request.app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
             result = asyncio.run(app.job_write_handlers.decide_job_reopen_request(self.closed["id"], reopen["id"], request))
         vote = result["request"]["decisions"][-1]
         self.assertEqual((vote["actor"], vote["source"]), ("room-owner", "local-browser"))

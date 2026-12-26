@@ -12,7 +12,6 @@ from fastapi.testclient import TestClient
 
 from aichat.server import app
 from aichat.jobs.job_service import JobService
-from aichat.jobs.read_gateway import JobReadGateway
 from aichat.jobs.jobs import JobStore
 from aichat.server import mcp_bridge
 from aichat.common import rotation
@@ -298,7 +297,6 @@ class RotationTests(unittest.TestCase):
         with (
             patch.multiple(app, store=self.chat, jobs=self.jobs),
             patch.object(app.app.state, "job_service", reading_service, create=True),
-            patch.object(app.app.state, "job_gateway", JobReadGateway(reading_service), create=True),
             patch.multiple(mcp_bridge, store=self.chat, jobs=self.jobs),
             TestClient(app.app, base_url="http://127.0.0.1:8338", client=("127.0.0.1", 50300)) as client,
         ):

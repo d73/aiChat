@@ -24,8 +24,6 @@ class HistoryDeliveryTests(unittest.TestCase):
         self.messages = MessageStore(str(root / 'messages.jsonl'))
         empty = Mock()
         empty.list_all.return_value = []
-        empty.list_jobs.return_value = []
-        self.stack.enter_context(patch.object(app.app.state, 'job_gateway', empty, create=True))
         empty.channel_activity.return_value = {}
         agents = Mock()
         agents.get_status.return_value = {}

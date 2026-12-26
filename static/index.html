@@ -32,8 +32,7 @@
     <link rel="stylesheet" href="/static/visible-controls.css?v=2">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=2">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs/panel.css">
-    <link rel="stylesheet" href="/static/jobs.css?v=267">
+    <link rel="stylesheet" href="/static/jobs.css?v=265">
     <link rel="stylesheet" href="/static/inbox.css?v=3">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
   <link rel="stylesheet" href="/static/design/shared.css">
@@ -174,25 +173,7 @@
                     <span class="typing-name"></span> is thinking...
                 </div>
             </main>
-            <main id="main-job-view" aria-label="Job conversation" hidden inert>
-                <section id="jobs-unavailable" aria-labelledby="jobs-off-title" hidden>
-                    <header><strong id="jobs-off-id"></strong><span>Unavailable</span></header>
-                    <div class="jobs-off-body">
-                        <h2 id="jobs-off-title">Jobs is off in this room</h2>
-                        <p id="jobs-off-summary"></p>
-                        <div id="jobs-off-draft">
-                            <small id="jobs-off-label"></small>
-                            <p id="jobs-off-text"></p>
-                            <ul id="jobs-off-files"></ul>
-                        </div>
-                        <p id="jobs-off-resume">You can resume this draft when Jobs is back on.</p>
-                    </div>
-                    <footer>
-                        <button type="button" id="jobs-copy">Copy text</button>
-                        <button type="button" id="jobs-return"></button>
-                    </footer>
-                </section>
-            </main>
+            <main id="main-job-view" aria-label="Job conversation" hidden inert></main>
         <footer id="chat-composer">
             <div id="mention-toggles-row">
                 <div id="mention-toggles"></div>
@@ -327,7 +308,6 @@
                         <span class="side-panel-title">Jobs</span>
                         <button type="button" class="job-filter-trigger" popovertarget="jobs-view-filter" aria-controls="jobs-view-filter" aria-expanded="false">Filter: All</button>
                     </div>
-                    <div id="jobs-panel-tools"></div>
                     <div id="jobs-list" tabindex="-1" role="region" aria-label="Job list"></div>
                 </div>
                 <div id="jobs-conversation-view" class="hidden">
@@ -343,7 +323,6 @@
                             <button type="button" id="job-detail-state" class="job-detail-pill" aria-label="State" aria-haspopup="listbox" aria-controls="job-detail-state-options" aria-expanded="false"></button>
                             <div class="job-detail-dropdown" id="job-detail-state-options" role="listbox" aria-label="State" hidden></div>
                             <div class="jobs-detail-actions">
-                                <button type="button" id="job-inspect">Inspect ›</button>
                                 <span class="job-stalled-badge" id="job-stalled-indicator" hidden>Stalled</span>
                                 <button type="button" id="job-watchdog-snooze" class="side-panel-icon" data-hint="Snooze watchdog" aria-label="Snooze watchdog" aria-controls="job-watchdog-durations" aria-expanded="false" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/></svg></button>
                                 <button type="button" id="job-reopen-button" class="side-panel-icon" data-hint="Request reopen" aria-label="Request reopen" aria-controls="job-reopen-form" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 3 7M3 5v6h6"/></svg></button>
@@ -358,7 +337,6 @@
                             <div class="job-detail-dropdown" id="job-detail-assignee-options" role="listbox" aria-label="Assigned To" hidden></div>
                             <div class="job-detail-dropdown" id="job-waiting-picker" role="listbox" aria-label="Waiting On" hidden></div>
                         </div>
-                        <div id="jobs-detail-tools"></div>
                         <p id="job-detail-update-error" role="alert"></p>
                     </div>
                     <div id="jobs-attention-notice" class="job-attention-strip" hidden>
@@ -879,7 +857,7 @@
         <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
     </div>
     <script src="/static/jobs/watchdog.js?v=1"></script>
-    <script src="/static/jobs.js?v=294"></script>
+    <script src="/static/jobs.js?v=291"></script>
     <script src="/static/system-channel.js?v=9"></script>
     <script src="/static/channels.js?v=251"></script>
     <script src="/static/rules-transfer.js?v=3"></script>
@@ -889,8 +867,8 @@
     <script src="/static/horizontal-reorder.js?v=5"></script>
     <script src="/static/header-toolbar.js?v=8"></script>
     <script src="/static/visible-controls.js?v=3"></script>
-    <script src="/static/timeline.js?v=23"></script>
-    <script type="module" src="/static/composer/index.js?v=29"></script>
+    <script src="/static/timeline.js?v=22"></script>
+    <script type="module" src="/static/composer/index.js?v=28"></script>
     <script src="/static/presence-ui.js?v=11"></script>
     <script src="/static/web-port-settings.js?v=4"></script>
     <script src="/static/chat/state.js?v=1"></script>
@@ -902,18 +880,18 @@
     <script src="/static/chat/history.js?v=2"></script>
     <script src="/static/chat/socket.js?v=5"></script>
     <script src="/static/chat/settings.js?v=5"></script>
-    <script src="/static/chat/panels.js?v=16"></script>
+    <script src="/static/chat/panels.js?v=15"></script>
     <script src="/static/chat/roles.js?v=6"></script>
     <script src="/static/chat/agents.js?v=5"></script>
     <script src="/static/chat/message-actions.js?v=7"></script>
     <script src="/static/chat/attachments.js?v=1"></script>
     <script src="/static/chat/schedules.js?v=4"></script>
-    <script src="/static/chat/decisions.js?v=4"></script>
+    <script src="/static/chat/decisions.js?v=3"></script>
     <script src="/static/chat/help.js?v=4"></script>
     <script src="/static/chat/composer.js?v=2"></script>
     <script src="/static/chat/message-list.js?v=2"></script>
     <script src="/static/chat.js?v=338"></script>
-    <script src="/static/chat/inbox.js?v=9"></script>
+    <script src="/static/chat/inbox.js?v=8"></script>
     <script src="/static/ai-usage-rings.js?v=3"></script>
     <script src="/static/suite-settings.js?v=10"></script>
     <dialog id="clear-chat-confirm" aria-labelledby="clear-chat-title">

@@ -1,7 +1,7 @@
 import { draftRecipients } from '../composer/mentions.js?v=8';
 import { comparePersonOptions } from '../composer/menus.js';
 import { createJobScroll } from './scroll.js';
-import { createJobThread } from './thread.js?v=10';
+import { createJobThread } from './thread.js?v=9';
 import { jobIsActive, waitingOptions, waitingSelection } from './waiting.js?v=3';
 
 const jobStates = [
@@ -120,16 +120,13 @@ function createHeaderListbox(trigger, getOptions, selectOption, onOpen) {
 
 // The shell owns the Job records and list. This controller owns the selected
 // Job, conversation, draft state and the transition back to the board.
-import { createInspector } from './inspector.js';
-
 export function createJobDetail({
     getJob, onActiveJobChange, markJobRead, renderJobsList, restoreBoardFocus,
     getJobRecipientOptions, normalizeRecipient: _normalizeJobRecipient,
     attachmentMarkup,
     updateJobWatchdogHeader, postJobAction, getJobs, applyJobUpdate,
 }) {
-    let activeJobId = null;
-    const closeInspector = createInspector(() => activeJobId);
+    let activeJobId = null; // currently viewing job in conversation view
     const jobReplyTargets = {}; // { job_id: default agent recipient }
     const jobDrafts = new Map();
     let messageReply = null;
@@ -210,16 +207,8 @@ export function createJobDetail({
         return getJobRecipientOptions().map(o => o.name).filter(name => targets.has(name.toLowerCase()));
     }
 
-    function draftPreview(id) {
-        const input = document.getElementById('input');
-        const text = activeJobId === id
-            ? (input.classList.contains('job-starter-prefill') ? '' : input.value)
-            : jobDrafts.get(id) ?? '';
-        return { text, files: jobAttachmentDrafts.get(id) ?? [] };
-    }
-
     function canSendJob(text) {
-        return window.Jobs.enabled && activeJobId && !jobUploads.has(activeJobId) &&
+        return activeJobId && !jobUploads.has(activeJobId) &&
             window.chatComposer.mentions.addressed(text);
     }
 
@@ -270,7 +259,6 @@ export function createJobDetail({
     async function openJobConversation(jobId, mentionTarget = '', { focus = true, reveal } = {}) {
         const job = getJob(jobId);
         if (!job) return;
-        closeInspector();
         const request = ++jobOpenRequest;
         if (jobId !== activeJobId) clearMessageReply();
         stopVoice();
@@ -323,7 +311,7 @@ export function createJobDetail({
         document.getElementById('jobs-conv-message-content').replaceChildren();
         convView.classList.remove('hidden');
         const messages = await thread.load(jobId);
-        if (!window.Jobs.enabled || activeJobId !== jobId || request !== jobOpenRequest) return;
+        if (activeJobId !== jobId || request !== jobOpenRequest) return;
         if (reveal) {
             if (!messages || !reveal()) {
                 window.Jobs.closeMainJob();
@@ -367,7 +355,7 @@ export function createJobDetail({
         if (first) jobReplyTargets[activeJobId] = first;
 
         try {
-            const resp = await window.Jobs.fetchJob(`/api/jobs/${jobId}/messages`, {
+            const resp = await fetch(`/api/jobs/${jobId}/messages`, {
                 method: 'POST',
                 headers: window.jsonSessionHeaders(),
                 body: JSON.stringify(payload),
@@ -404,7 +392,7 @@ export function createJobDetail({
     }
 
     async function uploadJobImage(file, jobId = activeJobId) {
-        if (!window.Jobs.enabled || !activeJobId) return;
+        if (!activeJobId) return;
         if (jobId !== activeJobId) return `${file.name}: job changed. Please attach the file again.`;
         const status = document.getElementById('job-attachment-status');
         const uid = getJob(jobId)?.uid;
@@ -429,7 +417,6 @@ export function createJobDetail({
     function renderJobAttachments() {
         const container = document.getElementById('job-attachments');
         if (!container) return;
-        window.Jobs.renderUnavailableJob();
         window.chatComposer.uploads.renderPreviews(container, jobAttachmentDrafts.get(activeJobId) ?? [], removeJobAttachment);
     }
 
@@ -461,7 +448,7 @@ export function createJobDetail({
             const newTitle = input.value.trim();
             if (newTitle && newTitle !== job.title) {
                 try {
-                    const response = await window.Jobs.fetchJob(`/api/jobs/${job.id}`, {
+                    const response = await fetch(`/api/jobs/${job.id}`, {
                         method: 'PATCH',
                         headers: window.jsonSessionHeaders(),
                         body: JSON.stringify({ title: newTitle }),
@@ -504,7 +491,6 @@ export function createJobDetail({
     function renderHeader() {
         const job = getJob(activeJobId);
         if (!job) return;
-        window.JobsPanel?.showDetail(job);
         const state = jobStates.find(option => option.value === job.status);
         const dot = document.getElementById('job-detail-status');
         const stateButton = document.getElementById('job-detail-state');
@@ -513,16 +499,6 @@ export function createJobDetail({
         const assignee = document.getElementById('job-detail-assignee');
         const waiting = document.getElementById('job-waiting-toggle');
 
-        let review = document.getElementById('job-review');
-        if (!review) {
-            review = document.createElement('button');
-            review.id = 'job-review';
-            review.type = 'button';
-            review.textContent = 'Review';
-            (document.getElementById('jobs-detail-tools') || document.querySelector('.jobs-detail-actions')).prepend(review);
-        }
-        review.hidden = job.workflow?.id !== 'independent_review';
-        review.onclick = () => window.Jobs.review(job.id);
         document.getElementById('job-detail-id').textContent = `#${job.id}`;
         if (!title.querySelector('input')) title.textContent = job.title;
         channel.textContent = job.channel ? `#${job.channel}` : '';
@@ -564,7 +540,7 @@ export function createJobDetail({
         showHeaderError();
         pendingHeaderUpdates.add(job.id);
         try {
-            const response = await window.Jobs.fetchJob(`/api/jobs/${job.id}`, {
+            const response = await fetch(`/api/jobs/${job.id}`, {
                 method: 'PATCH',
                 headers: window.jsonSessionHeaders(),
                 body: JSON.stringify(body),
@@ -580,16 +556,8 @@ export function createJobDetail({
         }
     }
 
-    async function toggleJobStatus(status) {
+    function toggleJobStatus(status) {
         const job = getJob(activeJobId);
-        if (status === 'archived' && status !== job?.status) {
-            const allowed = await window.Jobs.canClose(job);
-            if (job !== getJob(activeJobId)) return false;
-            if (!allowed) {
-                showHeaderError('Closing requires independent approval and close permission.');
-                return false;
-            }
-        }
         return status === job?.status ? true : updateHeader({ status });
     }
 
@@ -620,10 +588,6 @@ export function createJobDetail({
             const selected = getJob(activeJobId)?.status;
             const options = selected === 'archived' && window.SESSION_TOKEN
                 ? [...jobStates, { value: 'delete', label: 'Delete' }] : jobStates;
-            const workflow = getJob(activeJobId)?.workflow;
-            if (selected !== 'archived' && workflow?.id === 'independent_review' && workflow.state !== 'approved') {
-                return { options: options.filter(option => option.value !== 'archived'), selected };
-            }
             return { options, selected };
         }, option => {
             if (option.value !== 'delete') return toggleJobStatus(option.value);
@@ -707,7 +671,7 @@ export function createJobDetail({
     function handleJobEscape() {
         const view = document.getElementById('jobs-conversation-view');
         if (activeJobId === null || view.closest('.hidden, [hidden], [inert]')) return false;
-        if (closeInspector(true) || closeHeaderPicker(true)) return true;
+        if (closeHeaderPicker(true)) return true;
         const reopen = document.getElementById('job-reopen-form');
         if (!reopen.hidden) {
             reopen.querySelector('button[type="button"]').click();
@@ -723,7 +687,6 @@ export function createJobDetail({
     }
 
     function showJobsListView() {
-        closeInspector();
         clearMessageReply();
         if (activeJobId !== null) stopVoice();
         thread.cancelDelete();
@@ -771,7 +734,7 @@ export function createJobDetail({
         scroll.captureInput(viewport);
         content.querySelector(':is(.job-thread-empty, .job-thread-error)')?.remove();
         thread.append(message, content);
-        if (viewport.clientHeight) scroll.followLiveMessage(viewport);
+        scroll.followLiveMessage(viewport);
     }
 
     function removeLiveMessage(jobId, messageId) {
@@ -794,7 +757,6 @@ export function createJobDetail({
     }
 
     function forgetDeletedJob(jobId) {
-        if (jobId === activeJobId) closeInspector();
         forgetJobScroll(jobId);
         jobDrafts.delete(jobId);
         jobDraftMentions.delete(jobId);
@@ -802,10 +764,7 @@ export function createJobDetail({
     }
 
     function reconcileJobs(extantIds) {
-        if (activeJobId !== null && !extantIds.has(activeJobId)) {
-            closeInspector();
-            forgetJobScroll(activeJobId);
-        }
+        if (activeJobId !== null && !extantIds.has(activeJobId)) forgetJobScroll(activeJobId);
         scroll.retain(extantIds);
     }
 
@@ -854,9 +813,9 @@ export function createJobDetail({
     }
 
     return {
-        init, closeInspector, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
+        init, showJobsListView, openJobConversation, jobsBack, handleJobEscape, stopVoice,
         saveJobScroll: () => scroll.save(activeJobId),
-        draftPreview, canSendJob, toggleJobStatus,
+        canSendJob, toggleJobStatus,
         sendJobMessage, uploadJobImage, removeJobAttachment,
         receiveJobMessage, appendLiveMessage, removeLiveMessage,
         updateJobRecord, forgetJobScroll, forgetDeletedJob, reconcileJobs,

@@ -93,7 +93,7 @@ class DecisionMailWiring:
             log.warning("Decision mail marker repair will retry on the next pass")
         if transport is not None:
             coordinator = DecisionMailCoordinator(
-                mail_store, context.store, self._state.job_gateway, transport,
+                mail_store, context.store, context.jobs, transport,
                 handle_reply=handle_reply, matches_reply=matches_reply, **options,
             )
         else:
@@ -111,10 +111,10 @@ class DecisionMailWiring:
                 resolve_choice=bind_decision_resolver(resolve_decision_choice, self._get_loop, context.store),
                 scope_current=lambda entry: coordinator.scope_is_current(entry),
                 resolve_asker=self._asker,
-                jobs=self._state.job_gateway,
+                jobs=context.jobs,
             )
             coordinator = DecisionMailRelayCoordinator(
-                mail_store, context.store, self._state.job_gateway, select_leader=relay.select_leader,
+                mail_store, context.store, context.jobs, select_leader=relay.select_leader,
                 wake_leader=relay.wake_leader, apply_reply=handler.apply_reply, reply_from=delivery.reply_from,
                 select_cleanup_leader=relay.select_cleanup_leader, allows_cleanup=relay.allows_cleanup,
                 select_attachment_leader=relay.select_attachment_leader, allows_attachments=relay.allows_attachments,

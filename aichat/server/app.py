@@ -23,16 +23,14 @@ from aichat.server.message_dispatch import MessageDispatcher
 from aichat.server.store import MessageStore
 from aichat.server.rules import RuleStore
 from aichat.server.summaries import SummaryStore
-from aichat.jobs.jobs import JobStore, prepare_jobs_path
+from aichat.jobs.jobs import JobStore
 from aichat.jobs.job_service import JobService
-from aichat.jobs.gateway import JobGateway, LegacyWriterCommands
 from aichat.server.quota_policy import configure_handoffs
 from aichat.jobs.job_watchdog import JobWatchdog, interval_seconds
 from aichat.mail import away
 from aichat.mail.templates import DECISION_TEMPLATE_FILENAME, check_decision_template
 from aichat.server.schedules import ScheduleStore
 from aichat.server.router import Router
-from aichat.server.job_capability import DISABLED, job_payload
 from aichat.server.agents import AgentTrigger
 from aichat.server import room_settings as settings
 from aichat.server.room_settings import (
@@ -127,11 +125,9 @@ class Application(AppContext):
         super().__init__()
         self._hats = AgentHats(self._hats_path)
         self.app.state.context = self
-        self.app.state.jobs_enabled = True
         self.app.exception_handler(OSError)(self.handle_file_error)
         # Room settings (persisted to config/settings.json)
         self.room_settings: dict = {
-            "jobs_enabled": True,
             "title": "aiChat",
             # Shown beside the title, so several servers can be told apart without
             # renaming the product itself. "" hides it.
@@ -182,7 +178,7 @@ class Application(AppContext):
             get_registry=lambda: self.registry,
             get_agents=lambda: self.agents,
             get_agent_config=lambda: self.config.get("agents", {}),
-            list_active_jobs=lambda: self.app.state.job_gateway.list_jobs("", ACTIVE) if self.app.state.jobs_enabled else [],
+            list_active_jobs=lambda: self.app.state.job_service.list_jobs("", ACTIVE),
             allowed_wake_target=lambda channel: self.session_engine.get_allowed_wake_target(channel) if self.session_engine else None,
             broadcast=lambda msg: self.broadcast(msg),
             broadcast_clear=lambda channel: self.broadcast_clear(channel=channel),
@@ -197,7 +193,7 @@ class Application(AppContext):
         self._handle_new_message = self.message_dispatcher.dispatch
         self.job_write_handlers = job_routes.JobWriteHandlers(
             get_store=self.require_store,
-            get_jobs=lambda: self.app.state.job_gateway,
+            get_jobs=lambda: self.jobs,
             get_registry=lambda: self.registry,
             get_agents=self.require_agents,
             get_watchdog=self.require_job_watchdog,
@@ -215,7 +211,7 @@ class Application(AppContext):
             self.websocket_endpoint,
             get_config=lambda: self.config,
             get_store=self.require_store,
-            get_archive_stores=lambda: (self.store, self.app.state.job_gateway, self.rules, self.summaries),
+            get_archive_stores=lambda: (self.store, self.jobs, self.rules, self.summaries),
             get_room_settings=lambda: self.room_settings,
             resolve_agent_token=lambda token: self.registry.resolve_token(token) if self.registry else None,
             missing_message=self._missing_message,
@@ -419,10 +415,7 @@ class Application(AppContext):
         self.room_settings["idle_away_minutes"] = 0
         self.room_settings["quota_handoff_grace_minutes"] = 10
         self.room_settings["hidden_controls"] = []
-        loaded = read_object(self._settings_path())
-        self.room_settings.update(loaded)
-        self.app.state.jobs_enabled = loaded.get("jobs_enabled") is not False
-        self.room_settings["jobs_enabled"] = self.app.state.jobs_enabled
+        self.room_settings.update(read_object(self._settings_path()))
         pill_order, names = settings.normalize_loaded(self.room_settings)
         self._loaded_pill_order_names = self._recover_pill_order_names(pill_order, names)
         self._channel_work_folders.load()
@@ -546,11 +539,9 @@ class Application(AppContext):
     def _rename_channel_references(self, old_name: str, new_name: str):
         # Keep the old name available for retry until both dependent stores are saved.
         self.require_schedules().rename_channel(old_name, new_name)
-        gateway = self.app.state.job_gateway
-        if gateway is not None:
-            gateway.rename_channel(old_name, new_name)
-            for job in gateway.list_jobs(new_name, ""):
-                self._on_job_change("update", job)
+        self.require_jobs().rename_channel(old_name, new_name)
+        for job in self.require_jobs().list_all(channel=new_name):
+            self._on_job_change("update", job)
         for schedule in self.require_schedules().list_all():
             if schedule.get("channel") == new_name:
                 self._on_schedule_change("update", schedule)
@@ -587,6 +578,7 @@ class Application(AppContext):
     ):
         upload_root = resolve_upload_root(cfg)
         configure_role_groups(cfg.get("role_groups"))
+        watchdog_interval = interval_seconds(cfg)
         self.config = cfg
         approvals = cfg.get("job_approvals", {})
         obsolete = [key for key in ("claude_identity_id", "agy_identity_id") if key in approvals]
@@ -602,9 +594,6 @@ class Application(AppContext):
                 or any(Path(data_dir).glob("*_log.jsonl"))
                 or (Path(data_dir) / "settings.json").exists()):
             raise RuntimeError("Stop aiChat and run tools/migrate_install_layout.py before starting")
-        self._load_settings()
-        enabled = self.app.state.jobs_enabled
-        watchdog_interval = interval_seconds(cfg) if enabled else None
         log_path = Path(data_dir) / "messages.jsonl"
         self.store = message_store = MessageStore(str(log_path))
 
@@ -628,32 +617,28 @@ class Application(AppContext):
 
         self.summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
 
-        self.jobs = None
-        if enabled:
-            jobs_path = prepare_jobs_path(Path(data_dir))
+        # Migrate legacy activities.json → jobs.json
+        jobs_path = Path(data_dir) / "jobs.json"
+        legacy_activities = Path(data_dir) / "activities.json"
+        if not jobs_path.exists() and legacy_activities.exists():
+            legacy_activities.rename(jobs_path)
 
-            self.jobs = JobStore(str(jobs_path), history_next_id=self.store.next_job_id_from_history, message_store=self.store,
-                            boot_id=_SERVER_BOOT_ID, wait_identity=self._registered_wait_assignee, record_event=record_event,
-                            notify_decision_closed=self._decision_mail.notify_closed_decision,
-                            known_handoff_identity=lambda identity: bool(self.registry and self.registry.is_known_identity(identity)))
-            self.jobs.on_change(self._on_job_change)
+        self.jobs = JobStore(str(jobs_path), history_next_id=self.store.next_job_id_from_history, message_store=self.store,
+                        boot_id=_SERVER_BOOT_ID, wait_identity=self._registered_wait_assignee, record_event=record_event,
+                        notify_decision_closed=self._decision_mail.notify_closed_decision,
+                        known_handoff_identity=lambda identity: bool(self.registry and self.registry.is_known_identity(identity)))
+        self.jobs.on_change(self._on_job_change)
         limits = RotationLimits.from_config(cfg)
         job_store = self.jobs
         data_path = Path(data_dir).resolve()
         self.app.state.decision_template_path = config_dir(data_path) / DECISION_TEMPLATE_FILENAME
 
-        # First recovery precedes registry and JobService construction.
-        maintenance = LegacyWriterCommands(job_store) if job_store is not None else None
-
         def rotate_data():
-            if maintenance is not None:
-                maintenance.reconcile_decision_cards()
-            maintain(data_path, message_store, maintenance, limits)
+            job_store.reconcile_decision_cards()
+            maintain(data_path, message_store, job_store, limits)
 
         rotate_data()
-        rotation_sources = [log_path, *(logs_dir(data_path) / name for name in SERVER_LOGS)]
-        if enabled:
-            rotation_sources.append(jobs_path)
+        rotation_sources = (log_path, jobs_path, *(logs_dir(data_path) / name for name in SERVER_LOGS))
 
         def rotation_journal_pending():
             return any(rotation_pending(source) for source in rotation_sources)
@@ -692,11 +677,10 @@ class Application(AppContext):
         # Router starts with base agent names (backward compat for direct MCP users),
         # registry.on_change updates it dynamically when instances register/deregister
         from aichat.server import mcp_bridge
-        if enabled:
-            configure_handoffs(
-                job_store, room_registry, producers, presence=mcp_bridge.presence, clock=time.time,
-                grace=lambda: self.room_settings.get("quota_handoff_grace_minutes", 10),
-            )
+        configure_handoffs(
+            job_store, room_registry, producers, presence=mcp_bridge.presence, clock=time.time,
+            grace=lambda: self.room_settings.get("quota_handoff_grace_minutes", 10),
+        )
 
         agent_names = list(cfg.get("agents", {}).keys())
         self.router = Router(
@@ -708,12 +692,7 @@ class Application(AppContext):
         )
         self.agents = AgentTrigger(self.registry, data_dir=data_dir, quota_pause=producers.pause)
         self.agents.mentions.history.changed = self._notify_receipts
-        self.app.state.job_service = self.app.state.job_gateway = None
-        if enabled:
-            self.app.state.job_service = JobService(self.jobs, self.router, self.registry, self.agents)
-
-            self.app.state.job_gateway = JobGateway(self.app.state.job_service, self.jobs)
-        maintenance = self.app.state.job_gateway
+        self.app.state.job_service = JobService(self.jobs, self.router, self.registry, self.agents)
 
         # Sessions
         self.session_store = SessionStore(
@@ -728,6 +707,7 @@ class Application(AppContext):
         self.store.on_message(self._on_store_message)
         self.store.on_log_status(self._on_log_status)
 
+        self._load_settings()
         self._away_state = away.AwayState(self.room_settings, lambda: self._save_settings())
         self._load_hats()
         self._decision_mail.configure(
@@ -735,12 +715,8 @@ class Application(AppContext):
             self.job_write_handlers.resolve_decision_choice,
         )
         from aichat.server.mcp_bridge import presence
-        self.job_watchdog = None
-        if enabled:
-            self.job_watchdog = JobWatchdog(
-                self.app.state.job_gateway, self.store, self.registry, self.agents,
-                self._watchdog_operator, watchdog_interval, presence.presence_state,
-            )
+        self.job_watchdog = JobWatchdog(self.jobs, self.store, self.registry, self.agents, self._watchdog_operator,
+                                   watchdog_interval, presence.presence_state)
 
         # Apply saved loop guard setting
         if "max_agent_hops" in self.room_settings:
@@ -761,12 +737,8 @@ class Application(AppContext):
             return (isinstance(channels, list) and "general" in channels
                     and all(isinstance(channel, str) for channel in channels) and scope_id not in channels)
 
-        from contextlib import nullcontext
-
         def source_lease(source):
             if source.job_id is not None:
-                if not enabled:
-                    return nullcontext(("unavailable", None))
                 return job_store.lease_wake_source(
                     source.job_id, source.scope.id, source.generation, source.message_id, source.uid,
                 )
@@ -778,16 +750,11 @@ class Application(AppContext):
 
         def scope_lease(scope):
             if scope.kind == "job":
-                if not enabled:
-                    return nullcontext(("deferred", None, None))
                 return job_store.lease_wake_scope(scope.id)
             return message_store.lease_wake_scope(scope.id, lambda: scope_deleted(scope.id))
 
         def known_scopes():
-            scopes = {"channel": self.room_settings["channels"]}
-            if enabled:
-                scopes["job"] = job_store.wake_scope_ids()
-            for kind, identifiers in scopes.items():
+            for kind, identifiers in (("channel", self.room_settings["channels"]), ("job", job_store.wake_scope_ids())):
                 for identifier in identifiers:
                     try:
                         yield GuardScope(kind, identifier)
@@ -803,8 +770,7 @@ class Application(AppContext):
             rotate_data()
             delivery.maintain()
             try:
-                if enabled:
-                    self.require_job_watchdog().prune_receipts()
+                self.require_job_watchdog().prune_receipts()
             except OSError:
                 log.exception("Could not clean up acknowledged Job watchdog wakes")
             # Rotation can retain a journal and continue maintaining other sources.
@@ -899,20 +865,17 @@ class Application(AppContext):
         return instance["identity_id"] if instance else None
 
     def _dispatch_wait_wakes(self):
-        if not getattr(self.app.state, "jobs_enabled", True):
-            return
-        gateway = self.app.state.job_gateway
-        for wake in gateway.pending_wait_wakes():
+        for wake in self.require_jobs().pending_wait_wakes():
             identity = wake["identity"]
             if identity is None:
                 instance = self._registered_wait_assignee(wake["assignee"])
                 if instance is not None:
-                    identity = gateway.bind_wait_wake(wake["job_id"], wake["uid"], instance)
+                    identity = self.require_jobs().bind_wait_wake(wake["job_id"], wake["uid"], instance)
             if identity is None:
                 continue
             if self.require_agents().queue_job_wait_wake(identity, channel=wake["channel"], job_id=wake["job_id"],
                                          text=wake["text"], wake_uid=wake["uid"]):
-                gateway.finish_wait_wake(wake["job_id"], wake["uid"])
+                self.require_jobs().finish_wait_wake(wake["job_id"], wake["uid"])
 
     def _make_background_check(self, data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog, *, system_boot=None):
         """Build one room maintenance pass with per-runner presence state."""
@@ -970,13 +933,10 @@ class Application(AppContext):
             try:
                 self.require_registry().reconcile_quota_fences()
                 self.app.state.quota_producers.retry_cleanup()
-                if getattr(self.app.state, "jobs_enabled", True):
-                    self.app.state.job_gateway.reconcile_quota_pauses(time.time())
+                self.require_jobs().reconcile_quota_pauses(time.time())
             except OSError:
                 log.exception("Could not reconcile quota pauses")
-            if not getattr(self.app.state, "jobs_enabled", True):
-                return True
-            self.require_agents().dispatch_job_invitations(self.app.state.job_gateway)
+            self.require_agents().dispatch_job_invitations(self.require_jobs())
             wait_readiness = getattr(self.app.state, "job_waits_ready", None)
             if wait_readiness is not None and wait_readiness.is_set():
                 try:
@@ -1181,8 +1141,6 @@ class Application(AppContext):
                 self._agent_last_channel[sender] = channel
 
     async def broadcast(self, msg: dict):
-        if not self.app.state.jobs_enabled and job_payload(msg):
-            return
         data = json.dumps({"type": "message", "data": msg})
         await self._broadcast(data)
 
@@ -1225,8 +1183,6 @@ class Application(AppContext):
         await self._broadcast(json.dumps(event))
 
     async def broadcast_job(self, action: str, data: dict):
-        if not self.app.state.jobs_enabled:
-            return
         if action == "message" and self.jobs is not None:
             # Job-thread messages never pass through _handle_new_message, but they are activity too. Every
             # path (web UI, MCP, API) fires this callback, so un-archive the job's channel here.
@@ -1285,7 +1241,7 @@ class Application(AppContext):
             store=self.require_store(),
             settings_payload=lambda: {
                 **self._settings_payload(),
-                "quota_handoff_editable": self.app.state.jobs_enabled and self._away_operator(websocket, browser_token=websocket.query_params.get("token", "")),
+                "quota_handoff_editable": self._away_operator(websocket, browser_token=websocket.query_params.get("token", "")),
             },
             delivery_events=lambda: decision_mail.delivery_events(
                 getattr(self.app.state, "decision_mail_store", None),
@@ -1294,7 +1250,7 @@ class Application(AppContext):
             config=self.config,
             rules=self.require_rules(),
             agent_hats=self.agent_hats,
-            job_reads=self.app.state.job_gateway,
+            jobs=self.require_jobs(),
             schedules=self.require_schedules(),
             room_settings=self.room_settings,
             broadcast_status=self.broadcast_status,
@@ -1439,8 +1395,6 @@ class Application(AppContext):
         return producers.pause(identity) if producers is not None else None
 
     async def edit_quota_handoff_grace(self, request: Request):
-        if not self.app.state.jobs_enabled:
-            return error_response(DISABLED, 403)
         if self._browser_operator(request) is None:
             return operator_required()
         try:
@@ -1460,16 +1414,14 @@ class Application(AppContext):
                 self.room_settings["quota_handoff_grace_minutes"] = previous
                 raise
 
-        gateway = self.app.state.job_gateway
-        await asyncio.to_thread(gateway.save_quota_grace, save)
-        await asyncio.to_thread(gateway.reconcile_quota_pauses, time.time())
-        await asyncio.to_thread(self.require_agents().dispatch_job_invitations, gateway)
+        await asyncio.to_thread(self.require_jobs().save_quota_grace, save)
+        await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
+        await asyncio.to_thread(self.require_agents().dispatch_job_invitations, self.require_jobs())
         await self.broadcast_settings()
         return {"quota_handoff_grace_minutes": value}
 
     async def _quota_report_changed(self):
-        if getattr(self.app.state, "jobs_enabled", True):
-            await asyncio.to_thread(self.app.state.job_gateway.reconcile_quota_pauses, time.time())
+        await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
         await self.broadcast_status()
 
 

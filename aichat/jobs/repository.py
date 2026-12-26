@@ -19,8 +19,6 @@ from aichat.common.rotation import (
     archived_id,
     recover_rotation,
 )
-from aichat.jobs.delivery import Deliveries, acknowledge, journal_changes
-from aichat.jobs.workflow import ReviewCommands, guard_changes, new_workflow, restored_workflow
 from aichat.jobs.job_archive import job_lines, plan_archive
 from aichat.jobs.job_lifecycle import (
     ACTIVE,
@@ -80,7 +78,7 @@ class DecisionReconciliationPending(OSError):
     """A closed Job's decision cards still need to be written before deletion."""
 
 
-class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHistory):
+class JobRepository(Waiting, MessagePins, GuardHistory):
     @staticmethod
     @abstractmethod
     def _write_text(path: Path, text: str | Iterable[str]) -> None:
@@ -284,31 +282,6 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
                 and (can_read is None or can_read(job))
             ]
 
-    def discovery_summaries(self, channel, status, can_read):
-        from .inspector import summary
-
-        # Legacy list_all may persist missing sort orders. Inspection never repairs data.
-        core = core_status(status) if status else None
-        with self._lock:
-            return [summary(job) for job in self._jobs
-                    if (not channel or job["channel"] == channel)
-                    and (not status or job["lifecycle"]["core_id"] == core)
-                    and can_read(job)]
-
-    def inspection_snapshot(self, job_id, can_read):
-        from .inspector import summary
-
-        with self._lock:
-            job = next((j for j in self._jobs if j["id"] == job_id), None)
-            if job is None or not can_read(job):
-                return None
-            snapshot = self._snapshot(job, can_read)
-            # Policy input only. Never returned in the inspector projection.
-            snapshot["_quota_fenced"] = list(job.get("_quota_fenced", ()))
-            target_id = snapshot.get("wait_target", {}).get("job_id")
-            target = next((summary(j) for j in self._jobs if j["id"] == target_id), None) if target_id else None
-            return snapshot, target
-
     def _find_snapshot(self, matches: Callable[[dict], bool], can_read=None) -> dict | None:
         with self._lock:
             job = next((item for item in self._jobs if matches(item)), None)
@@ -342,12 +315,10 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
                proposal_writer: str | None = None,
                proposal_author: str | None = None,
                proposal_author_identity: str | None = None,
-               tags: list[str] | None = None,
-               archived_workflow: dict | None = None,
                archived_lifecycle: dict | None = None,
                archived_lifecycle_events: list[dict] | None = None,
                decision_cards: list[dict] | None = None,
-               handoff_policy: dict | None = None, workflow="standard", reviewer=None, workflow_scope=None, workflow_policy_version=1) -> dict:
+               handoff_policy: dict | None = None) -> dict:
         """Create a new job. Returns the job dict."""
         if is_system_channel(channel):
             raise ValueError(SYSTEM_READ_ONLY)
@@ -383,17 +354,6 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
             a = self._new_job_locked(title, job_type, channel, created_by, lifecycle, uid=uid, body=body,
                                      assignee=assignee, anchor_msg_id=anchor_msg_id,
                                      created_at=created_at, updated_at=updated_at)
-            if tags is not None:
-                if not isinstance(tags, list) or not all(isinstance(tag, str) and tag.strip() for tag in tags):
-                    raise ValueError("Expected a list of nonempty tags")
-                if tags:
-                    a["tags"] = list(dict.fromkeys(tag.strip() for tag in tags))
-            if archived_workflow is not None:
-                a["workflow"] = restored_workflow(a["assignee"], archived_workflow)
-            else:
-                a["workflow"] = new_workflow(a["assignee"], workflow, reviewer, workflow_scope, workflow_policy_version)
-                if workflow == "independent_review" and lifecycle["core_id"] == CLOSED:
-                    raise ValueError("Cannot create closed work without approval")
             if source_msg_id is not None:
                 a["source_msg_id"] = source_msg_id
             if proposal_writer is not None:
@@ -535,17 +495,6 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
         }
 
     def _save_new_job_locked(self, job):
-        flow = job.get("workflow")
-        # Absence is the permanent Standard v1 pin, preserving legacy bytes.
-        if flow and flow["id"] == "standard":
-            del job["workflow"]
-        if flow and flow["id"] == "independent_review":
-            if self._wait_identity:
-                job["_reviewer_identity"] = self._wait_identity(flow["reviewer"])
-                job["_worker_identity"] = self._wait_identity(job["assignee"])
-                if job["_reviewer_identity"] and job["_reviewer_identity"] == job["_worker_identity"]:
-                    raise ValueError("Reviewer and worker must be distinct")
-        job.update(journal_changes({}, job))
         self._next_id += 1
         self._jobs.append(job)
         try:
@@ -567,15 +516,8 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
         previous = []
         try:
             for job, changes in updates:
-                guard_changes(job, changes)
-                if "assignee" in changes and job.get("workflow", {}).get("id") == "independent_review":
-                    if self._wait_identity:
-                        worker = self._wait_identity(changes["assignee"])
-                        if worker and worker == job.get("_reviewer_identity"):
-                            raise ValueError("Reviewer cannot be assigned this Job")
-                        changes["_worker_identity"] = worker
                 previous.append((job, dict(job)))
-                job.update(journal_changes(job, changes))
+                job.update(changes)
             self._save()
         except Exception:
             for job, original in reversed(previous):
@@ -854,15 +796,6 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
     def _save_reopen_requests_locked(self, job, requests):
         self._save_job_update_locked(job, {"reopen_requests": requests})
 
-    def restore_updated_at(self, job_id: int, updated_at) -> None:
-        """Restore the source timestamp after importing replies, without another event."""
-        with self._lock:
-            for job in self._jobs:
-                if job["id"] == job_id:
-                    job["updated_at"] = updated_at
-                    self._save()
-                    break
-
     def update_title(self, job_id: int, title: str) -> dict | None:
         with self._lock:
             for a in self._jobs:
@@ -1027,8 +960,6 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
                     updated["wake"] = alert
                 updated.update(stage=alert["stage"], sent_at=now)
             changes: dict = {"_watchdog": updated}
-            if alert and not alert["identity"]:
-                changes.update(acknowledge(job, alert["uid"]))
             if message is not None:
                 changes["messages"] = [*job["messages"], message]
             self._save_job_update_locked(job, changes)
@@ -1052,11 +983,10 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
             alert = state.get("wake")
             if alert is None:
                 return
-            if wake(dict(alert, channel=job["channel"])) is False:
-                return
+            wake(dict(alert, channel=job["channel"]))
             updated = dict(state)
             del updated["wake"]
-            self._save_job_update_locked(job, {"_watchdog": updated, **acknowledge(job, alert["uid"])})
+            self._save_job_update_locked(job, {"_watchdog": updated})
 
     def pending_watchdog_wake_uids(self):
         with self._lock:
@@ -1065,8 +995,6 @@ class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHisto
                 if (wake := (job.get("_watchdog") or {}).get("wake"))
             } | {wake["uid"] for job in self._jobs for wake in job.get(_WAIT_WAKES, ())} | {
                 offer["assignment_id"] for job in self._jobs if (offer := job.get("_quota_offer"))
-            } | {
-                job["assignment"]["assignment_id"] for job in self._jobs if self._assignment_is_pending(job)
             }
 
     def watchdog_action(self, job_id, now, operator, action, minutes, reping):

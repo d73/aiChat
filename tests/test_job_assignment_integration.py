@@ -34,7 +34,7 @@ config_loader.load_config = isolated_config
 _FAIL_SPOOL = """
 from aichat.server import agents
 
-def fail_spool(queue, entry, *, alert_uid=None):
+def fail_spool(queue, entry):
     raise OSError("test: interruption before publishing an invitation")
 
 agents._spool_trigger = fail_spool

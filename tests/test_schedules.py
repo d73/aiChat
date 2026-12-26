@@ -237,9 +237,9 @@ class OneShotDeliveryTests(unittest.TestCase):
                 with self.subTest(one_shot=once):
                     agents.trigger.reset_mock()
                     schedule = {**self.schedule, "one_shot": once}
-                    posted = self.app._post_scheduled_message(schedule, "user", "@codex ping", "ops")
+                    self.app._post_scheduled_message(schedule, "user", "@codex ping", "ops")
                     agents.trigger.assert_awaited_once_with(
-                        "codex", message="user: @codex ping", channel="ops", prompt="", human_message_id=posted["id"],
+                        "codex", message="user: @codex ping", channel="ops", prompt="",
                     )
 
     def test_one_shot_is_only_delivered_after_message_is_persisted(self):

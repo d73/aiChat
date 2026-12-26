@@ -10,8 +10,6 @@ import aichat.server.mcp_bridge as bridge
 from aichat.common.role_labels import configure_role_groups
 from aichat.jobs.job_lifecycle import ACTIVE, CLOSED, TODO, new_lifecycle, next_lifecycle
 from aichat.jobs.jobs import JobStore
-from aichat.jobs.gateway import JobGateway
-from aichat.jobs.job_service import JobService
 from aichat.server.registry import RuntimeRegistry
 
 
@@ -20,8 +18,6 @@ class JobCloseMcpTests(unittest.TestCase):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.path = self.root / "jobs.json"
         self.jobs = JobStore(self.path)
-        self.gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
-        self.enterContext(patch.object(bridge, "job_gateway", self.gateway))
         self.registry = RuntimeRegistry(data_dir=str(self.root))
         self.registry.seed({"codex": {}})
         self.leader = self.registry.register("codex", requested_name="leader")
@@ -366,18 +362,6 @@ class JobCloseMcpTests(unittest.TestCase):
         self.jobs.update_waiting_on(active["id"], "other")
         self.assertIn("Active Job", self.waiting(active, self.other, None))
         self.assertEqual(self.jobs.get(active["id"])["waiting_on"], "other")
-
-    def test_standalone_wait_commands_keep_store_and_errors(self):
-        job = self.start()
-        with patch.object(bridge, "job_gateway", None):
-            result = bridge.job_set_wait_target(job["id"], {"kind": "server_restart"},
-                                                ctx=self.context(self.worker))
-            self.assertEqual(json.loads(result)["wait_target"], {"kind": "server_restart"})
-            self.assertEqual(json.loads(self.waiting(job, self.worker, "leader"))["waiting_on"], "leader")
-            with patch.object(self.jobs, "_save", side_effect=OSError("fixture")), self.assertLogs(bridge.log):
-                self.assertEqual(self.waiting(job, self.worker, None),
-                                 "Error: the Job waiting-on recipient could not be saved.")
-            self.assertEqual(self.jobs.get(job["id"])["waiting_on"], "leader")
 
     def test_waiting_on_denies_reused_names(self):
         job = self.start()

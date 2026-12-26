@@ -13,7 +13,7 @@ from aichat.common.channel_names import is_system_channel
 from aichat.server.mention_recovery import MentionRecovery
 from aichat.jobs.wake_queue import (
     GUARDED_WAKE_PREFIX, WATCHDOG_WAKE_PREFIX, is_trigger_directory, receipt_keys,
-    recent_wake_claims, watchdog_wake_name, jobs_paused,
+    recent_wake_claims, watchdog_wake_name,
     dispatch_managed as dispatch_managed, take_identity_trigger as take_identity_trigger,
     take_trigger as take_trigger, spool_trigger as _spool_trigger,
 )
@@ -137,8 +137,6 @@ class AgentTrigger:
         """Wake idle recipients once per connection while their invitation is pending."""
         from aichat.server.mcp_bridge import presence
 
-        if jobs_paused(self._data_dir):
-            return
         with self._job_invitation_lock:
             deliveries = jobs.pending_assignment_deliveries()
             self._job_invitation_wakes.intersection_update((item["uid"], item["job_version"]) for item in deliveries)
@@ -154,12 +152,9 @@ class AgentTrigger:
                     continue
                 try:
                     binding = ({"quota_assignment_id": entry["quota_assignment_id"], "alert_uid": entry["uid"]}
-                               if "quota_assignment_id" in entry else {"invitation_id": entry["uid"], "alert_uid": entry["uid"]})
-                    if not jobs.deliver_invitation(entry, lambda: self.trigger_sync(
-                        name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
-                        job_version=entry["job_version"], **binding,
-                    )):
-                        continue
+                               if "quota_assignment_id" in entry else {"invitation_id": entry["uid"]})
+                    self.trigger_sync(name, channel=entry["channel"], job_id=entry["job_id"], identity_id=identity,
+                                      job_version=entry["job_version"], **binding)
                 except OSError:
                     log.exception("Could not queue Job #%s invitation; will retry", entry["job_id"])
                     continue
@@ -194,7 +189,7 @@ class AgentTrigger:
             _spool_trigger(queue, {"channel": channel, "job_id": job_id, "kind": "suggestion_accepted"})
 
     def queue_job_wait_wake(self, identity_id, *, channel, job_id, text, wake_uid):
-        if is_system_channel(channel) or jobs_paused(self._data_dir):
+        if is_system_channel(channel):
             return False
         entry = {"sender": "system", "text": f"system: {text}", "time": time.strftime("%H:%M:%S"),
                  "channel": channel, "job_id": job_id, "kind": "mention"}
@@ -306,7 +301,7 @@ class AgentTrigger:
                 if not self._queue_identity_wake(identity_id, entry, alert_uid=alert_uid):
                     if receipt:
                         self.mentions.history.attempt(identity_id, [receipt], False, failed=True)
-                    return False
+                    return
             except OSError:
                 if receipt:
                     self.mentions.history.attempt(identity_id, [receipt], False, failed=True)

@@ -12,7 +12,6 @@ import uuid
 from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 from aichat.common.quota_retirements import read_quota_retirements
 from aichat.jobs.job_lifecycle import TODO
-from aichat.paths import config_dir
 
 log = logging.getLogger(__name__)
 # Allow the Windows console's 30-second input drain, plus wrapper lookups and acknowledgment.
@@ -69,35 +68,11 @@ def _claim_wake(path, payload):
         path.unlink()
 
 
-def jobs_paused(data_dir):
-    """Standalone wrappers share the room's persisted capability switch."""
-    try:
-        settings = json.loads((config_dir(data_dir) / "settings.json").read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return False
-    except (OSError, ValueError):
-        return True
-    return isinstance(settings, dict) and settings.get("jobs_enabled") is False
-
-
-def _job_entry(entry):
-    return isinstance(entry, dict) and (
-        entry.get("job_id") is not None
-        or entry.get("kind") in ("job_invitation", "suggestion_accepted")
-        or "quota_assignment_id" in entry
-    )
-
-
-def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, paused=False,
-                          allowed=lambda _entry: True, managed=False, direct_only=False) -> str | None:
+def _take_spooled_trigger(queue: Path, default_kind: str | None = None, *, allowed=lambda _entry: True, managed=False, direct_only=False) -> str | None:
     paths = iter(sorted(queue.glob("*.json")))
     for path in paths:
         try:
             payload = path.read_text(encoding="utf-8")
-            # Unlike a stale quota offer, a disabled wake must remain unclaimed.
-            # Watchdog escalations target a channel and can lack a job_id.
-            if paused and (path.name.startswith(WATCHDOG_WAKE_PREFIX) or _job_entry(json.loads(payload))):
-                continue
             if direct_only and "human_message_id" not in json.loads(payload):
                 continue
             if not allowed(payload):
@@ -154,10 +129,7 @@ def take_identity_trigger(data_dir: Path, identity_id: str) -> str | None:
     try:
         with quota_wake_lock(data_dir, blocking=False):
             held, allowed = _quota_wake_gate(data_dir, identity_id)
-            if held:
-                return None
-            return _take_spooled_trigger(data_dir / "identity_triggers" / identity_id,
-                                         allowed=allowed, paused=jobs_paused(data_dir))
+            return None if held else _take_spooled_trigger(data_dir / "identity_triggers" / identity_id, allowed=allowed)
     except (OSError, TypeError, KeyError, ValueError):
         return None
 
@@ -223,8 +195,6 @@ def dispatch_managed(queue_file, identity_id, entry, send):
     """Recheck quota fences immediately before enqueue. Never replay ambiguous sends."""
     with quota_wake_lock(queue_file.parent, blocking=True):
         held, allowed = _quota_wake_gate(queue_file.parent, identity_id)
-        if _job_entry(entry) and jobs_paused(queue_file.parent):
-            held = True
         if not held and (allowed is None or not allowed(json.dumps(entry))):
             return False
         if held or send() is False:
@@ -246,9 +216,8 @@ def take_trigger(queue_file: Path, identity_id: str = "", *, managed=False, dire
 
 def _take_trigger(queue_file, identity_id, allowed, managed=False, direct_only=False):
     """Take one wake, preserving any other queued work for later polls."""
-    paused = jobs_paused(queue_file.parent)
     payload = (_take_spooled_trigger(queue_file.parent / "identity_triggers" / identity_id,
-                                     "suggestion_accepted", allowed=allowed, paused=paused,
+                                     "suggestion_accepted", allowed=allowed,
                                      managed=managed, direct_only=direct_only) if identity_id else None)
     if payload is not None:
         entry = json.loads(payload)
@@ -258,56 +227,36 @@ def _take_trigger(queue_file, identity_id, allowed, managed=False, direct_only=F
 
     if direct_only:
         return None
-    payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention", allowed=allowed, paused=paused)
+    payload = _take_spooled_trigger(queue_file.with_suffix(".d"), "mention", allowed=allowed)
     if payload is not None:
         return json.loads(payload)
 
     # Older servers used a JSONL file. Rotate it before reading so a new
     # append that opens the original name cannot be erased by the reader.
     pending = queue_file.with_name(f"{queue_file.name}.pending")
-    # A paused snapshot can outlive subsequent legacy chat appends.
-    for snapshot in [pending, *sorted(queue_file.parent.glob(queue_file.name + ".pending-*"))]:
-        if snapshot.exists():
-            entry = _drain_snapshot(snapshot, allowed, paused)
-            if entry is not None:
-                return entry
-    if queue_file.exists():
-        if pending.exists():
-            pending = pending.with_name(f"{pending.name}-{uuid.uuid4().hex}")
+    if not pending.exists():
         try:
             queue_file.rename(pending)
         except FileNotFoundError:
             return None
-        return _drain_snapshot(pending, allowed, paused)
-    return None
-
-
-def _drain_snapshot(pending, allowed, paused):
     lines = pending.read_text(encoding="utf-8").splitlines(keepends=True)
-    deferred = []
     for index, line in enumerate(lines):
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
         if isinstance(entry, dict):
-            if paused and _job_entry(entry):
-                deferred.append(line)
-                continue
             if not allowed(line):
                 continue
             key = _wake_key(line, "mention")
-            remaining = deferred + [other for other in lines[index + 1:]
+            remaining = [other for other in lines[index + 1:]
                          if key is None or _wake_key(other, "mention") != key]
             if remaining:
                 atomic_write_text(pending, "".join(remaining))
             else:
                 pending.unlink()
             return entry
-    if not deferred:
-        pending.unlink()
-    elif deferred != lines:
-        atomic_write_text(pending, "".join(deferred))
+    pending.unlink()
     return None
 
 

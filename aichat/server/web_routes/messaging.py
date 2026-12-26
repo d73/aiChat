@@ -13,9 +13,8 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from aichat.common.attachment_storage import IMAGE_UPLOAD_EXTS, image_upload_limit
 from aichat.common.channel_names import SYSTEM_CHANNEL, SYSTEM_READ_ONLY, is_system_channel, match_channel_name
 from aichat.common.upload_layout import resolve_upload_root
-from aichat.jobs.gateway import JobGateway
+from aichat.jobs.jobs import JobStore
 from aichat.server.inbox import unanswered
-from aichat.server.job_capability import DISABLED, job_payload, timeline, visible
 from aichat.server.rules import RuleStore
 from aichat.server.store import MessageStore
 from aichat.server.summaries import SummaryStore
@@ -28,7 +27,7 @@ def build_router(
     get_config: Callable[[], dict],
     get_store: Callable[[], MessageStore],
     get_archive_stores: Callable[
-        [], tuple[MessageStore | None, JobGateway | None, RuleStore | None, SummaryStore | None]
+        [], tuple[MessageStore | None, JobStore | None, RuleStore | None, SummaryStore | None]
     ],
     get_room_settings: Callable[[], dict],
     resolve_agent_token: Callable[[str], dict | None],
@@ -140,12 +139,9 @@ def build_router(
         if not operator_for(request):
             return JSONResponse({"error": "Local operator session required"}, status_code=403, headers=headers)
         username = get_room_settings().get("username") or "user"
-        enabled = getattr(request.app.state, "jobs_enabled", True)
-        if not enabled and any(key[0] is not None for key in dismiss):
-            return error_response(DISABLED, 403)
-        jobs = request.app.state.job_gateway.list_jobs("", "") if enabled else []
+        jobs = request.app.state.job_service.list_jobs("", "")
         store = get_store()
-        items = unanswered(visible(store.inbox_candidates(username), enabled), jobs, username)
+        items = unanswered(store.inbox_candidates(username), jobs, username)
         return JSONResponse(store.filter_inbox(items, dismiss), headers=headers)
 
     def inbox(request: Request):
@@ -157,14 +153,13 @@ def build_router(
     async def get_messages(since_id: int = 0, limit: int = 50, channel: str = ""):
         ch = SYSTEM_CHANNEL if is_system_channel(channel) else channel or None
         store = get_store()
-        rows = store.get_since(since_id, channel=ch) if since_id else store.get_recent(limit, channel=ch)
-        return timeline(rows, get_room_settings().get("jobs_enabled", True))
+        if since_id:
+            return store.get_since(since_id, channel=ch)
+        return store.get_recent(limit, channel=ch)
 
 
     async def get_message(msg_id: int):
         message = get_store().get_by_id(msg_id)
-        if not get_room_settings().get("jobs_enabled", True) and job_payload(message):
-            return error_response(DISABLED, 403)
         return message if message is not None else missing_message(msg_id)
 
     async def clear_history(request: Request):
@@ -194,10 +189,6 @@ def build_router(
 
         sender = inst["name"]
         body = await request.json()
-        if not get_room_settings().get("jobs_enabled", True) and (
-            job_payload(body) or job_payload(dict(request.query_params))
-        ):
-            return error_response(DISABLED, 403)
         text = body.get("text", "").strip()
         if not text:
             return error_response("text is required", 400)
@@ -205,9 +196,6 @@ def build_router(
         channel = match_channel_name(channel, get_room_settings()["channels"]) or channel
         store = get_store()
         reply = body.get("reply_to")
-        if (not get_room_settings().get("jobs_enabled", True) and type(reply) is int
-                and job_payload(store.get_by_id(reply))):
-            return error_response(DISABLED, 403)
         if is_system_channel(channel) or type(reply) is int and store.is_system_message(reply):
             return error_response(SYSTEM_READ_ONLY, 403)
 

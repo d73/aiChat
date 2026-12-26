@@ -2,13 +2,12 @@
 
 from copy import deepcopy
 
-from .workflow import workflow_for
 from .job_lifecycle import CLOSED
 from .job_watchdog import public_state
 from .waiting import _WAIT_TARGET
 
 _PUBLIC_JOB_FIELDS = frozenset({
-    "id", "uid", "type", "title", "tags", "body", "status", "lifecycle", "channel",
+    "id", "uid", "type", "title", "body", "status", "lifecycle", "channel",
     "created_by", "assignee", "waiting_on", "anchor_msg_id", "source_msg_id", "messages",
     "created_at", "updated_at", "sort_order", "proposal_writer", "proposal_author",
     "proposal_author_identity", "lifecycle_events", "imported_lifecycle_events", "reopen_requests", "assignment",
@@ -39,7 +38,6 @@ def public_job(job, jobs, can_read, *, now, quota_fallback):
             public[key] = deepcopy(value)
         else:
             public[key] = value
-    public["workflow"] = deepcopy(workflow_for(job))
     public.setdefault("waiting_on", None)
     public["watchdog"] = public_state(job, now)
     if (fallback := quota_fallback(job)) and job["lifecycle"]["core_id"] != CLOSED:

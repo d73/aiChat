@@ -4,9 +4,6 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from aichat.jobs.gateway import JobGateway
-from aichat.jobs.job_service import JobService
-
 import aichat.server.mcp_bridge as bridge
 from aichat.server.agents import AgentTrigger, dispatch_managed, take_trigger
 from aichat.jobs.jobs import JobStore
@@ -46,18 +43,6 @@ class JobAssignmentMcpTests(unittest.TestCase):
 
     def take_wake(self, agent):
         return take_trigger(self.data / f"{agent['name']}_queue.jsonl", agent["identity_id"])
-
-    def test_independent_job_review(self):
-        invite = self.assign(title="Review", workflow="independent_review", reviewer="other")
-        key = invite["job_id"]
-        worker = self.context(self.worker)
-        bridge.job_accept(key, invite["assignment_id"], ctx=worker)
-        job = self.jobs.get(key)
-        self.assertIn("Error", bridge.job_close(key, 1, ctx=worker))
-        self.assertIn("awaiting_review", bridge.job_review(key, job["uid"], 1, "request", ctx=worker))
-        self.assertIn("Error", bridge.job_review(key, job["uid"], 2, "approve", ctx=worker))
-        self.assertIn("approved", bridge.job_review(key, job["uid"], 2, "approve", ctx=self.context(self.other)))
-        self.assertIn("completed", bridge.job_close(key, 3, ctx=worker))
 
     def test_only_active_peer_can_create_and_reused_name_grants_no_access(self):
         on_change = Mock()
@@ -145,18 +130,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
             self.assertEqual(closed["status"], "core.closed")
             self.assertNotIn("closed_by_job", messages.get_by_id(card["id"])["metadata"])
 
-    def test_disabled_lifecycle_never_dispatches(self):
-        with patch.multiple(bridge, room_settings={"jobs_enabled": False}, jobs=None, job_gateway=None):
-            with patch.object(self.agents, "dispatch_job_invitations") as dispatch:
-                self.assertEqual(bridge.job_assign("worker", "Work", title="Example", ctx=self.context(self.leader)),
-                                 "Error: Jobs are disabled.")
-                self.assertEqual(bridge.job_accept(1, "id", ctx=self.context(self.worker)),
-                                 "Error: Jobs are disabled.")
-                dispatch.assert_not_called()
-
     def test_bound_invitation_and_retry_after_committed_acceptance(self):
-        gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
-        self.enterContext(patch.object(bridge, "job_gateway", gateway))
         worker_ctx = self.context(self.worker)
         bridge.presence.touch_presence("worker")
         invited = self.assign(title="Example", channel="dev")
@@ -174,8 +148,7 @@ class JobAssignmentMcpTests(unittest.TestCase):
 
         committed = bridge.job_accept(job_id, assignment_id, ctx=worker_ctx)
         reloaded = JobStore(str(self.path))
-        restored = JobGateway(JobService(reloaded, None, None, None), reloaded)
-        with patch.multiple(bridge, jobs=reloaded, job_gateway=restored):
+        with patch.object(bridge, "jobs", reloaded):
             retried = bridge.job_accept(job_id, assignment_id, ctx=worker_ctx)
         self.assertEqual(committed, retried)
         accepted = json.loads(retried)

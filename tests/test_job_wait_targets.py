@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from aichat.jobs.job_lifecycle import ACTIVE, CLOSED
 from aichat.jobs.job_service import JobService
-from aichat.jobs.gateway import JobGateway
 from aichat.jobs.jobs import AssignmentConflict, JobStore, WaitPermissionError
 from aichat.server.agents import take_identity_trigger
 from aichat.server.app import Application
@@ -195,7 +194,6 @@ class PersonWaitBrowserTests(unittest.TestCase):
         server.session_token = "browser-fixture"
         server.jobs = JobStore(root / "jobs.json")
         server.app.state.job_service = JobService(server.jobs, None, None, None)
-        server.app.state.job_gateway = JobGateway(server.app.state.job_service, server.jobs)
         job = active_job(server.jobs)
         job_id = job["id"]
         parent = server.jobs.add_message(job_id, "helper", "Question")

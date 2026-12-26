@@ -2,7 +2,7 @@
 import json
 import os
 from functools import partial
-from chat_composer import FixtureServer
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
@@ -205,7 +205,7 @@ def check(page, url):
 
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[2]
-    with FixtureServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root))) as server:
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(root))) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
             with sync_playwright() as pw:

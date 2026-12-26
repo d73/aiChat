@@ -14,7 +14,6 @@ from aichat.server import app
 from aichat.server import archive
 from aichat.server import mcp_bridge
 from aichat.jobs.job_service import JobService
-from aichat.jobs.gateway import JobGateway
 from aichat.jobs.jobs import JobStore
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.router import Router
@@ -124,11 +123,9 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         closed = self.jobs.update_status(job["id"], "archived")
         base = f"/api/jobs/{job['id']}"
         browser = TestClient(app.app)
-        service = JobService(self.jobs, None, None, None)
-        self.enterContext(patch.multiple(app.app.state, job_service=service,
-                                         job_gateway=JobGateway(service, self.jobs), create=True))
-        self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
-        self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
+        with patch.object(app.app.state, "job_service", JobService(self.jobs, None, None, None), create=True):
+            self.assertEqual(browser.get(base).json()["anchor_msg_id"], proposal["id"])
+            self.assertEqual(browser.get(f"{base}/messages").json()[0]["text"], "Existing thread text")
         requested = browser.post(f"{base}/reopen-requests", json={
             "job_uid": job["uid"], "expected_version": closed["lifecycle"]["version"], "reason": "Recheck",
         })
@@ -192,11 +189,9 @@ class JobProposalAcceptanceTests(unittest.TestCase):
         router = Router([reviewer["name"]])
         agents = Mock()
         service = JobService(self.jobs, router, self.registry, agents)
-        gateway = JobGateway(service, self.jobs)
         with (
-            patch.multiple(app.app.state, job_service=service, job_gateway=gateway, create=True),
-            patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service, job_gateway=gateway,
-                           router=router, agents=agents),
+            patch.object(app.app.state, "job_service", service, create=True),
+            patch.multiple(mcp_bridge, jobs=self.jobs, job_service=service, router=router, agents=agents),
         ):
             response = asyncio.run(app.job_write_handlers.post_job_message(job["id"], BrowserRequest({
                 "sender": "Derek", "text": "@reviewer HTTP check",

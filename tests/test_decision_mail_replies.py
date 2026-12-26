@@ -210,8 +210,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(asyncio.to_thread(self.handler.handle_reply, self.entry, inbound))
         try:
             self.assertTrue(await asyncio.to_thread(email_ready.wait, 5))
-            browser_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(jobs_enabled=True)),
-                                          json=AsyncMock(return_value={"choice": "Change", "reply_note": "Ignored"}))
+            browser_request = SimpleNamespace(json=AsyncMock(return_value={"choice": "Change", "reply_note": "Ignored"}))
             self.assertEqual(await self.browser.resolve_decision(self.card["id"], browser_request),
                              {"ok": True, "chosen": "Change"})
         finally:
@@ -237,8 +236,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeout_cannot_claim_the_same_choice_made_in_browser(self):
         self.bind_existing_resolver()
-        browser_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(jobs_enabled=True)),
-                                          json=AsyncMock(return_value={"choice": "Change"}))
+        browser_request = SimpleNamespace(json=AsyncMock(return_value={"choice": "Change"}))
         await self.browser.resolve_decision(self.card["id"], browser_request)
 
         def time_out(coroutine, loop):
@@ -255,8 +253,7 @@ class ReplyHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.transport.sent), 1)
 
     async def test_poll_confirms_a_matched_reply_after_browser_resolution(self):
-        browser_request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(jobs_enabled=True)),
-                                          json=AsyncMock(return_value={"choice": "Keep"}))
+        browser_request = SimpleNamespace(json=AsyncMock(return_value={"choice": "Keep"}))
         self.assertEqual(await self.browser.resolve_decision(self.card["id"], browser_request),
                          {"ok": True, "chosen": "Keep"})
         self.transport.inbound.append(self.reply(text="2"))

@@ -566,8 +566,6 @@ class TestQuotaGraceApi(unittest.TestCase):
         api.add_api_route("/api/settings/quota-handoff", app.edit_quota_handoff_grace, methods=["PATCH"])
         settings = {"quota_handoff_grace_minutes": 10}
         jobs = mock.Mock()
-        from aichat.jobs.gateway import JobGateway
-        gateway = JobGateway(None, jobs)
         jobs.save_quota_grace.side_effect = lambda save: save()
         agents = mock.Mock()
 
@@ -576,7 +574,7 @@ class TestQuotaGraceApi(unittest.TestCase):
 
         with (
             mock.patch.object(app, "room_settings", settings),
-            mock.patch.object(app.app.state, "job_gateway", gateway, create=True),
+            mock.patch.object(app, "jobs", jobs),
             mock.patch.object(app, "agents", agents),
             mock.patch.object(app, "_browser_operator", side_effect=operator_for),
             mock.patch.object(app, "_save_settings") as persist,
@@ -598,4 +596,4 @@ class TestQuotaGraceApi(unittest.TestCase):
                              (200, {"quota_handoff_grace_minutes": 0}))
             persist.assert_called_once()
             jobs.reconcile_quota_pauses.assert_called_once()
-            agents.dispatch_job_invitations.assert_called_once_with(gateway)
+            agents.dispatch_job_invitations.assert_called_once_with(jobs)

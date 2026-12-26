@@ -394,16 +394,15 @@ class HttpWebSocketParityTests(unittest.TestCase):
             self.snapshot(ws)
             files = {"file": ("history.zip", blob, "application/zip")}
             self.assertEqual(http.post("/api/import", files=files, headers={"X-Session-Token": "denied"}).status_code, 403)
-            agent = self.payload(http.post("/api/register", json={
-                "base": "codex", "name": "fixture-restore-agent",
+            self.assertEqual(http.post("/api/import", files=files).status_code, 403)
+            leader = self.payload(http.post("/api/register", json={
+                "base": "codex", "name": "fixture-restore-leader", "role": "Leader",
             }))
-            denied = http.post("/api/import", files=files, headers={
-                "X-Session-Token": "denied", "Authorization": f"Bearer {agent['token']}",
-            })
-            self.assertEqual(denied.status_code, 403)
-            self.assertEqual(self.payload(http.get("/api/jobs")), [])
-            report = self.payload(http.post("/api/import", files=files))
-            self.assertEqual(self.event(ws, "reload", ("agents", "status", "log_status", "settings")), {"type": "reload"})
+            self.event(ws, "settings", ("agents", "status", "log_status"))
+            report = self.payload(http.post("/api/import", files=files, headers={
+                "X-Session-Token": "denied", "Authorization": f"Bearer {leader['token']}",
+            }))
+            self.assertEqual(self.event(ws, "reload", ("agents", "status", "log_status")), {"type": "reload"})
             self.assertTrue(report["ok"])
             self.assertEqual(report["sections"]["messages"]["created"], 2)
             imported = self.payload(http.get("/api/messages?channel=general"))
