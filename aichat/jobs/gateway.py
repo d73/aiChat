@@ -152,3 +152,36 @@ class JobGateway(JobReadGateway, LegacyWaitCommands, LegacyLifecycleCommands, Le
         self._posts = reader
         JobReadGateway.__init__(self, reader)
         _StoreCommands.__init__(self, store)
+
+    def list_all(self, channel=None, status=None, *, can_read=None):
+        return self._job_store.list_all(channel=channel, status=status, can_read=can_read)
+
+    def tick_watchdog(self, job_id, now, operator, plan, publish):
+        return self._job_store.tick_watchdog(job_id, now, operator, plan, publish)
+
+    def watchdog_action(self, job_id, now, operator, action, minutes, reping):
+        return self._job_store.watchdog_action(job_id, now, operator, action, minutes, reping)
+
+    def deliver_watchdog_wake(self, job_id, operator, wake):
+        return self._job_store.deliver_watchdog_wake(job_id, operator, wake)
+
+    def pending_watchdog_wake_uids(self):
+        return self._job_store.pending_watchdog_wake_uids()
+
+    def resolve_restart_waits(self):
+        return self._job_store.resolve_restart_waits()
+
+    def pending_wait_wakes(self):
+        return self._job_store.pending_wait_wakes()
+
+    def bind_wait_wake(self, job_id, wake_uid, identity):
+        return self._job_store.bind_wait_wake(job_id, wake_uid, identity)
+
+    def finish_wait_wake(self, job_id, wake_uid):
+        return self._job_store.finish_wait_wake(job_id, wake_uid)
+
+    def save_quota_grace(self, save):
+        return self._job_store.save_quota_grace(save)
+
+    def reconcile_quota_pauses(self, now):
+        return self._job_store.reconcile_quota_pauses(now)

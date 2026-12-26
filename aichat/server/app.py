@@ -736,8 +736,10 @@ class Application(AppContext):
         from aichat.server.mcp_bridge import presence
         self.job_watchdog = None
         if enabled:
-            self.job_watchdog = JobWatchdog(self.jobs, self.store, self.registry, self.agents, self._watchdog_operator,
-                                       watchdog_interval, presence.presence_state)
+            self.job_watchdog = JobWatchdog(
+                self.app.state.job_gateway, self.store, self.registry, self.agents,
+                self._watchdog_operator, watchdog_interval, presence.presence_state,
+            )
 
         # Apply saved loop guard setting
         if "max_agent_hops" in self.room_settings:
@@ -896,19 +898,20 @@ class Application(AppContext):
         return instance["identity_id"] if instance else None
 
     def _dispatch_wait_wakes(self):
-        if not self.app.state.jobs_enabled:
+        if not getattr(self.app.state, "jobs_enabled", True):
             return
-        for wake in self.require_jobs().pending_wait_wakes():
+        gateway = self.app.state.job_gateway
+        for wake in gateway.pending_wait_wakes():
             identity = wake["identity"]
             if identity is None:
                 instance = self._registered_wait_assignee(wake["assignee"])
                 if instance is not None:
-                    identity = self.require_jobs().bind_wait_wake(wake["job_id"], wake["uid"], instance)
+                    identity = gateway.bind_wait_wake(wake["job_id"], wake["uid"], instance)
             if identity is None:
                 continue
             if self.require_agents().queue_job_wait_wake(identity, channel=wake["channel"], job_id=wake["job_id"],
                                          text=wake["text"], wake_uid=wake["uid"]):
-                self.require_jobs().finish_wait_wake(wake["job_id"], wake["uid"])
+                gateway.finish_wait_wake(wake["job_id"], wake["uid"])
 
     def _make_background_check(self, data_dir: Path, idle: idle_shutdown.IdleShutdown | None, watchdog, *, system_boot=None):
         """Build one room maintenance pass with per-runner presence state."""
@@ -966,13 +969,13 @@ class Application(AppContext):
             try:
                 self.require_registry().reconcile_quota_fences()
                 self.app.state.quota_producers.retry_cleanup()
-                if self.app.state.jobs_enabled:
-                    self.require_jobs().reconcile_quota_pauses(time.time())
+                if getattr(self.app.state, "jobs_enabled", True):
+                    self.app.state.job_gateway.reconcile_quota_pauses(time.time())
             except OSError:
                 log.exception("Could not reconcile quota pauses")
-            if not self.app.state.jobs_enabled:
+            if not getattr(self.app.state, "jobs_enabled", True):
                 return True
-            self.require_agents().dispatch_job_invitations(self.require_jobs())
+            self.require_agents().dispatch_job_invitations(self.app.state.job_gateway)
             wait_readiness = getattr(self.app.state, "job_waits_ready", None)
             if wait_readiness is not None and wait_readiness.is_set():
                 try:
@@ -1456,15 +1459,16 @@ class Application(AppContext):
                 self.room_settings["quota_handoff_grace_minutes"] = previous
                 raise
 
-        await asyncio.to_thread(self.require_jobs().save_quota_grace, save)
-        await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
-        await asyncio.to_thread(self.require_agents().dispatch_job_invitations, self.require_jobs())
+        gateway = self.app.state.job_gateway
+        await asyncio.to_thread(gateway.save_quota_grace, save)
+        await asyncio.to_thread(gateway.reconcile_quota_pauses, time.time())
+        await asyncio.to_thread(self.require_agents().dispatch_job_invitations, gateway)
         await self.broadcast_settings()
         return {"quota_handoff_grace_minutes": value}
 
     async def _quota_report_changed(self):
-        if self.app.state.jobs_enabled:
-            await asyncio.to_thread(self.require_jobs().reconcile_quota_pauses, time.time())
+        if getattr(self.app.state, "jobs_enabled", True):
+            await asyncio.to_thread(self.app.state.job_gateway.reconcile_quota_pauses, time.time())
         await self.broadcast_status()
 
 
