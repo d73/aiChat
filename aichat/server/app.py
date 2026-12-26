@@ -72,7 +72,7 @@ from aichat.server.wake_delivery import WakeDelivery
 from aichat.server.web_socket import WebSocketTransport
 from aichat.server.socket_session import SocketIdentity, SocketSession, SocketSettings
 from aichat.server.web_routes import ai_usage, decision_mail, quota_pause, theme_packs
-from aichat.server.web_routes import identity as identity_routes, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
+from aichat.server.web_routes import inspector, identity as identity_routes, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
 
 _SERVER_BOOT_ID = uuid.uuid4().hex
 log = logging.getLogger(__name__)
@@ -206,6 +206,7 @@ class Application(AppContext):
             on_operator_activity=self._record_operator_http_message,
             broadcast=lambda payload: self._broadcast(payload),
         )
+        self.app.include_router(inspector.build_router(self))
         self.app.include_router(job_routes.build_router(self.job_write_handlers, missing_job=self._missing_job))
         self.messaging_router = messaging.build_router(
             self.websocket_endpoint,

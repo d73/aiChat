@@ -6,6 +6,8 @@ from inspect import isawaitable
 from ipaddress import IPv4Address, IPv6Address, ip_address
 import logging
 from pathlib import Path
+
+from aichat.server.web_routes.inspector import ASSETS as INSPECTOR_ASSETS
 import re
 import socket
 import time
@@ -147,6 +149,10 @@ class SecurityMiddleware(BaseHTTPMiddleware):
 
         if origin and not origin_allowed(origin, self.port):
             return error_response("forbidden: origin not allowed", 403)
+        # Iframe navigation and external styles/scripts cannot set custom headers.
+        if (request.method == "GET" and path in INSPECTOR_ASSETS
+                and request.headers.get("sec-fetch-site") == "same-origin"):
+            return await call_next(request)
         if request.method == "GET" and path == self.ready_path:
             return await call_next(request)
         if request.method == "POST" and path == QUOTA_REPORT_PATH:
