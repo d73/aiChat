@@ -796,6 +796,15 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
     def _save_reopen_requests_locked(self, job, requests):
         self._save_job_update_locked(job, {"reopen_requests": requests})
 
+    def restore_updated_at(self, job_id: int, updated_at) -> None:
+        """Restore the source timestamp after importing replies, without another event."""
+        with self._lock:
+            for job in self._jobs:
+                if job["id"] == job_id:
+                    job["updated_at"] = updated_at
+                    self._save()
+                    break
+
     def update_title(self, job_id: int, title: str) -> dict | None:
         with self._lock:
             for a in self._jobs:

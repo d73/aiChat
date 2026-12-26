@@ -212,7 +212,7 @@ class Application(AppContext):
             self.websocket_endpoint,
             get_config=lambda: self.config,
             get_store=self.require_store,
-            get_archive_stores=lambda: (self.store, self.jobs, self.rules, self.summaries),
+            get_archive_stores=lambda: (self.store, self.app.state.job_gateway, self.rules, self.summaries),
             get_room_settings=lambda: self.room_settings,
             resolve_agent_token=lambda token: self.registry.resolve_token(token) if self.registry else None,
             missing_message=self._missing_message,

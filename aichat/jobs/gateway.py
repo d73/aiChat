@@ -128,6 +128,15 @@ class LegacyLifecycleCommands(_StoreCommands):
 
 
 class LegacyWriterCommands(_StoreCommands):
+    def restore_job(self, **fields):
+        return self._job_store.create(**fields)
+
+    def restore_message(self, **fields):
+        return self._job_store.add_message(**fields)
+
+    def restore_updated_at(self, job_id, updated_at):
+        self._job_store.restore_updated_at(job_id, updated_at)
+
     def update_title(self, job_id: int, title: str) -> dict | None:
         return self._job_store.update_title(job_id, title)
 

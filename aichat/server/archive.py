@@ -11,6 +11,7 @@ from collections.abc import Callable
 
 from aichat.common.channel_names import is_system_channel, normalize_channel_name
 from aichat.common.rotation import history_maintenance_lock as _import_lock
+from aichat.jobs.gateway import LegacyWriterCommands
 from aichat.server.system_events import SYSTEM_EVENT_UID_PREFIX
 
 SCHEMA_VERSION = 1
@@ -376,6 +377,8 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
     job_report = {"created": 0, "updated": 0, "messages_created": 0, "duplicates": 0, "conflicts": 0}
     _job_id_remap = {}  # old numeric job_id → new local job_id
     if "jobs.json" in zf.namelist() and jobs_store:
+        # Offline callers supply a bare store. Runtime supplies its shared gateway.
+        commands = jobs_store if isinstance(jobs_store, LegacyWriterCommands) else LegacyWriterCommands(jobs_store)
         # New Jobs get the next local rank in their status. Create the lowest
         # archived ranks first to restore their order without reordering local Jobs.
         for job in sorted(imported_jobs, key=_job_archive_order):
@@ -401,7 +404,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
                 if not source or source.get("channel", "general") != channel:
                     source_id = None
             try:
-                new_job = jobs_store.create(
+                new_job = commands.restore_job(
                     title=job.get("title", "Imported job"),
                     job_type=job.get("type", "job"),
                     channel=channel,
@@ -435,7 +438,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
                 jm_uid = jm.get("uid") or "fp-" + hashlib.sha256(
                     f"{jm.get('sender', '')}|{jm.get('text', '')}|{jm.get('timestamp', '')}".encode()
                 ).hexdigest()[:16]
-                jobs_store.add_message(
+                commands.restore_message(
                     job_id=new_job["id"],
                     sender=jm.get("sender", "unknown"),
                     text=jm.get("text", ""),
@@ -452,12 +455,7 @@ def _do_import(zip_bytes, store, jobs_store, rules_store,
                 job_report["messages_created"] += 1
             # Restore original updated_at (add_message bumps it to now)
             if job.get("updated_at") is not None:
-                with jobs_store._lock:
-                    for j in jobs_store._jobs:
-                        if j["id"] == new_job["id"]:
-                            j["updated_at"] = job["updated_at"]
-                            jobs_store._save()
-                            break
+                commands.restore_updated_at(new_job["id"], job["updated_at"])
             # Track old→new ID mapping for breadcrumb remap
             if type(old_id) is int:
                 _job_id_remap[old_id] = new_job["id"]
