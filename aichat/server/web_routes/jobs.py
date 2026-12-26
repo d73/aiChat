@@ -40,6 +40,7 @@ class JobWriteHandlers:
     missing_job: Callable[..., JSONResponse]
     missing_message: Callable[..., JSONResponse]
     broadcast: Callable[[str], Awaitable[None]]
+    get_decisions: Callable | None = None
     on_operator_activity: Callable[[Request], Awaitable[None]] | None = None
 
 
@@ -124,7 +125,7 @@ class JobWriteHandlers:
     ):
         """Commit a choice and post its answer with an optional internal email note."""
         store = self.get_store()
-        jobs = self.get_jobs()
+        jobs = self.get_decisions() if self.get_decisions else self.get_jobs()
         if not chosen:
             return error_response("choice is required", 400)
         guard = jobs.decision_answer_guard(msg_id) if jobs is not None else nullcontext(lambda _card: None)
