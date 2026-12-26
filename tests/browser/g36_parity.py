@@ -22,6 +22,7 @@ def check(page, url, baseline):
     page.evaluate("""async () => {
         await jobDetailReady;
         await jobsBoardReady;
+        registerJobPresentation('fixture', {});
         Hub.emit('settings', {data:{username:'Reviewer', channels:['general'],
             ui_prefs:{sidebar_mode:'tabs'}}});
         Hub.emit('jobs', {data:[41,42].map(id => ({id, uid:'job-'+id,
@@ -30,6 +31,7 @@ def check(page, url, baseline):
                       reviewer:'Reviewer', requested_at:1700000000, history:[]}}))});
     }""")
     page.locator("#jobs-toggle").click()
+    page.locator('.job-group-filters [data-filter="done"]').click()
     page.locator("#jobs-list").get_by_role("button", name="Job #41: Review", exact=True).click()
     expect(page.locator("#main-job-view")).to_contain_text("Saved reply")
     page.locator("#input").fill("Unsent draft")
@@ -38,10 +40,21 @@ def check(page, url, baseline):
     page.evaluate("jobUnread[42] = 3")
     page.locator("#input").focus()
     page.on("request", lambda r: writes.append(r.url) if r.method != "GET" else None)
+    def state():
+        return page.evaluate("""() => [
+            jobsData.find(job => job.id === 41).workflow,
+            Array.from(document.querySelectorAll(".job-group-filters [data-filter]"),
+                       el => [el.dataset.filter, el.getAttribute("aria-pressed")])
+        ]""")
+
+    initial = state()
+    assert initial[0]["state"] == "awaiting_review" and initial[1]
     for mode in ([None] if baseline else ["new", "classic"]):
         if mode:
             page.evaluate("mode => window.JobsPanel.setMode(mode)", mode)
             page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+            assert page.evaluate("window.JobsPanel.mode") == mode
+        assert state() == initial
         expect(page.locator("#input")).to_be_focused()
         expect(page.locator("#input")).to_have_value("Unsent draft")
         expect(page.locator("#job-attachments")).to_contain_text("draft.txt")
