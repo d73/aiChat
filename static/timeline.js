@@ -177,7 +177,22 @@ window.MessageHeaders = (() => {
     new MutationObserver(refreshColors).observe(document.documentElement, {
         attributeFilter: ['data-theme', 'data-mention-alerts'],
     });
-    return { split, recipientsMarkup, metadataMarkup, attach, refreshColors };
+    function renderMessage(msg, { name, modelInfo, rolePillHtml, escapeHtml, renderMarkdown, attachmentMarkup,
+        recipient, job = false }) {
+        const { recipients, body } = split(msg.text || '', recipient);
+        const content = renderMarkdown(body, job ? {} : { hashtags: true });
+        const model = job ? '' : `<span class="agent-model-info">${escapeHtml(modelInfo || '')}</span>`;
+        const headerContent = `
+            <span class="${job ? 'job-msg-sender ' : ''}msg-sender message-header-name message-header-speaker">${escapeHtml(name)}</span>${model}
+            ${recipientsMarkup(recipients, escapeHtml)}
+            ${rolePillHtml}${metadataMarkup(msg, escapeHtml, job ? 'job-msg-time msg-time' : 'msg-time')}`;
+        const attachmentsHtml = msg.attachments?.length
+            ? `<div class="${job ? 'job-msg-attachments ' : ''}msg-attachments">${msg.attachments.map(att => attachmentMarkup(att)).join('')}</div>`
+            : '';
+        return { recipients, content, headerContent, attachmentsHtml };
+    }
+
+    return { split, recipientsMarkup, metadataMarkup, attach, refreshColors, renderMessage };
 })();
 
 function decisionJobClosure(message) {
@@ -575,14 +590,9 @@ window.createChatTimeline = function createChatTimeline({
 
         const { avatarHtml, rolePillHtml, senderColor } = bubbleParts(el, msg, appearance);
 
-        let attachmentsHtml = '';
-        if (msg.attachments && msg.attachments.length > 0) {
-            attachmentsHtml = '<div class="msg-attachments">';
-            for (const att of msg.attachments) {
-                attachmentsHtml += attachmentMarkup(att);
-            }
-            attachmentsHtml += '</div>';
-        }
+        const { recipients, content, headerContent, attachmentsHtml } = window.MessageHeaders.renderMessage(msg, {
+            name: appearance.name, modelInfo: appearance.modelInfo, rolePillHtml, escapeHtml, renderMarkdown, attachmentMarkup,
+        });
 
         const todoStatus = state.todos[msg.id] || null;
 
@@ -599,7 +609,6 @@ window.createChatTimeline = function createChatTimeline({
             }
         }
 
-        const { recipients, body } = window.MessageHeaders.split(msg.text);
         el.dataset.rawText = msg.text;
         // Inline decision choices (if present)
         let choicesHtml = '';
@@ -621,9 +630,7 @@ window.createChatTimeline = function createChatTimeline({
             <div class="chat-bubble" style="--bubble-color: ${senderColor}" tabindex="-1">
                 ${replyHtml}
                 <div class="bubble-header message-header">
-                    <span class="msg-sender message-header-name message-header-speaker">${escapeHtml(appearance.name)}</span><span class="agent-model-info">${escapeHtml(appearance.modelInfo || "")}</span>
-                    ${window.MessageHeaders.recipientsMarkup(recipients, escapeHtml)}
-                    ${rolePillHtml}${window.MessageHeaders.metadataMarkup(msg, escapeHtml)}
+                    ${headerContent}
                 </div>
                 <div class="msg-text"></div>${choicesHtml}${attachmentsHtml}
                 <div class="msg-actions bubble-actions" role="group" aria-label="Message actions">
@@ -640,7 +647,7 @@ window.createChatTimeline = function createChatTimeline({
         if (msg.type === 'decision' || msg.from_decision_mail === true) {
             window.DecisionMailIndicators.attach(header, msg);
         }
-        el.querySelector('.msg-text').append(renderMarkdown(body, { hashtags: true }));
+        el.querySelector('.msg-text').append(content);
         window.MentionReceipts?.attach(el.querySelector('.chat-bubble'), msg);
         window.MentionAlerts?.decorate(el.querySelector('.chat-bubble'), msg);
         if (todoStatus) el.classList.add('msg-todo', `msg-todo-${todoStatus}`);

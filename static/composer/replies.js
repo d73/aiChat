@@ -10,10 +10,16 @@ export function createReplies({ renderedSender, senderAppearance, escapeHtml, se
         replyingTo = { id: msgId, sender, text, channel: el.dataset.channel, bound: el.dataset.boundReply === 'true' };
         renderReplyPreview();
 
+        focusReply(sender, text, replyingTo.bound);
+    }
+
+    // Both timelines pass the original sender record, never a display label or a
+    // document-wide message lookup (Job and channel IDs can overlap).
+    function focusReply(sender, text, bound = false) {
         const resolved = senderAppearance(sender).agent;
         // Prefer verified renames. A restart can replace the session behind a handle.
         const handle = sender.sender_kind === 'agent' ? sender.sender.toLowerCase() : null;
-        if (!replyingTo.bound) selectReplyTarget(resolved, handle, sender.sender_base,
+        if (!bound) selectReplyTarget(resolved, handle, sender.sender_base,
             sender.sender_kind === 'human' ? text : undefined);
 
         document.getElementById('input').focus();
@@ -42,5 +48,5 @@ export function createReplies({ renderedSender, senderAppearance, escapeHtml, se
         if (el) el.remove();
     }
 
-    return { get replyingTo() { return replyingTo; }, startReply, renderReplyPreview, cancelReply };
+    return { get replyingTo() { return replyingTo; }, startReply, focusReply, renderReplyPreview, cancelReply };
 }
