@@ -21,7 +21,8 @@ class BackgroundRecoveryTests(unittest.TestCase):
 
     def test_snooze_between_poll_and_tick_survives_restart(self):
         f = self.fixture(watchdog.JobWatchdogTests)
-        f.watchdog.jobs = JobGateway(None, f.jobs)
+        gateway = Mock(wraps=JobGateway(None, f.jobs))
+        f.watchdog.jobs = gateway
         tick = f.jobs.tick_watchdog
 
         def snooze_first(*args):
@@ -31,6 +32,10 @@ class BackgroundRecoveryTests(unittest.TestCase):
         with patch.object(f.jobs, "tick_watchdog", side_effect=snooze_first) as write:
             f.tick(15)
             write.assert_called_once()
+        gateway.tick_watchdog.assert_called_once()
+        gateway.watchdog_action.assert_called_once()
+        gateway.deliver_watchdog_wake.assert_called_once()
+        self.assertEqual(gateway.watchdog_action.call_args.args[3:5], ("snooze", 30))
         f.open_stores()
         f.watchdog.jobs = JobGateway(None, f.jobs)
         f.tick(44.99)
