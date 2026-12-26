@@ -2,6 +2,7 @@
 
 import re
 import socket
+import sys
 import time
 import unittest
 from contextlib import ExitStack
@@ -128,3 +129,47 @@ class ServerRuntimeTests(LocalServerTestCase):
             with socket.socket() as probe:
                 probe.settimeout(1)
                 self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
+
+
+class DtuShutdownTests(LocalServerTestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows DTU launcher")
+    def test_stalled_download_does_not_block_room_exit(self):
+        import json
+        import shutil
+        from pathlib import Path
+
+        home = self.temp / "room"
+        (home / "config").mkdir(parents=True)
+        (home / "logs").mkdir()
+        uploads = home / "data/uploads"
+        uploads.mkdir(parents=True)
+        shutil.copyfile(Path(__file__).resolve().parents[1] / "config/config.toml", home / "config/config.toml")
+        (home / "config/settings.json").write_text("{}")
+        (uploads / "slow.bin").write_bytes(bytes(16 * 1024 * 1024))
+        setup = f"""
+import os
+os.environ.update(DTU_CHAT_ID="team-12345678901234567890", DTU_CHAT_TEAM="Test", DTU_CHAT_HOME={str(home)!r},
+                  AICHAT_DATA_DIR={str(home / "data")!r}, AICHAT_UPLOAD_DIR={str(uploads)!r})
+sys.argv[1:] = ["--dtu"]
+"""
+        server = self.start_server("dtu", 0, 0, before_run=setup)
+        process, _ = server
+        runtime = home / "logs/web-port-runtime.json"
+        deadline = time.monotonic() + 15
+        while not runtime.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(.05)
+        port = json.loads(runtime.read_bytes())["port"]
+        self.wait_for_readiness(port, server, 200)
+        page = self.client.get(base_url(port))
+        token = re.search(r'window\.__SESSION_TOKEN__="([0-9a-f]{64})"', page.text)[1]
+        with socket.socket() as slow:
+            slow.settimeout(5)
+            slow.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+            slow.connect(("127.0.0.1", port))
+            slow.sendall((f"GET /uploads/slow.bin HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+                          f"X-Session-Token: {token}\r\n\r\n").encode())
+            self.assertIn(b"200 OK", slow.recv(32))
+            response = self.client.post(f"{base_url(port)}/api/settings/server", json={"action": "shutdown"},
+                                        headers={"X-Session-Token": token})
+            self.assertEqual(response.status_code, 202)
+            self.assertEqual(process.wait(timeout=7), 0)

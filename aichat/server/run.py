@@ -434,7 +434,12 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
         record_runtime(data_dir, port=port, mcp_port=http_port, host=host)
     web_app = startup.wrap(app, hold=args.interactive_start) if startup is not None else app
     server = uvicorn.Server(uvicorn.Config(
-        web_app, host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(),
+        web_app,
+        # A disconnected team view can leave a response blocked on socket writes.
+        # Bound the drain before TermGrid's owned-process fallback, while still
+        # letting lifespan shutdown flush the room journal and stop workers.
+        timeout_graceful_shutdown=3 if args.dtu else None,
+        host=host, port=port, log_level=logging.getLevelName(_log_level()).lower(),
         access_log=_log_level() <= logging.INFO, proxy_headers=not args.interactive_start,
     ))
     from aichat.common.subprocess_helpers import git_probe
