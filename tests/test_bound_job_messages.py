@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from aichat.server.agents import AgentTrigger, take_identity_trigger
 from aichat.server import app
 from aichat.jobs.job_service import JobService
+from aichat.jobs.gateway import JobGateway
 from aichat.jobs.jobs import JobStore
 import aichat.server.mcp_bridge as bridge
 from aichat.server.registry import RuntimeRegistry
@@ -252,6 +253,7 @@ class SuggestionAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         message = self.jobs.add_message(self.job_id, self.author["name"], "Suggestion",
                                         msg_type="suggestion", sender_identity=author_identity)
         request = Mock(json=AsyncMock(return_value={"resolution": "accepted"}))
+        request.app.state.job_gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
         result = await app.job_write_handlers.resolve_job_message(self.job_id, message["id"], request)
         self.assertEqual(result, {"ok": True, "resolution": "accepted"})
         self.assertEqual(self.jobs.get(self.job_id)["messages"][message["id"]]["resolved"], "accepted")

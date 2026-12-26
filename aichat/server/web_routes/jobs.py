@@ -369,7 +369,7 @@ class JobWriteHandlers:
         msg_type = body.get("type", "chat")
         reply = {key: body[key] for key in ("reply_to", "reply_job_uid") if key in body}
         try:
-            msg = await request.app.state.job_service.post_message(
+            msg = await request.app.state.job_gateway.post_message(
                 job_id, sender, text, attachments=attachments, msg_type=msg_type,
                 verified_operator=msg_type == "chat" and self.operator_for(request) is not None,
                 **({"reply": reply} if reply else {}),
@@ -401,7 +401,7 @@ class JobWriteHandlers:
             return error_response("state must be todo, done, or null", 400)
 
         try:
-            target = self._jobs().set_message_pin(job_id, body["job_uid"], msg_id, body["state"])
+            target = request.app.state.job_gateway.set_message_pin(job_id, body["job_uid"], msg_id, body["state"])
         except JobPinConflict as exc:
             return error_response(str(exc), 409)
         if target is None:
@@ -412,7 +412,7 @@ class JobWriteHandlers:
         """Soft-delete a message in a job thread."""
         if self.operator_for(request) is None:
             return error_response("operator access required", 403)
-        result = self._jobs().delete_message(job_id, msg_id)
+        result = request.app.state.job_gateway.delete_message(job_id, msg_id)
         if result is None:
             return self.missing_job(job_id)
         return {"ok": True, **result}
@@ -422,7 +422,7 @@ class JobWriteHandlers:
         body = await request.json()
         resolution = body.get("resolution", "dismissed")
         try:
-            result = self._jobs().resolve_message(job_id, msg_index, resolution)
+            result = request.app.state.job_gateway.resolve_message(job_id, msg_index, resolution)
         except IndexError:
             return error_response("invalid message index", 400)
         if result is None:

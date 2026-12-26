@@ -326,7 +326,7 @@ def chat_send(
                 or target["identity_id"] != recipient_identity or target["state"] != "active"
                 or not presence.is_online(recipient)):
             return "Error: the bound recipient is no longer present."
-    service = job_service if job_id else None
+    service = (job_gateway if job_gateway is not None else job_service) if job_id else None
     channel_store = store
     reply_id = None
     job_reply = None

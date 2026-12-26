@@ -3,7 +3,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from aichat.jobs.jobs import JobStore
-from aichat.jobs.read_gateway import JobReadGateway, JobReads
+from aichat.jobs.read_gateway import JobReadGateway
+from aichat.jobs.job_service import JobService
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,10 +127,28 @@ class LegacyLifecycleCommands(_StoreCommands):
                                          decision=decision, source=source)
 
 
-class JobGateway(JobReadGateway, LegacyWaitCommands, LegacyLifecycleCommands):
+class LegacyWriterCommands(_StoreCommands):
+    def set_message_pin(self, job_id, job_uid, msg_id, state):
+        return self._job_store.set_message_pin(job_id, job_uid, msg_id, state)
+
+    def delete_message(self, job_id, msg_id):
+        return self._job_store.delete_message(job_id, msg_id)
+
+    def resolve_message(self, job_id, msg_index, resolution):
+        return self._job_store.resolve_message(job_id, msg_index, resolution)
+
+
+class JobGateway(JobReadGateway, LegacyWaitCommands, LegacyLifecycleCommands, LegacyWriterCommands):
+    async def post_message(self, *args, **kwargs):
+        return await self._posts.post_message(*args, **kwargs)
+
+    def post_message_sync(self, *args, **kwargs):
+        return self._posts.post_message_sync(*args, **kwargs)
+
     def get(self, job_id: int) -> dict | None:
         return self.get_job(job_id)
 
-    def __init__(self, reader: JobReads, store: JobStore) -> None:
+    def __init__(self, reader: JobService, store: JobStore) -> None:
+        self._posts = reader
         JobReadGateway.__init__(self, reader)
         _StoreCommands.__init__(self, store)
