@@ -3,12 +3,12 @@ import argparse
 import json
 import os
 from functools import partial
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
 from playwright.sync_api import expect, sync_playwright
 
+from chat_composer import FixtureServer
 from chat_timeline import message, send
 from side_panels import QuietHandler, mock_chat_routes
 
@@ -32,6 +32,7 @@ def check(page, url, initial_off, screenshots):
         sockets.append(socket)
         socket.on_message(lambda frame: frames.append(json.loads(frame)))
     def seed():
+        assert not errors, errors
         page.wait_for_function("() => !!window.chatComposer?.mentions && !!window.Sessions")
         socket = sockets[-1]
         configure(False if initial_off else None)
@@ -167,7 +168,7 @@ if __name__ == "__main__":
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
     handler = partial(QuietHandler, directory=str(args.root.resolve()))
-    with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
+    with FixtureServer(("127.0.0.1", 0), handler) as server, sync_playwright() as pw:
         Thread(target=server.serve_forever, daemon=True).start()
         browser = pw.chromium.launch(headless=True, executable_path=os.environ.get("AICHAT_TEST_BROWSER"))
         unreadable = []
