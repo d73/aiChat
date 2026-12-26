@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
 from aichat.common.decision_cards import DecisionRejected
 
+from aichat.jobs.workflow import actions
 from aichat.jobs.job_reopen import ReopenConflict
 from aichat.jobs.job_watchdog import JobWatchdog, WatchdogConflict
 from aichat.jobs.inspector import InspectionViewer
@@ -45,6 +46,53 @@ class JobWriteHandlers:
     broadcast: Callable[[str], Awaitable[None]]
     on_operator_activity: Callable[[Request], Awaitable[None]] | None = None
 
+
+    async def create_workflow_job(self, request: Request):
+        body = await json_object(request)
+        if body and ("channel" not in body or {"created_by", "anchor_msg_id", "source_msg_id"} & body.keys()):
+            return error_response("Legacy direct creation is unavailable", 405)
+        actor = self.operator_for(request)
+        if not actor:
+            return operator_required()
+        if not body or not all(isinstance(body.get(k), str) and body[k].strip() for k in ("title", "channel")):
+            return error_response("Title and channel required", 400)
+        channel = body["channel"].strip()
+        assignee = body.get("assignee", "")
+        if not isinstance(assignee, str):
+            return error_response("Invalid assignee", 400)
+        options = dict(workflow=body.get("workflow", "standard"), reviewer=body.get("reviewer"))
+        try:
+            policy = getattr(request.app.state, "job_customization", None)
+            if policy is not None:
+                options.update(policy.creation(channel, body.get("tags", [])) or {})
+            return request.app.state.job_gateway.create_job(
+                title=body["title"], job_type="job", channel=channel, created_by=actor,
+                assignee=assignee.strip(), **options)
+        except ValueError as exc:
+            return error_response(str(exc), 400)
+
+    async def review_job(self, job_id: int, request: Request):
+        actor = self.operator_for(request)
+        gateway = request.app.state.job_gateway
+        if request.method == "GET":
+            job = gateway.get_job(job_id)
+            if not job:
+                return self.missing_job(job_id)
+            return {**job["workflow"], "actions": actions(job, actor, can_close=bool(actor))}
+        if not actor:
+            return operator_required()
+        body = await json_object(request)
+        if not body:
+            return error_response("Review action required", 400)
+        try:
+            result = gateway.review(job_id, job_uid=body.get("job_uid"), actor=actor,
+                                    expected_version=body.get("expected_version"),
+                                    action=body.get("action"), note=body.get("note", ""))
+        except PermissionError as exc:
+            return error_response(str(exc), 403)
+        except ValueError as exc:
+            return error_response(str(exc), 409)
+        return result or self.missing_job(job_id)
 
     async def demote_proposal(self, msg_id: int):
         """Demote a proposal-style message back to a regular chat message."""
@@ -231,6 +279,8 @@ class JobWriteHandlers:
         body = await request.json()
         if not isinstance(body, dict):
             return error_response("Expected a Job update object", 400)
+        if "workflow" in body or "reviewer" in body:
+            return error_response("Existing Jobs keep their workflow", 409)
         if "assignee" in body:
             if not self.can_reassign(request):
                 return JSONResponse({"error": "Only the operator or an active peer can reassign a Job."},
@@ -260,7 +310,10 @@ class JobWriteHandlers:
         if "status" in body:
             if self.operator_for(request) is None:
                 return error_response("Local operator session required", 403)
-            result = request.app.state.job_gateway.update_status(job_id, body["status"])
+            try:
+                result = request.app.state.job_gateway.update_status(job_id, body["status"])
+            except ValueError as exc:
+                return error_response(str(exc), 409)
             if result is None:
                 return self.missing_job(job_id, "not found or invalid transition")
         if "title" in body:
@@ -268,7 +321,7 @@ class JobWriteHandlers:
         if "assignee" in body:
             try:
                 result = request.app.state.job_gateway.update_assignee(job_id, body["assignee"])
-            except AssignmentConflict as exc:
+            except ValueError as exc:
                 return error_response(str(exc), 409)
         if "waiting_on" in body:
             try:
@@ -441,7 +494,10 @@ class JobWriteHandlers:
             except DecisionReconciliationPending as exc:
                 return error_response(str(exc), 503)
         else:
-            result = gateway.update_status(job_id, "archived", cancel=True)
+            try:
+                result = gateway.update_status(job_id, "archived", cancel=True)
+            except ValueError as exc:
+                return error_response(str(exc), 409)
         if result is None:
             return self.missing_job(job_id)
         return result
@@ -503,6 +559,8 @@ def build_router(handlers: JobWriteHandlers, *, missing_job: Callable[[int, str]
         return messages
 
     add_job_route("/api/jobs/{job_id}/inspect", inspect_job, methods=["GET"])
+    add_job_route("/api/jobs", handlers.create_workflow_job, methods=["POST"])
+    add_job_route("/api/jobs/{job_id}/review", handlers.review_job, methods=["GET", "POST"])
     add_job_route("/api/jobs", get_jobs, methods=["GET"])
     add_job_route("/api/jobs/events", delivery_events, methods=["GET"])
     add_job_route("/api/jobs/events/{event_id}", delivery_event, methods=["GET"])

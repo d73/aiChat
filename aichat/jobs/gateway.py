@@ -75,6 +75,12 @@ class LegacyLifecycleCommands(_StoreCommands):
     def delivery_events(self, **filters):
         return self._job_store.delivery_events(**filters)
 
+    def create_job(self, **fields):
+        return self._job_store.create(**fields)
+
+    def review(self, job_id, **fields):
+        return self._job_store.review(job_id, **fields)
+
     def pending_assignment_deliveries(self) -> list[dict]:
         return self._job_store.pending_assignment_deliveries()
 
@@ -83,11 +89,11 @@ class LegacyLifecycleCommands(_StoreCommands):
                instructions: str, title: str | None = None, spec: str | None = None,
                decision_cards: list[dict] | None = None, handoff_policy: dict | None = None,
                authorize_policy: Callable[[], bool] = lambda: False, quota_episode: str | None = None,
-               expected_version: int | None = None) -> dict | None:
+               expected_version: int | None = None, workflow="standard", reviewer=None) -> dict | None:
         return self._job_store.assign(
             job_id, channel=channel, assigned_by=assigned_by, assigned_by_identity_id=assigned_by_identity_id,
             assignee_identity_id=assignee_identity_id, assignee_name=assignee_name, instructions=instructions,
-            title=title, spec=spec, decision_cards=decision_cards, handoff_policy=handoff_policy,
+            workflow=workflow, reviewer=reviewer, title=title, spec=spec, decision_cards=decision_cards, handoff_policy=handoff_policy,
             authorize_policy=authorize_policy, quota_episode=quota_episode, expected_version=expected_version,
         )
 

@@ -20,7 +20,7 @@ aiChat/aichat/jobs/gateway.py _job_store.add_message 1
 aiChat/aichat/jobs/gateway.py _job_store.assign 1
 aiChat/aichat/jobs/gateway.py _job_store.bind_wait_wake 1
 aiChat/aichat/jobs/gateway.py _job_store.close_as_peer 1
-aiChat/aichat/jobs/gateway.py _job_store.create 1
+aiChat/aichat/jobs/gateway.py _job_store.create 2
 aiChat/aichat/jobs/gateway.py _job_store.decide_reopen 1
 aiChat/aichat/jobs/gateway.py _job_store.decision_answer_guard 1
 aiChat/aichat/jobs/gateway.py _job_store.decline 1
@@ -45,6 +45,7 @@ aiChat/aichat/jobs/gateway.py _job_store.request_reopen 1
 aiChat/aichat/jobs/gateway.py _job_store.resolve_message 1
 aiChat/aichat/jobs/gateway.py _job_store.resolve_restart_waits 1
 aiChat/aichat/jobs/gateway.py _job_store.restore_updated_at 1
+aiChat/aichat/jobs/gateway.py _job_store.review 1
 aiChat/aichat/jobs/gateway.py _job_store.rotate 1
 aiChat/aichat/jobs/gateway.py _job_store.save_quota_grace 1
 aiChat/aichat/jobs/gateway.py _job_store.set_decision_cards 1

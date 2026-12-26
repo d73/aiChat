@@ -7,7 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 MAP = ROOT / "aiChat/docs/gradual/writer-sites.txt"
 SPECIFIC = set("""
-update_title update_status update_assignee update_waiting_on set_wait_target
+review create_job update_title update_status update_assignee update_waiting_on set_wait_target
 request_reopen decide_reopen close_as_peer transition_job update_handoff_policy
 quota_handoff_action reconcile_quota_pauses configure_quota_handoffs save_quota_grace
 resolve_restart_waits bind_wait_wake finish_wait_wake tick_watchdog watchdog_action

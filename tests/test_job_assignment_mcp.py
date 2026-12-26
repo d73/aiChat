@@ -47,6 +47,18 @@ class JobAssignmentMcpTests(unittest.TestCase):
     def take_wake(self, agent):
         return take_trigger(self.data / f"{agent['name']}_queue.jsonl", agent["identity_id"])
 
+    def test_independent_job_review(self):
+        invite = self.assign(title="Review", workflow="independent_review", reviewer="other")
+        key = invite["job_id"]
+        worker = self.context(self.worker)
+        bridge.job_accept(key, invite["assignment_id"], ctx=worker)
+        job = self.jobs.get(key)
+        self.assertIn("Error", bridge.job_close(key, 1, ctx=worker))
+        self.assertIn("awaiting_review", bridge.job_review(key, job["uid"], 1, "request", ctx=worker))
+        self.assertIn("Error", bridge.job_review(key, job["uid"], 2, "approve", ctx=worker))
+        self.assertIn("approved", bridge.job_review(key, job["uid"], 2, "approve", ctx=self.context(self.other)))
+        self.assertIn("completed", bridge.job_close(key, 3, ctx=worker))
+
     def test_only_active_peer_can_create_and_reused_name_grants_no_access(self):
         on_change = Mock()
         self.jobs.on_change(on_change)

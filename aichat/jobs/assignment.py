@@ -13,6 +13,7 @@ from aichat.jobs.job_lifecycle import (
     next_lifecycle,
 )
 
+from .workflow import new_workflow
 from .contracts import JobStorage, QuotaState, WaitPermissionError
 
 MAX_JOB_BODY_LENGTH = 1000
@@ -91,7 +92,8 @@ class Assignments(JobStorage):
                assignee_identity_id: str, assignee_name: str, instructions: str,
                title: str | None = None, spec: str | None = None,
                decision_cards: list[dict] | None = None, handoff_policy: dict | None = None,
-               authorize_policy=lambda: False, quota_episode=None, expected_version=None) -> dict | None:
+               authorize_policy=lambda: False, quota_episode=None, expected_version=None,
+               workflow="standard", reviewer=None, workflow_scope=None, workflow_policy_version=1) -> dict | None:
         """Create or reassign a creator-owned To Do Job with one bound invitation."""
         if is_system_channel(channel):
             raise ValueError(SYSTEM_READ_ONLY)
@@ -126,9 +128,12 @@ class Assignments(JobStorage):
                 raise WaitPermissionError("Only a verified assigner can set handoff policy on an assignment.")
             if job_id is None:
                 job = self._new_job_locked(title, "job", channel, assigned_by, new_lifecycle())
+                job["workflow"] = new_workflow(assignee_name, workflow, reviewer, workflow_scope, workflow_policy_version)
                 if decision_cards is not None:
                     job["decision_cards"] = self._validate_decision_cards_locked(job, decision_cards)
             else:
+                if workflow != "standard" or reviewer or workflow_scope:
+                    raise ValueError("Existing Jobs keep their workflow")
                 job = self._assignment_job_locked(job_id, channel)
                 if job is None:
                     return None

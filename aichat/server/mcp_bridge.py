@@ -604,6 +604,7 @@ def chat_read(
             "body": body,
             "status": job.get("status", ""),
             "lifecycle": job.get("lifecycle"),
+            "workflow": job.get("workflow"),
             "channel": job.get("channel", ""),
             "created_by": job.get("created_by", ""),
             "assignee": job.get("assignee", ""),
@@ -1038,7 +1039,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
                title: str | None = None, channel: str | None = None, ctx: Context | None = None,
                *, spec: str | None = None, decision_cards: list[dict] | None = None,
                handoff_policy: dict | None = None, quota_episode: str | None = None,
-               expected_version: int | None = None) -> str:
+               expected_version: int | None = None, workflow: str = "standard", reviewer: str | None = None) -> str:
     """Create and assign a Job by title, or reassign your own To Do Job.
 
     An active peer registration is required to create a new Job.
@@ -1073,7 +1074,7 @@ def job_assign(assignee: str, instructions: str, job_id: int | None = None,
 
     try:
         job = service.assign(
-            job_id, channel, actor=actor, recipient=recipient,
+            job_id, channel, actor=actor, recipient=recipient, workflow=workflow, reviewer=reviewer,
             instructions=instructions, title=title, spec=spec, decision_cards=decision_cards,
             handoff_policy=handoff_policy, authorize_policy=lambda: _active_job_peer(actor),
             quota_episode=quota_episode, expected_version=expected_version,
@@ -1237,6 +1238,27 @@ def job_inspect(job_id: int, cursor: str | None = None, ctx: Context | None = No
         return _job_query(ctx, lambda gateway, viewer: gateway.inspect_job(job_id, viewer=viewer, cursor=cursor))
     except ValueError:
         return "Error: invalid or stale cursor. Refresh without a cursor."
+
+
+def job_review(job_id: int, job_uid: str, expected_version: int, action: str,
+               note: str = "", ctx: Context | None = None) -> str:
+    """Assignee may request review. Reviewer may request_changes or approve using the lifecycle version."""
+    if _jobs_disabled():
+        return _JOBS_DISABLED
+    actor = _assignment_actor(ctx)
+    if not actor or not _lifecycle_available():
+        return "Error: authenticated Job access required."
+    try:
+        job = _lifecycle_commands().review(job_id, job_uid=job_uid, expected_version=expected_version,
+                                           actor=actor["name"], identity=actor["identity_id"],
+                                           action=action, note=note)
+    except (ValueError, PermissionError) as exc:
+        return f"Error: {exc}"
+    except OSError:
+        return "Error: review could not be saved."
+    if job is None:
+        return "Error: Job unavailable."
+    return json.dumps({**_job_reference(job), "workflow": job["workflow"], "lifecycle": job["lifecycle"]})
 
 
 def job_close(job_id: int, expected_version: int, note: str | None = None,
@@ -1411,7 +1433,7 @@ _ALL_TOOLS = [
     chat_send, chat_read, chat_resync, chat_join, chat_who, chat_rules, chat_decision,
     chat_channels, chat_channel_work_folder, chat_set_hat, chat_claim, chat_summary,
     job_discover, job_inspect,
-    job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close,
+    job_assign, job_accept, job_decline, job_set_waiting_on, job_set_wait_target, job_close, job_review,
     job_set_decision_cards, job_set_handoff_policy, job_quota_handoff,
     decision_mail_claim, decision_mail_start_send, decision_mail_report, decision_mail_check_replies_now,
 ]

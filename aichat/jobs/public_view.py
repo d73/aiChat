@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 
+from .workflow import workflow_for
 from .job_lifecycle import CLOSED
 from .job_watchdog import public_state
 from .waiting import _WAIT_TARGET
@@ -38,6 +39,7 @@ def public_job(job, jobs, can_read, *, now, quota_fallback):
             public[key] = deepcopy(value)
         else:
             public[key] = value
+    public["workflow"] = deepcopy(workflow_for(job))
     public.setdefault("waiting_on", None)
     public["watchdog"] = public_state(job, now)
     if (fallback := quota_fallback(job)) and job["lifecycle"]["core_id"] != CLOSED:

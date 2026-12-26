@@ -20,6 +20,7 @@ from aichat.common.rotation import (
     recover_rotation,
 )
 from aichat.jobs.delivery import Deliveries, acknowledge, journal_changes
+from aichat.jobs.workflow import ReviewCommands, guard_changes, new_workflow, restored_workflow
 from aichat.jobs.job_archive import job_lines, plan_archive
 from aichat.jobs.job_lifecycle import (
     ACTIVE,
@@ -79,7 +80,7 @@ class DecisionReconciliationPending(OSError):
     """A closed Job's decision cards still need to be written before deletion."""
 
 
-class JobRepository(Deliveries, Waiting, MessagePins, GuardHistory):
+class JobRepository(ReviewCommands, Deliveries, Waiting, MessagePins, GuardHistory):
     @staticmethod
     @abstractmethod
     def _write_text(path: Path, text: str | Iterable[str]) -> None:
@@ -341,10 +342,11 @@ class JobRepository(Deliveries, Waiting, MessagePins, GuardHistory):
                proposal_writer: str | None = None,
                proposal_author: str | None = None,
                proposal_author_identity: str | None = None,
+               archived_workflow: dict | None = None,
                archived_lifecycle: dict | None = None,
                archived_lifecycle_events: list[dict] | None = None,
                decision_cards: list[dict] | None = None,
-               handoff_policy: dict | None = None) -> dict:
+               handoff_policy: dict | None = None, workflow="standard", reviewer=None, workflow_scope=None, workflow_policy_version=1) -> dict:
         """Create a new job. Returns the job dict."""
         if is_system_channel(channel):
             raise ValueError(SYSTEM_READ_ONLY)
@@ -380,6 +382,12 @@ class JobRepository(Deliveries, Waiting, MessagePins, GuardHistory):
             a = self._new_job_locked(title, job_type, channel, created_by, lifecycle, uid=uid, body=body,
                                      assignee=assignee, anchor_msg_id=anchor_msg_id,
                                      created_at=created_at, updated_at=updated_at)
+            if archived_workflow is not None:
+                a["workflow"] = restored_workflow(a["assignee"], archived_workflow)
+            else:
+                a["workflow"] = new_workflow(a["assignee"], workflow, reviewer, workflow_scope, workflow_policy_version)
+                if workflow == "independent_review" and lifecycle["core_id"] == CLOSED:
+                    raise ValueError("Cannot create closed work without approval")
             if source_msg_id is not None:
                 a["source_msg_id"] = source_msg_id
             if proposal_writer is not None:
@@ -521,6 +529,16 @@ class JobRepository(Deliveries, Waiting, MessagePins, GuardHistory):
         }
 
     def _save_new_job_locked(self, job):
+        flow = job.get("workflow")
+        # Absence is the permanent Standard v1 pin, preserving legacy bytes.
+        if flow and flow["id"] == "standard":
+            del job["workflow"]
+        if flow and flow["id"] == "independent_review":
+            if self._wait_identity:
+                job["_reviewer_identity"] = self._wait_identity(flow["reviewer"])
+                job["_worker_identity"] = self._wait_identity(job["assignee"])
+                if job["_reviewer_identity"] and job["_reviewer_identity"] == job["_worker_identity"]:
+                    raise ValueError("Reviewer and worker must be distinct")
         job.update(journal_changes({}, job))
         self._next_id += 1
         self._jobs.append(job)
@@ -543,6 +561,13 @@ class JobRepository(Deliveries, Waiting, MessagePins, GuardHistory):
         previous = []
         try:
             for job, changes in updates:
+                guard_changes(job, changes)
+                if "assignee" in changes and job.get("workflow", {}).get("id") == "independent_review":
+                    if self._wait_identity:
+                        worker = self._wait_identity(changes["assignee"])
+                        if worker and worker == job.get("_reviewer_identity"):
+                            raise ValueError("Reviewer cannot be assigned this Job")
+                        changes["_worker_identity"] = worker
                 previous.append((job, dict(job)))
                 job.update(journal_changes(job, changes))
             self._save()

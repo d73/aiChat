@@ -243,6 +243,7 @@ class AssignmentRepository(Protocol):
         spec: str | None, decision_cards: list[dict] | None = None,
         handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
         quota_episode: str | None = None, expected_version: int | None = None,
+        workflow="standard", reviewer=None,
     ) -> dict | None: ...
 
     def accept(
@@ -279,10 +280,13 @@ class JobAssignmentService:
         instructions: str, title: str | None, spec: str | None, decision_cards: list[dict] | None = None,
         handoff_policy: dict | None = None, authorize_policy: Callable[[], bool] = lambda: False,
         quota_episode: str | None = None, expected_version: int | None = None,
+        workflow="standard", reviewer=None,
     ) -> dict | None:
         if job_id is None:
             self.authorize_creation(actor)
         options = {} if handoff_policy is None else {"handoff_policy": handoff_policy, "authorize_policy": authorize_policy}
+        if workflow != "standard" or reviewer:
+            options.update(workflow=workflow, reviewer=reviewer)
         if quota_episode is not None:
             options.update(quota_episode=quota_episode, expected_version=expected_version)
         return self._repository.assign(
