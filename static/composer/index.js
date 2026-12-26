@@ -79,6 +79,7 @@ export function createChatComposer({ state, escapeHtml, orderedAgentEntries, upd
 
     function canSend(text) {
         if (document.body?.classList.contains('main-job')) return window.Jobs.canSend(text);
+        if (replies.replyingTo?.bound && window.Jobs?.enabled === false) return false;
         if (uploads.channelUploads || !text) return false;
         if (!uploads.pendingAttachments.length) {
             if (mentions.isRetained()) return false;

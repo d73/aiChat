@@ -32,7 +32,7 @@
     <link rel="stylesheet" href="/static/visible-controls.css?v=2">
     <link rel="stylesheet" href="/static/agent-popovers.css?v=2">
     <link rel="stylesheet" href="/static/sessions.css?v=225">
-    <link rel="stylesheet" href="/static/jobs.css?v=265">
+    <link rel="stylesheet" href="/static/jobs.css?v=266">
     <link rel="stylesheet" href="/static/inbox.css?v=3">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=2">
   <link rel="stylesheet" href="/static/design/shared.css">
@@ -173,7 +173,25 @@
                     <span class="typing-name"></span> is thinking...
                 </div>
             </main>
-            <main id="main-job-view" aria-label="Job conversation" hidden inert></main>
+            <main id="main-job-view" aria-label="Job conversation" hidden inert>
+                <section id="jobs-unavailable" aria-labelledby="jobs-off-title" hidden>
+                    <header><strong id="jobs-off-id"></strong><span>Unavailable</span></header>
+                    <div class="jobs-off-body">
+                        <h2 id="jobs-off-title">Jobs is off in this room</h2>
+                        <p id="jobs-off-summary"></p>
+                        <div id="jobs-off-draft">
+                            <small id="jobs-off-label"></small>
+                            <p id="jobs-off-text"></p>
+                            <ul id="jobs-off-files"></ul>
+                        </div>
+                        <p id="jobs-off-resume">You can resume this draft when Jobs is back on.</p>
+                    </div>
+                    <footer>
+                        <button type="button" id="jobs-copy">Copy text</button>
+                        <button type="button" id="jobs-return"></button>
+                    </footer>
+                </section>
+            </main>
         <footer id="chat-composer">
             <div id="mention-toggles-row">
                 <div id="mention-toggles"></div>
@@ -857,7 +875,7 @@
         <label><input type="checkbox" value="attention">Needs You <span id="job-filter-count">(0)</span></label>
     </div>
     <script src="/static/jobs/watchdog.js?v=1"></script>
-    <script src="/static/jobs.js?v=289"></script>
+    <script src="/static/jobs.js?v=290"></script>
     <script src="/static/system-channel.js?v=9"></script>
     <script src="/static/channels.js?v=251"></script>
     <script src="/static/rules-transfer.js?v=3"></script>
@@ -868,7 +886,7 @@
     <script src="/static/header-toolbar.js?v=8"></script>
     <script src="/static/visible-controls.js?v=3"></script>
     <script src="/static/timeline.js?v=21"></script>
-    <script type="module" src="/static/composer/index.js?v=26"></script>
+    <script type="module" src="/static/composer/index.js?v=27"></script>
     <script src="/static/presence-ui.js?v=11"></script>
     <script src="/static/web-port-settings.js?v=4"></script>
     <script src="/static/chat/state.js?v=1"></script>
@@ -880,18 +898,18 @@
     <script src="/static/chat/history.js?v=2"></script>
     <script src="/static/chat/socket.js?v=5"></script>
     <script src="/static/chat/settings.js?v=5"></script>
-    <script src="/static/chat/panels.js?v=15"></script>
+    <script src="/static/chat/panels.js?v=16"></script>
     <script src="/static/chat/roles.js?v=6"></script>
     <script src="/static/chat/agents.js?v=5"></script>
     <script src="/static/chat/message-actions.js?v=7"></script>
     <script src="/static/chat/attachments.js?v=1"></script>
     <script src="/static/chat/schedules.js?v=4"></script>
-    <script src="/static/chat/decisions.js?v=3"></script>
+    <script src="/static/chat/decisions.js?v=4"></script>
     <script src="/static/chat/help.js?v=4"></script>
     <script src="/static/chat/composer.js?v=2"></script>
     <script src="/static/chat/message-list.js?v=2"></script>
     <script src="/static/chat.js?v=338"></script>
-    <script src="/static/chat/inbox.js?v=8"></script>
+    <script src="/static/chat/inbox.js?v=9"></script>
     <script src="/static/ai-usage-rings.js?v=3"></script>
     <script src="/static/suite-settings.js?v=10"></script>
     <dialog id="clear-chat-confirm" aria-labelledby="clear-chat-title">
