@@ -26,9 +26,13 @@ function section(parent, heading) {
     return part;
 }
 
+function statusLabel(status) {
+    return ({ 'core.todo': 'To Do', 'core.active': 'Active', 'core.closed': 'Closed' })[status] ?? status;
+}
+
 function renderSnapshot(body, { summary, assignment, wait, actions }) {
     const info = element('section');
-    info.append(row('#' + summary.id + '  /  #' + summary.channel, summary.status),
+    info.append(row('#' + summary.id + '  /  #' + summary.channel, statusLabel(summary.status)),
         element('h2', summary.title));
     body.append(info);
     const by = assignment?.assigned_by;
@@ -36,7 +40,7 @@ function renderSnapshot(body, { summary, assignment, wait, actions }) {
         [assignment?.state, by && 'Assigned by ' + by].filter(Boolean).join(' · ')));
     const waiting = section(body, 'Waiting on');
     if (!wait) waiting.append('None');
-    else if (wait.kind === 'job') waiting.append(row('#' + wait.job_id + '  ' + wait.title, wait.status));
+    else if (wait.kind === 'job') waiting.append(row('#' + wait.job_id + '  ' + wait.title, statusLabel(wait.status)));
     else if (wait.kind === 'person') waiting.append(wait.name);
     else waiting.append(wait.kind === 'server_restart' ? 'Server restart' : 'Details unavailable');
     section(body, 'Your permissions').append(actions.join('  ·  ') || 'None',
@@ -70,7 +74,10 @@ export function createInspector(currentId) {
         thread.classList.remove('inspecting');
         document.body.classList.remove('inspecting-job');
         viewport.scrollTop = top;
-        if (restore) trigger.focus({ preventScroll: true });
+        if (restore) {
+            trigger.focus({ preventScroll: true });
+            window.markJobRead(currentId());
+        }
         return true;
     }
 

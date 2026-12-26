@@ -20,9 +20,9 @@ def check(page, url, sidebar):
     mock_chat_routes(page, lambda socket: socket.on_message(lambda frame: frames.append(frame)))
     job = dict(id=41, uid="job-41", title="Review", channel="general", status="open")
     snapshot = dict(
-        summary={key: job[key] for key in ("id", "title", "channel", "status")},
+        summary=dict(id=41, title="Review", channel="general", status="core.active"),
         assignment=dict(assignee="Morgan", assigned_by="Riley", state="accepted"),
-        wait=dict(kind="job", job_id=121, title="Build installer", status="open"),
+        wait=dict(kind="job", job_id=121, title="Build installer", status="core.todo"),
         actions=["Change wait"], history=[dict(label="Accepted assignment", actor="Morgan",
                                                time=1700000000)], next_cursor="older+page",
     )
@@ -91,9 +91,12 @@ def check(page, url, sidebar):
     first = request("Inspect")
     expect(inspector).to_contain_text(re.compile("loading", re.I))
     first.fulfill(json=snapshot)
-    for value in ("Morgan", "Riley", "Build installer", "Change wait", "Accepted assignment"):
+    for value in ("Active", "To Do", "Morgan", "Riley", "Build installer", "Change wait", "Accepted assignment"):
         expect(inspector.get_by_text(value, exact=False).first).to_be_visible()
     expect(button("Change wait")).to_have_count(0)
+    page.evaluate("""Hub.emit('job', {action: 'message', data: {job_id: 41,
+        message: {id: 51, sender: 'worker', text: 'New while inspecting'}}})""")
+    assert page.evaluate("jobUnread[41]") == 1
     assert inspector.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     request("older", "older+page").fulfill(json=dict(snapshot, next_cursor=None, history=[
         dict(label="Created job", actor="Riley", time=None)]))
@@ -105,6 +108,8 @@ def check(page, url, sidebar):
     expect(inspector).not_to_contain_text("Build installer")
     page.keyboard.press("Escape")
     restored()
+    expect(thread.get_by_text("New while inspecting")).to_have_count(1)
+    assert page.evaluate("jobUnread[41]") == 0
     request("Inspect").fulfill(status=500, json={})
     request("retry").fulfill(json=snapshot)
     expect(inspector).to_contain_text("Build installer")

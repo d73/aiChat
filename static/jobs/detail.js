@@ -748,7 +748,7 @@ export function createJobDetail({
         scroll.captureInput(viewport);
         content.querySelector(':is(.job-thread-empty, .job-thread-error)')?.remove();
         thread.append(message, content);
-        scroll.followLiveMessage(viewport);
+        if (viewport.clientHeight) scroll.followLiveMessage(viewport);
     }
 
     function removeLiveMessage(jobId, messageId) {

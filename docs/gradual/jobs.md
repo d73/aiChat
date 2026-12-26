@@ -176,6 +176,8 @@ a replaceable renderer and durable effect migration are later phases.
 
 ## G2 · Inspector query contract
 
+Agents can use job_discover(channel=None, status=None) and job_inspect(job_id, cursor=None) with their active peer session. Discovery returns only summaries.
+
 Use the existing Jobs list to find a visible Job by channel and status.
 For example, request `GET /api/jobs?channel=dtu`, then use the selected
 number in `GET /api/jobs/124/inspect`. The session determines the viewer.
@@ -185,7 +187,7 @@ Example first page for a reader who cannot see the linked Job
 
 ```json
 {
-  "summary": {"id": 124, "channel": "dtu", "title": "Verify package", "status": "active"},
+  "summary": {"id": 124, "channel": "dtu", "title": "Verify package", "status": "core.active"},
   "assignment": {"assignee": "Morgan", "assigned_by": "Riley", "state": "accepted"},
   "wait": {"kind": "unavailable"},
   "actions": [],

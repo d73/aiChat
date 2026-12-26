@@ -127,7 +127,8 @@ function setJobsEnabled(enabled) {
 Hub.on('settings', event => setJobsEnabled(event.data?.jobs_enabled !== false));
 
 function isViewingJob(id) {
-    return activeJobId === id && !document.getElementById('jobs-conversation-view').closest('.hidden, [hidden], [inert]');
+    return activeJobId === id && !document.body.classList.contains('inspecting-job')
+        && !document.getElementById('jobs-conversation-view').closest('.hidden, [hidden], [inert]');
 }
 
 const jobAttention = window.createJobAttention({
@@ -793,10 +794,10 @@ function handleJobEvent(action, data) {
             window.playNotificationSound(sender);
         }
 
-        // If we're viewing this job, append the message. Otherwise count unread.
-        if (isViewingThis) {
-            jobDetail.appendLiveMessage(data.message);
-            if (!document.body.classList.contains('inspecting-job')) markJobRead(data.job_id);
+        // Keep the hidden thread current without acknowledging it behind Inspect.
+        if (isViewingThis) jobDetail.appendLiveMessage(data.message);
+        if (isViewingThis && isViewingJob(data.job_id)) {
+            markJobRead(data.job_id);
         } else if (!isSelfMessage) {
             jobUnread[data.job_id] = (jobUnread[data.job_id] || 0) + 1;
             // A mention of you in another job thread plays the normal mention sound
@@ -1013,7 +1014,7 @@ function renderJobsBadge() {
 
 function markJobRead(jobId) {
     if (!jobsEnabled) return;
-    if (jobId == null) return;
+    if (jobId == null || (activeJobId === jobId && document.body.classList.contains('inspecting-job'))) return;
     jobUnread[jobId] = 0;
     document.querySelector(`#jobs-list .job-card[data-id="${CSS.escape(String(jobId))}"] .job-unread-dot`)?.remove();
     updateJobsBadge();
