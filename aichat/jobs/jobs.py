@@ -1,6 +1,7 @@
 """Public Job store. All operations share a single repository and lock."""
 
 import time as time
+from pathlib import Path
 
 from aichat.common.atomic_io import atomic_write_text, quota_wake_lock
 
@@ -31,6 +32,15 @@ __all__ = [
     "JobStore", "MAX_ASSIGNMENT_SUMMARY_LENGTH", "MAX_JOB_BODY_LENGTH", "MAX_WAIT_CHAIN",
     "WaitPermissionError", "authorize_assigner", "normalize_waiting_on", "parse_wait_target",
 ]
+
+
+def prepare_jobs_path(data_dir: Path) -> Path:
+    """Called only at enabled startup, before opening the store."""
+    destination = data_dir / "jobs.json"
+    legacy = data_dir / "activities.json"
+    if not destination.exists() and legacy.exists():
+        legacy.rename(destination)
+    return destination
 
 
 class JobStore(JobRepository):

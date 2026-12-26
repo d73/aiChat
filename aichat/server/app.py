@@ -23,7 +23,7 @@ from aichat.server.message_dispatch import MessageDispatcher
 from aichat.server.store import MessageStore
 from aichat.server.rules import RuleStore
 from aichat.server.summaries import SummaryStore
-from aichat.jobs.jobs import JobStore
+from aichat.jobs.jobs import JobStore, prepare_jobs_path
 from aichat.jobs.job_service import JobService
 from aichat.jobs.gateway import JobGateway, LegacyWriterCommands
 from aichat.server.quota_policy import configure_handoffs
@@ -546,9 +546,10 @@ class Application(AppContext):
     def _rename_channel_references(self, old_name: str, new_name: str):
         # Keep the old name available for retry until both dependent stores are saved.
         self.require_schedules().rename_channel(old_name, new_name)
-        if self.app.state.jobs_enabled:
-            self.require_jobs().rename_channel(old_name, new_name)
-            for job in self.require_jobs().list_all(channel=new_name):
+        gateway = self.app.state.job_gateway
+        if gateway is not None:
+            gateway.rename_channel(old_name, new_name)
+            for job in gateway.list_jobs(new_name, ""):
                 self._on_job_change("update", job)
         for schedule in self.require_schedules().list_all():
             if schedule.get("channel") == new_name:
@@ -627,13 +628,9 @@ class Application(AppContext):
 
         self.summaries = SummaryStore(str(Path(data_dir) / "summaries.json"))
 
-        # Migrate legacy activities.json → jobs.json
-        jobs_path = Path(data_dir) / "jobs.json"
         self.jobs = None
         if enabled:
-            legacy_activities = Path(data_dir) / "activities.json"
-            if not jobs_path.exists() and legacy_activities.exists():
-                legacy_activities.rename(jobs_path)
+            jobs_path = prepare_jobs_path(Path(data_dir))
 
             self.jobs = JobStore(str(jobs_path), history_next_id=self.store.next_job_id_from_history, message_store=self.store,
                             boot_id=_SERVER_BOOT_ID, wait_identity=self._registered_wait_assignee, record_event=record_event,
@@ -646,12 +643,12 @@ class Application(AppContext):
         self.app.state.decision_template_path = config_dir(data_path) / DECISION_TEMPLATE_FILENAME
 
         # First recovery precedes registry and JobService construction.
-        maintenance = LegacyWriterCommands(job_store)
+        maintenance = LegacyWriterCommands(job_store) if job_store is not None else None
 
         def rotate_data():
-            if job_store is not None:
+            if maintenance is not None:
                 maintenance.reconcile_decision_cards()
-            maintain(data_path, message_store, job_store, limits)
+            maintain(data_path, message_store, maintenance, limits)
 
         rotate_data()
         rotation_sources = [log_path, *(logs_dir(data_path) / name for name in SERVER_LOGS)]

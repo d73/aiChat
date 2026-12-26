@@ -6,7 +6,8 @@ from unittest.mock import Mock, patch
 
 from aichat.jobs.gateway import JobGateway
 from aichat.jobs.job_service import JobService
-from aichat.jobs.jobs import JobStore
+from aichat.jobs.jobs import JobStore, prepare_jobs_path
+from aichat.common.rotation import maintain, RotationLimits
 from aichat.server.web_routes.jobs import JobWriteHandlers
 
 
@@ -18,6 +19,27 @@ class RemainingCommands(unittest.IsolatedAsyncioTestCase):
         self.key = self.store.create("First", "job", "general", "user")["id"]
         self.events = []
         self.store.on_change(lambda action, data: self.events.append(action))
+
+    def test_bootstrap_only_moves_legacy_when_destination_absent(self):
+        root = self.path.parent / "bootstrap"
+        root.mkdir()
+        legacy = root / "activities.json"
+        legacy.write_bytes(b"[]")
+        target = prepare_jobs_path(root)
+        self.assertFalse(legacy.exists())
+        legacy.write_bytes(b"[{}]")
+        self.assertEqual(prepare_jobs_path(root), target)
+        self.assertEqual((target.read_bytes(), legacy.read_bytes()), (b"[]", b"[{}]"))
+
+    def test_rotation_delegates_once_and_skips_absent_jobs(self):
+        chat = Mock()
+        limits = RotationLimits(job_zip_retention_days=1)
+        with patch.object(self.store, "rotate") as rotate, patch.object(self.store, "expire_archives") as expire:
+            maintain(self.path.parent, chat, self.gateway, limits)
+            maintain(self.path.parent, chat, None, limits)
+            rotate.assert_called_once()
+            expire.assert_called_once_with(rotate.call_args.args[1])
+            self.assertEqual(chat.rotate.call_count, 2)
 
     async def test_metadata_and_delete(self):
         other = self.store.create("Second", "job", "general", "user")["id"]
