@@ -40,6 +40,20 @@ class Profile:
                               notify_decision_closed=self.effects)
         self.store.on_change(self.effects)
 
+    def customization_app(self, reviewer="reviewer"):
+        """Mount G6 only on a fresh test app backed by this temporary JobStore."""
+        from fastapi import FastAPI
+        from aichat.jobs.customization import JobCustomization
+        from aichat.server.web_routes.customization import build_router
+
+        app = FastAPI()
+        app.state.jobs_enabled = True
+        app.state.job_customization = JobCustomization(
+            self.store, channel="dtu", reviewer=reviewer, test_room=True,
+        )
+        app.include_router(build_router())
+        return app
+
     def invite(self, name):
         return self.store.assign(
             None, channel="team", assigned_by="leader", assigned_by_identity_id="leader-id",
