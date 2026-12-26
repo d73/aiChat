@@ -1,7 +1,9 @@
 """G1.4 recovery contracts using the existing isolated store fixtures."""
+import asyncio
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from aichat.jobs.gateway import JobGateway
 from tests import test_job_watchdog as watchdog
 from tests import test_quota_handoff as quota
 from tests import test_schedules as schedules
@@ -17,6 +19,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
 
     def test_snooze_between_poll_and_tick_survives_restart(self):
         f = self.fixture(watchdog.JobWatchdogTests)
+        f.watchdog.jobs = JobGateway(None, f.jobs)
         tick = f.jobs.tick_watchdog
 
         def snooze_first(*args):
@@ -27,6 +30,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
             f.tick(15)
             write.assert_called_once()
         f.open_stores()
+        f.watchdog.jobs = JobGateway(None, f.jobs)
         f.tick(44.99)
         self.assertEqual(f.job_alerts(), [])
         f.agents.trigger_sync.assert_not_called()
@@ -93,6 +97,7 @@ class BackgroundRecoveryTests(unittest.TestCase):
         f.jobs.set_wait_target(f.job["id"], restart, can_read=f.reader, is_operator=True)
         room = waits.Application()
         room.jobs = waits.JobStore(f.path, boot_id="boot-b")
+        room.app.state.job_gateway = JobGateway(None, room.jobs)
         room.registry = Mock()
         room.registry.get_instance.return_value = {"identity_id": "worker-id"}
         room.agents = Mock()
@@ -103,12 +108,13 @@ class BackgroundRecoveryTests(unittest.TestCase):
         self.assertEqual(room.jobs.pending_wait_wakes(), [])
 
         # Resume after readiness. The first enqueue refuses delivery during a toggle.
-        room.jobs.resolve_restart_waits()
+        room.app.state.job_gateway.resolve_restart_waits()
         wake, = room.jobs.pending_wait_wakes()
         self.assertEqual(wake["job_id"], f.job["id"])
         room._dispatch_wait_wakes()
         room.jobs = waits.JobStore(f.path, boot_id="boot-b")
-        room.jobs.resolve_restart_waits()
+        room.app.state.job_gateway = JobGateway(None, room.jobs)
+        room.app.state.job_gateway.resolve_restart_waits()
         pending, = room.jobs.pending_wait_wakes()
         self.assertEqual(pending["uid"], wake["uid"])
         room._dispatch_wait_wakes()
@@ -132,3 +138,27 @@ class BackgroundRecoveryTests(unittest.TestCase):
             event.assert_called_once()
         f.delivered.assert_called_once()
         self.assertEqual(f.messages.get_recent()[0]["text"], "@codex ping")
+
+    def test_disabled_pass_keeps_registry_and_status_without_job_effects(self):
+        f = self.fixture(waits.JobWaitTargetTests)
+        room = waits.Application()
+        state = room.app.state
+        state.jobs_enabled = False
+        state.job_gateway = None
+        state.quota_producers = Mock()
+        state.job_waits_ready = Mock()
+        room.registry = Mock()
+        room.agents = Mock()
+        room.broadcast_status = AsyncMock()
+        with (patch("aichat.server.app.PresenceMonitor") as monitor,
+              patch.object(room, "_expire_crashed_agents", return_value=set())):
+            monitor.return_value.poll.return_value = (set(), False)
+            check = room._make_background_check(f.path.parent, None, None)
+            self.assertTrue(check())
+            room._dispatch_wait_wakes()
+            asyncio.run(room._quota_report_changed())
+        room.registry.reconcile_quota_fences.assert_called_once()
+        state.quota_producers.retry_cleanup.assert_called_once()
+        room.broadcast_status.assert_awaited_once()
+        room.agents.dispatch_job_invitations.assert_not_called()
+        room.agents.queue_job_wait_wake.assert_not_called()
