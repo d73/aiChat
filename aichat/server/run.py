@@ -257,6 +257,27 @@ def check_interactive_dependencies(data_dir):
         raise RuntimeError("Could not repair the aiChat Python dependencies.")
 
 
+def _plugin_job_callbacks(gateway):
+    """Expose copied results only. Never fall back to a raw store or chat."""
+    from copy import deepcopy
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("Jobs are disabled for this room.")
+
+    if gateway is None:
+        return dict(list_jobs=unavailable, get_job=unavailable, update_job_status=unavailable)
+    return dict(
+        list_jobs=lambda **filters: deepcopy(gateway.list_all(**filters)),
+        get_job=lambda job_id: deepcopy(gateway.get(job_id)),
+        update_job_status=lambda *args, **kwargs: deepcopy(gateway.update_status(*args, **kwargs)),
+    )
+
+
+def _restart_resolver(gateway):
+    # A disabled boot must leave prior waits intact for the next enabled boot.
+    return gateway.resolve_restart_waits if gateway is not None else lambda: None
+
+
 def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, mcp_port, startup):
     from aichat.common.rotation import SERVER_OUTPUT, TEAM_OUTPUT, ServerLogStream
     from aichat.common.web_ports import record_runtime
@@ -311,7 +332,9 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
 
     # Share stores with the MCP bridge
     store = context.require_store()
-    jobs = context.require_jobs()
+    enabled = getattr(app.state, "jobs_enabled", True)
+    jobs = context.require_jobs() if enabled else None
+    gateway = app.state.job_gateway if jobs is not None else None
     registry = context.require_registry()
     app_agents = context.require_agents()
     from aichat.server import mcp_bridge
@@ -320,7 +343,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
     mcp_bridge.summaries = context.summaries
     mcp_bridge.jobs = jobs
     mcp_bridge.job_service = app.state.job_service
-    mcp_bridge.job_gateway = app.state.job_gateway
+    mcp_bridge.job_gateway = gateway
     mcp_bridge.room_settings = context.room_settings
     mcp_bridge.registry = registry
     mcp_bridge.config = config
@@ -337,9 +360,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
 
         plugins = PluginHost(data_dir)
         services = Services(
-            list_jobs=lambda **filters: deepcopy(jobs.list_all(**filters)),
-            get_job=lambda job_id: deepcopy(jobs.get(job_id)),
-            update_job_status=lambda *args, **kwargs: deepcopy(jobs.update_status(*args, **kwargs)),
+            **_plugin_job_callbacks(gateway),
             registered_agents=lambda: deepcopy(registry.get_all()),
             agent_status=lambda: deepcopy(app_agents.get_status()),
             online_agents=mcp_bridge.presence.get_online,
@@ -451,7 +472,7 @@ def serve(config, args, data_dir, host, port, browser_url, managed, locked_by, m
         revision = ""
     revision = revision if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision) else None
     install_web_startup(app, context.set_event_loop, context.session_engine, web_started=lambda: server.started,
-                        resolve_restart_waits=jobs.resolve_restart_waits, on_stopped=boot_events.stopped,
+                        resolve_restart_waits=_restart_resolver(gateway), on_stopped=boot_events.stopped,
                         on_ready=lambda: boot_events.ready(port=port, revision=revision))
 
     from aichat.server.server_controls import ServerControls

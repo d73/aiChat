@@ -104,11 +104,7 @@ aiChat/aichat/server/mcp_bridge.py aichat.jobs.jobs 2
 aiChat/aichat/server/mcp_bridge.py jobs.get 3
 aiChat/aichat/server/mcp_bridge.py jobs.set_decision_cards 1
 aiChat/aichat/server/quota_policy.py job_store.configure_quota_handoffs 1
-aiChat/aichat/server/run.py jobs.get 1
 aiChat/aichat/server/run.py jobs.json 1
-aiChat/aichat/server/run.py jobs.list_all 1
-aiChat/aichat/server/run.py jobs.resolve_restart_waits 1
-aiChat/aichat/server/run.py jobs.update_status 1
 aiChat/aichat/server/run.py require_jobs() 1
 aiChat/aichat/server/web_routes/jobs.py JobStore 4
 aiChat/aichat/server/web_routes/jobs.py _jobs() 2
