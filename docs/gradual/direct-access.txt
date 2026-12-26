@@ -32,7 +32,7 @@ aiChat/aichat/jobs/gateway.py _job_store.finish_wait_wake 1
 aiChat/aichat/jobs/gateway.py _job_store.get 1
 aiChat/aichat/jobs/gateway.py _job_store.get_messages 1
 aiChat/aichat/jobs/gateway.py _job_store.is_decision_closed_by_job 1
-aiChat/aichat/jobs/gateway.py _job_store.list_all 2
+aiChat/aichat/jobs/gateway.py _job_store.list_all 1
 aiChat/aichat/jobs/gateway.py _job_store.pending_assignment_deliveries 1
 aiChat/aichat/jobs/gateway.py _job_store.pending_wait_wakes 1
 aiChat/aichat/jobs/gateway.py _job_store.pending_watchdog_wake_uids 1
