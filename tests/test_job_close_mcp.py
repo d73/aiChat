@@ -60,6 +60,20 @@ class JobCloseMcpTests(unittest.TestCase):
     def set_role(self, agent, role):
         bridge.roles.set(agent["name"], role, registration=(self.registry, agent["identity_id"]))
 
+    def test_review_intercepts_peer_close_without_resolving_wait_or_posting_twice(self):
+        job = self.start()
+        self.waiting(job, self.worker, "reviewer")
+        self.jobs.inspector_review(job["channel"], True, "operator")
+        result = json.loads(self.close(job))
+        self.assertEqual(result["status"], ACTIVE)
+        pending = self.jobs.get(job["id"])
+        self.assertEqual(pending["waiting_on"], "reviewer")
+        self.assertEqual(pending["review"]["stage"], "Review")
+        self.assertIn("awaiting review", self.close(pending))
+        messages = JobStore(self.path).get(job["id"])["messages"]
+        self.assertEqual(len(messages), len(job["messages"]) + 1)
+        self.assertIn("Please review", messages[-1]["text"])
+
     def test_close_commits_lifecycle_note_and_waiting_history_once(self):
         job = self.start()
         self.waiting(job, self.worker, "Derek")

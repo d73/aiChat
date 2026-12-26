@@ -11,7 +11,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel
+from aichat.common.channel_names import SYSTEM_READ_ONLY, is_system_channel, normalize_channel_name
 from aichat.common.decision_cards import ordinary_decision
 from aichat.common.listeners import Listeners
 from aichat.common.rotation import (
@@ -90,6 +90,16 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                  record_event=lambda *_args, **_fields: None,
                  notify_decision_closed=lambda _card: None, known_handoff_identity=lambda _identity: False):
         self._path = Path(path)
+        self._review_path = self._path.with_name(self._path.name + ".review.json")
+        try:
+            channels = json.loads(self._review_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            channels = {}
+        if not isinstance(channels, dict) or any(
+            normalize_channel_name(key) != key or value is not True for key, value in channels.items()
+        ):
+            raise ValueError("Invalid Job Review configuration")
+        self._review_channels = channels
         self._message_store = message_store
         self._boot_id = boot_id or uuid.uuid4().hex
         self._wait_identity = wait_identity
@@ -525,6 +535,58 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 job.update(original)
             raise
 
+    def inspector_review_enabled(self, channel: str) -> bool:
+        with self._lock:
+            return normalize_channel_name(channel) in self._review_channels
+
+    def inspector_review(self, channel: str, enabled: bool, actor: str) -> dict:
+        channel = normalize_channel_name(channel)
+        if not channel or is_system_channel(channel) or type(enabled) is not bool:
+            raise ValueError("Invalid Review channel or setting")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("Review requires an actor")
+        with self._lock:
+            channels = dict(self._review_channels)
+            if enabled:
+                channels[channel] = True
+            else:
+                channels.pop(channel, None)
+            if channels != self._review_channels:
+                self._write_text(self._review_path, json.dumps(channels, sort_keys=True))
+                self._review_channels = channels
+        return {"channel": channel, "enabled": enabled}
+
+    def inspector_decide(self, job_id: int, approve: bool, actor: str,
+                         expected_uid: str, expected_version: int) -> dict:
+        if (type(job_id) is not int or type(approve) is not bool or type(expected_version) is not int
+                or not isinstance(actor, str) or not actor.strip()):
+            raise ValueError("Invalid Review decision")
+        actor = actor.strip()
+        with self._lock:
+            job = next((item for item in self._jobs if item["id"] == job_id), None)
+            if (not job or job["uid"] != expected_uid or job["lifecycle"]["version"] != expected_version
+                    or job["lifecycle"]["core_id"] != ACTIVE or not job.get("review")):
+                raise ValueError("Job changed or is not awaiting review")
+            review = job["review"]
+            author = (job.get("created_by") or "").strip().casefold()
+            if approve and (not author or actor.casefold() == author or review["authorId"] != job["created_by"]
+                            or review["reviewRevision"] != job.get("work_revision", 1)):
+                raise ValueError("Approval requires a non-author and the current revision")
+            changes = {"review": None}
+            if approve:
+                updated = next_lifecycle(job["lifecycle"], "complete", "human")
+                changes["waiting_on"] = None
+            else:
+                updated = dict(job["lifecycle"], version=expected_version + 1)
+            wait_events = []
+            result = self._commit_lifecycle_locked(
+                job, updated, "approve" if approve else "reject", actor, "human", str(uuid.uuid4()),
+                None, changes=changes, wait_events=wait_events,
+            )
+        self._fire("update", result)
+        self._fire_wait_events(wait_events)
+        return result
+
     def update_status(self, job_id: int, status: str, *, expected_status: str | None = None,
                       expected_scope: dict | None = None, cancel: bool = False) -> dict | None:
         """Adapt legacy status writes to the same guarded lifecycle events."""
@@ -578,7 +640,8 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
             seen = next((record for record in job.get("lifecycle_events", [])
                          if record["operation_id"] == operation_id), None)
             if seen is not None:
-                if (seen["event"], seen["actor"], seen["actor_kind"], seen["before"]["version"],
+                original_event = "complete" if seen["event"] == "request_review" else seen["event"]
+                if (original_event, seen["actor"], seen["actor_kind"], seen["before"]["version"],
                         seen["reason"], seen.get("approved_reopen", False)) != (
                         event, actor, actor_kind, expected_version, reason, approved_reopen
                 ) or (event == "set_flags" and seen["after"]["flags"] != flags):
@@ -665,7 +728,8 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 },
             )
         self._fire("update", result)
-        self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
+        if not result.get("review"):
+            self._fire("message", {"job_id": job_id, "message": dict(message, job_id=job_id)})
         self._fire_wait_events(wait_events)
         return result
 
@@ -673,6 +737,24 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                                  operation_id, reason, approved_reopen=False, *, reopen_requests=None,
                                  changes=None, actor_name=None, wait_events=None):
         changes = dict(changes or {})
+        # All completion callers converge here under the same lock. Replace the
+        # proposed close (including its note and wait cleanup) in one write.
+        if event == "complete" and job.get("review"):
+            raise AssignmentConflict("Already awaiting review")
+        if event == "complete" and normalize_channel_name(job["channel"]) in self._review_channels:
+            event = "request_review"
+            updated = dict(job["lifecycle"], version=updated["version"])
+            revision = job.get("work_revision", 1)
+            review = {"stage": "Review", "authorId": job["created_by"],
+                      "workRevision": revision, "reviewRevision": revision}
+            text = "Please review this revision before completion."
+            message = {"id": len(job["messages"]), "uid": str(uuid.uuid4()), "sender": "system",
+                       "text": text + (" " + reason if reason else ""), "time": time.strftime("%H:%M:%S"),
+                       "timestamp": time.time(), "attachments": []}
+            changes = {"review": review, "messages": [*job["messages"], message]}
+            wait_events.append(("message", {"job_id": job["id"], "message": dict(message, job_id=job["id"])}))
+        elif job.get("review") and updated["core_id"] != ACTIVE:
+            changes["review"] = None
         status = LEGACY_STATUS[updated["core_id"]]
         if status != job["status"]:
             changes["sort_order"] = self._next_sort_order_locked(status)
@@ -800,7 +882,12 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         with self._lock:
             for a in self._jobs:
                 if a["id"] == job_id:
-                    self._save_job_update_locked(a, {"title": title.strip()[:120], "updated_at": time.time()})
+                    changes = {"title": title.strip()[:120], "updated_at": time.time()}
+                    if changes["title"] != a["title"] and (a.get("review") or
+                            normalize_channel_name(a["channel"]) in self._review_channels):
+                        changes.update(review=None, work_revision=a.get("work_revision", 1) + 1)
+                        changes["lifecycle"] = dict(a["lifecycle"], version=a["lifecycle"]["version"] + 1)
+                    self._save_job_update_locked(a, changes)
                     result = self._snapshot(a)
                     break
             else:
@@ -815,6 +902,8 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                     changes = {"assignee": assignee.strip(), "updated_at": time.time()}
                     if changes["assignee"] == a["assignee"]:
                         return self._snapshot(a)
+                    if a.get("review"):
+                        raise AssignmentConflict("Already awaiting review")
                     identity = self._wait_identity(changes["assignee"]) if changes["assignee"] and self._wait_identity else None
                     if self._quota_registration_paused(identity):
                         raise AssignmentConflict("A quota-paused agent cannot receive a new assignment.")
