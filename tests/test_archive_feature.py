@@ -10,8 +10,6 @@ import zipfile
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from aichat.jobs.gateway import JobGateway
-from aichat.jobs.job_service import JobService
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from starlette.requests import Request
@@ -23,6 +21,8 @@ if str(ROOT) not in sys.path:
 from aichat.server import app
 from aichat.server import archive
 from aichat.jobs.jobs import JobStore
+from aichat.jobs.gateway import JobGateway
+from aichat.jobs.job_service import JobService
 from aichat.server.registry import RuntimeRegistry
 from aichat.server.rules import RuleStore
 from aichat.server.security import SecurityMiddleware
@@ -119,6 +119,20 @@ class ArchiveRoundTripTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.source_store, self.source_jobs, self.source_rules, self.source_summaries = make_stores(self.root / "source")
         self.target_store, self.target_jobs, self.target_rules, self.target_summaries = make_stores(self.root / "target")
+
+    def test_no_job_store_leaves_existing_jobs_untouched(self):
+        self.source_store.add("Ben", "Chat survives")
+        self.source_jobs.create("Imported", "job", "general", "Ben")
+        self.target_jobs.create("Existing", "job", "general", "Ben")
+        path = self.root / "target" / "jobs.json"
+        before = path.read_bytes()
+        blob = archive.build_export(self.source_store, self.source_jobs, self.source_rules,
+                                    self.source_summaries, app_version="test")
+        report = archive.import_archive(blob, self.target_store, None, self.target_rules,
+                                        self.target_summaries, ["general"], can_restore_jobs=lambda: True)
+        self.assertTrue(report["ok"])
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(self.target_store.get_recent(10)[0]["text"], "Chat survives")
 
     def test_round_trip_preserves_distinct_expanded_channel_names(self):
         long_name = 'x' * 99 + 'z'
@@ -327,8 +341,8 @@ class ArchiveRoundTripTests(unittest.TestCase):
             for resolution in resolved:
                 message = self.source_jobs.add_message(job["id"], "codex", resolution, msg_type="suggestion")
                 request = Mock(json=AsyncMock(return_value={"resolution": resolution}))
-                request.app.state.job_gateway = JobGateway(
-                    JobService(self.source_jobs, None, None, None), self.source_jobs)
+                service = JobService(self.source_jobs, None, None, None)
+                request.app.state.job_gateway = JobGateway(service, self.source_jobs)
                 self.assertEqual(asyncio.run(app.job_write_handlers.resolve_job_message(job["id"], message["id"], request)),
                                  {"ok": True, "resolution": resolution})
         self.source_jobs.add_message(job["id"], "codex", "Pending", msg_type="suggestion")
@@ -389,6 +403,8 @@ class ImportExportApiTests(unittest.TestCase):
 
         app.store = self.store
         app.jobs = self.jobs
+        gateway = JobGateway(JobService(self.jobs, None, None, None), self.jobs)
+        self.enterContext(patch.object(app.app.state, "job_gateway", gateway, create=True))
         app.rules = self.rules
         app.summaries = self.summaries
         app.config = {"server": {"data_dir": str(self.root / "appdata"), "version": "test"}}
