@@ -508,8 +508,8 @@ export function createJobDetail({
         channel.href = `#${encodeURIComponent(job.channel || '')}`;
         dot.className = `job-status-dot ${state?.value || ''}`;
         dot.dataset.hint = state?.label || 'State';
-        stateButton.textContent = state?.label || 'State';
-        stateButton.setAttribute('aria-label', state ? `State: ${state.label}` : 'State');
+        stateButton.textContent = job.review?.stage || state?.label || 'State';
+        stateButton.setAttribute('aria-label', 'State: ' + stateButton.textContent);
         const stateChanged = stateButton.dataset.state !== state?.value;
         stateButton.dataset.state = state?.value || '';
         stateButton.disabled = !window.SESSION_TOKEN;

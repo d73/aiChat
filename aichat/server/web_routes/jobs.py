@@ -256,7 +256,10 @@ class JobWriteHandlers:
         if "status" in body:
             if self.operator_for(request) is None:
                 return error_response("Local operator session required", 403)
-            result = jobs.update_status(job_id, body["status"])
+            try:
+                result = jobs.update_status(job_id, body["status"])
+            except AssignmentConflict as exc:
+                return error_response(str(exc), 409)
             if result is None:
                 return self.missing_job(job_id, "not found or invalid transition")
         if "title" in body:

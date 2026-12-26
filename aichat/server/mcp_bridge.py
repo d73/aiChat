@@ -1182,6 +1182,9 @@ def job_close(job_id: int, expected_version: int, note: str | None = None,
     if job is None:
         return "Error: Job not found in this channel."
     lifecycle = job["lifecycle"]
+    if job.get("review"):
+        return json.dumps({**_job_reference(job), "status": lifecycle["core_id"],
+                           "review": job["review"], "waiting_on": job.get("waiting_on")})
     return json.dumps({**_job_reference(job), "status": lifecycle["core_id"],
                        "close_outcome": lifecycle["close_outcome"],
                        "closed_by": job["lifecycle_events"][-1]["actor_name"], "waiting_on": None})

@@ -539,13 +539,20 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
         with self._lock:
             return normalize_channel_name(channel) in self._review_channels
 
-    def inspector_review(self, channel: str, enabled: bool, actor: str) -> dict:
+    def inspector_review(self, channel: str, enabled: bool, actor: str, *, expected=None) -> dict:
         channel = normalize_channel_name(channel)
         if not channel or is_system_channel(channel) or type(enabled) is not bool:
             raise ValueError("Invalid Review channel or setting")
         if not isinstance(actor, str) or not actor.strip():
             raise ValueError("Review requires an actor")
         with self._lock:
+            if expected is not None:
+                uid, version, previous = expected
+                sample = next((j for j in self._jobs if j.get("uid") == uid), None)
+                if (not sample or normalize_channel_name(sample["channel"]) != channel
+                        or sample["lifecycle"]["version"] != version
+                        or (channel in self._review_channels) != previous):
+                    raise ValueError("Channel or Job changed. Preview again.")
             channels = dict(self._review_channels)
             if enabled:
                 channels[channel] = True
@@ -620,7 +627,7 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                        expected_uid: str, expected_version: int, operation_id: str,
                        reason: str | None = None, flags: list[str] | None = None,
                        approved_reopen: bool = False,
-                       expected_scope: dict | None = None) -> dict | None:
+                       expected_scope: dict | None = None, expected_review: bool | None = None) -> dict | None:
         """Commit an authenticated caller's event and its audit entry atomically."""
         if (not all(isinstance(value, str) and value.strip()
                     for value in (event, actor, actor_kind, expected_uid, operation_id))
@@ -637,6 +644,9 @@ class JobRepository(Waiting, MessagePins, GuardHistory):
                 return None
             if expected_scope and any(job.get(key) != value for key, value in expected_scope.items()):
                 return None
+            if expected_review is not None and (
+                    normalize_channel_name(job["channel"]) in self._review_channels) != expected_review:
+                raise ValueError("Review policy changed. Refresh the Job.")
             seen = next((record for record in job.get("lifecycle_events", [])
                          if record["operation_id"] == operation_id), None)
             if seen is not None:

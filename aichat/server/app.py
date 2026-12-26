@@ -72,7 +72,7 @@ from aichat.server.wake_delivery import WakeDelivery
 from aichat.server.web_socket import WebSocketTransport
 from aichat.server.socket_session import SocketIdentity, SocketSession, SocketSettings
 from aichat.server.web_routes import ai_usage, decision_mail, quota_pause, theme_packs
-from aichat.server.web_routes import inspector, identity as identity_routes, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
+from aichat.server.web_routes import identity as identity_routes, inspector, jobs as job_routes, messaging, runtime, schedules as schedule_routes, sessions
 
 _SERVER_BOOT_ID = uuid.uuid4().hex
 log = logging.getLogger(__name__)

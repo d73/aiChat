@@ -30,7 +30,7 @@ def build_router(server):
     async def asset(request: Request):
         path = ROOT / "object_kernel" / "static" / ASSETS[request.scope["path"]]
         return FileResponse(path, headers={
-            "Content-Security-Policy": "frame-ancestors 'self'",
+            "Content-Security-Policy": "frame-ancestors 'self' http://127.0.0.1:* http://localhost:*",
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         })
@@ -55,7 +55,9 @@ def build_router(server):
         if not configured:
             return JSONResponse({"error": "Missing profile directory"}, 400)
         data_dir = Path(configured).resolve()
-        home = data_dir.parent if data_dir.name.casefold() == "data" else data_dir
+        home = data_dir.parent
+        if data_dir.name.casefold() != "data" or home.name.casefold() != "aichat":
+            return JSONResponse({"error": "Inspector requires a DTU profile with aiChat/data"}, 400)
         try:
             return await run_in_threadpool(
                 dispatch, home.parent, ROOT / "TermGrid/config/teams.jsonc",
